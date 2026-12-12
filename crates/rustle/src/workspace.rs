@@ -1137,13 +1137,15 @@ impl Workspace {
     /// Renders the sidebar: titlebar row, tab strip, header, search and tab content.
     ///
     /// # Arguments
+    /// * `viewport` - The window's width.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The sidebar, animated while opening or closing.
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&mut self, viewport: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let width = self.sidebar_width;
+        let editing = matches!(self.tab, SidebarTab::Jobs) && self.jobs.form.is_some();
+        let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let tabs = SidebarTab::ALL
             .iter()
             .enumerate()
@@ -1426,8 +1428,9 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let viewport = window.viewport_size().width;
         let show_sidebar = self.sidebar_open || self.sidebar_animating;
         let show_handle = self.sidebar_open && !self.sidebar_animating;
         div()
@@ -1489,7 +1492,9 @@ impl Render for Workspace {
             .bg(theme.background.hsla())
             .text_color(theme.text.primary.hsla())
             .text_size(px(font_size::BASE))
-            .when(show_sidebar, |el| el.child(self.render_sidebar(cx)))
+            .when(show_sidebar, |el| {
+                el.child(self.render_sidebar(viewport, cx))
+            })
             .when(show_handle, |el| {
                 el.child(ResizeHandle::new(SIDEBAR_DRAG, Axis::Horizontal))
             })

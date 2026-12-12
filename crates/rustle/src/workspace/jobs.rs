@@ -22,6 +22,25 @@ use super::schedule::next_run_line;
 use crate::jobs::center::{JobCenter, Load};
 use crate::recorder::now_ms;
 
+const EDITOR_TERMINAL_MIN: f32 = 320.0;
+
+/// Returns the width the sidebar is drawn at: the job editor widens it, leaving the terminal room.
+///
+/// # Arguments
+/// * `chosen` - The width the user set.
+/// * `editing` - True while the job editor is open.
+/// * `window` - The window's width.
+///
+/// # Returns
+/// The chosen width, or up to the sidebar's maximum while editing.
+pub(super) fn drawn_sidebar_width(chosen: Pixels, editing: bool, window: Pixels) -> Pixels {
+    if !editing {
+        return chosen;
+    }
+    let room = f32::from(window) - EDITOR_TERMINAL_MIN;
+    px(f32::from(chosen).max(size::SIDEBAR_MAX.min(room)))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum JobConfirm {
     Delete(JobUid),
@@ -935,6 +954,15 @@ mod tests {
 
     use super::*;
     use rustle_jobs::{Every, Schedule, Step, Unit};
+
+    #[test]
+    fn the_job_editor_widens_the_sidebar_while_the_terminal_keeps_room() {
+        assert_eq!(drawn_sidebar_width(px(300.0), false, px(1400.0)), px(300.0));
+        assert_eq!(drawn_sidebar_width(px(300.0), true, px(1400.0)), px(520.0));
+        assert_eq!(drawn_sidebar_width(px(300.0), true, px(740.0)), px(420.0));
+        assert_eq!(drawn_sidebar_width(px(300.0), true, px(560.0)), px(300.0));
+        assert_eq!(drawn_sidebar_width(px(520.0), true, px(560.0)), px(520.0));
+    }
 
     fn job(name: &str, description: &str, commands: &[&str]) -> Job {
         Job {
