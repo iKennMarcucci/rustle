@@ -1402,7 +1402,7 @@ impl Workspace {
                 let name = self
                     .session(id)
                     .and_then(|session| self.session_link(session))
-                    .map(|link| link.host.name.clone())
+                    .map(|link| link.target.name().to_string())
                     .unwrap_or_default();
                 (
                     Text::DisconnectTitle,

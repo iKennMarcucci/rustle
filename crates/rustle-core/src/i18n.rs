@@ -414,6 +414,9 @@ pub enum Text {
     ShowAnswer,
     NothingSaved,
     Continue,
+    ConfigSection,
+    CopyToRustle,
+    CopyAlias,
 }
 
 /// Returns the user-facing string for a key in a language.
@@ -800,6 +803,9 @@ fn english(key: Text) -> &'static str {
         Text::ShowAnswer => "Show",
         Text::NothingSaved => "This answer is never saved",
         Text::Continue => "Continue",
+        Text::ConfigSection => "From ~/.ssh/config",
+        Text::CopyToRustle => "Copy to Rustle",
+        Text::CopyAlias => "Copy Alias",
     }
 }
 
@@ -1176,6 +1182,9 @@ fn spanish(key: Text) -> &'static str {
         Text::ShowAnswer => "Mostrar",
         Text::NothingSaved => "Esta respuesta nunca se guarda",
         Text::Continue => "Continuar",
+        Text::ConfigSection => "De ~/.ssh/config",
+        Text::CopyToRustle => "Copiar a Rustle",
+        Text::CopyAlias => "Copiar alias",
     }
 }
 

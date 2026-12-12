@@ -18,7 +18,7 @@ use rustle_macos::{
     fresh_token, socket_roots,
 };
 use rustle_pty::home_dir;
-use rustle_remote::{Host, HostUid, Phase, Problem, chain};
+use rustle_remote::{ConfigHost, Host, HostUid, Phase, Problem, chain};
 use rustle_session::PaneTree;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::Icon;
@@ -36,13 +36,22 @@ use crate::jobs::runner::DEFAULT_SIZE;
 use crate::recorder::now_ms;
 use crate::remote::center::{HostCenter, Keychain};
 use crate::remote::connection::{Attempt, ConnectionHandle, ConnectionNotice, FAILED_TO_START};
-use crate::remote::plan::{Inputs, Plan, connection_title, plan, resolve_effective};
+use crate::remote::plan::{
+    ConfigInputs, Inputs, Plan, config_title, connection_title, plan, plan_config,
+    resolve_effective,
+};
 use crate::terminal::{TerminalPane, palette};
 
 const SSH_FAILED: i32 = 255;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct LinkKey(u64);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Target {
+    Saved(Host),
+    Config(ConfigHost),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LinkState {
@@ -53,11 +62,12 @@ pub(super) enum LinkState {
 
 pub(super) struct LiveLink {
     pub(super) key: LinkKey,
-    pub(super) host: Host,
+    pub(super) target: Target,
     names: Vec<(HostUid, String)>,
     pub(super) broker: Option<ConnectionId>,
     handle: ConnectionHandle,
     pub(super) state: LinkState,
+    started: bool,
     pub(super) asked: bool,
     pub(super) connected: Option<Instant>,
     pub(super) session: SessionId,
@@ -112,6 +122,30 @@ impl Links {
     }
 }
 
+impl Target {
+    /// Names the host the connection goes to.
+    ///
+    /// # Returns
+    /// The saved host's name or the config entry's alias.
+    pub(super) fn name(&self) -> &str {
+        match self {
+            Target::Saved(host) => &host.name,
+            Target::Config(entry) => &entry.alias,
+        }
+    }
+
+    /// Returns the saved host's id.
+    ///
+    /// # Returns
+    /// The id, or `None` for a config entry.
+    pub(super) fn uid(&self) -> Option<HostUid> {
+        match self {
+            Target::Saved(host) => Some(host.uid),
+            Target::Config(_) => None,
+        }
+    }
+}
+
 impl LiveLink {
     /// Tells whether ssh runs or is being prepared.
     ///
@@ -130,7 +164,7 @@ impl LiveLink {
     /// The name it had when the attempt started, or the target's name.
     pub(super) fn name_of(&self, uid: Option<HostUid>) -> String {
         uid.and_then(|uid| self.names.iter().find(|(host, _)| *host == uid))
-            .map_or_else(|| self.host.name.clone(), |(_, name)| name.clone())
+            .map_or_else(|| self.target.name().to_string(), |(_, name)| name.clone())
     }
 }
 
@@ -265,7 +299,7 @@ impl Workspace {
         self.links
             .list
             .iter()
-            .filter(|link| link.host.uid == uid && link.is_live())
+            .filter(|link| link.target.uid() == Some(uid) && link.is_live())
             .count()
     }
 
@@ -317,6 +351,39 @@ impl Workspace {
             self.link_problem(&host.name, &problem.message(language), cx);
             return;
         }
+        self.open_link(Target::Saved(host), window, cx);
+    }
+
+    /// Opens a new session that runs plain `ssh <alias>` for an entry of the user's ssh config.
+    ///
+    /// # Arguments
+    /// * `alias` - The entry's alias.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    pub(super) fn connect_config(
+        &mut self,
+        alias: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = HostCenter::config_host(cx, alias) else {
+            return;
+        };
+        if let Some(problem) = entry.problem() {
+            self.link_problem(&entry.alias, &problem.message(cx.language()), cx);
+            return;
+        }
+        self.open_link(Target::Config(entry), window, cx);
+    }
+
+    /// Opens the session of a new connection and starts preparing ssh.
+    ///
+    /// # Arguments
+    /// * `target` - The saved host or config entry.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn open_link(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        let name = target.name().to_string();
         let size = self
             .active_pane()
             .and_then(|pane| pane.read(cx).grid_size())
@@ -325,28 +392,29 @@ impl Workspace {
         let handle = match ConnectionHandle::start(size, palette(cx.theme()), observer) {
             Ok(handle) => handle,
             Err(error) => {
-                self.link_problem(&host.name, &error.to_string(), cx);
+                self.link_problem(&name, &error.to_string(), cx);
                 return;
             }
         };
         let key = LinkKey(self.links.next);
         self.links.next += 1;
         let bridge = self.link_bridge(key, receiver, window, cx);
-        let (name, pane_handle) = (host.name.clone(), handle.clone());
+        let (pane_name, pane_handle) = (name.clone(), handle.clone());
         let session = self.add_link_session(
             key,
-            name.clone(),
-            move |window, cx| TerminalPane::for_host(pane_handle, &name, window, cx),
+            name,
+            move |window, cx| TerminalPane::for_host(pane_handle, &pane_name, window, cx),
             window,
             cx,
         );
         self.links.list.push(LiveLink {
             key,
-            host,
+            target,
             names: Vec::new(),
             broker: None,
             handle,
             state: LinkState::Connecting,
+            started: false,
             asked: false,
             connected: None,
             session,
@@ -370,18 +438,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(uid) = self
+        let Some(target) = self
             .link(key)
             .filter(|link| !link.is_live())
-            .map(|link| link.host.uid)
+            .map(|link| link.target.clone())
         else {
             return;
         };
-        let Some(host) = HostCenter::host(cx, &uid) else {
-            return;
+        let target = match target {
+            Target::Saved(host) => match HostCenter::host(cx, &host.uid) {
+                Some(host) => Target::Saved(host),
+                None => return,
+            },
+            Target::Config(entry) => {
+                Target::Config(HostCenter::config_host(cx, &entry.alias).unwrap_or(entry))
+            }
         };
         if let Some(link) = self.link_mut(key) {
-            link.host = host;
+            link.target = target;
             link.state = LinkState::Connecting;
             link.connected = None;
             link.asked = false;
@@ -406,7 +480,7 @@ impl Workspace {
         let Some(link) = self.link_mut(key).filter(|link| link.is_live()) else {
             return;
         };
-        if link.broker.is_some() {
+        if link.started {
             link.handle.disconnect();
         } else {
             link.state = LinkState::Ended(0);
@@ -449,7 +523,7 @@ impl Workspace {
             .links
             .list
             .iter()
-            .filter(|link| link.host.uid == uid && link.is_live())
+            .filter(|link| link.target.uid() == Some(uid) && link.is_live())
             .map(|link| link.key)
             .collect();
         for key in keys {
@@ -545,10 +619,13 @@ impl Workspace {
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn dial(&mut self, key: LinkKey, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(key) else {
+        let Some(target) = self.link(key).map(|link| link.target.clone()) else {
             return;
         };
-        let host = link.host.clone();
+        let host = match target {
+            Target::Saved(host) => host,
+            Target::Config(entry) => return self.dial_config(key, entry, window, cx),
+        };
         let all: Vec<Host> = HostCenter::hosts(cx).to_vec();
         let stored: HashSet<HostUid> = all
             .iter()
@@ -593,6 +670,91 @@ impl Workspace {
         .detach();
     }
 
+    /// Works out plain `ssh <alias>` off the main thread, then starts it with no askpass.
+    ///
+    /// # Arguments
+    /// * `key` - The connection.
+    /// * `entry` - The config entry.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn dial_config(
+        &mut self,
+        key: LinkKey,
+        entry: ConfigHost,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let env = Arc::clone(&self.runs.env);
+        let home = home_dir().to_string_lossy().into_owned();
+        let config_file = std::env::var(SSH_CONFIG_VARIABLE)
+            .ok()
+            .filter(|path| !path.is_empty());
+        let local_user = std::env::var("USER").unwrap_or_default();
+        let title = config_title(&entry, &local_user);
+        cx.spawn_in(window, async move |this, cx| {
+            let planned = cx
+                .background_executor()
+                .spawn(async move {
+                    let login = env
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get(&EnvSource::current(), Instant::now());
+                    plan_config(&ConfigInputs {
+                        entry: &entry,
+                        home: &home,
+                        config_file: config_file.as_deref(),
+                        local_user: &local_user,
+                        login: &login,
+                    })
+                })
+                .await;
+            this.update_in(cx, |this, _, cx| {
+                this.dialed_config(key, &title, planned, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Hands plain ssh to the connection's thread.
+    ///
+    /// # Arguments
+    /// * `key` - The connection.
+    /// * `title` - The block's title, for a failure.
+    /// * `planned` - The ssh command, or why there is none.
+    /// * `cx` - The view's context.
+    fn dialed_config(
+        &mut self,
+        key: LinkKey,
+        title: &str,
+        planned: Result<Plan, Problem>,
+        cx: &mut Context<Self>,
+    ) {
+        let language = cx.language();
+        let Some(link) = self
+            .link_mut(key)
+            .filter(|link| link.state == LinkState::Connecting && !link.started)
+        else {
+            return;
+        };
+        match planned {
+            Ok(plan) => {
+                link.started = true;
+                link.handle.connect(Attempt {
+                    program: plan.program,
+                    args: plan.args,
+                    env: plan.env,
+                    cwd: plan.cwd,
+                    title: plan.title,
+                    spawned: Box::new(|_| {}),
+                    ended: Box::new(|_| {}),
+                });
+            }
+            Err(problem) => link.handle.fail(title, &problem.message(language)),
+        }
+        cx.notify();
+    }
+
     /// Registers the planned connection with the broker and starts ssh.
     ///
     /// # Arguments
@@ -613,7 +775,7 @@ impl Workspace {
     ) {
         let waiting = self
             .link(key)
-            .is_some_and(|link| link.state == LinkState::Connecting && link.broker.is_none());
+            .is_some_and(|link| link.state == LinkState::Connecting && !link.started);
         if !waiting {
             return;
         }
@@ -625,6 +787,7 @@ impl Workspace {
             Ok(id) => {
                 if let Some(link) = self.link_mut(key) {
                     link.broker = Some(id);
+                    link.started = true;
                     link.names = names;
                 }
             }
@@ -881,7 +1044,15 @@ impl Workspace {
                         link.connected = Some(Instant::now());
                     }
                 }
-                ConnectionNotice::Started => {}
+                ConnectionNotice::Started => {
+                    if let Some(link) = self.link_mut(key)
+                        && link.state == LinkState::Connecting
+                        && matches!(link.target, Target::Config(_))
+                    {
+                        link.state = LinkState::Connected;
+                        link.connected = Some(Instant::now());
+                    }
+                }
                 ConnectionNotice::Ended(code) => {
                     output = true;
                     self.link_ended(key, code, window, cx);
@@ -913,8 +1084,9 @@ impl Workspace {
         };
         link.state = LinkState::Ended(code);
         link.broker = None;
+        link.started = false;
         link.connected = None;
-        let (session, name) = (link.session, link.host.name.clone());
+        let (session, name) = (link.session, link.target.name().to_string());
         let had_dialog = self.links.dialogs.iter().any(|pending| pending.key == key);
         let (closed, kept) = std::mem::take(&mut self.links.dialogs)
             .into_iter()
@@ -958,7 +1130,7 @@ impl Workspace {
             return;
         };
         let session = link.session;
-        let message = format::waiting_for_you(cx.language(), &link.host.name);
+        let message = format::waiting_for_you(cx.language(), link.target.name());
         let label = cx.tr(Text::OpenRun);
         let entity = cx.entity().downgrade();
         self.toasts.update(cx, |toasts, cx| {
@@ -997,7 +1169,10 @@ impl Workspace {
                 )
                 .into_any_element()
         } else {
-            let saved = HostCenter::host(cx, &link.host.uid).is_some();
+            let saved = match &link.target {
+                Target::Saved(host) => HostCenter::host(cx, &host.uid).is_some(),
+                Target::Config(_) => true,
+            };
             if !saved {
                 line = format!("{line} · {}", cx.tr(Text::HostDeleted));
             }
@@ -1028,12 +1203,12 @@ impl Workspace {
             .list
             .iter()
             .filter(|link| link.is_live())
-            .filter(|link| super::history::folded_contains(&link.host.name, query))
+            .filter(|link| super::history::folded_contains(link.target.name(), query))
             .enumerate()
             .map(|(index, link)| {
                 let (key, session) = (link.key, link.session);
                 let (line, status) = self.link_view(link, language);
-                ListRow::new(("link", index), link.host.name.clone())
+                ListRow::new(("link", index), link.target.name().to_string())
                     .icon(Icon::Server)
                     .subtitle(line)
                     .selected(self.active == Some(session))

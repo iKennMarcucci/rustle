@@ -335,6 +335,9 @@ impl Workspace {
                     if this.tab == SidebarTab::Alias {
                         this.refresh_rc(cx);
                     }
+                    if this.tab == SidebarTab::Control {
+                        HostCenter::reload_config(cx);
+                    }
                 }
             }),
             cx.observe_global::<UiState>(|this: &mut Self, cx| {
@@ -1017,6 +1020,7 @@ impl Workspace {
         }
         if tab == SidebarTab::Control {
             HostCenter::reload(cx);
+            HostCenter::reload_config(cx);
         }
         if !self.sidebar_open {
             self.toggle_sidebar(cx);

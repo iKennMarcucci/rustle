@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Styled,
-    Subscription, Task, Window, actions, div, prelude::*, px, relative,
+    AnyElement, App, AppContext, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
+    Stateful, Styled, Subscription, Task, Window, actions, div, prelude::*, px, relative,
 };
 use rustle_core::format;
 use rustle_core::i18n::Text;
@@ -1258,6 +1258,48 @@ pub(super) fn section(label: &str, cx: &App) -> AnyElement {
         .text_color(theme.text.tertiary.hsla())
         .child(label.to_string())
         .into_any_element()
+}
+
+/// Renders the title of a section that folds, with its count and a chevron.
+///
+/// # Arguments
+/// * `id` - The element id, for the caller's click handler.
+/// * `label` - The title.
+/// * `count` - How many rows the section holds.
+/// * `open` - True while the section shows its rows.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The clickable header, without its click handler.
+pub(super) fn fold_header(
+    id: &'static str,
+    label: &str,
+    count: usize,
+    open: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let chevron = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(spacing::S4))
+        .px(px(spacing::S12 + spacing::S6))
+        .pt(px(spacing::S8))
+        .pb(px(spacing::S2))
+        .cursor_pointer()
+        .text_size(px(font_size::SM))
+        .font_weight(FontWeight(font_weight::SEMIBOLD))
+        .text_color(theme.text.tertiary.hsla())
+        .child(label.to_string())
+        .child(format!("({count})"))
+        .child(IconView::new(chevron, theme.text.tertiary.hsla()).size(12.0))
 }
 
 /// Renders the small marker of a pinned session.

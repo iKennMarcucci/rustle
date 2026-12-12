@@ -7,12 +7,15 @@ use rustle_core::format::keychain_label;
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{Secret, SecretError, SecretId};
 use rustle_macos::SecretWorker;
-use rustle_remote::{Host, HostStore, HostStoreError, HostUid, list_order};
+use rustle_remote::{
+    ConfigHost, ConfigHosts, Host, HostStore, HostStoreError, HostUid, list_order,
+};
 use rustle_session::Library;
 use rustle_store::SqliteStore;
 
 use crate::jobs::center::Load;
 use crate::recorder::{Recorder, random_bytes};
+use crate::remote::ssh_config::read_ssh_config;
 
 const UNAVAILABLE: &str = "the host store is not available";
 
@@ -163,6 +166,7 @@ pub struct HostCenter {
     stored: Arc<HashSet<HostUid>>,
     load: Load,
     keychain: Option<SecretError>,
+    config: Arc<ConfigHosts>,
 }
 
 impl Global for HostCenter {}
@@ -231,6 +235,52 @@ impl HostCenter {
     /// The error, or `None` when the Keychain answered.
     pub fn keychain_problem(cx: &App) -> Option<SecretError> {
         cx.try_global::<Self>().and_then(|center| center.keychain)
+    }
+
+    /// Returns the hosts of the user's ssh config, as last read.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The entries and read problems, empty before the first read.
+    pub fn config(cx: &App) -> Arc<ConfigHosts> {
+        cx.try_global::<Self>()
+            .map(|center| Arc::clone(&center.config))
+            .unwrap_or_default()
+    }
+
+    /// Finds an entry of the user's ssh config.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `alias` - The entry's alias.
+    ///
+    /// # Returns
+    /// A copy of the entry, or `None`.
+    pub fn config_host(cx: &App, alias: &str) -> Option<ConfigHost> {
+        Self::config(cx)
+            .hosts
+            .iter()
+            .find(|host| host.alias == alias)
+            .cloned()
+    }
+
+    /// Re-reads the user's ssh config off the main thread, keeping the list when nothing changed.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    pub fn reload_config(cx: &mut App) {
+        let read = cx.background_executor().spawn(async { read_ssh_config() });
+        cx.spawn(async move |cx| {
+            let config = read.await;
+            cx.update(|cx| {
+                if *Self::config(cx) != config {
+                    Self::update(cx, |center| center.config = Arc::new(config));
+                }
+            });
+        })
+        .detach();
     }
 
     fn update(cx: &mut App, change: impl FnOnce(&mut Self)) {

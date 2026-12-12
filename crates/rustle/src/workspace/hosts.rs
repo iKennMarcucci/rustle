@@ -1,12 +1,15 @@
+use std::path::Path;
+
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Point, SharedString, Styled, Window, div, prelude::*,
-    px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, FocusHandle, FontWeight, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, SharedString, Styled, Window, div,
+    prelude::*, px,
 };
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
 use rustle_core::metrics::{font_size, font_weight, spacing};
-use rustle_remote::{Auth, Host, HostUid, jump_choices};
+use rustle_pty::home_dir;
+use rustle_remote::{Auth, ConfigHost, Host, HostUid, ReadProblem, jump_choices};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
 use rustle_ui::list::ListRow;
@@ -14,10 +17,12 @@ use rustle_ui::overlay::{MenuAction, MenuEntry, Modal, PopoverMenu, ToastKind};
 use rustle_ui::state::{ToHsla, UiExt};
 
 use super::Workspace;
-use super::history::{folded_contains, section};
+use super::aliases::section_open;
+use super::history::{fold_header, folded_contains, section};
 use super::host_form::{HostForm, HostSeed};
 use crate::jobs::center::Load;
 use crate::remote::center::{HostCenter, SecretChange};
+use crate::remote::ssh_config::{config_line, tilde_path};
 
 const LOCK_SIZE: f32 = 12.0;
 
@@ -51,6 +56,8 @@ pub(super) struct HostFailure {
 pub(super) struct HostsTab {
     pub(super) form: Option<HostForm>,
     pub(super) row_menu: Option<(HostUid, Point<Pixels>)>,
+    pub(super) config_menu: Option<(String, Point<Pixels>)>,
+    pub(super) config_open: Option<bool>,
     pub(super) jump_menu: Option<Point<Pixels>>,
     pub(super) confirm: Option<HostConfirm>,
     pub(super) modal_focus: FocusHandle,
@@ -70,6 +77,8 @@ impl HostsTab {
         Self {
             form: None,
             row_menu: None,
+            config_menu: None,
+            config_open: None,
             jump_menu: None,
             confirm: None,
             modal_focus,
@@ -102,6 +111,72 @@ pub(super) fn host_matches<'a>(hosts: &'a [Host], query: &str) -> Vec<&'a Host> 
             folded_contains(&host.name, query)
                 || folded_contains(&host.address, query)
                 || folded_contains(&host.user, query)
+        })
+        .collect()
+}
+
+/// Filters the ssh config's entries by alias or host name.
+///
+/// # Arguments
+/// * `entries` - The entries in file order.
+/// * `query` - The search text.
+///
+/// # Returns
+/// The matching entries.
+pub(super) fn config_matches<'a>(entries: &'a [ConfigHost], query: &str) -> Vec<&'a ConfigHost> {
+    entries
+        .iter()
+        .filter(|entry| {
+            folded_contains(&entry.alias, query)
+                || entry
+                    .hostname
+                    .as_deref()
+                    .is_some_and(|hostname| folded_contains(hostname, query))
+        })
+        .collect()
+}
+
+/// Writes a config entry's second line: the parts of `user@hostname:port` the file sets and its jump.
+///
+/// # Arguments
+/// * `entry` - The entry.
+/// * `language` - The display language.
+///
+/// # Returns
+/// The line, empty when the file sets none of them.
+pub(super) fn config_subtitle(entry: &ConfigHost, language: Language) -> String {
+    let mut line = config_line(entry);
+    if let Some(jump) = &entry.jump {
+        if !line.is_empty() {
+            line.push_str(" · ");
+        }
+        line.push_str(&format::host_via(language, jump));
+    }
+    line
+}
+
+/// Writes one line per part of the ssh config that could not be read.
+///
+/// # Arguments
+/// * `problems` - The read problems.
+/// * `home` - The home folder, shortened to `~`.
+/// * `language` - The display language.
+///
+/// # Returns
+/// `<file>: <reason>` for each problem.
+pub(super) fn config_problem_lines(
+    problems: &[ReadProblem],
+    home: &Path,
+    language: Language,
+) -> Vec<String> {
+    problems
+        .iter()
+        .map(|problem| {
+            format!(
+                "{}: {}",
+                tilde_path(&problem.file, home),
+                problem.kind.message(language)
+            )
         })
         .collect()
 }
@@ -193,6 +268,7 @@ impl Workspace {
     ) {
         self.hosts.confirm = Some(confirm);
         self.hosts.row_menu = None;
+        self.hosts.config_menu = None;
         self.hosts.jump_menu = None;
         self.hosts.modal_focus.focus(window, cx);
         cx.notify();
@@ -416,6 +492,54 @@ impl Workspace {
         ]
     }
 
+    fn open_config_menu(&mut self, alias: String, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.hosts.config_menu = Some((alias, position));
+        cx.notify();
+    }
+
+    fn copy_config_host(&mut self, alias: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry) = HostCenter::config_host(cx, alias) {
+            self.open_host_form(HostSeed::Config(entry), window, cx);
+        }
+    }
+
+    fn copy_config_alias(&mut self, alias: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(alias.to_string()));
+        let message = cx.tr(Text::Copied);
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push(ToastKind::Success, message, cx)
+        });
+    }
+
+    fn config_entries(&self, alias: &str, cx: &Context<Self>) -> Vec<MenuEntry> {
+        let playable =
+            HostCenter::config_host(cx, alias).is_some_and(|entry| entry.problem().is_none());
+        let (connect, copy, clip) = (alias.to_string(), alias.to_string(), alias.to_string());
+        vec![
+            MenuEntry::Action(
+                self.menu_action(
+                    cx.tr(Text::Connect),
+                    Icon::Play,
+                    cx,
+                    move |this, window, cx| this.connect_config(&connect, window, cx),
+                )
+                .disabled(!playable),
+            ),
+            MenuEntry::Action(self.menu_action(
+                cx.tr(Text::CopyToRustle),
+                Icon::Duplicate,
+                cx,
+                move |this, window, cx| this.copy_config_host(&copy, window, cx),
+            )),
+            MenuEntry::Action(self.menu_action(
+                cx.tr(Text::CopyAlias),
+                Icon::Copy,
+                cx,
+                move |this, _, cx| this.copy_config_alias(&clip, cx),
+            )),
+        ]
+    }
+
     fn jump_entry(
         &self,
         jump: Option<HostUid>,
@@ -477,6 +601,22 @@ impl Workspace {
                     entity
                         .update(cx, |this, cx| {
                             this.hosts.row_menu = None;
+                            cx.notify();
+                        })
+                        .ok();
+                })
+                .at(position)
+                .into_any_element(),
+            );
+        }
+        if let Some((alias, position)) = self.hosts.config_menu.clone() {
+            let entries = self.config_entries(&alias, cx);
+            let entity = cx.entity().downgrade();
+            overlays.push(
+                PopoverMenu::new("config-host-menu", entries, move |_, cx| {
+                    entity
+                        .update(cx, |this, cx| {
+                            this.hosts.config_menu = None;
                             cx.notify();
                         })
                         .ok();
@@ -667,7 +807,7 @@ impl Workspace {
         self.hosts.editing().then(|| self.render_host_form(cx))
     }
 
-    /// Renders the Control tab: banner, saved hosts and the empty state.
+    /// Renders the Control tab: banner, connections, saved hosts, the ssh config and the empty state.
     ///
     /// # Arguments
     /// * `cx` - The view's context.
@@ -677,9 +817,11 @@ impl Workspace {
     pub(super) fn render_hosts(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let query = self.history.query().trim().to_string();
         let hosts = HostCenter::hosts(cx);
+        let config = HostCenter::config(cx);
         let banner = self.render_hosts_banner(cx);
         let links = self.render_link_rows(&query, cx);
-        if hosts.is_empty() && query.is_empty() && links.is_empty() {
+        let has_config = !config.hosts.is_empty() || !config.problems.is_empty();
+        if hosts.is_empty() && query.is_empty() && links.is_empty() && !has_config {
             return div()
                 .flex_1()
                 .flex()
@@ -693,9 +835,41 @@ impl Workspace {
             .enumerate()
             .map(|(index, host)| self.render_host_row(index, host, &hosts, cx))
             .collect();
+        let config_rows = config_matches(&config.hosts, &query);
+        let open = section_open(
+            self.hosts.config_open,
+            config.hosts.len(),
+            !query.is_empty(),
+        );
+        let show_config = !config_rows.is_empty() || (query.is_empty() && has_config);
+        let config_elements: Vec<AnyElement> = if open {
+            config_rows
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| self.render_config_row(index, entry, cx))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let config_banner = (open && query.is_empty() && !config.problems.is_empty())
+            .then(|| self.render_config_banner(&config.problems, cx));
+        let config_header = show_config.then(|| {
+            fold_header(
+                "config-hosts-toggle",
+                cx.tr(Text::ConfigSection),
+                config_rows.len(),
+                open,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.hosts.config_open = Some(!open);
+                cx.notify();
+            }))
+        });
         let theme = cx.theme().clone();
-        let nothing = rows.is_empty() && links.is_empty();
-        let sections = !links.is_empty();
+        let nothing =
+            rows.is_empty() && links.is_empty() && config_rows.is_empty() && !query.is_empty();
+        let titled = !rows.is_empty() && (!links.is_empty() || show_config);
         div()
             .flex_1()
             .min_h_0()
@@ -711,12 +885,17 @@ impl Workspace {
                     .flex_col()
                     .gap(px(spacing::S2))
                     .overflow_y_scroll()
-                    .when(sections, |el| {
+                    .when(!links.is_empty(), |el| {
                         el.child(section(cx.tr(Text::Connected), cx))
                             .children(links)
-                            .child(section(cx.tr(Text::HostsSection), cx))
+                    })
+                    .when(titled, |el| {
+                        el.child(section(cx.tr(Text::HostsSection), cx))
                     })
                     .children(rows)
+                    .children(config_header)
+                    .children(config_banner)
+                    .children(config_elements)
                     .when(nothing, |el| {
                         el.child(
                             div()
@@ -728,6 +907,98 @@ impl Workspace {
                         )
                     }),
             )
+            .into_any_element()
+    }
+
+    fn render_config_banner(&self, problems: &[ReadProblem], cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let lines = config_problem_lines(problems, &home_dir(), cx.language());
+        div()
+            .mx(px(spacing::S12))
+            .my(px(spacing::S4))
+            .p(px(spacing::S8))
+            .flex()
+            .gap(px(spacing::S6))
+            .rounded(px(spacing::S6))
+            .border_1()
+            .border_color(theme.status.warn.hsla())
+            .bg(theme.status.warn.with_alpha(0.08).hsla())
+            .child(IconView::new(Icon::Warning, theme.status.warn.hsla()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::S2))
+                    .text_size(px(font_size::XS))
+                    .text_color(theme.text.secondary.hsla())
+                    .children(lines),
+            )
+            .into_any_element()
+    }
+
+    fn render_config_row(
+        &self,
+        index: usize,
+        entry: &ConfigHost,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let alias = entry.alias.clone();
+        let problem = entry
+            .problem()
+            .map(|problem| problem.message(cx.language()));
+        let subtitle = config_subtitle(entry, cx.language());
+        let (play, menu, right) = (alias.clone(), alias.clone(), alias.clone());
+        let item = ListRow::new(("config-host", index), alias)
+            .mono()
+            .when(!subtitle.is_empty(), |row| row.subtitle(subtitle))
+            .trailing(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::S2))
+                    .child(
+                        IconButton::new(
+                            ("config-host-play", index),
+                            Icon::Play,
+                            problem
+                                .clone()
+                                .unwrap_or_else(|| cx.tr(Text::Connect).to_string()),
+                        )
+                        .size(ButtonSize::Small)
+                        .disabled(problem.is_some())
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.connect_config(&play, window, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        IconButton::new(
+                            ("config-host-more", index),
+                            Icon::More,
+                            cx.tr(Text::HostOptions),
+                        )
+                        .size(ButtonSize::Small)
+                        .on_click(cx.listener(
+                            move |this, event: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_config_menu(menu.clone(), event.position(), cx);
+                            },
+                        )),
+                    ),
+            );
+        div()
+            .id(("config-host-wrap", index))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.open_config_menu(right.clone(), event.position, cx)
+                }),
+            )
+            .child(item)
             .into_any_element()
     }
 
@@ -811,6 +1082,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+    use rustle_remote::ReadProblemKind;
 
     fn host(byte: u8, name: &str, address: &str) -> Host {
         Host::new(
@@ -860,6 +1132,72 @@ mod tests {
         assert_eq!(names("10.0"), ["Database"]);
         assert_eq!(names(""), ["Producción", "Database"]);
         assert!(names("nothing").is_empty());
+    }
+
+    fn entry(alias: &str, hostname: Option<&str>) -> ConfigHost {
+        ConfigHost {
+            alias: alias.into(),
+            hostname: hostname.map(Into::into),
+            user: None,
+            port: None,
+            identity: None,
+            jump: None,
+            file: std::path::PathBuf::from("/Users/someone/.ssh/config"),
+            line: 1,
+        }
+    }
+
+    #[test]
+    fn config_search_matches_the_alias_or_the_host_name_ignoring_case() {
+        let entries = vec![entry("Prod", Some("web.example.com")), entry("db", None)];
+        let aliases = |query: &str| {
+            config_matches(&entries, query)
+                .into_iter()
+                .map(|entry| entry.alias.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(aliases("prod"), ["Prod"]);
+        assert_eq!(aliases("EXAMPLE"), ["Prod"]);
+        assert_eq!(aliases("db"), ["db"]);
+        assert_eq!(aliases(""), ["Prod", "db"]);
+        assert!(aliases("nothing").is_empty());
+    }
+
+    #[test]
+    fn a_config_row_names_its_jump_after_what_the_file_sets() {
+        let mut web = entry("web", Some("10.0.0.5"));
+        assert_eq!(config_subtitle(&web, Language::En), "10.0.0.5");
+        web.user = Some("deploy".into());
+        web.jump = Some("gate".into());
+        assert_eq!(
+            config_subtitle(&web, Language::Es),
+            "deploy@10.0.0.5 · vía gate"
+        );
+        let mut bare = entry("bare", None);
+        assert_eq!(config_subtitle(&bare, Language::En), "");
+        bare.jump = Some("gate".into());
+        assert_eq!(config_subtitle(&bare, Language::En), "via gate");
+    }
+
+    #[test]
+    fn read_problems_name_the_file_from_home() {
+        let problems = vec![
+            ReadProblem {
+                file: "/Users/someone/.ssh/config.d/work".into(),
+                kind: ReadProblemKind::Unreadable("Permission denied".into()),
+            },
+            ReadProblem {
+                file: "/etc/ssh/big".into(),
+                kind: ReadProblemKind::TooLarge,
+            },
+        ];
+        assert_eq!(
+            config_problem_lines(&problems, Path::new("/Users/someone"), Language::En),
+            [
+                "~/.ssh/config.d/work: Could not be read: Permission denied",
+                "/etc/ssh/big: Larger than 1 MB, not read"
+            ]
+        );
     }
 
     #[test]

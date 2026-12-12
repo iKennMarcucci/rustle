@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use rustle_core::format::keychain_label;
 use rustle_remote::{
-    CommandOptions, Effective, Expected, Host, HostUid, Problem, SshCommand, chain,
-    effective_command, expected_for, parse_effective, ssh_command,
+    CommandOptions, ConfigHost, Effective, Expected, Host, HostUid, Problem, SshCommand, chain,
+    config_command, effective_command, expected_for, parse_effective, ssh_command,
 };
 
 use crate::jobs::environment::{LoginEnv, set_var, terminal_env};
@@ -53,6 +53,60 @@ pub fn connection_title(host: &Host, local_user: &str) -> String {
         host.user.as_str()
     };
     format!("{} · {user}@{}", host.name, host.address)
+}
+
+pub struct ConfigInputs<'a> {
+    pub entry: &'a ConfigHost,
+    pub home: &'a str,
+    pub config_file: Option<&'a str>,
+    pub local_user: &'a str,
+    pub login: &'a LoginEnv,
+}
+
+/// Names the user and host name a config entry's block shows.
+///
+/// # Arguments
+/// * `entry` - The entry.
+/// * `local_user` - The user ssh falls back to.
+///
+/// # Returns
+/// `<alias> · <user>@<hostname>`, with the alias standing in for a host name the file does not set.
+pub fn config_title(entry: &ConfigHost, local_user: &str) -> String {
+    let user = entry.user.as_deref().unwrap_or(local_user);
+    let hostname = entry.hostname.as_deref().unwrap_or(&entry.alias);
+    format!("{} · {user}@{hostname}", entry.alias)
+}
+
+/// Works out the plain `ssh <alias>` for a config entry: no askpass, ssh asks in the terminal.
+///
+/// # Arguments
+/// * `inputs` - The entry, the folders and the login environment.
+///
+/// # Returns
+/// The program, arguments, environment and block title, with nothing expected.
+///
+/// # Errors
+/// The alias's problem.
+pub fn plan_config(inputs: &ConfigInputs<'_>) -> Result<Plan, Problem> {
+    let options = CommandOptions {
+        home: inputs.home,
+        config_file: inputs.config_file,
+    };
+    let command = config_command(&inputs.entry.alias, &options)?;
+    let mut env = terminal_env(inputs.login);
+    set_var(&mut env, "PWD", inputs.home);
+    for (name, value) in &command.env {
+        set_var(&mut env, name, value);
+    }
+    Ok(Plan {
+        program: PathBuf::from(&command.program),
+        args: command.args,
+        env,
+        cwd: PathBuf::from(inputs.home),
+        title: config_title(inputs.entry, inputs.local_user),
+        expected: Vec::new(),
+        labels: Vec::new(),
+    })
 }
 
 /// Works out everything needed to start ssh for a saved host, except the askpass variables.
@@ -194,6 +248,50 @@ mod tests {
             ],
             captured: true,
         }
+    }
+
+    fn entry(alias: &str) -> ConfigHost {
+        ConfigHost {
+            alias: alias.to_string(),
+            hostname: None,
+            user: None,
+            port: None,
+            identity: None,
+            jump: None,
+            file: PathBuf::from("/Users/someone/.ssh/config"),
+            line: 1,
+        }
+    }
+
+    #[test]
+    fn a_config_plan_is_plain_ssh_to_the_alias_with_the_login_environment() {
+        let prod = entry("prod");
+        let login = login();
+        let inputs = |entry| ConfigInputs {
+            entry,
+            home: "/Users/someone",
+            config_file: Some("/scratch/ssh_config"),
+            local_user: "someone",
+            login: &login,
+        };
+        let plan = plan_config(&inputs(&prod)).unwrap();
+        assert_eq!(plan.program, PathBuf::from("/usr/bin/ssh"));
+        assert_eq!(plan.args, ["-F", "/scratch/ssh_config", "--", "prod"]);
+        assert!(plan.expected.is_empty() && plan.labels.is_empty());
+        assert_eq!(plan.title, "prod · someone@prod");
+        let names: Vec<&str> = plan.env.iter().map(|(name, _)| name.as_str()).collect();
+        assert!(names.contains(&"SSH_AUTH_SOCK"));
+        assert!(!names.iter().any(|name| name.starts_with("RUSTLE_")));
+        assert!(!names.iter().any(|name| name.starts_with("SSH_ASKPASS")));
+        assert_eq!(plan.cwd, PathBuf::from("/Users/someone"));
+        let mut deploy = prod.clone();
+        deploy.user = Some("deploy".to_string());
+        deploy.hostname = Some("10.0.0.5".to_string());
+        assert_eq!(
+            plan_config(&inputs(&deploy)).unwrap().title,
+            "prod · deploy@10.0.0.5"
+        );
+        assert!(plan_config(&inputs(&entry("-oProxyCommand=x"))).is_err());
     }
 
     #[test]

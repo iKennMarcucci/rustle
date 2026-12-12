@@ -10,7 +10,7 @@ use rustle_core::i18n::{Language, Text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing};
 use rustle_core::secret::{Secret, SecretProblem};
 use rustle_remote::{
-    Auth, Field, Host, HostUid, Problem, expand_home, identity_problem, parse_port,
+    Auth, ConfigHost, Field, Host, HostUid, Problem, expand_home, identity_problem, parse_port,
 };
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field as LabeledField, FieldMessage};
@@ -43,6 +43,7 @@ pub(super) enum HostSeed {
     New,
     Edit(Host),
     Duplicate(Host),
+    Config(ConfigHost),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,7 +95,7 @@ pub(super) struct Typed<'a> {
 /// Picks the host a form starts from.
 ///
 /// # Arguments
-/// * `seed` - New, edit or duplicate.
+/// * `seed` - New, edit, duplicate or a copy of a config entry.
 /// * `fresh` - The id for a new or copied host.
 /// * `language` - Names the copy.
 ///
@@ -107,6 +108,7 @@ pub(super) fn seed_host(
 ) -> (Option<HostUid>, bool, Host) {
     match seed {
         HostSeed::New => (None, false, Host::new(fresh, "", "", 0)),
+        HostSeed::Config(entry) => (None, false, entry.to_host(fresh, 0)),
         HostSeed::Edit(host) => (Some(host.uid), false, host),
         HostSeed::Duplicate(mut host) => {
             host.uid = fresh;
@@ -395,7 +397,7 @@ impl Workspace {
     ) {
         let fresh = match &seed {
             HostSeed::Edit(host) => Some(host.uid),
-            HostSeed::New | HostSeed::Duplicate(_) => new_host_uid(),
+            HostSeed::New | HostSeed::Duplicate(_) | HostSeed::Config(_) => new_host_uid(),
         };
         let Some(fresh) = fresh else {
             let message = cx.tr(Text::HostSaveFailed);
@@ -1146,6 +1148,40 @@ mod tests {
         assert_eq!(
             (editing, copy, fresh.uid, fresh.auth),
             (None, false, uid(8), Auth::Agent)
+        );
+        let entry = ConfigHost {
+            alias: "prod".into(),
+            hostname: Some("10.0.0.5".into()),
+            user: Some("deploy".into()),
+            port: Some("2222".into()),
+            identity: Some("~/.ssh/id_prod".into()),
+            jump: Some("gate".into()),
+            file: std::path::PathBuf::from("/Users/someone/.ssh/config"),
+            line: 3,
+        };
+        let (editing, copy, copied) = seed_host(HostSeed::Config(entry), uid(7), Language::En);
+        assert_eq!((editing, copy), (None, false));
+        assert_eq!(
+            (
+                copied.uid,
+                copied.name.as_str(),
+                copied.address.as_str(),
+                copied.user.as_str(),
+                copied.port,
+                copied.auth,
+                copied.identity.as_str(),
+                copied.jump
+            ),
+            (
+                uid(7),
+                "prod",
+                "prod",
+                "",
+                None,
+                Auth::Key,
+                "~/.ssh/id_prod",
+                None
+            )
         );
     }
 

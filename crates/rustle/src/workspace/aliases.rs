@@ -22,12 +22,12 @@ use rustle_ui::overlay::{MenuEntry, Modal, PopoverMenu, ToastKind};
 use rustle_ui::state::{ToHsla, UiExt};
 
 use super::Workspace;
-use super::history::{folded_contains, section};
+use super::history::{fold_header, folded_contains, section};
 use super::rc::{RcPanel, read_user_rc, should_offer};
 use crate::aliases::{AliasBook, RcEntry};
 
 const FORM_CONTEXT: &str = "AliasForm";
-const SHELL_FOLD_AT: usize = 20;
+const FOLD_AT: usize = 20;
 
 actions!(aliases, [SaveAlias, CancelAlias, NextField, PreviousField]);
 
@@ -380,17 +380,17 @@ pub(super) fn shell_matches<'a>(
     rows
 }
 
-/// Tells whether the shell section is open.
+/// Tells whether a read-only section that folds is open.
 ///
 /// # Arguments
 /// * `choice` - What the user last chose, if anything.
-/// * `count` - How many shell aliases there are.
+/// * `count` - How many rows it holds.
 /// * `searching` - True while the search has text.
 ///
 /// # Returns
 /// Open while searching, else the user's choice, else open up to 20 entries.
-pub(super) fn shell_section_open(choice: Option<bool>, count: usize, searching: bool) -> bool {
-    searching || choice.unwrap_or(count <= SHELL_FOLD_AT)
+pub(super) fn section_open(choice: Option<bool>, count: usize, searching: bool) -> bool {
+    searching || choice.unwrap_or(count <= FOLD_AT)
 }
 
 /// Returns what play types into the editor.
@@ -1104,7 +1104,7 @@ impl Workspace {
             .map(|(index, alias)| self.render_alias_row(index, alias, cx))
             .collect();
         let shell_rows = shell_matches(&shell, &managed, &self.aliases.retired, &query);
-        let open = shell_section_open(self.aliases.shell_open, unmanaged, !query.is_empty());
+        let open = section_open(self.aliases.shell_open, unmanaged, !query.is_empty());
         let shell_elements: Vec<AnyElement> = if open {
             shell_rows
                 .iter()
@@ -1240,32 +1240,18 @@ impl Workspace {
     /// # Returns
     /// The clickable header.
     fn render_shell_header(&self, open: bool, count: usize, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let chevron = if open {
-            Icon::ChevronDown
-        } else {
-            Icon::ChevronRight
-        };
-        div()
-            .id("shell-aliases-toggle")
-            .flex()
-            .items_center()
-            .gap(px(spacing::S4))
-            .px(px(spacing::S12 + spacing::S6))
-            .pt(px(spacing::S8))
-            .pb(px(spacing::S2))
-            .cursor_pointer()
-            .text_size(px(font_size::SM))
-            .font_weight(FontWeight(font_weight::SEMIBOLD))
-            .text_color(theme.text.tertiary.hsla())
-            .child(cx.tr(Text::ShellAliases))
-            .child(format!("({count})"))
-            .child(IconView::new(chevron, theme.text.tertiary.hsla()).size(12.0))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.aliases.shell_open = Some(!open);
-                cx.notify();
-            }))
-            .into_any_element()
+        fold_header(
+            "shell-aliases-toggle",
+            cx.tr(Text::ShellAliases),
+            count,
+            open,
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.aliases.shell_open = Some(!open);
+            cx.notify();
+        }))
+        .into_any_element()
     }
 
     /// Renders a read-only row of one of the shell's aliases.
@@ -1668,12 +1654,12 @@ mod tests {
 
     #[test]
     fn shell_section_folds_when_long() {
-        assert!(shell_section_open(None, 0, false));
-        assert!(shell_section_open(None, SHELL_FOLD_AT, false));
-        assert!(!shell_section_open(None, SHELL_FOLD_AT + 1, false));
-        assert!(shell_section_open(None, SHELL_FOLD_AT + 1, true));
-        assert!(shell_section_open(Some(true), 100, false));
-        assert!(!shell_section_open(Some(false), 1, false));
+        assert!(section_open(None, 0, false));
+        assert!(section_open(None, FOLD_AT, false));
+        assert!(!section_open(None, FOLD_AT + 1, false));
+        assert!(section_open(None, FOLD_AT + 1, true));
+        assert!(section_open(Some(true), 100, false));
+        assert!(!section_open(Some(false), 1, false));
     }
 
     #[test]
