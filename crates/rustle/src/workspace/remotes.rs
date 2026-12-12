@@ -19,7 +19,9 @@ use rustle_macos::{
 };
 use rustle_pty::home_dir;
 use rustle_remote::{ConfigHost, Host, HostUid, Phase, Problem, chain};
-use rustle_session::PaneTree;
+use rustle_session::{
+    PaneTree, RESTORED_LINES, RestoredSession, SessionState, Tracker, pane_blocks,
+};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::Icon;
 use rustle_ui::list::{ListRow, Status, StatusDot};
@@ -28,12 +30,13 @@ use rustle_ui::state::UiExt;
 
 use super::connect::Pending;
 use super::runs::{FRAME, RunConfirm};
-use super::{Session, Workspace};
+use super::{Session, Workspace, recording_uid};
 use crate::SSH_CONFIG_VARIABLE;
+use crate::jobs::center::Load;
 use crate::jobs::environment::{EnvSource, set_var};
 use crate::jobs::live::{NoticeReceiver, notices};
 use crate::jobs::runner::DEFAULT_SIZE;
-use crate::recorder::now_ms;
+use crate::recorder::{Recorder, now_ms};
 use crate::remote::center::{HostCenter, Keychain};
 use crate::remote::connection::{Attempt, ConnectionHandle, ConnectionNotice, FAILED_TO_START};
 use crate::remote::plan::{
@@ -70,6 +73,7 @@ pub(super) struct LiveLink {
     started: bool,
     pub(super) asked: bool,
     pub(super) connected: Option<Instant>,
+    stored_at: Option<i64>,
     pub(super) session: SessionId,
     _bridge: Task<()>,
 }
@@ -325,10 +329,12 @@ impl Workspace {
     pub(super) fn link_view(&self, link: &LiveLink, language: Language) -> (String, Status) {
         let waiting = self.link_waiting(link.key);
         let since = link.connected.map(|at| at.elapsed());
-        (
-            link_line(language, link.state, waiting, since),
-            link_status(link.state, waiting),
-        )
+        let line = link_line(language, link.state, waiting, since);
+        let line = match link.stored_at {
+            Some(at) => format!("{line} · {}", format::ago(language, now_ms(), at)),
+            None => line,
+        };
+        (line, link_status(link.state, waiting))
     }
 
     /// Opens a new session that connects to a saved host.
@@ -384,6 +390,13 @@ impl Workspace {
     /// * `cx` - The view's context.
     fn open_link(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         let name = target.name().to_string();
+        let record = match &target {
+            Target::Saved(host) if host.save_output => {
+                recording_uid(cx).map(|uid| (uid, host.uid.to_string()))
+            }
+            _ => None,
+        };
+        let recording = record.is_some();
         let size = self
             .active_pane()
             .and_then(|pane| pane.read(cx).grid_size())
@@ -403,7 +416,11 @@ impl Workspace {
         let session = self.add_link_session(
             key,
             name,
-            move |window, cx| TerminalPane::for_host(pane_handle, &pane_name, window, cx),
+            move |window, cx| {
+                let mut pane = TerminalPane::for_host(pane_handle, &pane_name, window, cx);
+                pane.set_recording(recording);
+                pane
+            },
             window,
             cx,
         );
@@ -417,9 +434,13 @@ impl Workspace {
             started: false,
             asked: false,
             connected: None,
+            stored_at: None,
             session,
             _bridge: bridge,
         });
+        if let Some((uid, host)) = record {
+            self.start_record(session, uid, Some(host), cx);
+        }
         self.activate(session, window, cx);
         self.ensure_ticker(cx);
         self.dial(key, window, cx);
@@ -458,6 +479,7 @@ impl Workspace {
             link.target = target;
             link.state = LinkState::Connecting;
             link.connected = None;
+            link.stored_at = None;
             link.asked = false;
         }
         self.ensure_ticker(cx);
@@ -538,6 +560,137 @@ impl Workspace {
         }
         for pending in self.links.dialogs.drain(..) {
             pending.dialog.answer(DialogAnswer::Cancel);
+        }
+    }
+
+    /// Opens a stored ssh session again: its blocks read-only above a connection that waits for Reconnect.
+    ///
+    /// # Arguments
+    /// * `restored` - The stored session.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    pub(super) fn resume_link(
+        &mut self,
+        restored: RestoredSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let RestoredSession {
+            summary,
+            tree,
+            blocks,
+            ..
+        } = restored;
+        let uid = summary
+            .host
+            .as_deref()
+            .and_then(HostUid::parse)
+            .unwrap_or(HostUid::from_bytes([0; 16]));
+        if HostCenter::load(cx) != Load::Ready {
+            HostCenter::reload(cx);
+        }
+        let host =
+            HostCenter::host(cx, &uid).unwrap_or_else(|| Host::new(uid, &summary.title, "", 0));
+        let (observer, receiver) = notices();
+        let size = self
+            .active_pane()
+            .and_then(|pane| pane.read(cx).grid_size())
+            .unwrap_or(DEFAULT_SIZE);
+        let handle = match ConnectionHandle::start(size, palette(cx.theme()), observer) {
+            Ok(handle) => handle,
+            Err(error) => {
+                self.link_problem(&host.name, &error.to_string(), cx);
+                return;
+            }
+        };
+        let stored = pane_blocks(&tree, blocks, RESTORED_LINES)
+            .into_iter()
+            .flat_map(|(_, blocks)| blocks)
+            .collect();
+        handle.terminal().lock().show_stored_blocks(stored);
+        let key = LinkKey(self.links.next);
+        self.links.next += 1;
+        let bridge = self.link_bridge(key, receiver, window, cx);
+        let (pane_name, pane_handle) = (host.name.clone(), handle.clone());
+        let session = self.add_link_session(
+            key,
+            host.name.clone(),
+            move |window, cx| {
+                let mut pane = TerminalPane::for_host(pane_handle, &pane_name, window, cx);
+                pane.set_recording(true);
+                pane
+            },
+            window,
+            cx,
+        );
+        self.links.list.push(LiveLink {
+            key,
+            target: Target::Saved(host),
+            names: Vec::new(),
+            broker: None,
+            handle,
+            state: LinkState::Ended(0),
+            started: false,
+            asked: false,
+            connected: None,
+            stored_at: Some(summary.last_active_ms),
+            session,
+            _bridge: bridge,
+        });
+        let stored = summary.uid;
+        if let Some(session) = self.session_mut(session) {
+            session.tracker = Some(Tracker::resume(stored));
+        }
+        if let Some(recorder) = cx.try_global::<Recorder>() {
+            recorder.write(move |library| library.set_state(&stored, SessionState::Open, now_ms()));
+        }
+        self.sync_record(session, cx);
+        self.reload_history(cx);
+        self.activate(session, window, cx);
+        cx.notify();
+    }
+
+    /// Freezes the running block of a recorded ssh session and stores it before the session goes.
+    ///
+    /// # Arguments
+    /// * `id` - The session.
+    /// * `cx` - The view's context.
+    pub(super) fn seal_link_record(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        let Some(session) = self.session(id).filter(|session| session.tracker.is_some()) else {
+            return;
+        };
+        let Some(link) = session
+            .remote
+            .and_then(|key| self.link(key))
+            .filter(|link| link.started)
+        else {
+            return;
+        };
+        link.handle.seal();
+        let panes: Vec<_> = session
+            .panes
+            .iter()
+            .map(|slot| (slot.key, slot.view.clone()))
+            .collect();
+        for (key, view) in panes {
+            view.update(cx, |pane, cx| pane.run_output(cx));
+            self.record_blocks(id, key, &view, cx);
+        }
+    }
+
+    /// Stores the running block of every recorded ssh session, before the app quits.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    pub(super) fn seal_link_records(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<_> = self
+            .sessions
+            .iter()
+            .filter(|session| session.remote.is_some())
+            .map(|session| session.id)
+            .collect();
+        for id in ids {
+            self.seal_link_record(id, cx);
         }
     }
 
@@ -1173,7 +1326,10 @@ impl Workspace {
                 Target::Saved(host) => HostCenter::host(cx, &host.uid).is_some(),
                 Target::Config(_) => true,
             };
-            if !saved {
+            if link.stored_at.is_some() {
+                line = format!("{} · {line}", link.target.name());
+            }
+            if !saved && HostCenter::load(cx) == Load::Ready {
                 line = format!("{line} · {}", cx.tr(Text::HostDeleted));
             }
             Button::new("link-reconnect", cx.tr(Text::Reconnect))

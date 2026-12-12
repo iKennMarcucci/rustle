@@ -8,7 +8,9 @@ mod store;
 mod tracker;
 mod tree;
 
-pub use library::{Library, RECORDED_LINES, RESTORED_LINES, pane_blocks, recordable};
+pub use library::{
+    Library, RECORDED_LINES, RESTORED_LINES, pane_blocks, recordable, without_output,
+};
 pub use record::{
     CommandRecord, DeleteReport, NewSession, PaneRecord, RestoredSession, SessionChange,
     SessionState, SessionSummary, SessionUid, StoreError, StoredSession, Usage, duration_millis,

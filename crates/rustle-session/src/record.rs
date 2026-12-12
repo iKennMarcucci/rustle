@@ -22,6 +22,7 @@ pub struct NewSession {
     pub title: String,
     pub layout: String,
     pub created_ms: i64,
+    pub host: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +36,7 @@ pub struct SessionSummary {
     pub state: SessionState,
     pub bytes: u64,
     pub commands: u64,
+    pub host: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

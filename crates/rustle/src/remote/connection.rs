@@ -183,6 +183,13 @@ impl ConnectionHandle {
             .ok();
     }
 
+    /// Freezes the running attempt's block now as a clean end, so it can be stored before its session goes.
+    pub fn seal(&self) {
+        let mut terminal = self.terminal.lock();
+        terminal.finish();
+        terminal.process_exited(0);
+    }
+
     /// Ends the connection for good: hangs up a live ssh and stops the thread.
     pub fn close(&self) {
         self.sender.send(Input::Close).ok();

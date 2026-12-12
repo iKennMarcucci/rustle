@@ -1,4 +1,4 @@
-use rustle_term::{Block, BlockKind, decode_block, encode_block};
+use rustle_term::{Block, BlockKind, FrozenLine, decode_block, encode_block};
 
 use crate::record::{
     CommandRecord, DeleteReport, NewSession, RestoredSession, SessionChange, SessionState,
@@ -25,6 +25,21 @@ pub fn recordable(block: &Block) -> Block {
     Block {
         info: block.info.clone(),
         lines: block.lines[start..].to_vec(),
+    }
+}
+
+/// Copies a block for recording with its output replaced by one notice line.
+///
+/// # Arguments
+/// * `block` - The finished block.
+/// * `notice` - The line kept in place of the output.
+///
+/// # Returns
+/// The block's command, folder and result with only the notice as output.
+pub fn without_output(block: &Block, notice: &str) -> Block {
+    Block {
+        info: block.info.clone(),
+        lines: vec![FrozenLine::notice(notice)],
     }
 }
 

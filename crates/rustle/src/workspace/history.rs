@@ -568,7 +568,7 @@ impl Workspace {
             for view in &views {
                 view.update(cx, |pane, _| pane.set_recording(true));
             }
-            self.start_record(id, uid, cx);
+            self.start_record(id, uid, None, cx);
             if let Some(recorder) = cx.try_global::<Recorder>() {
                 recorder.write(move |library| {
                     library.rename(&uid, name.as_deref())?;
@@ -600,6 +600,9 @@ impl Workspace {
             this.update_in(cx, |this, window, cx| {
                 this.history.opening = None;
                 match loaded {
+                    Ok(Ok(Some(restored))) if restored.summary.host.is_some() => {
+                        this.resume_link(restored, window, cx)
+                    }
                     Ok(Ok(Some(restored))) => this.resume_session(restored, window, cx),
                     _ => {
                         let message = cx.tr(Text::OpenFailed);
@@ -1073,8 +1076,13 @@ impl Workspace {
             format::size(language, summary.bytes)
         );
         let uid = summary.uid;
+        let icon = if summary.host.is_some() {
+            Icon::Control
+        } else {
+            Icon::Terminal
+        };
         let item = ListRow::new(stored_id("row", uid), summary.display_title().to_string())
-            .icon(Icon::Terminal)
+            .icon(icon)
             .subtitle(subtitle)
             .on_click(cx.listener(move |this, _, window, cx| this.open_stored(uid, window, cx)))
             .trailing(
@@ -1330,6 +1338,7 @@ mod tests {
             state,
             bytes,
             commands: 0,
+            host: None,
         }
     }
 

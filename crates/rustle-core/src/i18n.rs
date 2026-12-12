@@ -417,6 +417,7 @@ pub enum Text {
     ConfigSection,
     CopyToRustle,
     CopyAlias,
+    RemoteOutputNotKept,
 }
 
 /// Returns the user-facing string for a key in a language.
@@ -806,6 +807,7 @@ fn english(key: Text) -> &'static str {
         Text::ConfigSection => "From ~/.ssh/config",
         Text::CopyToRustle => "Copy to Rustle",
         Text::CopyAlias => "Copy Alias",
+        Text::RemoteOutputNotKept => "Remote output is not kept",
     }
 }
 
@@ -1185,6 +1187,7 @@ fn spanish(key: Text) -> &'static str {
         Text::ConfigSection => "De ~/.ssh/config",
         Text::CopyToRustle => "Copiar a Rustle",
         Text::CopyAlias => "Copiar alias",
+        Text::RemoteOutputNotKept => "La salida remota no se guarda",
     }
 }
 

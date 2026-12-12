@@ -852,6 +852,42 @@ pub fn not_removed(language: Language, path: &str, reason: &str) -> String {
     }
 }
 
+/// Reports how many Keychain items a purge removed.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `count` - How many items went.
+///
+/// # Returns
+/// Text such as `Removed 2 Keychain items`.
+pub fn keychain_removed(language: Language, count: usize) -> String {
+    match (language, count) {
+        (Language::En, 1) => "Removed 1 Keychain item".to_string(),
+        (Language::En, _) => format!("Removed {count} Keychain items"),
+        (Language::Es, 1) => "Se quitó 1 elemento del Llavero".to_string(),
+        (Language::Es, _) => format!("Se quitaron {count} elementos del Llavero"),
+    }
+}
+
+/// Reports that a purge could not remove Rustle's Keychain items, and where to do it by hand.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `reason` - Why.
+///
+/// # Returns
+/// The line.
+pub fn keychain_not_removed(language: Language, reason: &str) -> String {
+    match language {
+        Language::En => format!(
+            "Keychain items could not be removed: {reason} — remove them in Keychain Access, search for Rustle"
+        ),
+        Language::Es => format!(
+            "No se pudieron quitar los elementos del Llavero: {reason} — quítalos en Acceso a Llaveros buscando Rustle"
+        ),
+    }
+}
+
 /// Reports the total space a purge freed.
 ///
 /// # Arguments

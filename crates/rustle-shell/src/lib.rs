@@ -3,6 +3,7 @@
 mod commands;
 mod history;
 mod metadata;
+mod remote;
 mod submission;
 mod syntax;
 
@@ -13,6 +14,7 @@ use rustle_core::shell::NONCE_VARIABLE;
 pub use commands::{CommandIndex, PathScanner};
 pub use history::parse_history;
 pub use metadata::ShellMetadata;
+pub use remote::runs_remote;
 pub use submission::{BASH_KEYS_LIMIT, Delivery, deliver, run_file, sanitize};
 pub use syntax::{Analysis, CommandWord, Dialect, RESERVED_WORDS, Span, SpanKind, analyze};
 

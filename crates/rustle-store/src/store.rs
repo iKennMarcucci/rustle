@@ -164,7 +164,7 @@ ALTER TABLE job_variables ADD COLUMN stored INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sessions ADD COLUMN host_uid TEXT;
 PRAGMA user_version = 4;
 ";
-const SUMMARY_COLUMNS: &str = "s.uid, s.title, s.custom_title, s.created, s.last_active, s.pinned, s.state, s.bytes, (SELECT COUNT(*) FROM commands c WHERE c.session_id = s.id)";
+const SUMMARY_COLUMNS: &str = "s.uid, s.title, s.custom_title, s.created, s.last_active, s.pinned, s.state, s.bytes, (SELECT COUNT(*) FROM commands c WHERE c.session_id = s.id), s.host_uid";
 const LIST_ORDER: &str = "ORDER BY s.pinned DESC, s.last_active DESC, s.id DESC";
 
 #[derive(Default)]
@@ -286,6 +286,7 @@ fn summary(row: &Row<'_>) -> Option<SessionSummary> {
         },
         bytes: u64::try_from(row.int(7)).unwrap_or(0),
         commands: u64::try_from(row.int(8)).unwrap_or(0),
+        host: row.opt_text(9),
     })
 }
 
@@ -697,12 +698,13 @@ impl SessionStore for SqliteStore {
         let uid = session.uid.to_string();
         self.connection
             .execute(
-                "INSERT INTO sessions (uid, title, created, last_active, state, layout) VALUES (?1, ?2, ?3, ?3, 'open', ?4)",
+                "INSERT INTO sessions (uid, title, created, last_active, state, layout, host_uid) VALUES (?1, ?2, ?3, ?3, 'open', ?4, ?5)",
                 &[
                     Value::Text(&uid),
                     Value::Text(&session.title),
                     Value::Int(session.created_ms),
                     Value::Text(&session.layout),
+                    Value::from(session.host.as_deref()),
                 ],
             )
             .map_err(db)?;
@@ -849,7 +851,7 @@ impl SessionStore for SqliteStore {
             .query(
                 &format!("SELECT {SUMMARY_COLUMNS}, s.layout, s.id FROM sessions s WHERE s.uid = ?1 AND s.state != 'deleting'"),
                 &[Value::Text(&text)],
-                |row| (summary(row), row.text(9), row.int(10)),
+                |row| (summary(row), row.text(10), row.int(11)),
             )
             .map_err(db)?
             .into_iter()
@@ -1122,6 +1124,7 @@ mod tests {
                     title: "zsh".to_string(),
                     layout: PaneTree::new().to_layout(),
                     created_ms: 1,
+                    host: None,
                 })
                 .unwrap();
             store.change(&uid, &pane(false)).unwrap();

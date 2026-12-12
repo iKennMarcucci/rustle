@@ -7,6 +7,7 @@ use std::time::Duration;
 use rustle_session::{
     Library, NewSession, PaneKey, PaneRecord, PaneTree, RECORDED_LINES, Redactor, Retention,
     SessionChange, SessionState, Snapshot, SplitAxis, StoreError, Tracker, pane_blocks, recordable,
+    without_output,
 };
 use support::{MemoryStore, block, uid};
 
@@ -25,6 +26,7 @@ fn open(library: &mut Library<MemoryStore>, seed: u8, title: &str) {
             title: title.to_string(),
             layout: PaneTree::new().to_layout(),
             created_ms: 1_000,
+            host: None,
         })
         .unwrap();
 }
@@ -197,6 +199,27 @@ fn long_blocks_keep_only_their_last_lines() {
 }
 
 #[test]
+fn a_remote_block_keeps_its_command_and_result_but_not_its_output() {
+    let full = block("ssh prod", "prod$ cat secrets\r\ntoken\r\n");
+    let copy = without_output(&full, "Remote output is not kept");
+    assert_eq!(copy.info, full.info);
+    assert_eq!(copy.lines.len(), 1);
+    assert_eq!(copy.lines[0].text(), "Remote output is not kept");
+    let mut library = library(Retention::default());
+    open(&mut library, 1, "zsh");
+    library.record(&uid(1), PaneKey(1), copy, None, 1).unwrap();
+    let restored = library.load(&uid(1)).unwrap().unwrap();
+    let texts: Vec<_> = restored.blocks[0]
+        .1
+        .lines
+        .iter()
+        .map(|line| line.text().to_string())
+        .collect();
+    assert_eq!(texts, ["Remote output is not kept"]);
+    assert_eq!(restored.blocks[0].1.info.command, "ssh prod");
+}
+
+#[test]
 fn the_tracker_sends_only_what_changed() {
     let pane = |key: u32, cwd: &str| PaneRecord {
         key: PaneKey(key),
@@ -209,7 +232,7 @@ fn the_tracker_sends_only_what_changed() {
         layout: "1".to_string(),
         panes: vec![pane(1, "/tmp")],
     };
-    let (mut tracker, session) = Tracker::new(uid(4), &first, 77);
+    let (mut tracker, session) = Tracker::new(uid(4), &first, 77, None);
     assert_eq!(tracker.uid(), uid(4));
     assert_eq!(session.title, "zsh");
     assert_eq!(session.layout, "1");
