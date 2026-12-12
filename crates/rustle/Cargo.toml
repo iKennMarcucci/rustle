@@ -30,5 +30,8 @@ futures.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
 
+[dev-dependencies]
+rustle-remote.workspace = true
+
 [lints]
 workspace = true

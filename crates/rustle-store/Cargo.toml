@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 rustle-alias.workspace = true
 rustle-jobs.workspace = true
+rustle-remote.workspace = true
 rustle-session.workspace = true
 rustle-term.workspace = true
 

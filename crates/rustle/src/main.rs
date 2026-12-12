@@ -18,7 +18,7 @@ use rustle_core::i18n::LanguagePreference;
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
 use rustle_core::sound::click_wav;
 use rustle_core::theme::ThemeMode;
-use rustle_macos::{MacClickPlayer, MacSystemPreferences};
+use rustle_macos::{KEYCHAIN_VARIABLE, MacClickPlayer, MacSystemPreferences, run_askpass_helper};
 use rustle_ui::state::{UiConfig, appearance_of};
 
 use crate::jobs::center::JobCenter;
@@ -28,6 +28,13 @@ use crate::workspace::Workspace;
 
 pub const NO_ACTIVATE_VARIABLE: &str = "RUSTLE_NO_ACTIVATE";
 pub const DISPLAY_VARIABLE: &str = "RUSTLE_DISPLAY";
+pub const SSH_CONFIG_VARIABLE: &str = "RUSTLE_SSH_CONFIG";
+pub const HOOK_VARIABLES: [&str; 4] = [
+    NO_ACTIVATE_VARIABLE,
+    DISPLAY_VARIABLE,
+    KEYCHAIN_VARIABLE,
+    SSH_CONFIG_VARIABLE,
+];
 
 /// Builds the options of the main window.
 ///
@@ -96,6 +103,9 @@ fn starts_in_background() -> bool {
 
 /// Starts the application and opens the main window.
 fn main() {
+    if let Some(code) = run_askpass_helper() {
+        std::process::exit(code);
+    }
     if std::env::args().skip(1).any(|arg| arg == purge::FLAG) {
         std::process::exit(purge::run_cli());
     }

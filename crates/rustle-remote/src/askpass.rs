@@ -1,5 +1,6 @@
+use crate::command::Effective;
 use crate::ids::HostUid;
-use crate::model::SecretKind;
+use crate::model::{Auth, Host, SecretKind};
 
 pub const QUIET_MS: i64 = 10_000;
 const PASSWORD_SUFFIX: &str = "'s password: ";
@@ -145,6 +146,49 @@ pub fn classify(kind: PromptKind, text: &str) -> Prompt {
     Prompt::Other { text: owned() }
 }
 
+/// Builds what the decisions expect from one host of the chain.
+///
+/// # Arguments
+/// * `host` - The saved host.
+/// * `effective` - What `ssh -G` resolved for it, empty when that failed.
+/// * `home` - The home folder, for `~/` identities.
+/// * `local_user` - The user ssh falls back to when nothing names one.
+/// * `stored` - Whether its secret is in the Keychain.
+/// * `suspect` - Whether that secret was refused before.
+///
+/// # Returns
+/// The principal ssh will name in its prompt and the secret it may ask for.
+pub fn expected_for(
+    host: &Host,
+    effective: &Effective,
+    home: &str,
+    local_user: &str,
+    stored: bool,
+    suspect: bool,
+) -> Expected {
+    let user = effective
+        .user
+        .clone()
+        .or_else(|| (!host.user.is_empty()).then(|| host.user.clone()))
+        .unwrap_or_else(|| local_user.to_string());
+    let hostname = effective
+        .prompt_host()
+        .map_or_else(|| host.address.clone(), str::to_string);
+    let wanted = match host.auth {
+        Auth::Agent => Wanted::Nothing,
+        Auth::Key => Wanted::Passphrase(host.identity_path(home)),
+        Auth::Password => Wanted::Password,
+    };
+    Expected {
+        host: host.uid,
+        user,
+        hostname,
+        wanted,
+        stored,
+        suspect,
+    }
+}
+
 /// Reads `<user>@<host>'s password: `.
 ///
 /// # Arguments
@@ -266,6 +310,18 @@ impl Connection {
                 push_once(&mut self.pending, host);
             }
         }
+    }
+
+    /// Takes back a release the Keychain could not serve, so the same prompt is asked instead.
+    ///
+    /// # Arguments
+    /// * `host` - The host whose secret could not be read.
+    pub fn release_failed(&mut self, host: HostUid) {
+        self.released.retain(|released| *released != host);
+        if let Some(entry) = self.expected.iter_mut().find(|entry| entry.host == host) {
+            entry.stored = false;
+        }
+        self.waiting = true;
     }
 
     /// Records that the user cancelled the prompt that was waiting.
@@ -403,6 +459,71 @@ mod tests {
             stored,
             suspect: false,
         }
+    }
+
+    #[test]
+    fn a_release_the_keychain_cannot_serve_becomes_a_plain_question() {
+        let mut machine = Connection::new(vec![password(1, true)]);
+        let prompt = password_prompt("ana", "h1.example");
+        assert_eq!(machine.decide(&prompt, 0), Action::Release(uid(1)));
+        machine.release_failed(uid(1));
+        assert!(machine.waiting());
+        machine.answered(Some(uid(1)), true, 10);
+        assert!(!machine.waiting());
+        assert_eq!(machine.tick(10 + QUIET_MS), vec![Effect::Store(uid(1))]);
+        assert_eq!(machine.ended(255), Vec::new());
+        let mut again = Connection::new(vec![password(1, true)]);
+        assert_eq!(again.decide(&prompt, 0), Action::Release(uid(1)));
+        again.release_failed(uid(1));
+        again.cancelled();
+        assert_eq!(
+            again.decide(&prompt, 1),
+            Action::Ask {
+                host: Some(uid(1)),
+                kind: SecretKind::Password,
+                note: AskNote::None
+            }
+        );
+    }
+
+    #[test]
+    fn expected_entries_follow_ssh_resolution_then_the_form() {
+        let mut host = Host::new(uid(4), "Web", "web.example", 0);
+        let resolved = Effective {
+            hostname: Some("10.0.0.4".into()),
+            user: Some("deploy".into()),
+            port: Some(22),
+            host_key_alias: None,
+        };
+        let entry = expected_for(&host, &resolved, "/Users/ana", "ana", false, false);
+        assert_eq!(entry.user, "deploy");
+        assert_eq!(entry.hostname, "10.0.0.4");
+        assert_eq!(entry.wanted, Wanted::Nothing);
+        let aliased = Effective {
+            host_key_alias: Some("web-alias".into()),
+            ..resolved.clone()
+        };
+        assert_eq!(
+            expected_for(&host, &aliased, "/Users/ana", "ana", true, false).hostname,
+            "web-alias"
+        );
+        host.auth = Auth::Key;
+        host.identity = "~/.ssh/id_web".into();
+        host.user = "root".into();
+        let empty = Effective::default();
+        let entry = expected_for(&host, &empty, "/Users/ana", "ana", true, true);
+        assert_eq!(entry.user, "root");
+        assert_eq!(entry.hostname, "web.example");
+        assert_eq!(
+            entry.wanted,
+            Wanted::Passphrase("/Users/ana/.ssh/id_web".into())
+        );
+        assert!(entry.stored && entry.suspect);
+        host.auth = Auth::Password;
+        host.user.clear();
+        let entry = expected_for(&host, &empty, "/Users/ana", "ana", false, false);
+        assert_eq!(entry.user, "ana");
+        assert_eq!(entry.wanted, Wanted::Password);
     }
 
     fn password_prompt(user: &str, host: &str) -> Prompt {

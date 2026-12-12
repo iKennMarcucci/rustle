@@ -11,9 +11,13 @@ publish.workspace = true
 [dependencies]
 rustle-core.workspace = true
 rustle-jobs.workspace = true
+rustle-remote.workspace = true
 objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true
+objc2-security.workspace = true
+libc.workspace = true
 
 [lints]
 workspace = true

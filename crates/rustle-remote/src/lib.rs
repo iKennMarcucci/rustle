@@ -11,7 +11,7 @@ mod wire;
 
 pub use askpass::{
     Action, AskNote, Connection, Effect, Expected, Phase, Prompt, PromptKind, QUIET_MS, Wanted,
-    classify,
+    classify, expected_for,
 };
 pub use command::{
     CommandOptions, Effective, SSH_PROGRAM, SshCommand, Word, config_command, double_percent,
@@ -29,6 +29,7 @@ pub use model::{
 };
 pub use store::{HostStore, HostStoreError};
 pub use wire::{
-    MAX_PROMPT_BYTES, MAX_REPLY_BYTES, MAX_REQUEST_BYTES, Reply, Request, TOKEN_BYTES, Token,
-    WireError, decode_reply, decode_request, encode_reply, encode_request, frame_length,
+    MAX_PROMPT_BYTES, MAX_REPLY_BYTES, MAX_REQUEST_BYTES, PROMPT_KIND_VARIABLE, Reply, Request,
+    SOCKET_VARIABLE, TOKEN_BYTES, TOKEN_VARIABLE, Token, WireError, decode_reply, decode_request,
+    encode_reply, encode_request, frame_length,
 };

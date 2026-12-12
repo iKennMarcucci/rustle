@@ -38,9 +38,9 @@ use rustle_ui::input;
 use rustle_ui::overlay::{MenuAction, MenuEntry, PopoverMenu};
 use rustle_ui::state::{ToHsla, UiExt, UiState};
 
+use crate::HOOK_VARIABLES;
 use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
-use crate::{DISPLAY_VARIABLE, NO_ACTIVATE_VARIABLE};
 
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
@@ -962,7 +962,11 @@ impl TerminalPane {
             args: Vec::new(),
             cwd,
             env,
-            env_remove: REMOVED_ENV.iter().map(|name| name.to_string()).collect(),
+            env_remove: REMOVED_ENV
+                .iter()
+                .chain(HOOK_VARIABLES.iter())
+                .map(|name| name.to_string())
+                .collect(),
             clear_env: false,
             size: pty_size(size),
         };
@@ -1042,8 +1046,6 @@ impl TerminalPane {
         spec.args = launch.args;
         spec.env.extend(launch.env);
         spec.env_remove.extend(launch.env_remove);
-        spec.env_remove.push(NO_ACTIVATE_VARIABLE.to_string());
-        spec.env_remove.push(DISPLAY_VARIABLE.to_string());
         spec.env_remove
             .retain(|key| !spec.env.iter().any(|(name, _)| name == key));
         if launch.kind.integrated() {

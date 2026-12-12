@@ -21,7 +21,7 @@ pub const INDEX_FILE: &str = "index.sqlite";
 const SESSIONS_DIR: &str = "sessions";
 pub(crate) const TRASH_DIR: &str = ".trash";
 const PANES_DIR: &str = "panes";
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 const OPEN: &str = "open";
 const CLOSED: &str = "closed";
 const DELETING: &str = "deleting";
@@ -144,6 +144,25 @@ CREATE TABLE meta (
     value TEXT NOT NULL
 );
 PRAGMA user_version = 3;
+";
+const MIGRATE_V4: &str = "
+CREATE TABLE ssh_hosts (
+    id INTEGER PRIMARY KEY,
+    uid TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    address TEXT NOT NULL,
+    user TEXT NOT NULL,
+    port INTEGER,
+    auth TEXT NOT NULL CHECK (auth IN ('agent', 'key', 'password')),
+    identity TEXT NOT NULL,
+    jump_uid TEXT,
+    save_output INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+ALTER TABLE job_variables ADD COLUMN stored INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN host_uid TEXT;
+PRAGMA user_version = 4;
 ";
 const SUMMARY_COLUMNS: &str = "s.uid, s.title, s.custom_title, s.created, s.last_active, s.pinned, s.state, s.bytes, (SELECT COUNT(*) FROM commands c WHERE c.session_id = s.id)";
 const LIST_ORDER: &str = "ORDER BY s.pinned DESC, s.last_active DESC, s.id DESC";
@@ -307,7 +326,8 @@ impl SqliteStore {
                 connection
                     .transaction(|| {
                         connection.batch(SCHEMA)?;
-                        connection.batch(MIGRATE_V3)
+                        connection.batch(MIGRATE_V3)?;
+                        connection.batch(MIGRATE_V4)
                     })
                     .map_err(db)?;
             }
@@ -315,13 +335,22 @@ impl SqliteStore {
                 connection
                     .transaction(|| {
                         connection.batch(MIGRATE_V2)?;
-                        connection.batch(MIGRATE_V3)
+                        connection.batch(MIGRATE_V3)?;
+                        connection.batch(MIGRATE_V4)
                     })
                     .map_err(db)?;
             }
             Some(2) => {
                 connection
-                    .transaction(|| connection.batch(MIGRATE_V3))
+                    .transaction(|| {
+                        connection.batch(MIGRATE_V3)?;
+                        connection.batch(MIGRATE_V4)
+                    })
+                    .map_err(db)?;
+            }
+            Some(3) => {
+                connection
+                    .transaction(|| connection.batch(MIGRATE_V4))
                     .map_err(db)?;
             }
             Some(SCHEMA_VERSION) => {}
@@ -1100,7 +1129,7 @@ mod tests {
         let index = root.join(INDEX_FILE);
         Connection::open(&index)
             .unwrap()
-            .batch("ALTER TABLE panes DROP COLUMN suggestions; DROP TABLE job_run_steps; DROP TABLE job_runs; DROP TABLE job_env; DROP TABLE job_variables; DROP TABLE job_steps; DROP TABLE jobs; DROP TABLE meta; PRAGMA user_version = 1;")
+            .batch("DROP TABLE ssh_hosts; ALTER TABLE sessions DROP COLUMN host_uid; ALTER TABLE panes DROP COLUMN suggestions; DROP TABLE job_run_steps; DROP TABLE job_runs; DROP TABLE job_env; DROP TABLE job_variables; DROP TABLE job_steps; DROP TABLE jobs; DROP TABLE meta; PRAGMA user_version = 1;")
             .unwrap();
         let mut store = SqliteStore::open(&root).unwrap();
         assert_eq!(
@@ -1116,7 +1145,7 @@ mod tests {
         drop(store);
         Connection::open(&index)
             .unwrap()
-            .batch("PRAGMA user_version = 4;")
+            .batch("PRAGMA user_version = 5;")
             .unwrap();
         assert!(SqliteStore::open(&root).is_err());
         fs::remove_dir_all(&root).unwrap();

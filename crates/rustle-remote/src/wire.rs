@@ -4,6 +4,9 @@ use rustle_core::secret::{MAX_SECRET_BYTES, Secret};
 
 use crate::askpass::PromptKind;
 
+pub const SOCKET_VARIABLE: &str = "RUSTLE_ASKPASS_SOCKET";
+pub const TOKEN_VARIABLE: &str = "RUSTLE_ASKPASS_TOKEN";
+pub const PROMPT_KIND_VARIABLE: &str = "SSH_ASKPASS_PROMPT";
 pub const TOKEN_BYTES: usize = 32;
 pub const MAX_PROMPT_BYTES: usize = 16 * 1024;
 pub const MAX_REQUEST_BYTES: usize = 2 + TOKEN_BYTES * 2 + MAX_PROMPT_BYTES;

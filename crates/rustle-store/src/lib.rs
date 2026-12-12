@@ -1,5 +1,6 @@
 mod alias_fs;
 mod fsutil;
+mod hosts;
 mod jobs;
 mod segment;
 mod sqlite;

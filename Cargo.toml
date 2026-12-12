@@ -18,6 +18,8 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["fon
 objc2 = "0.6.5"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDate", "NSEnumerator", "NSLocale", "NSObject", "NSString", "NSTimeZone", "NSUserDefaults"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSSound", "NSWorkspace"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-security = { version = "=0.3.2", default-features = false, features = ["std", "SecBase", "SecItem", "SecKeychain"] }
 unicode-segmentation = "1.14"
 unicode-width = "=0.2.3"
 libc = "0.2.191"
@@ -35,6 +37,7 @@ rustle-core = { path = "crates/rustle-core" }
 rustle-ui = { path = "crates/rustle-ui" }
 rustle-macos = { path = "crates/rustle-macos" }
 rustle-jobs = { path = "crates/rustle-jobs" }
+rustle-remote = { path = "crates/rustle-remote" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

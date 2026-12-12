@@ -1082,21 +1082,21 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         {
             let store = SqliteStore::open(&root).unwrap();
-            assert_eq!(version(&store), Some(3));
+            assert_eq!(version(&store), Some(4));
         }
         let index = root.join(INDEX_FILE);
         Connection::open(&index)
             .unwrap()
-            .batch("DROP TABLE job_run_steps; DROP TABLE job_runs; DROP TABLE job_env; DROP TABLE job_variables; DROP TABLE job_steps; DROP TABLE jobs; DROP TABLE meta; PRAGMA user_version = 2;")
+            .batch("DROP TABLE ssh_hosts; ALTER TABLE sessions DROP COLUMN host_uid; DROP TABLE job_run_steps; DROP TABLE job_runs; DROP TABLE job_env; DROP TABLE job_variables; DROP TABLE job_steps; DROP TABLE jobs; DROP TABLE meta; PRAGMA user_version = 2;")
             .unwrap();
         let mut store = SqliteStore::open(&root).unwrap();
-        assert_eq!(version(&store), Some(3));
+        assert_eq!(version(&store), Some(4));
         store.save(&job(1)).unwrap();
         assert_eq!(store.jobs().unwrap(), vec![job(1)]);
         drop(store);
         Connection::open(&index)
             .unwrap()
-            .batch("PRAGMA user_version = 4;")
+            .batch("PRAGMA user_version = 5;")
             .unwrap();
         assert!(SqliteStore::open(&root).is_err());
         fs::remove_dir_all(&root).unwrap();
