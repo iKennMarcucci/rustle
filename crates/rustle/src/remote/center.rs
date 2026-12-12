@@ -39,6 +39,17 @@ impl Keychain {
         cx.set_global(Self(worker));
     }
 
+    /// Returns a handle to the Keychain worker.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The worker, or `None` when none runs.
+    pub fn worker(cx: &App) -> Option<SecretWorker> {
+        cx.try_global::<Self>().map(|keychain| keychain.0.clone())
+    }
+
     /// Queues work on the Keychain thread and returns its answer as a future.
     ///
     /// # Arguments
@@ -240,7 +251,13 @@ impl HostCenter {
         Self::update(cx, |center| center.load = Load::Failed(message));
     }
 
-    fn mark(cx: &mut App, uid: HostUid, stored: bool) {
+    /// Records whether a host has a stored secret after a write that succeeded.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `uid` - The host.
+    /// * `stored` - True when one is stored now.
+    pub fn mark(cx: &mut App, uid: HostUid, stored: bool) {
         Self::update(cx, |center| {
             let mut set = (*center.stored).clone();
             if stored {

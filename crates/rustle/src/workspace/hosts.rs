@@ -14,7 +14,7 @@ use rustle_ui::overlay::{MenuAction, MenuEntry, Modal, PopoverMenu, ToastKind};
 use rustle_ui::state::{ToHsla, UiExt};
 
 use super::Workspace;
-use super::history::folded_contains;
+use super::history::{folded_contains, section};
 use super::host_form::{HostForm, HostSeed};
 use crate::jobs::center::Load;
 use crate::remote::center::{HostCenter, SecretChange};
@@ -214,6 +214,7 @@ impl Workspace {
     fn accept_host_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.hosts.confirm.take() {
             Some(HostConfirm::Delete(uid)) => {
+                self.disconnect_host(uid, window, cx);
                 self.apply_host_change(HostChange::Delete(uid), window, cx);
                 self.refocus_after_host_dialog(window, cx);
             }
@@ -391,7 +392,7 @@ impl Workspace {
                 cx.tr(Text::Connect),
                 Icon::Play,
                 cx,
-                |this, _, cx| this.coming_soon(cx),
+                move |this, window, cx| this.connect_host(uid, window, cx),
             )),
             MenuEntry::Action(self.menu_action(
                 cx.tr(Text::Edit),
@@ -515,16 +516,21 @@ impl Workspace {
                     .find(|host| host.uid == uid)
                     .map(|host| host.name.clone())
                     .unwrap_or_default();
-                (
-                    Text::DeleteHostTitle,
-                    format::delete_host_body(
-                        cx.language(),
-                        &name,
-                        HostCenter::stored(cx, &uid),
-                        &dependents(&uid, &all),
-                    ),
-                    Text::Delete,
-                )
+                let body = format::delete_host_body(
+                    cx.language(),
+                    &name,
+                    HostCenter::stored(cx, &uid),
+                    &dependents(&uid, &all),
+                );
+                if self.host_links(uid) > 0 {
+                    (
+                        Text::DisconnectDeleteTitle,
+                        format!("{body} {}", cx.tr(Text::ConnectionsClosed)),
+                        Text::DisconnectAndDelete,
+                    )
+                } else {
+                    (Text::DeleteHostTitle, body, Text::Delete)
+                }
             }
             HostConfirm::Discard => (
                 Text::DiscardTitle,
@@ -672,7 +678,8 @@ impl Workspace {
         let query = self.history.query().trim().to_string();
         let hosts = HostCenter::hosts(cx);
         let banner = self.render_hosts_banner(cx);
-        if hosts.is_empty() && query.is_empty() {
+        let links = self.render_link_rows(&query, cx);
+        if hosts.is_empty() && query.is_empty() && links.is_empty() {
             return div()
                 .flex_1()
                 .flex()
@@ -687,7 +694,8 @@ impl Workspace {
             .map(|(index, host)| self.render_host_row(index, host, &hosts, cx))
             .collect();
         let theme = cx.theme().clone();
-        let nothing = rows.is_empty();
+        let nothing = rows.is_empty() && links.is_empty();
+        let sections = !links.is_empty();
         div()
             .flex_1()
             .min_h_0()
@@ -703,6 +711,11 @@ impl Workspace {
                     .flex_col()
                     .gap(px(spacing::S2))
                     .overflow_y_scroll()
+                    .when(sections, |el| {
+                        el.child(section(cx.tr(Text::Connected), cx))
+                            .children(links)
+                            .child(section(cx.tr(Text::HostsSection), cx))
+                    })
                     .children(rows)
                     .when(nothing, |el| {
                         el.child(
@@ -758,9 +771,9 @@ impl Workspace {
                     .child(
                         IconButton::new(("host-play", index), Icon::Play, cx.tr(Text::Connect))
                             .size(ButtonSize::Small)
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.coming_soon(cx);
+                                this.connect_host(uid, window, cx);
                             })),
                     )
                     .child(

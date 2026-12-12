@@ -75,6 +75,7 @@ pub struct Dialog {
     pub connection: ConnectionId,
     pub id: u64,
     pub action: Action,
+    pub prompt: String,
     pub release: Option<ReleaseFailure>,
     answer: mpsc::Sender<DialogAnswer>,
 }
@@ -156,6 +157,7 @@ impl fmt::Debug for Dialog {
             .field("connection", &self.connection)
             .field("id", &self.id)
             .field("action", &self.action)
+            .field("prompt", &self.prompt)
             .field("release", &self.release)
             .finish()
     }
@@ -491,7 +493,7 @@ impl Shared {
                         kind: secret_kind(&prompt),
                         note: AskNote::None,
                     };
-                    self.dialog(id, ask, Some(failure), stream)
+                    self.dialog(id, ask, &request.prompt, Some(failure), stream)
                 }
             },
             Action::Show(text) => {
@@ -502,7 +504,7 @@ impl Shared {
                 Some(Reply::Cancel)
             }
             Action::Refuse => Some(Reply::Cancel),
-            action => self.dialog(id, action, None, stream),
+            action => self.dialog(id, action, &request.prompt, None, stream),
         }
     }
 
@@ -531,6 +533,7 @@ impl Shared {
     /// # Arguments
     /// * `id` - The connection.
     /// * `action` - What to ask.
+    /// * `prompt` - The text ssh printed.
     /// * `release` - Why a stored secret could not be used, if that is why it asks.
     /// * `stream` - The helper's connection.
     ///
@@ -540,6 +543,7 @@ impl Shared {
         &self,
         id: ConnectionId,
         action: Action,
+        prompt: &str,
         release: Option<ReleaseFailure>,
         stream: &UnixStream,
     ) -> Option<Reply> {
@@ -553,6 +557,7 @@ impl Shared {
             connection: id,
             id: dialog,
             action,
+            prompt: prompt.to_string(),
             release,
             answer: sender,
         }));

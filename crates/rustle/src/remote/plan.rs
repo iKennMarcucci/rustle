@@ -1,0 +1,334 @@
+use std::collections::HashSet;
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use rustle_core::format::keychain_label;
+use rustle_remote::{
+    CommandOptions, Effective, Expected, Host, HostUid, Problem, SshCommand, chain,
+    effective_command, expected_for, parse_effective, ssh_command,
+};
+
+use crate::jobs::environment::{LoginEnv, set_var, terminal_env};
+
+pub const EFFECTIVE_TIMEOUT: Duration = Duration::from_secs(2);
+const EFFECTIVE_POLL: Duration = Duration::from_millis(20);
+
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: PathBuf,
+    pub title: String,
+    pub expected: Vec<Expected>,
+    pub labels: Vec<(HostUid, String)>,
+}
+
+pub struct Inputs<'a> {
+    pub host: &'a Host,
+    pub all: &'a [Host],
+    pub home: &'a str,
+    pub config_file: Option<&'a str>,
+    pub local_user: &'a str,
+    pub stored: &'a HashSet<HostUid>,
+    pub suspects: &'a HashSet<HostUid>,
+    pub login: &'a LoginEnv,
+}
+
+/// Names the user and address a connection's block shows.
+///
+/// # Arguments
+/// * `host` - The target.
+/// * `local_user` - The user ssh falls back to.
+///
+/// # Returns
+/// `<name> · <user>@<address>`.
+pub fn connection_title(host: &Host, local_user: &str) -> String {
+    let user = if host.user.is_empty() {
+        local_user
+    } else {
+        host.user.as_str()
+    };
+    format!("{} · {user}@{}", host.name, host.address)
+}
+
+/// Works out everything needed to start ssh for a saved host, except the askpass variables.
+///
+/// # Arguments
+/// * `inputs` - The host, the saved hosts, the folders, the Keychain state and the login environment.
+/// * `resolve` - Runs an `ssh -G` command with an environment and reads what it prints.
+///
+/// # Returns
+/// The program, arguments, environment, block title and the principal each host of the chain expects.
+///
+/// # Errors
+/// The chain's or a field's problem.
+pub fn plan(
+    inputs: &Inputs<'_>,
+    resolve: impl Fn(&SshCommand, &[(String, String)]) -> Effective,
+) -> Result<Plan, Problem> {
+    let hops = chain(inputs.host, inputs.all)?;
+    let options = CommandOptions {
+        home: inputs.home,
+        config_file: inputs.config_file,
+    };
+    let command = ssh_command(inputs.host, &hops, &options)?;
+    let mut base = terminal_env(inputs.login);
+    set_var(&mut base, "PWD", inputs.home);
+    let principal = |host: &Host, before: &[&Host]| -> Result<Expected, Problem> {
+        let probe = effective_command(host, before, &options)?;
+        let mut env = base.clone();
+        for (name, value) in &probe.env {
+            set_var(&mut env, name, value);
+        }
+        let effective = resolve(&probe, &env);
+        Ok(expected_for(
+            host,
+            &effective,
+            inputs.home,
+            inputs.local_user,
+            inputs.stored.contains(&host.uid),
+            inputs.suspects.contains(&host.uid),
+        ))
+    };
+    let mut expected = Vec::with_capacity(hops.len() + 1);
+    for (index, hop) in hops.iter().enumerate() {
+        expected.push(principal(hop, &hops[..index])?);
+    }
+    expected.push(principal(inputs.host, &hops)?);
+    let labels = hops
+        .iter()
+        .copied()
+        .chain(std::iter::once(inputs.host))
+        .map(|host| (host.uid, keychain_label(&host.name)))
+        .collect();
+    let mut env = base;
+    for (name, value) in &command.env {
+        set_var(&mut env, name, value);
+    }
+    Ok(Plan {
+        program: PathBuf::from(&command.program),
+        args: command.args,
+        env,
+        cwd: PathBuf::from(inputs.home),
+        title: connection_title(inputs.host, inputs.local_user),
+        expected,
+        labels,
+    })
+}
+
+/// Runs `ssh -G` with a deadline and reads the settings it prints.
+///
+/// # Arguments
+/// * `command` - The `ssh -G` command.
+/// * `env` - Its whole environment.
+///
+/// # Returns
+/// What ssh resolved, or nothing when it failed or took longer than the deadline.
+pub fn resolve_effective(command: &SshCommand, env: &[(String, String)]) -> Effective {
+    let spawned = Command::new(&command.program)
+        .args(&command.args)
+        .env_clear()
+        .envs(env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = spawned else {
+        return Effective::default();
+    };
+    let reader = child.stdout.take().map(|mut stdout| {
+        thread::spawn(move || {
+            let mut output = String::new();
+            stdout.read_to_string(&mut output).ok();
+            output
+        })
+    });
+    let deadline = Instant::now() + EFFECTIVE_TIMEOUT;
+    let succeeded = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if Instant::now() < deadline => thread::sleep(EFFECTIVE_POLL),
+            Ok(None) | Err(_) => {
+                child.kill().ok();
+                child.wait().ok();
+                break false;
+            }
+        }
+    };
+    let output = reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    if succeeded {
+        parse_effective(&output)
+    } else {
+        Effective::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use std::sync::Mutex;
+
+    use rustle_remote::{Auth, Wanted};
+
+    use super::*;
+
+    fn host(byte: u8, name: &str, address: &str) -> Host {
+        Host::new(HostUid::from_bytes([byte; 16]), name, address, 0)
+    }
+
+    fn login() -> LoginEnv {
+        LoginEnv {
+            vars: vec![
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                ("SSH_AUTH_SOCK".to_string(), "/tmp/agent".to_string()),
+                ("RUSTLE_SSH_CONFIG".to_string(), "/x".to_string()),
+                ("TERM_SESSION_ID".to_string(), "parent".to_string()),
+                ("LANG".to_string(), "es_ES.UTF-8".to_string()),
+            ],
+            captured: true,
+        }
+    }
+
+    #[test]
+    fn a_plan_carries_the_login_agent_and_the_principal_of_every_hop() {
+        let mut gate = host(1, "Gate", "gate.example.com");
+        gate.auth = Auth::Password;
+        gate.user = "ops".to_string();
+        let mut web = host(2, "Web", "10.0.0.5");
+        web.auth = Auth::Key;
+        web.identity = "~/.ssh/id_web".to_string();
+        web.jump = Some(gate.uid);
+        let all = vec![gate.clone(), web.clone()];
+        let stored: HashSet<HostUid> = [web.uid].into();
+        let suspects: HashSet<HostUid> = [gate.uid].into();
+        let login = login();
+        let seen = Mutex::new(Vec::new());
+        let plan = plan(
+            &Inputs {
+                host: &web,
+                all: &all,
+                home: "/Users/someone",
+                config_file: Some("/scratch/ssh_config"),
+                local_user: "someone",
+                stored: &stored,
+                suspects: &suspects,
+                login: &login,
+            },
+            |command, env| {
+                assert_eq!(command.args.first().map(String::as_str), Some("-G"));
+                assert!(env.iter().all(|(name, _)| !name.starts_with("RUSTLE_")));
+                seen.lock()
+                    .unwrap()
+                    .push(command.args.last().cloned().unwrap());
+                if command.args.last().map(String::as_str) == Some("gate.example.com") {
+                    Effective {
+                        hostname: Some("203.0.113.9".to_string()),
+                        ..Effective::default()
+                    }
+                } else {
+                    Effective::default()
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["gate.example.com", "10.0.0.5"]);
+        assert_eq!(plan.program, PathBuf::from("/usr/bin/ssh"));
+        assert_eq!(plan.args.iter().filter(|arg| *arg == "-F").count(), 1);
+        assert_eq!(plan.args.last().map(String::as_str), Some("10.0.0.5"));
+        let value = |name: &str| {
+            plan.env
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(value("SSH_AUTH_SOCK"), Some("/tmp/agent"));
+        assert_eq!(value("RUSTLE_SSH_CONFIG"), None);
+        assert_eq!(value("TERM_SESSION_ID"), None);
+        assert_eq!(value("TERM"), Some("xterm-256color"));
+        assert_eq!(value("LANG"), Some("es_ES.UTF-8"));
+        assert_eq!(value("PWD"), Some("/Users/someone"));
+        assert_eq!(value("SHELL"), Some("/bin/sh"));
+        assert_eq!(plan.cwd, PathBuf::from("/Users/someone"));
+        assert_eq!(plan.title, "Web · someone@10.0.0.5");
+        assert_eq!(plan.expected.len(), 2);
+        let (hop, target) = (&plan.expected[0], &plan.expected[1]);
+        assert_eq!(
+            (hop.user.as_str(), hop.hostname.as_str()),
+            ("ops", "203.0.113.9")
+        );
+        assert_eq!(hop.wanted, Wanted::Password);
+        assert!(!hop.stored && hop.suspect);
+        assert_eq!(
+            target.wanted,
+            Wanted::Passphrase("/Users/someone/.ssh/id_web".to_string())
+        );
+        assert!(target.stored && !target.suspect);
+        assert_eq!(
+            plan.labels,
+            [
+                (gate.uid, "Rustle — Gate".to_string()),
+                (web.uid, "Rustle — Web".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_broken_chain_plans_nothing() {
+        let mut web = host(2, "Web", "10.0.0.5");
+        web.jump = Some(HostUid::from_bytes([9; 16]));
+        let all = vec![web.clone()];
+        let empty = HashSet::new();
+        let login = login();
+        let result = plan(
+            &Inputs {
+                host: &web,
+                all: &all,
+                home: "/Users/someone",
+                config_file: None,
+                local_user: "someone",
+                stored: &empty,
+                suspects: &empty,
+                login: &login,
+            },
+            |_, _| panic!("ssh -G must not run"),
+        );
+        assert_eq!(result.unwrap_err(), Problem::JumpUnknown);
+    }
+
+    #[test]
+    fn a_failing_or_slow_probe_resolves_nothing() {
+        let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
+        let probe = |program: &str, args: &[&str]| SshCommand {
+            program: program.to_string(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            env: Vec::new(),
+        };
+        let printed = resolve_effective(
+            &probe(
+                "/bin/sh",
+                &["-c", "printf 'hostname 192.0.2.4\\nport 2200\\n'"],
+            ),
+            &env,
+        );
+        assert_eq!(printed.hostname.as_deref(), Some("192.0.2.4"));
+        assert_eq!(printed.port, Some(2200));
+        let failed = resolve_effective(
+            &probe("/bin/sh", &["-c", "echo 'hostname x'; exit 1"]),
+            &env,
+        );
+        assert_eq!(failed, Effective::default());
+        let started = Instant::now();
+        let slow = resolve_effective(&probe("/bin/sh", &["-c", "exec sleep 20"]), &env);
+        assert_eq!(slow, Effective::default());
+        assert!(started.elapsed() < EFFECTIVE_TIMEOUT + Duration::from_secs(2));
+        let missing = resolve_effective(&probe("/nonexistent/ssh", &[]), &env);
+        assert_eq!(missing, Effective::default());
+    }
+}

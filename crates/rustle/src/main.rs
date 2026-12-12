@@ -21,7 +21,7 @@ use rustle_core::sound::click_wav;
 use rustle_core::theme::ThemeMode;
 use rustle_macos::{
     KEYCHAIN_VARIABLE, MacClickPlayer, MacKeychain, MacSystemPreferences, SecretWorker,
-    run_askpass_helper,
+    run_askpass_helper, socket_roots, sweep_stale,
 };
 use rustle_ui::state::{UiConfig, appearance_of};
 
@@ -131,6 +131,9 @@ fn main() {
         if let Ok(worker) = SecretWorker::start(Box::new(MacKeychain::from_env())) {
             Keychain::install(cx, worker);
         }
+        cx.background_executor()
+            .spawn(async { sweep_stale(&socket_roots()) })
+            .detach();
         cx.on_app_quit(|cx| {
             JobCenter::note_quit(cx);
             let flushed = cx.global::<Recorder>().query(|_| ());

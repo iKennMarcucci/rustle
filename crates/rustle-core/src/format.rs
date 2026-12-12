@@ -363,6 +363,175 @@ pub fn running_jobs(language: Language, count: usize) -> String {
     }
 }
 
+/// Says what quitting stops: running jobs, open SSH connections or both.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `runs` - How many jobs run.
+/// * `connections` - How many SSH connections are open.
+///
+/// # Returns
+/// Text such as `2 jobs running, 1 SSH connection open. Rustle stops them before quitting.`.
+pub fn running_work(language: Language, runs: usize, connections: usize) -> String {
+    if connections == 0 {
+        return running_jobs(language, runs);
+    }
+    let (open, adjective) = match (language, connections) {
+        (Language::En, 1) => ("1 SSH connection".to_string(), "is open"),
+        (Language::En, _) => (format!("{connections} SSH connections"), "are open"),
+        (Language::Es, 1) => ("1 conexión SSH".to_string(), "abierta"),
+        (Language::Es, _) => (format!("{connections} conexiones SSH"), "abiertas"),
+    };
+    match (language, runs, connections) {
+        (Language::En, 0, 1) => format!("{open} {adjective}. Rustle closes it before quitting."),
+        (Language::En, 0, _) => format!("{open} {adjective}. Rustle closes them before quitting."),
+        (Language::En, 1, _) => {
+            format!("1 job running, {open} open. Rustle stops them before quitting.")
+        }
+        (Language::En, _, _) => {
+            format!("{runs} jobs running, {open} open. Rustle stops them before quitting.")
+        }
+        (Language::Es, 0, 1) => format!("Hay {open} {adjective}. Rustle la cierra antes de salir."),
+        (Language::Es, 0, _) => {
+            format!("Hay {open} {adjective}. Rustle las cierra antes de salir.")
+        }
+        (Language::Es, 1, _) => {
+            format!("1 tarea en marcha y {open} {adjective}. Rustle las detiene antes de salir.")
+        }
+        (Language::Es, _, _) => format!(
+            "{runs} tareas en marcha y {open} {adjective}. Rustle las detiene antes de salir."
+        ),
+    }
+}
+
+/// Says that a host session is still connected.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Web is still connected.`.
+pub fn still_connected(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("{name} is still connected."),
+        Language::Es => format!("{name} sigue conectado."),
+    }
+}
+
+/// Says that a connection waits for an answer in a session that is not in front.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Web is waiting for you`.
+pub fn waiting_for_you(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("{name} is waiting for you"),
+        Language::Es => format!("{name} espera tu respuesta"),
+    }
+}
+
+/// Titles the dialog that asks for a host's password or key passphrase.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `passphrase` - True for a key passphrase, false for a password.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Password for Web` or `Frase de contraseña de Web`.
+pub fn secret_title(language: Language, passphrase: bool, name: &str) -> String {
+    match (language, passphrase) {
+        (Language::En, false) => format!("Password for {name}"),
+        (Language::En, true) => format!("Passphrase for {name}"),
+        (Language::Es, false) => format!("Contraseña de {name}"),
+        (Language::Es, true) => format!("Frase de contraseña de {name}"),
+    }
+}
+
+/// Says that a secret typed at connect was saved in the Keychain.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Saved the secret for Web in your Keychain`.
+pub fn secret_saved(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("Saved the secret for {name} in your Keychain"),
+        Language::Es => format!("Secreto de {name} guardado en tu Llavero"),
+    }
+}
+
+/// Says that a secret typed at connect could not be saved.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+/// * `reason` - The Keychain's reason.
+///
+/// # Returns
+/// Text such as `Could not save the secret for Web: access denied`.
+pub fn secret_not_saved(language: Language, name: &str, reason: &str) -> String {
+    match language {
+        Language::En => format!("Could not save the secret for {name}: {reason}"),
+        Language::Es => format!("No se pudo guardar el secreto de {name}: {reason}"),
+    }
+}
+
+/// Says that a host seems to refuse its saved secret.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Web did not accept its saved secret; you will be asked next time`.
+pub fn secret_refused(language: Language, name: &str) -> String {
+    match language {
+        Language::En => {
+            format!("{name} did not accept its saved secret; you will be asked next time")
+        }
+        Language::Es => {
+            format!("{name} no aceptó su secreto guardado; la próxima vez se te preguntará")
+        }
+    }
+}
+
+/// Says that a connection to a host failed.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Could not connect to Web`.
+pub fn connection_failed(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("Could not connect to {name}"),
+        Language::Es => format!("No se pudo conectar a {name}"),
+    }
+}
+
+/// Prefixes a Keychain failure so the reader knows where it comes from.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `message` - The failure's message.
+///
+/// # Returns
+/// Text such as `Keychain: access denied`.
+pub fn keychain_failure(language: Language, message: &str) -> String {
+    match language {
+        Language::En => format!("Keychain: {message}"),
+        Language::Es => format!("Llavero: {message}"),
+    }
+}
+
 /// Says that a job is still running.
 ///
 /// # Arguments
@@ -722,6 +891,31 @@ mod tests {
             "{two}"
         );
         assert_eq!(keychain_label("Web"), "Rustle — Web");
+    }
+
+    #[test]
+    fn quit_texts_count_jobs_and_connections() {
+        assert_eq!(
+            running_work(Language::En, 2, 0),
+            running_jobs(Language::En, 2)
+        );
+        assert_eq!(
+            running_work(Language::En, 0, 1),
+            "1 SSH connection is open. Rustle closes it before quitting."
+        );
+        assert_eq!(
+            running_work(Language::En, 2, 1),
+            "2 jobs running, 1 SSH connection open. Rustle stops them before quitting."
+        );
+        assert_eq!(
+            running_work(Language::Es, 0, 3),
+            "Hay 3 conexiones SSH abiertas. Rustle las cierra antes de salir."
+        );
+        assert_eq!(
+            secret_title(Language::Es, true, "Web"),
+            "Frase de contraseña de Web"
+        );
+        assert_eq!(secret_title(Language::En, false, "Web"), "Password for Web");
     }
 
     #[test]

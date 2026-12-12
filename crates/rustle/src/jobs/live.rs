@@ -8,23 +8,37 @@ use rustle_jobs::{MIN_MASKED_CHARS, StepRecord, StepState};
 use rustle_session::{Redactor, recordable};
 use rustle_term::{Block, BlockId, BlockInfo, BlockKind, FrozenLine, decode_block, encode_block};
 
-use super::runner::{RunNotice, RunObserver};
+use super::runner::RunNotice;
 
-pub struct NoticeReceiver {
-    receiver: UnboundedReceiver<RunNotice>,
+pub trait Notice: Send + 'static {
+    /// Tells whether the notice only says that new output arrived.
+    ///
+    /// # Returns
+    /// True for output notices, which are sent once until the receiver drains.
+    fn is_output(&self) -> bool;
+}
+
+impl Notice for RunNotice {
+    fn is_output(&self) -> bool {
+        matches!(self, RunNotice::Output)
+    }
+}
+
+pub struct NoticeReceiver<N> {
+    receiver: UnboundedReceiver<N>,
     pending: Arc<AtomicBool>,
 }
 
-/// Creates the observer a run reports through and the receiver that collects its notices.
+/// Creates the observer a worker thread reports through and the receiver that collects its notices.
 ///
 /// # Returns
 /// The observer, which sends one output notice until the receiver drains, and the receiver.
-pub fn notices() -> (RunObserver, NoticeReceiver) {
+pub fn notices<N: Notice>() -> (Box<dyn FnMut(N) + Send>, NoticeReceiver<N>) {
     let (sender, receiver) = mpsc::unbounded();
     let pending = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&pending);
-    let observer: RunObserver = Box::new(move |notice| {
-        if notice == RunNotice::Output && flag.swap(true, Ordering::AcqRel) {
+    let observer = Box::new(move |notice: N| {
+        if notice.is_output() && flag.swap(true, Ordering::AcqRel) {
             return;
         }
         sender.unbounded_send(notice).ok();
@@ -32,12 +46,12 @@ pub fn notices() -> (RunObserver, NoticeReceiver) {
     (observer, NoticeReceiver { receiver, pending })
 }
 
-impl NoticeReceiver {
+impl<N: Notice> NoticeReceiver<N> {
     /// Waits for the next notice.
     ///
     /// # Returns
-    /// The notice, or `None` once the run thread is gone.
-    pub async fn next(&mut self) -> Option<RunNotice> {
+    /// The notice, or `None` once the worker thread is gone.
+    pub async fn next(&mut self) -> Option<N> {
         self.receiver.next().await
     }
 
@@ -48,7 +62,7 @@ impl NoticeReceiver {
     ///
     /// # Returns
     /// Every notice received so far, oldest first.
-    pub fn drain(&mut self, first: RunNotice) -> Vec<RunNotice> {
+    pub fn drain(&mut self, first: N) -> Vec<N> {
         let mut notices = vec![first];
         while let Ok(notice) = self.receiver.try_recv() {
             notices.push(notice);

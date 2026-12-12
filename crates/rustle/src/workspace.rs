@@ -1,4 +1,5 @@
 mod aliases;
+mod connect;
 mod history;
 mod host_form;
 mod hosts;
@@ -6,6 +7,7 @@ mod job_form;
 mod jobs;
 mod play;
 mod rc;
+mod remotes;
 mod run_history;
 mod runs;
 mod schedule;
@@ -54,6 +56,7 @@ use host_form::HostSeed;
 use hosts::HostsTab;
 use job_form::Seed;
 use jobs::JobsTab;
+use remotes::{LinkKey, Links};
 use runs::{RunConfirm, Runs};
 use schedule::Schedules;
 
@@ -153,6 +156,7 @@ struct Session {
     pinned: bool,
     incognito: bool,
     run: Option<RunUid>,
+    remote: Option<LinkKey>,
 }
 
 impl Session {
@@ -285,6 +289,7 @@ pub struct Workspace {
     jobs: JobsTab,
     hosts: HostsTab,
     runs: Runs,
+    links: Links,
     schedules: Schedules,
     toasts: Entity<ToastStack>,
     _subscriptions: Vec<Subscription>,
@@ -300,6 +305,7 @@ pub fn bind_keys(cx: &mut App) {
     job_form::bind_keys(cx);
     host_form::bind_keys(cx);
     play::bind_keys(cx);
+    connect::bind_keys(cx);
 }
 
 impl Workspace {
@@ -345,6 +351,10 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe_global::<HostCenter>(|_, cx| cx.notify()),
+            cx.on_app_quit(|this: &mut Self, _| {
+                this.links.stop_broker();
+                async {}
+            }),
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -363,6 +373,7 @@ impl Workspace {
             jobs: JobsTab::new(cx.focus_handle()),
             hosts: HostsTab::new(cx.focus_handle()),
             runs: Runs::new(cx.focus_handle()),
+            links: Links::new(cx.focus_handle()),
             schedules: Schedules::default(),
             toasts: toast_stack(cx),
             _subscriptions: subscriptions,
@@ -427,6 +438,7 @@ impl Workspace {
             pinned: false,
             incognito,
             run: None,
+            remote: None,
         });
         if let Some(uid) = uid {
             self.start_record(id, uid, cx);
@@ -484,6 +496,7 @@ impl Workspace {
             pinned: summary.pinned,
             incognito: false,
             run: None,
+            remote: None,
         });
         if let Some(recorder) = cx.try_global::<Recorder>() {
             recorder.write(move |library| library.set_state(&uid, SessionState::Open, now_ms()));
@@ -730,6 +743,7 @@ impl Workspace {
         if let Some(pane) = session.focused_pane() {
             pane.focus_handle(cx).focus(window, cx);
         }
+        self.focus_dialog(window, cx);
         cx.notify();
     }
 
@@ -742,7 +756,7 @@ impl Workspace {
     fn split(&mut self, axis: SplitAxis, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self
             .active_session()
-            .filter(|session| session.run.is_none())
+            .filter(|session| session.run.is_none() && session.remote.is_none())
         else {
             return;
         };
@@ -886,7 +900,7 @@ impl Workspace {
             .is_some_and(|run| run.is_live());
         if live {
             self.ask_run(RunConfirm::Close(id), window, cx);
-        } else {
+        } else if !self.ask_close_link(id, window, cx) {
             self.discard_session(id, window, cx);
         }
     }
@@ -905,6 +919,9 @@ impl Workspace {
         let session = self.sessions.remove(index);
         if let Some(uid) = session.run {
             self.run_session_closed(uid);
+        }
+        if let Some(key) = session.remote {
+            self.link_session_closed(key);
         }
         if let (Some(tracker), Some(recorder)) = (&session.tracker, cx.try_global::<Recorder>()) {
             let uid = tracker.uid();
@@ -1019,16 +1036,6 @@ impl Workspace {
             SidebarTab::Jobs => self.open_job_form(Seed::New, window, cx),
             SidebarTab::Control => self.open_host_form(HostSeed::New, window, cx),
         }
-    }
-
-    /// Announces that a feature belongs to a later phase.
-    ///
-    /// # Arguments
-    /// * `cx` - The view's context.
-    fn coming_soon(&mut self, cx: &mut Context<Self>) {
-        let message = cx.tr(Text::ComingSoon);
-        self.toasts
-            .update(cx, |toasts, cx| toasts.push(ToastKind::Info, message, cx));
     }
 
     /// Resizes the sidebar while its divider is dragged.

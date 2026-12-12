@@ -33,13 +33,14 @@ use crate::jobs::runner::{DEFAULT_SIZE, RunHandle, RunNotice, RunSpec, Timings};
 use crate::recorder::{Recorder, now_ms, random_bytes};
 use crate::terminal::{TerminalPane, palette};
 
-const FRAME: Duration = Duration::from_micros(3_333);
+pub(super) const FRAME: Duration = Duration::from_micros(3_333);
 const TICK: Duration = Duration::from_secs(1);
 const STOP_DEADLINE: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RunConfirm {
     Close(SessionId),
+    Disconnect(SessionId),
     Quit,
 }
 
@@ -74,7 +75,7 @@ pub(super) struct Runs {
     list: Vec<LiveRun>,
     pub(super) logs: Vec<LogView>,
     pub(super) opening: Option<RunUid>,
-    env: Arc<Mutex<EnvCache>>,
+    pub(super) env: Arc<Mutex<EnvCache>>,
     confirm: Option<RunConfirm>,
     pub(super) modal_focus: FocusHandle,
     pub(super) play: Option<PlayDialog>,
@@ -643,7 +644,7 @@ impl Workspace {
     fn bridge(
         &self,
         uid: RunUid,
-        mut receiver: NoticeReceiver,
+        mut receiver: NoticeReceiver<RunNotice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<()> {
@@ -811,9 +812,13 @@ impl Workspace {
     /// # Arguments
     /// * `window` - The main window.
     /// * `cx` - The view's context.
-    fn drop_stale_run_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn drop_stale_run_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let stale = match self.runs.confirm {
-            Some(RunConfirm::Quit) => self.live_runs() == 0,
+            Some(RunConfirm::Quit) => self.busy() == 0,
+            Some(RunConfirm::Disconnect(id)) => !self
+                .session(id)
+                .and_then(|session| self.session_link(session))
+                .is_some_and(|link| link.is_live()),
             Some(RunConfirm::Close(id)) => !self
                 .session(id)
                 .and_then(|session| self.session_run(session))
@@ -917,6 +922,7 @@ impl Workspace {
             pinned: false,
             incognito: false,
             run: Some(uid),
+            remote: None,
         });
         id
     }
@@ -1033,11 +1039,13 @@ impl Workspace {
         for uid in uids {
             self.stop_run(uid, cx);
         }
+        self.disconnect_all(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(STOP_DEADLINE).await;
             this.update_in(cx, |this, window, cx| {
                 if this.runs.after_stop.is_some() {
                     this.runs.list.clear();
+                    this.forget_links();
                     this.check_after_stop(window, cx);
                 }
             })
@@ -1052,27 +1060,36 @@ impl Workspace {
     /// # Arguments
     /// * `window` - The main window.
     /// * `cx` - The view's context.
-    fn check_after_stop(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_runs() > 0 {
+    pub(super) fn check_after_stop(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() > 0 {
             return;
         }
         match self.runs.after_stop.take() {
             Some(AfterStop::Quit) => cx.quit(),
             Some(AfterStop::Reset) => {
                 self.runs.list.clear();
+                self.forget_links();
                 self.reset_all(cx);
             }
             None => {}
         }
     }
 
-    /// Quits, asking first when jobs are running.
+    /// Counts what quitting would stop: live runs and live SSH connections.
+    ///
+    /// # Returns
+    /// How many.
+    pub(super) fn busy(&self) -> usize {
+        self.live_runs() + self.live_links()
+    }
+
+    /// Quits, asking first when jobs run or SSH connections are open.
     ///
     /// # Arguments
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_runs() == 0 {
+        if self.busy() == 0 {
             cx.quit();
         } else {
             self.ask_run(RunConfirm::Quit, window, cx);
@@ -1085,7 +1102,7 @@ impl Workspace {
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_runs() == 0 {
+        if self.busy() == 0 {
             window.remove_window();
         } else {
             self.ask_run(RunConfirm::Quit, window, cx);
@@ -1105,7 +1122,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.live_runs() == 0 {
+        if self.busy() == 0 {
             return true;
         }
         self.ask_run(RunConfirm::Quit, window, cx);
@@ -1157,6 +1174,7 @@ impl Workspace {
                 }
                 self.discard_session(id, window, cx);
             }
+            RunConfirm::Disconnect(id) => self.discard_session(id, window, cx),
             RunConfirm::Quit => self.stop_all(AfterStop::Quit, window, cx),
         }
         self.focus_active(window, cx);
@@ -1167,7 +1185,7 @@ impl Workspace {
     ///
     /// # Arguments
     /// * `cx` - The view's context.
-    fn ensure_ticker(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn ensure_ticker(&mut self, cx: &mut Context<Self>) {
         if self.runs.ticking {
             return;
         }
@@ -1177,7 +1195,7 @@ impl Workspace {
                 cx.background_executor().timer(TICK).await;
                 let going = this
                     .update(cx, |this, cx| {
-                        let live = this.live_runs() > 0;
+                        let live = this.busy() > 0;
                         this.runs.ticking = live;
                         if live {
                             cx.notify();
@@ -1290,6 +1308,9 @@ impl Workspace {
     /// The strip, or `None` when the visible session is not a run.
     pub(super) fn render_run_header(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let session = self.active_session()?;
+        if let Some(link) = self.session_link(session) {
+            return Some(self.render_link_header(link, cx));
+        }
         let Some(run) = self.session_run(session) else {
             return self
                 .session_log(session)
@@ -1377,9 +1398,26 @@ impl Workspace {
                     Text::StopAndClose,
                 )
             }
+            RunConfirm::Disconnect(id) => {
+                let name = self
+                    .session(id)
+                    .and_then(|session| self.session_link(session))
+                    .map(|link| link.host.name.clone())
+                    .unwrap_or_default();
+                (
+                    Text::DisconnectTitle,
+                    format::still_connected(language, &name),
+                    false,
+                    Text::DisconnectAndClose,
+                )
+            }
             RunConfirm::Quit => (
-                Text::QuitRunningTitle,
-                format::running_jobs(language, self.live_runs()),
+                if self.live_links() > 0 {
+                    Text::QuitBusyTitle
+                } else {
+                    Text::QuitRunningTitle
+                },
+                format::running_work(language, self.live_runs(), self.live_links()),
                 false,
                 Text::StopAndQuit,
             ),

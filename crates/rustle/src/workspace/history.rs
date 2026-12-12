@@ -278,6 +278,9 @@ impl Workspace {
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     pub(super) fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_dialog(window, cx) {
+            return;
+        }
         match self.active_pane() {
             Some(pane) => pane.focus_handle(cx).focus(window, cx),
             None => self.focus.focus(window, cx),
@@ -812,6 +815,7 @@ impl Workspace {
         overlays.extend(self.render_host_overlays(cx));
         overlays.extend(self.render_play_dialog(cx));
         overlays.extend(self.render_run_confirm(cx));
+        overlays.extend(self.render_link_dialog(cx));
         overlays
     }
 
@@ -950,6 +954,9 @@ impl Workspace {
     fn render_open_row(&self, session: &Session, cx: &Context<Self>) -> AnyElement {
         if session.run.is_some() {
             return self.render_run_row(session, cx);
+        }
+        if let Some(link) = self.session_link(session) {
+            return self.render_link_row(session, link, cx);
         }
         let id = session.id;
         let row = RowRef::Open(id);
