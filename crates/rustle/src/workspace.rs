@@ -1,6 +1,12 @@
 mod aliases;
 mod history;
+mod job_form;
+mod jobs;
+mod play;
 mod rc;
+mod run_history;
+mod runs;
+mod schedule;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -14,6 +20,7 @@ use gpui::{
 use rustle_core::i18n::Text;
 use rustle_core::ids::{IdAllocator, SessionId};
 use rustle_core::metrics::{CubicBezier, Motion, font_size, font_weight, size, spacing};
+use rustle_jobs::RunUid;
 use rustle_session::{
     Branch, CloseOutcome, Direction, PaneKey, PaneNode, PaneRecord, PaneTree, RESTORED_LINES,
     RestoredSession, SessionState, SessionUid, Snapshot, SplitAxis, StoreError, Tracker,
@@ -28,17 +35,22 @@ use rustle_ui::overlay::{ToastKind, ToastStack, toast_stack};
 use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appearance};
 
 use crate::actions::{
-    ClosePane, CloseSession, CloseWindow, Minimize, NewIncognitoSession, NewSession, ResetAllData,
-    SelectPaneAbove, SelectPaneBelow, SelectPaneLeft, SelectPaneRight, ShowAlias, ShowControl,
-    ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleSidebar,
+    ClosePane, CloseSession, CloseWindow, Minimize, NewIncognitoSession, NewSession, Quit,
+    ResetAllData, SelectPaneAbove, SelectPaneBelow, SelectPaneLeft, SelectPaneRight, ShowAlias,
+    ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleSidebar,
 };
 use crate::aliases::AliasBook;
 use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area};
+use crate::jobs::center::JobCenter;
 use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
 
 use aliases::AliasTab;
 use history::History;
+use job_form::Seed;
+use jobs::JobsTab;
+use runs::{RunConfirm, Runs};
+use schedule::Schedules;
 
 const SIDEBAR_DRAG: &str = "sidebar";
 const SPLIT_DRAG_PREFIX: &str = "split:";
@@ -135,6 +147,7 @@ struct Session {
     name: Option<String>,
     pinned: bool,
     incognito: bool,
+    run: Option<RunUid>,
 }
 
 impl Session {
@@ -264,6 +277,9 @@ pub struct Workspace {
     search: Entity<TextInput>,
     history: History,
     aliases: AliasTab,
+    jobs: JobsTab,
+    runs: Runs,
+    schedules: Schedules,
     toasts: Entity<ToastStack>,
     _subscriptions: Vec<Subscription>,
 }
@@ -275,6 +291,8 @@ pub struct Workspace {
 pub fn bind_keys(cx: &mut App) {
     history::bind_keys(cx);
     aliases::bind_keys(cx);
+    job_form::bind_keys(cx);
+    play::bind_keys(cx);
 }
 
 impl Workspace {
@@ -315,6 +333,10 @@ impl Workspace {
                 let InputEvent::Changed(text) = event;
                 this.search_changed(text, cx);
             }),
+            cx.observe_global_in::<JobCenter>(window, |this: &mut Self, window, cx| {
+                this.sync_scheduler(window, cx);
+                cx.notify();
+            }),
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -330,11 +352,21 @@ impl Workspace {
             search,
             history: History::new(cx.focus_handle()),
             aliases: AliasTab::new(cx.focus_handle()),
+            jobs: JobsTab::new(cx.focus_handle()),
+            runs: Runs::new(cx.focus_handle()),
+            schedules: Schedules::default(),
             toasts: toast_stack(cx),
             _subscriptions: subscriptions,
         };
         workspace.watch_store(opened, cx);
+        JobCenter::start(cx);
         workspace.new_session(false, window, cx);
+        let entity = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            entity
+                .update(cx, |this, cx| this.window_should_close(window, cx))
+                .unwrap_or(true)
+        });
         workspace
     }
 
@@ -385,6 +417,7 @@ impl Workspace {
             name: None,
             pinned: false,
             incognito,
+            run: None,
         });
         if let Some(uid) = uid {
             self.start_record(id, uid, cx);
@@ -441,6 +474,7 @@ impl Workspace {
             name: summary.custom_title,
             pinned: summary.pinned,
             incognito: false,
+            run: None,
         });
         if let Some(recorder) = cx.try_global::<Recorder>() {
             recorder.write(move |library| library.set_state(&uid, SessionState::Open, now_ms()));
@@ -575,11 +609,39 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PaneSlot {
-        let view = cx.new(|cx| {
-            let mut pane = TerminalPane::new(cwd, window, cx);
-            pane.set_recording(record);
-            pane
-        });
+        self.attach_pane(
+            session,
+            key,
+            move |window, cx| {
+                let mut pane = TerminalPane::new(cwd, window, cx);
+                pane.set_recording(record);
+                pane
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// Creates a pane view with a builder and follows its events.
+    ///
+    /// # Arguments
+    /// * `session` - The session it belongs to.
+    /// * `key` - The pane's key in the session tree.
+    /// * `build` - Creates the pane.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The pane slot.
+    fn attach_pane(
+        &mut self,
+        session: SessionId,
+        key: PaneKey,
+        build: impl FnOnce(&mut Window, &mut Context<TerminalPane>) -> TerminalPane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PaneSlot {
+        let view = cx.new(|cx| build(window, cx));
         let subscription = cx.subscribe(&view, move |this, view, event: &PaneEvent, cx| {
             match event {
                 PaneEvent::Focused => {
@@ -669,7 +731,10 @@ impl Workspace {
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn split(&mut self, axis: SplitAxis, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.active_session() else {
+        let Some(session) = self
+            .active_session()
+            .filter(|session| session.run.is_none())
+        else {
             return;
         };
         let (id, target, record) = (session.id, session.focused, session.tracker.is_some());
@@ -709,7 +774,7 @@ impl Workspace {
     /// * `cx` - The view's context.
     fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.active else {
-            window.remove_window();
+            self.close_window(window, cx);
             return;
         };
         let Some(session) = self.session_mut(id) else {
@@ -799,18 +864,39 @@ impl Workspace {
         }
     }
 
-    /// Closes a session, hanging up its shells, and shows a neighbor.
+    /// Closes a session, asking first when it shows a job that is still running.
     ///
     /// # Arguments
     /// * `id` - The session to close.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn close_session(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        let live = self
+            .session(id)
+            .and_then(|session| self.session_run(session))
+            .is_some_and(|run| run.is_live());
+        if live {
+            self.ask_run(RunConfirm::Close(id), window, cx);
+        } else {
+            self.discard_session(id, window, cx);
+        }
+    }
+
+    /// Closes a session, hanging up its shells, and shows a neighbor.
+    ///
+    /// # Arguments
+    /// * `id` - The session to close.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn discard_session(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_record(id, cx);
         let Some(index) = self.sessions.iter().position(|session| session.id == id) else {
             return;
         };
         let session = self.sessions.remove(index);
+        if let Some(uid) = session.run {
+            self.run_session_closed(uid);
+        }
         if let (Some(tracker), Some(recorder)) = (&session.tracker, cx.try_global::<Recorder>()) {
             let uid = tracker.uid();
             recorder.write(move |library| library.set_state(&uid, SessionState::Closed, now_ms()));
@@ -839,7 +925,7 @@ impl Workspace {
     fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.active {
             Some(id) => self.close_session(id, window, cx),
-            None => window.remove_window(),
+            None => self.close_window(window, cx),
         }
     }
 
@@ -900,6 +986,9 @@ impl Workspace {
             AliasBook::reload(cx);
             self.refresh_rc(cx);
         }
+        if tab == SidebarTab::Jobs {
+            JobCenter::reload(cx);
+        }
         if !self.sidebar_open {
             self.toggle_sidebar(cx);
         }
@@ -915,7 +1004,8 @@ impl Workspace {
         match self.tab {
             SidebarTab::Sessions => self.new_session(false, window, cx),
             SidebarTab::Alias => self.open_alias_form(None, window, cx),
-            _ => self.coming_soon(cx),
+            SidebarTab::Jobs => self.open_job_form(Seed::New, window, cx),
+            SidebarTab::Control => self.coming_soon(cx),
         }
     }
 
@@ -1014,7 +1104,8 @@ impl Workspace {
                 self.render_sessions(cx)
             }
             SidebarTab::Alias => self.render_aliases(cx),
-            _ => self.render_empty_state(cx),
+            SidebarTab::Jobs => self.render_jobs(cx),
+            SidebarTab::Sessions | SidebarTab::Control => self.render_empty_state(cx),
         }
     }
 
@@ -1046,13 +1137,15 @@ impl Workspace {
     /// Renders the sidebar: titlebar row, tab strip, header, search and tab content.
     ///
     /// # Arguments
+    /// * `viewport` - The window's width.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The sidebar, animated while opening or closing.
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&mut self, viewport: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let width = self.sidebar_width;
+        let editing = matches!(self.tab, SidebarTab::Jobs) && self.jobs.form.is_some();
+        let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let tabs = SidebarTab::ALL
             .iter()
             .enumerate()
@@ -1064,7 +1157,12 @@ impl Workspace {
             .collect();
         let (_, _, action) = self.tab.empty_texts();
         let entity = cx.entity().downgrade();
-        let form_open = self.tab == SidebarTab::Alias && self.aliases.editing();
+        let page = match self.tab {
+            SidebarTab::Alias if self.aliases.editing() => Some(self.render_alias_form(cx)),
+            SidebarTab::Jobs => self.render_job_page(cx),
+            SidebarTab::Sessions | SidebarTab::Alias | SidebarTab::Control => None,
+        };
+        let form_open = page.is_some();
         let inner = div()
             .w(width)
             .h_full()
@@ -1094,7 +1192,7 @@ impl Workspace {
                     }
                 }),
             )
-            .when(form_open, |el| el.child(self.render_alias_form(cx)))
+            .children(page)
             .when(!form_open, |el| {
                 el.child(self.render_sidebar_header(action, cx))
                     .child(
@@ -1301,6 +1399,7 @@ impl Workspace {
                     )
                     .when(collapsed, |el| el.child(div().w(px(size::CONTROL_SM)))),
             )
+            .children(self.render_run_header(cx))
             .child(match self.render_tree(cx) {
                 Some(tree) => div().flex_1().min_h_0().child(tree).into_any_element(),
                 None => div()
@@ -1329,8 +1428,9 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let viewport = window.viewport_size().width;
         let show_sidebar = self.sidebar_open || self.sidebar_animating;
         let show_handle = self.sidebar_open && !self.sidebar_animating;
         div()
@@ -1380,7 +1480,10 @@ impl Render for Workspace {
                 this.select_pane(Direction::Down, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ResetAllData, window, cx| this.ask_reset(window, cx)))
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(
+                cx.listener(|this, _: &CloseWindow, window, cx| this.close_window(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_drag_move(cx.listener(Self::on_resize))
             .relative()
@@ -1389,7 +1492,9 @@ impl Render for Workspace {
             .bg(theme.background.hsla())
             .text_color(theme.text.primary.hsla())
             .text_size(px(font_size::BASE))
-            .when(show_sidebar, |el| el.child(self.render_sidebar(cx)))
+            .when(show_sidebar, |el| {
+                el.child(self.render_sidebar(viewport, cx))
+            })
             .when(show_handle, |el| {
                 el.child(ResizeHandle::new(SIDEBAR_DRAG, Axis::Horizontal))
             })

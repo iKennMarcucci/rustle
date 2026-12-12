@@ -109,6 +109,26 @@ impl BlockEngine {
         }
     }
 
+    /// Creates an idle engine that shows stored blocks as finished ones.
+    ///
+    /// # Arguments
+    /// * `blocks` - The blocks, oldest first.
+    /// * `limits` - Live history bounds.
+    ///
+    /// # Returns
+    /// The engine, with nothing running.
+    pub fn stored(blocks: Vec<Block>, limits: Limits) -> Self {
+        let mut engine = Self::integrated(limits);
+        engine.phase = Phase::Idle;
+        for mut block in blocks {
+            block.info.id = BlockId(engine.next_id);
+            engine.next_id += 1;
+            engine.blocks.push(block);
+        }
+        engine.revision += 1;
+        engine
+    }
+
     /// Creates an engine whose single block lasts as long as the process.
     ///
     /// # Arguments
@@ -243,6 +263,23 @@ impl BlockEngine {
         self.submitted = Some(text.to_string());
         self.editing = false;
         self.revision += 1;
+        true
+    }
+
+    /// Starts another process-lifetime block once the previous one finished.
+    ///
+    /// # Arguments
+    /// * `title` - The block header.
+    /// * `cwd` - The folder shown with it.
+    ///
+    /// # Returns
+    /// False when a block is still running.
+    pub fn begin_process(&mut self, title: &str, cwd: &str) -> bool {
+        if self.phase != Phase::Idle {
+            return false;
+        }
+        self.cwd = cwd.to_string();
+        self.begin(BlockKind::Process, title.to_string());
         true
     }
 

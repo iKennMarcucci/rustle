@@ -14,7 +14,7 @@ use rustle_ui::field::{Field, FieldMessage};
 use rustle_ui::icon::Icon;
 use rustle_ui::input::TextInput;
 use rustle_ui::kbd::Kbd;
-use rustle_ui::layout::{ResizeDrag, ResizeHandle, ScrollArea, clamp_panel};
+use rustle_ui::layout::{Card, ResizeDrag, ResizeHandle, ScrollArea, clamp_panel};
 use rustle_ui::list::{EmptyState, ListRow, Segmented, Status, StatusDot, TabSpec, TabStrip};
 use rustle_ui::overlay::{
     MenuAction, MenuEntry, Modal, PopoverMenu, ToastKind, ToastStack, toast_stack,
@@ -75,6 +75,7 @@ pub struct Gallery {
     name: Entity<TextInput>,
     command: Entity<TextInput>,
     invalid: Entity<TextInput>,
+    secret: Entity<TextInput>,
     notifications: bool,
     compact: bool,
     tab: usize,
@@ -109,6 +110,11 @@ impl Gallery {
             input.set_invalid(true, cx);
             input
         });
+        let secret = cx.new(|cx| {
+            let mut input = TextInput::new("token", cx).mono().masked();
+            input.set_text("hunter22", cx);
+            input
+        });
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
@@ -130,6 +136,7 @@ impl Gallery {
             name,
             command,
             invalid,
+            secret,
             notifications: true,
             compact: false,
             tab: 0,
@@ -158,6 +165,29 @@ impl Gallery {
         };
         self.toasts
             .update(cx, |toasts, cx| toasts.push(kind, message, cx));
+    }
+
+    /// Shows a toast with an Open button, as a finished job does.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    fn action_toast(&mut self, cx: &mut Context<Self>) {
+        let message = format::job_finished(cx.language(), "Deploy");
+        let label = cx.tr(Text::OpenRun);
+        let entity = cx.entity().downgrade();
+        self.toasts.update(cx, |toasts, cx| {
+            toasts.push_action(
+                ToastKind::Success,
+                message,
+                label,
+                move |_, cx| {
+                    entity
+                        .update(cx, |this, cx| this.toast(ToastKind::Info, cx))
+                        .ok();
+                },
+                cx,
+            )
+        });
     }
 
     /// Opens the sample dialog and focuses it for Escape.
@@ -409,6 +439,12 @@ impl Gallery {
             (Icon::More, Text::ShowMenu),
             (Icon::Play, Text::Running),
             (Icon::Stop, Text::Stopped),
+            (Icon::Pause, Text::Paused),
+            (Icon::Clock, Text::JobSchedule),
+            (Icon::ArrowUp, Text::MoveUp),
+            (Icon::ArrowDown, Text::MoveDown),
+            (Icon::History, Text::JobRuns),
+            (Icon::Duplicate, Text::Duplicate),
         ];
         div()
             .flex()
@@ -480,7 +516,14 @@ impl Gallery {
                         Field::new(cx.tr(Text::Name), self.invalid.clone()).message(Some(
                             FieldMessage::Error(format::alias_bad_character(language, ' ').into()),
                         )),
-                    )),
+                    ))
+                    .child(
+                        div().w(px(220.0)).child(
+                            Field::new("token", self.secret.clone()).message(Some(
+                                FieldMessage::Hint(cx.tr(Text::SecretNotSaved).into()),
+                            )),
+                        ),
+                    ),
             )
             .child(
                 row()
@@ -564,6 +607,14 @@ impl Gallery {
                 "deploy@10.0.4.12",
                 StatusDot::new(Status::Connected)
                     .label(cx.tr(Text::Connected))
+                    .into_any_element(),
+            ),
+            (
+                Icon::Jobs,
+                "nightly backup",
+                "rsync -a ~/work /Volumes/backup",
+                StatusDot::new(Status::Warning)
+                    .label(cx.tr(Text::WithFailures))
                     .into_any_element(),
             ),
             (
@@ -699,6 +750,12 @@ impl Gallery {
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.toast(ToastKind::Error, cx)),
                             ),
+                    )
+                    .child(
+                        Button::new("toast-action", cx.tr(Text::OpenRun))
+                            .icon(Icon::Jobs)
+                            .variant(ButtonVariant::Secondary)
+                            .on_click(cx.listener(|this, _, _, cx| this.action_toast(cx))),
                     ),
             )
             .child(
@@ -785,6 +842,32 @@ impl Gallery {
                         self.list_scroll.clone(),
                         lines,
                     )),
+            )
+            .child(
+                div().w(px(280.0)).child(
+                    Card::new()
+                        .child(
+                            div()
+                                .text_size(px(font_size::SM))
+                                .text_color(theme.text.secondary.hsla())
+                                .child(format::step_title(cx.language(), 1)),
+                        )
+                        .child(
+                            div()
+                                .font_family(terminal_font::FAMILY)
+                                .text_size(px(font_size::SM))
+                                .child("npm run build"),
+                        )
+                        .child(Segmented::new(
+                            "gallery-policy",
+                            vec![
+                                cx.tr(Text::PolicyStop).into(),
+                                cx.tr(Text::PolicyContinue).into(),
+                                cx.tr(Text::PolicyRetry).into(),
+                            ],
+                            2,
+                        )),
+                ),
             )
     }
 }
