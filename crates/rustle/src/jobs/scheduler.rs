@@ -213,16 +213,17 @@ pub fn skipped_entry(fire: &Fire, uid: RunUid) -> Option<Skipped> {
     }
 }
 
-/// Lists the values a scheduled run uses: each variable's default.
+/// Lists the values a scheduled run uses: each variable's default; secrets come from the Keychain.
 ///
 /// # Arguments
 /// * `job` - The job.
 ///
 /// # Returns
-/// Name and value pairs, one per variable.
+/// Name and value pairs, one per variable that is not secret.
 pub fn default_values(job: &Job) -> Vec<(String, String)> {
     job.variables()
         .into_iter()
+        .filter(|variable| !variable.secret)
         .map(|variable| {
             let value = variable.default.unwrap_or_default();
             (variable.name, value)
@@ -394,12 +395,20 @@ mod tests {
     #[test]
     fn scheduled_runs_use_each_variables_default() {
         let mut scheduled = job(1, every(5, NOON));
-        scheduled.variables = vec![rustle_jobs::Variable {
-            name: "target".to_string(),
-            default: Some("staging".to_string()),
-            secret: false,
-            last: Some("prod".to_string()),
-        }];
+        scheduled.variables = vec![
+            rustle_jobs::Variable {
+                name: "target".to_string(),
+                default: Some("staging".to_string()),
+                secret: false,
+                stored: false,
+                last: Some("prod".to_string()),
+            },
+            rustle_jobs::Variable {
+                secret: true,
+                stored: true,
+                ..rustle_jobs::Variable::named("token")
+            },
+        ];
         assert_eq!(
             default_values(&scheduled),
             vec![("target".to_string(), "staging".to_string())]

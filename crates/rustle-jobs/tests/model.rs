@@ -101,11 +101,15 @@ fn variables_are_derived_from_steps_env_and_folder_in_first_appearance_order() {
         vec!["target", "tag", "token", "project"]
     );
     job.variables = vec![
-        with_default("tag", "latest"),
+        Variable {
+            stored: true,
+            ..with_default("tag", "latest")
+        },
         with_default("gone", "x"),
         Variable {
             default: Some("hidden".to_string()),
             last: Some("old".to_string()),
+            stored: true,
             ..secret("token")
         },
     ];
@@ -115,7 +119,10 @@ fn variables_are_derived_from_steps_env_and_folder_in_first_appearance_order() {
         vec![
             Variable::named("target"),
             with_default("tag", "latest"),
-            secret("token"),
+            Variable {
+                stored: true,
+                ..secret("token")
+            },
             Variable::named("project"),
         ]
     );
@@ -221,7 +228,7 @@ fn the_folder_is_absolute_one_line_and_free_of_secrets() {
 }
 
 #[test]
-fn a_schedule_needs_a_valid_timing_defaults_and_no_secret() {
+fn a_schedule_needs_a_valid_timing_defaults_and_stored_secrets() {
     let mut job = job(&["deploy {{target}} {{token}} {{tag}}"]);
     job.variables = vec![secret("token"), with_default("tag", "latest")];
     job.schedule = every(0, Unit::Minutes);
@@ -229,7 +236,15 @@ fn a_schedule_needs_a_valid_timing_defaults_and_no_secret() {
         job.problems(),
         vec![
             Problem::Schedule(ScheduleError::Interval),
-            Problem::ScheduleWithSecret,
+            Problem::ScheduleWithSecret(1),
+            Problem::ScheduleNeedsDefault(0),
+        ]
+    );
+    job.variables[0].stored = true;
+    assert_eq!(
+        job.problems(),
+        vec![
+            Problem::Schedule(ScheduleError::Interval),
             Problem::ScheduleNeedsDefault(0),
         ]
     );
@@ -238,7 +253,7 @@ fn a_schedule_needs_a_valid_timing_defaults_and_no_secret() {
         job.problems()[0],
         Problem::Schedule(ScheduleError::Cron(CronError::NeverFires))
     );
-    assert_eq!(Problem::ScheduleWithSecret.field(), Field::Schedule);
+    assert_eq!(Problem::ScheduleWithSecret(1).field(), Field::Variable(1));
     assert_eq!(Problem::ScheduleNeedsDefault(0).field(), Field::Variable(0));
     job.schedule = Schedule::Off;
     assert!(job.problems().is_empty());
@@ -321,7 +336,7 @@ fn every_problem_has_a_message_in_both_languages() {
         Problem::SecretInCwd,
         Problem::Schedule(ScheduleError::Interval),
         Problem::ScheduleNeedsDefault(0),
-        Problem::ScheduleWithSecret,
+        Problem::ScheduleWithSecret(0),
     ];
     let cron_errors = vec![
         CronError::Empty,

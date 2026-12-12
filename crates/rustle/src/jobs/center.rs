@@ -380,6 +380,25 @@ impl JobCenter {
         Self::change(cx, move |store| store.remember_values(&uid, &values))
     }
 
+    /// Records whether the Keychain holds some of a job's secret values.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `uid` - The job.
+    /// * `names` - The secret variables.
+    /// * `stored` - True when their values are in the Keychain now.
+    ///
+    /// # Returns
+    /// A task that ends with the failure text, if any.
+    pub fn mark_stored(
+        cx: &mut App,
+        uid: JobUid,
+        names: Vec<String>,
+        stored: bool,
+    ) -> Task<Result<(), String>> {
+        Self::change(cx, move |store| store.mark_stored(&uid, &names, stored))
+    }
+
     /// Deletes a job and its runs.
     ///
     /// # Arguments

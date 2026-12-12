@@ -122,9 +122,9 @@ impl Problem {
                 "A scheduled job needs a default for every variable".into(),
                 "Una tarea programada necesita un valor por defecto en cada variable".into(),
             ),
-            Problem::ScheduleWithSecret => (
-                "A job with a secret can't be scheduled yet".into(),
-                "Una tarea con un secreto aún no se puede programar".into(),
+            Problem::ScheduleWithSecret(_) => (
+                "Save this secret in the Keychain to schedule the job".into(),
+                "Guarda este secreto en el Llavero para programar la tarea".into(),
             ),
         };
         pick(language, en, es)

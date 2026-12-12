@@ -51,6 +51,7 @@ pub struct Variable {
     pub name: String,
     pub default: Option<String>,
     pub secret: bool,
+    pub stored: bool,
     pub last: Option<String>,
 }
 
@@ -110,7 +111,7 @@ pub enum Problem {
     SecretInCwd,
     Schedule(ScheduleError),
     ScheduleNeedsDefault(usize),
-    ScheduleWithSecret,
+    ScheduleWithSecret(usize),
 }
 
 impl Step {
@@ -162,7 +163,8 @@ impl Problem {
             | Problem::SecretInSingleQuotes(step) => Field::Step(*step),
             Problem::DefaultTooLong(variable)
             | Problem::DefaultMultiline(variable)
-            | Problem::ScheduleNeedsDefault(variable) => Field::Variable(*variable),
+            | Problem::ScheduleNeedsDefault(variable)
+            | Problem::ScheduleWithSecret(variable) => Field::Variable(*variable),
             Problem::TooManyEnv => Field::Environment,
             Problem::EnvNameEmpty(env)
             | Problem::EnvNameInvalid(env)
@@ -175,7 +177,7 @@ impl Problem {
             | Problem::CwdMultiline
             | Problem::CwdRelative
             | Problem::SecretInCwd => Field::Cwd,
-            Problem::Schedule(_) | Problem::ScheduleWithSecret => Field::Schedule,
+            Problem::Schedule(_) => Field::Schedule,
         }
     }
 }
@@ -198,6 +200,8 @@ impl Job {
                 if variable.secret {
                     variable.default = None;
                     variable.last = None;
+                } else {
+                    variable.stored = false;
                 }
                 variable
             })
@@ -389,9 +393,13 @@ impl Job {
             .map(Problem::Schedule)
             .into_iter()
             .collect();
-        if variables.iter().any(|variable| variable.secret) {
-            problems.push(Problem::ScheduleWithSecret);
-        }
+        problems.extend(
+            variables
+                .iter()
+                .enumerate()
+                .filter(|(_, variable)| variable.secret && !variable.stored)
+                .map(|(index, _)| Problem::ScheduleWithSecret(index)),
+        );
         problems.extend(
             variables
                 .iter()

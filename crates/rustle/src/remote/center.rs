@@ -61,7 +61,7 @@ impl Keychain {
     ///
     /// # Returns
     /// The pending answer, or `None` when no worker runs.
-    fn ask<T: Send + 'static>(
+    pub fn ask<T: Send + 'static>(
         cx: &App,
         job: impl FnOnce(&dyn SecretStore) -> T + Send + 'static,
     ) -> Option<oneshot::Receiver<T>> {

@@ -1,4 +1,5 @@
 use crate::i18n::Language;
+use crate::secret::SecretError;
 
 const KIB: f64 = 1024.0;
 const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
@@ -201,6 +202,47 @@ pub fn delete_host_body(
 /// Text such as `Rustle — Bastion`.
 pub fn keychain_label(name: &str) -> String {
     format!("Rustle — {name}")
+}
+
+/// Names a job secret's item so Keychain Access shows what it is.
+///
+/// # Arguments
+/// * `job` - The job's name.
+/// * `variable` - The secret variable.
+///
+/// # Returns
+/// Text such as `Rustle — Deploy · TOKEN`.
+pub fn job_keychain_label(job: &str, variable: &str) -> String {
+    format!("Rustle — {job} · {variable}")
+}
+
+/// Says why a job secret could not be read from the Keychain.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `variable` - The secret variable.
+/// * `error` - The Keychain's error, or `None` when nothing is stored.
+///
+/// # Returns
+/// Text such as `Keychain: access denied · TOKEN`.
+pub fn keychain_read_problem(
+    language: Language,
+    variable: &str,
+    error: Option<SecretError>,
+) -> String {
+    let reason = match (error, language) {
+        (None, Language::En) => "secret missing".to_string(),
+        (None, Language::Es) => "falta el secreto".to_string(),
+        (Some(SecretError::Denied), Language::En) => "access denied".to_string(),
+        (Some(SecretError::Denied), Language::Es) => "acceso denegado".to_string(),
+        (Some(SecretError::Unavailable), Language::En) => "not available".to_string(),
+        (Some(SecretError::Unavailable), Language::Es) => "no disponible".to_string(),
+        (Some(SecretError::Invalid), Language::En) => "secret damaged".to_string(),
+        (Some(SecretError::Invalid), Language::Es) => "secreto dañado".to_string(),
+        (Some(SecretError::Failed(code)), Language::En) => format!("failed ({code})"),
+        (Some(SecretError::Failed(code)), Language::Es) => format!("falló ({code})"),
+    };
+    keychain_failure(language, &format!("{reason} · {variable}"))
 }
 
 /// Says which step of a run is going.
@@ -927,6 +969,30 @@ mod tests {
             "{two}"
         );
         assert_eq!(keychain_label("Web"), "Rustle — Web");
+    }
+
+    #[test]
+    fn job_secret_texts_name_the_variable_and_the_reason() {
+        assert_eq!(
+            job_keychain_label("Deploy", "TOKEN"),
+            "Rustle — Deploy · TOKEN"
+        );
+        assert_eq!(
+            keychain_read_problem(Language::En, "TOKEN", None),
+            "Keychain: secret missing · TOKEN"
+        );
+        assert_eq!(
+            keychain_read_problem(Language::En, "TOKEN", Some(SecretError::Denied)),
+            "Keychain: access denied · TOKEN"
+        );
+        assert_eq!(
+            keychain_read_problem(Language::Es, "TOKEN", Some(SecretError::Unavailable)),
+            "Llavero: no disponible · TOKEN"
+        );
+        assert_eq!(
+            keychain_read_problem(Language::Es, "TOKEN", Some(SecretError::Failed(-1))),
+            "Llavero: falló (-1) · TOKEN"
+        );
     }
 
     #[test]

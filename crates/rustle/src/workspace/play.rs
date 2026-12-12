@@ -5,14 +5,18 @@ use gpui::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, spacing};
+use rustle_core::secret::Secret;
 use rustle_jobs::{Job, MIN_MASKED_CHARS, Trigger, ValueProblem, Variable, value_problem};
 use rustle_ui::button::{Button, ButtonVariant};
 use rustle_ui::input::{InputEvent, TextInput};
 use rustle_ui::overlay::Modal;
 use rustle_ui::state::{ToHsla, UiExt};
+use rustle_ui::switch::Switch;
 
 use super::Workspace;
 use crate::jobs::center::JobCenter;
+use crate::jobs::secrets::{ReadFailure, SecretChanges};
+use crate::remote::center::SecretChange;
 
 const PLAY_CONTEXT: &str = "JobPlay";
 const MAX_TAB_HOPS: usize = 128;
@@ -25,6 +29,8 @@ actions!(
 struct PlayField {
     name: String,
     secret: bool,
+    remember: bool,
+    failure: Option<String>,
     input: Entity<TextInput>,
     _subscription: Subscription,
 }
@@ -77,10 +83,16 @@ pub(super) fn starting_value(variable: &Variable) -> String {
 /// * `language` - The display language.
 /// * `value` - The field's text.
 /// * `secret` - True for a secret variable.
+/// * `remember` - True when the secret is to be kept in the Keychain.
 ///
 /// # Returns
 /// The problem with the value, else a hint for secrets, else `None`.
-pub(super) fn field_note(language: Language, value: &str, secret: bool) -> Option<FieldNote> {
+pub(super) fn field_note(
+    language: Language,
+    value: &str,
+    secret: bool,
+    remember: bool,
+) -> Option<FieldNote> {
     match value_problem(value) {
         Some(ValueProblem::Empty) | None => {}
         Some(problem) => return Some(FieldNote::Error(problem.message(language))),
@@ -89,12 +101,30 @@ pub(super) fn field_note(language: Language, value: &str, secret: bool) -> Optio
         return None;
     }
     let short = !value.is_empty() && value.chars().count() < MIN_MASKED_CHARS;
-    let hint = if short {
-        Text::ShortSecret
-    } else {
-        Text::SecretNotSaved
+    let hint = match (short, remember) {
+        (true, _) => Text::ShortSecret,
+        (false, true) => Text::SecretKeptHint,
+        (false, false) => Text::SecretNotSaved,
     };
     Some(FieldNote::Hint(text(language, hint).to_string()))
+}
+
+/// Picks the variables the run dialog asks for.
+///
+/// # Arguments
+/// * `job` - The job.
+/// * `failures` - The stored secrets that could not be read.
+///
+/// # Returns
+/// Each variable that is not a readable stored secret, in order.
+pub(super) fn asked_variables(job: &Job, failures: &[ReadFailure]) -> Vec<Variable> {
+    job.variables()
+        .into_iter()
+        .filter(|variable| {
+            let failed = failures.iter().any(|(name, _)| *name == variable.name);
+            !(variable.secret && variable.stored) || failed
+        })
+        .collect()
 }
 
 /// Tells whether every value may be used.
@@ -133,27 +163,60 @@ impl PlayDialog {
     fn ready(&self, cx: &App) -> bool {
         values_ready(self.fields.iter().map(|field| field.input.read(cx).text()))
     }
+
+    /// Lists the typed secrets to keep in the Keychain once the run starts.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// One write per secret field with Remember on.
+    fn remembered_secrets(&self, cx: &App) -> SecretChanges {
+        self.fields
+            .iter()
+            .filter(|field| field.secret && field.remember)
+            .filter_map(|field| {
+                let secret = Secret::from_text(field.input.read(cx).text()).ok()?;
+                Some((field.name.clone(), SecretChange::Set(secret)))
+            })
+            .collect()
+    }
 }
 
 impl Workspace {
-    /// Opens the dialog that asks for a job's variables and focuses its first field.
+    /// Opens the dialog that asks for a job's variables and focuses the first field to fill.
     ///
     /// # Arguments
     /// * `job` - The job.
+    /// * `values` - Values typed before, kept in their fields.
+    /// * `failures` - Stored secrets that could not be read, asked again with why.
+    /// * `remembered` - Secrets whose Remember switch starts on.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     pub(super) fn open_play_dialog(
         &mut self,
         job: Job,
+        values: Vec<(String, String)>,
+        failures: Vec<ReadFailure>,
+        remembered: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let fields: Vec<PlayField> = job
-            .variables()
+        let language = cx.language();
+        let fields: Vec<PlayField> = asked_variables(&job, &failures)
             .into_iter()
             .map(|variable| {
-                let value = starting_value(&variable);
+                let value = values
+                    .iter()
+                    .find(|(name, _)| *name == variable.name)
+                    .map(|(_, value)| value.clone())
+                    .unwrap_or_else(|| starting_value(&variable));
+                let failure = failures
+                    .iter()
+                    .find(|(name, _)| *name == variable.name)
+                    .map(|(name, error)| format::keychain_read_problem(language, name, *error));
                 let secret = variable.secret;
+                let remember = secret && (variable.stored || remembered.contains(&variable.name));
                 let input = cx.new(|cx| {
                     let input = TextInput::new(variable.name.clone(), cx).mono();
                     let mut input = if secret { input.masked() } else { input };
@@ -167,15 +230,39 @@ impl Workspace {
                 PlayField {
                     name: variable.name,
                     secret,
+                    remember,
+                    failure,
                     input,
                     _subscription: subscription,
                 }
             })
             .collect();
-        if let Some(first) = fields.first() {
+        let first = fields
+            .iter()
+            .find(|field| field.input.read(cx).text().is_empty())
+            .or(fields.first());
+        if let Some(first) = first {
             first.input.focus_handle(cx).focus(window, cx);
         }
         self.runs.play = Some(PlayDialog { job, fields });
+        cx.notify();
+    }
+
+    /// Turns a secret field's Remember switch on or off.
+    ///
+    /// # Arguments
+    /// * `name` - The variable.
+    /// * `remember` - True to keep the value in the Keychain.
+    /// * `cx` - The view's context.
+    fn set_play_remember(&mut self, name: &str, remember: bool, cx: &mut Context<Self>) {
+        if let Some(field) = self
+            .runs
+            .play
+            .as_mut()
+            .and_then(|dialog| dialog.fields.iter_mut().find(|field| field.name == name))
+        {
+            field.remember = remember;
+        }
         cx.notify();
     }
 
@@ -190,7 +277,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Runs the job with the dialog's values and remembers the ones that are not secret.
+    /// Runs the job with the dialog's values, remembering plain ones and the secrets marked for the Keychain.
     ///
     /// # Arguments
     /// * `window` - The main window.
@@ -203,6 +290,7 @@ impl Workspace {
             return;
         }
         let values = dialog.values(cx);
+        let secrets = dialog.remembered_secrets(cx);
         let remembered: Vec<(String, String)> = dialog
             .fields
             .iter()
@@ -216,7 +304,7 @@ impl Workspace {
             JobCenter::remember(cx, job.uid, remembered).detach();
         }
         self.focus_active(window, cx);
-        self.start_run(job, values, Trigger::Manual, window, cx);
+        self.run_with_secrets(job, values, Trigger::Manual, secrets, window, cx);
         cx.notify();
     }
 
@@ -271,13 +359,28 @@ impl Workspace {
         let theme = cx.theme().clone();
         let language = cx.language();
         let ready = dialog.ready(cx);
-        let fields = dialog.fields.iter().map(|field| {
-            let note = field_note(language, field.input.read(cx).text(), field.secret);
+        let fields = dialog.fields.iter().enumerate().map(|(index, field)| {
+            let typed = field.input.read(cx).text();
+            let note = match (&field.failure, typed.is_empty()) {
+                (Some(failure), true) => Some(FieldNote::Error(failure.clone())),
+                _ => field_note(language, typed, field.secret, field.remember),
+            };
             let (line, color) = match note {
                 Some(FieldNote::Error(line)) => (Some(line), theme.status.error),
                 Some(FieldNote::Hint(line)) => (Some(line), theme.text.tertiary),
                 None => (None, theme.text.tertiary),
             };
+            let name = field.name.clone();
+            let entity = cx.entity().downgrade();
+            let remember = field.secret.then(|| {
+                Switch::new(("job-play-remember", index), field.remember)
+                    .label(cx.tr(Text::RememberInKeychain))
+                    .on_toggle(move |remember, _, cx| {
+                        entity
+                            .update(cx, |this, cx| this.set_play_remember(&name, *remember, cx))
+                            .ok();
+                    })
+            });
             div()
                 .flex()
                 .flex_col()
@@ -295,6 +398,7 @@ impl Workspace {
                         .text_color(color.hsla())
                         .child(line)
                 }))
+                .children(remember)
         });
         let entity = cx.entity().downgrade();
         let modal = Modal::new(
@@ -356,6 +460,7 @@ mod tests {
             name: "target".to_string(),
             default: default.map(str::to_string),
             secret,
+            stored: false,
             last: last.map(str::to_string),
         }
     }
@@ -386,25 +491,77 @@ mod tests {
 
     #[test]
     fn notes_explain_problems_and_how_secrets_are_kept() {
-        assert_eq!(field_note(Language::En, "", false), None);
-        assert_eq!(field_note(Language::En, "prod", false), None);
+        assert_eq!(field_note(Language::En, "", false, false), None);
+        assert_eq!(field_note(Language::En, "prod", false, true), None);
         assert!(matches!(
-            field_note(Language::Es, "a\nb", false),
+            field_note(Language::Es, "a\nb", false, false),
             Some(FieldNote::Error(_))
         ));
         assert_eq!(
-            field_note(Language::En, "", true),
+            field_note(Language::En, "", true, false),
             Some(FieldNote::Hint("Secret · not saved".to_string()))
         );
         assert_eq!(
-            field_note(Language::Es, "abc", true),
+            field_note(Language::Es, "abc", true, true),
             Some(FieldNote::Hint(
                 "Con menos de 4 caracteres no se oculta en el registro".to_string()
             ))
         );
         assert_eq!(
-            field_note(Language::En, "abcd", true),
+            field_note(Language::En, "abcd", true, false),
             Some(FieldNote::Hint("Secret · not saved".to_string()))
+        );
+        assert_eq!(
+            field_note(Language::En, "abcd", true, true),
+            Some(FieldNote::Hint(
+                "Kept in your Keychain; runs use it without asking.".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_dialog_skips_stored_secrets_unless_they_could_not_be_read() {
+        let job = Job {
+            uid: rustle_jobs::JobUid::from_bytes([1; 16]),
+            name: "Deploy".to_string(),
+            description: String::new(),
+            steps: vec![rustle_jobs::Step::new(
+                "deploy {{target}} {{token}} {{key}}",
+            )],
+            variables: Vec::new(),
+            env: Vec::new(),
+            cwd: String::new(),
+            mode: rustle_jobs::Mode::Visible,
+            schedule: rustle_jobs::Schedule::Off,
+            created_ms: 0,
+            updated_ms: 0,
+        };
+        let job = Job {
+            variables: vec![
+                Variable::named("target"),
+                Variable {
+                    secret: true,
+                    stored: true,
+                    ..Variable::named("token")
+                },
+                Variable {
+                    secret: true,
+                    ..Variable::named("key")
+                },
+            ],
+            ..job
+        };
+        let names = |variables: Vec<Variable>| -> Vec<String> {
+            variables
+                .into_iter()
+                .map(|variable| variable.name)
+                .collect()
+        };
+        assert_eq!(names(asked_variables(&job, &[])), ["target", "key"]);
+        let failed = vec![("token".to_string(), None)];
+        assert_eq!(
+            names(asked_variables(&job, &failed)),
+            ["target", "token", "key"]
         );
     }
 }

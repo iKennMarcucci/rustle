@@ -149,7 +149,7 @@ impl Workspace {
         self.schedules.scheduler.wake_in(now_ms())
     }
 
-    /// Starts a scheduled run with each variable's default.
+    /// Starts a scheduled run with each variable's default and the secrets in the Keychain.
     ///
     /// # Arguments
     /// * `uid` - The job.
@@ -160,6 +160,6 @@ impl Workspace {
             return;
         };
         let values = default_values(&job);
-        self.start_run(job, values, Trigger::Scheduled, window, cx);
+        self.run_with_secrets(job, values, Trigger::Scheduled, Vec::new(), window, cx);
     }
 }

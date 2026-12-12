@@ -418,6 +418,11 @@ pub enum Text {
     CopyToRustle,
     CopyAlias,
     RemoteOutputNotKept,
+    RememberInKeychain,
+    SecretKeptHint,
+    SecretValuePlaceholder,
+    JobSecretSaveFailed,
+    JobSecretRemoveFailed,
 }
 
 /// Returns the user-facing string for a key in a language.
@@ -808,6 +813,13 @@ fn english(key: Text) -> &'static str {
         Text::CopyToRustle => "Copy to Rustle",
         Text::CopyAlias => "Copy Alias",
         Text::RemoteOutputNotKept => "Remote output is not kept",
+        Text::RememberInKeychain => "Remember in Keychain",
+        Text::SecretKeptHint => "Kept in your Keychain; runs use it without asking.",
+        Text::SecretValuePlaceholder => "Secret value",
+        Text::JobSecretSaveFailed => "The job was saved, but not its secret",
+        Text::JobSecretRemoveFailed => {
+            "The job was saved, but its old secret is still in the Keychain"
+        }
     }
 }
 
@@ -1188,6 +1200,13 @@ fn spanish(key: Text) -> &'static str {
         Text::CopyToRustle => "Copiar a Rustle",
         Text::CopyAlias => "Copiar alias",
         Text::RemoteOutputNotKept => "La salida remota no se guarda",
+        Text::RememberInKeychain => "Recordar en el Llavero",
+        Text::SecretKeptHint => "Se guarda en tu Llavero; las ejecuciones lo usan sin preguntar.",
+        Text::SecretValuePlaceholder => "Valor del secreto",
+        Text::JobSecretSaveFailed => "La tarea se guardó, pero no su secreto",
+        Text::JobSecretRemoveFailed => {
+            "La tarea se guardó, pero su secreto anterior sigue en el Llavero"
+        }
     }
 }
 

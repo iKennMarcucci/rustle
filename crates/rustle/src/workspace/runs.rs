@@ -11,6 +11,7 @@ use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::ids::SessionId;
 use rustle_core::metrics::{font_size, size, spacing};
+use rustle_core::secret::SecretError;
 use rustle_jobs::{
     After, Budget, Job, JobStore, JobUid, Mode, NewRun, Outcome, RunStatus, RunSummary, RunUid,
     State, Trigger, resolve,
@@ -30,7 +31,11 @@ use crate::jobs::center::JobCenter;
 use crate::jobs::environment::{EnvCache, EnvSource, job_env, step_shell};
 use crate::jobs::live::{NoticeReceiver, fit_frame, notices};
 use crate::jobs::runner::{DEFAULT_SIZE, RunHandle, RunNotice, RunSpec, Timings};
+use crate::jobs::secrets::{
+    ReadFailure, SecretChanges, needed_secrets, on_keychain, read_secrets, write_secrets,
+};
 use crate::recorder::{Recorder, now_ms, random_bytes};
+use crate::remote::center::SecretChange;
 use crate::terminal::{TerminalPane, palette};
 
 pub(super) const FRAME: Duration = Duration::from_micros(3_333);
@@ -48,6 +53,13 @@ pub(super) enum RunConfirm {
 pub(super) enum AfterStop {
     Quit,
     Reset,
+}
+
+struct RunStart {
+    job: Job,
+    values: Vec<(String, String)>,
+    trigger: Trigger,
+    remember: SecretChanges,
 }
 
 pub(super) struct LiveRun {
@@ -462,51 +474,226 @@ impl Workspace {
         let Some(job) = JobCenter::job(cx, &uid) else {
             return;
         };
-        if job.variables().is_empty() {
-            self.start_run(job, Vec::new(), Trigger::Manual, window, cx);
+        let asks = job
+            .variables()
+            .iter()
+            .any(|variable| !(variable.secret && variable.stored));
+        if asks {
+            self.open_play_dialog(job, Vec::new(), Vec::new(), Vec::new(), window, cx);
         } else {
-            self.open_play_dialog(job, window, cx);
+            self.run_with_secrets(job, Vec::new(), Trigger::Manual, Vec::new(), window, cx);
         }
         cx.notify();
     }
 
-    /// Fills in a job and starts it once the login environment is known.
+    /// Reads a job's stored secrets, then starts it; a secret that cannot be read is asked again or fails the run.
     ///
     /// # Arguments
-    /// * `job` - The job, as it is now; later edits do not touch the run.
-    /// * `values` - One value per variable.
+    /// * `job` - The job.
+    /// * `values` - The values it already has.
     /// * `trigger` - Manual or scheduled.
+    /// * `remember` - Typed secrets to keep in the Keychain once the run has started.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
-    pub(super) fn start_run(
+    pub(super) fn run_with_secrets(
         &mut self,
         job: Job,
         values: Vec<(String, String)>,
         trigger: Trigger,
+        remember: SecretChanges,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.job_busy(&job.uid) {
             return;
         }
-        let home = home_dir();
-        let (Ok(resolved), Ok(bytes)) = (
-            resolve(&job, &values, &home.to_string_lossy()),
-            random_bytes(),
-        ) else {
-            let message = cx.tr(Text::RunStartFailed);
-            self.toasts
-                .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));
+        let (stored, missing) = needed_secrets(&job, &values);
+        let start = RunStart {
+            job,
+            values,
+            trigger,
+            remember,
+        };
+        if stored.is_empty() && missing.is_empty() {
+            self.start_and_remember(start, window, cx);
+            return;
+        }
+        let uid = start.job.uid;
+        let fallback = (
+            Vec::new(),
+            stored
+                .iter()
+                .map(|name| (name.clone(), Some(SecretError::Unavailable)))
+                .collect(),
+        );
+        let work = on_keychain(cx, fallback, move |store| {
+            read_secrets(store, &uid, &stored)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (read, mut failures) = work.await;
+            failures.extend(missing.into_iter().map(|name| (name, None)));
+            this.update_in(cx, |this, window, cx| {
+                this.secrets_read(start, read, failures, window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Starts a run with the secrets read, or handles the ones that could not be read.
+    ///
+    /// # Arguments
+    /// * `start` - The run to start.
+    /// * `read` - The secrets read from the Keychain.
+    /// * `failures` - The secrets that could not be read, with why.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn secrets_read(
+        &mut self,
+        mut start: RunStart,
+        read: Vec<(String, String)>,
+        failures: Vec<ReadFailure>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((name, error)) = failures.first() {
+            let RunStart {
+                job,
+                values,
+                trigger,
+                remember,
+            } = start;
+            if trigger == Trigger::Manual {
+                let remembered = remember.into_iter().map(|(name, _)| name).collect();
+                self.open_play_dialog(job, values, failures, remembered, window, cx);
+            } else {
+                let reason = format::keychain_read_problem(cx.language(), name, *error);
+                self.fail_run_start(job, trigger, reason, window, cx);
+            }
+            return;
+        }
+        start.values.extend(read);
+        self.start_and_remember(start, window, cx);
+    }
+
+    /// Starts a run, then keeps the typed secrets the user asked to remember.
+    ///
+    /// # Arguments
+    /// * `start` - The run to start.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn start_and_remember(&mut self, start: RunStart, window: &mut Window, cx: &mut Context<Self>) {
+        let RunStart {
+            job,
+            values,
+            trigger,
+            remember,
+        } = start;
+        let (uid, name) = (job.uid, job.name.clone());
+        if !self.start_run(job, values, trigger, window, cx) || remember.is_empty() {
+            return;
+        }
+        let fallback = remember
+            .iter()
+            .map(|(variable, change)| {
+                (
+                    variable.clone(),
+                    change.clone(),
+                    Err(SecretError::Unavailable),
+                )
+            })
+            .collect();
+        let work = on_keychain(cx, fallback, move |store| {
+            write_secrets(store, &uid, &name, remember)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let outcomes = work.await;
+            this.update(cx, |this, cx| this.secrets_remembered(uid, outcomes, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Marks the remembered secrets stored and says which could not be kept.
+    ///
+    /// # Arguments
+    /// * `job` - The job.
+    /// * `outcomes` - Each write with its result.
+    /// * `cx` - The view's context.
+    fn secrets_remembered(
+        &mut self,
+        job: JobUid,
+        outcomes: Vec<(String, SecretChange, Result<(), SecretError>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let language = cx.language();
+        let mut written = Vec::new();
+        for (name, _, result) in outcomes {
+            match result {
+                Ok(()) => written.push(name),
+                Err(error) => {
+                    let message =
+                        format::secret_not_saved(language, &name, &error.message(language));
+                    self.toasts
+                        .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));
+                }
+            }
+        }
+        if written.is_empty() {
+            return;
+        }
+        let task = JobCenter::mark_stored(cx, job, written, true);
+        cx.spawn(async move |this, cx| {
+            if let Err(message) = task.await {
+                this.update(cx, |this, cx| {
+                    this.toasts
+                        .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Records a run that could not start, with the reason in its history.
+    ///
+    /// # Arguments
+    /// * `job` - The job.
+    /// * `trigger` - Manual or scheduled.
+    /// * `reason` - Why it could not start.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn fail_run_start(
+        &mut self,
+        job: Job,
+        trigger: Trigger,
+        reason: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(uid) = self.add_run(&job, Vec::new(), cx) else {
             return;
         };
-        let uid = RunUid::from_bytes(bytes);
-        let size = self
-            .active_pane()
-            .and_then(|pane| pane.read(cx).grid_size())
-            .unwrap_or(DEFAULT_SIZE);
-        let palette = palette(cx.theme());
-        let notice = cx.tr(Text::EnvNotCaptured).to_string();
-        let show = (job.mode == Mode::Visible).then_some(trigger == Trigger::Manual);
+        self.record_run_start(uid, trigger, cx);
+        self.run_finished(uid, Outcome::CouldNotStart { step: 0, reason }, window, cx);
+    }
+
+    /// Adds a run that is starting to the live list.
+    ///
+    /// # Arguments
+    /// * `job` - The job, as it is now.
+    /// * `secrets` - The run's secret values, to mask in its output.
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The run's id, or `None` when the random source cannot be read.
+    fn add_run(
+        &mut self,
+        job: &Job,
+        secrets: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<RunUid> {
+        let uid = RunUid::from_bytes(random_bytes().ok()?);
         let now = Instant::now();
         self.runs
             .list
@@ -524,13 +711,82 @@ impl Workspace {
             changed: now,
             started_ms: now_ms(),
             finished_ms: None,
-            secrets: resolved.secrets.clone(),
+            secrets,
             budget: Arc::default(),
             session: None,
             cancelled: false,
             _bridge: None,
         });
         self.ensure_ticker(cx);
+        Some(uid)
+    }
+
+    /// Writes a run's start to the history.
+    ///
+    /// # Arguments
+    /// * `uid` - The run.
+    /// * `trigger` - Manual or scheduled.
+    /// * `cx` - The view's context.
+    fn record_run_start(&self, uid: RunUid, trigger: Trigger, cx: &Context<Self>) {
+        let Some(run) = self.run_of(uid) else {
+            return;
+        };
+        let new = NewRun {
+            uid,
+            job: run.job.uid,
+            trigger,
+            started_ms: run.started_ms,
+        };
+        if let Some(recorder) = cx.try_global::<Recorder>() {
+            recorder.write(move |library| {
+                library.store_mut().start_run(&new).ok();
+                Ok(())
+            });
+        }
+    }
+
+    /// Fills in a job and starts it once the login environment is known.
+    ///
+    /// # Arguments
+    /// * `job` - The job, as it is now; later edits do not touch the run.
+    /// * `values` - One value per variable.
+    /// * `trigger` - Manual or scheduled.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// True when the run was added; false when the job is busy or could not be filled in.
+    fn start_run(
+        &mut self,
+        job: Job,
+        values: Vec<(String, String)>,
+        trigger: Trigger,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.job_busy(&job.uid) {
+            return false;
+        }
+        let home = home_dir();
+        let added = resolve(&job, &values, &home.to_string_lossy())
+            .ok()
+            .and_then(|resolved| {
+                let uid = self.add_run(&job, resolved.secrets.clone(), cx)?;
+                Some((uid, resolved))
+            });
+        let Some((uid, resolved)) = added else {
+            let message = cx.tr(Text::RunStartFailed);
+            self.toasts
+                .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));
+            return false;
+        };
+        let size = self
+            .active_pane()
+            .and_then(|pane| pane.read(cx).grid_size())
+            .unwrap_or(DEFAULT_SIZE);
+        let palette = palette(cx.theme());
+        let notice = cx.tr(Text::EnvNotCaptured).to_string();
+        let show = (job.mode == Mode::Visible).then_some(trigger == Trigger::Manual);
         let env = Arc::clone(&self.runs.env);
         let name = job.name;
         cx.spawn_in(window, async move |this, cx| {
@@ -562,6 +818,7 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+        true
     }
 
     /// Records a run and starts its thread, unless it was cancelled while the environment was read.
@@ -591,18 +848,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let new = NewRun {
-            uid,
-            job: run.job.uid,
-            trigger,
-            started_ms: run.started_ms,
-        };
-        if let Some(recorder) = cx.try_global::<Recorder>() {
-            recorder.write(move |library| {
-                library.store_mut().start_run(&new).ok();
-                Ok(())
-            });
-        }
+        self.record_run_start(uid, trigger, cx);
         let (observer, receiver) = notices();
         match RunHandle::start(spec, observer) {
             Ok(handle) => {

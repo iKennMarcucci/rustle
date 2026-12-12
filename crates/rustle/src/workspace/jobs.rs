@@ -6,6 +6,7 @@ use gpui::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing, terminal_font};
+use rustle_core::secret::SecretError;
 use rustle_jobs::{Job, JobUid, Mode, Policy, RunUid, describe};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
@@ -20,7 +21,11 @@ use super::run_history::RunMenu;
 use super::runs::job_line;
 use super::schedule::next_run_line;
 use crate::jobs::center::{JobCenter, Load};
+use crate::jobs::secrets::{
+    SecretChanges, before_writes, on_keychain, remove_secrets, write_secrets,
+};
 use crate::recorder::now_ms;
+use crate::remote::center::SecretChange;
 
 const EDITOR_TERMINAL_MIN: f32 = 320.0;
 
@@ -41,6 +46,30 @@ pub(super) fn drawn_sidebar_width(chosen: Pixels, editing: bool, window: Pixels)
     px(f32::from(chosen).max(size::SIDEBAR_MAX.min(room)))
 }
 
+/// Names what failed for a job change.
+///
+/// # Arguments
+/// * `change` - The change that failed.
+///
+/// # Returns
+/// The title of its toast and banner.
+fn change_failed_title(change: &JobChange) -> Text {
+    match change {
+        JobChange::Save(..) => Text::JobSaveFailed,
+        JobChange::Delete(_) => Text::JobDeleteFailed,
+        JobChange::Secrets { changes, .. } => {
+            if changes
+                .iter()
+                .any(|(_, change)| matches!(change, SecretChange::Set(_)))
+            {
+                Text::JobSecretSaveFailed
+            } else {
+                Text::JobSecretRemoveFailed
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum JobConfirm {
     Delete(JobUid),
@@ -51,7 +80,12 @@ pub(super) enum JobConfirm {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum JobChange {
-    Save(Job),
+    Save(Job, SecretChanges),
+    Secrets {
+        job: JobUid,
+        name: String,
+        changes: SecretChanges,
+    },
     Delete(JobUid),
 }
 
@@ -319,10 +353,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Writes a save or a delete on the store thread, then shows the result.
+    /// Writes a save, its Keychain changes or a delete, then shows the result.
     ///
     /// # Arguments
-    /// * `change` - The save or delete.
+    /// * `change` - The save, the secrets or the delete.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     pub(super) fn apply_job_change(
@@ -332,25 +366,168 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.jobs.saving = true;
-        let task = match &change {
-            JobChange::Save(job) => JobCenter::save(cx, job.clone()),
-            JobChange::Delete(uid) => JobCenter::delete(cx, *uid),
-        };
+        match change {
+            JobChange::Save(job, secrets) => self.save_job_row(job, secrets, window, cx),
+            JobChange::Secrets { job, name, changes } => {
+                self.write_job_secrets(job, name, changes, window, cx)
+            }
+            JobChange::Delete(uid) => self.delete_job_secrets(uid, window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Saves a job's row, then writes its secrets to the Keychain when it has changes.
+    ///
+    /// # Arguments
+    /// * `job` - The job.
+    /// * `secrets` - Its Keychain changes.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn save_job_row(
+        &mut self,
+        job: Job,
+        secrets: SecretChanges,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let task = JobCenter::save(cx, before_writes(job.clone(), &secrets));
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {
-                this.job_change_done(change, result, window, cx)
+                if result.is_ok() && !secrets.is_empty() {
+                    let (uid, name) = (job.uid, job.name.clone());
+                    this.apply_job_change(
+                        JobChange::Secrets {
+                            job: uid,
+                            name,
+                            changes: secrets,
+                        },
+                        window,
+                        cx,
+                    );
+                } else {
+                    this.job_change_done(JobChange::Save(job, secrets), result, window, cx);
+                }
             })
             .ok();
         })
         .detach();
-        cx.notify();
     }
 
-    /// Shows what a save or delete did.
+    /// Writes a job's secret changes to the Keychain and marks the written ones stored.
     ///
     /// # Arguments
-    /// * `change` - The save or delete.
+    /// * `job` - The job.
+    /// * `name` - Its name, for the items' labels.
+    /// * `changes` - The writes and removals.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn write_job_secrets(
+        &mut self,
+        job: JobUid,
+        name: String,
+        changes: SecretChanges,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fallback = changes
+            .iter()
+            .map(|(variable, change)| {
+                (
+                    variable.clone(),
+                    change.clone(),
+                    Err(SecretError::Unavailable),
+                )
+            })
+            .collect();
+        let label = name.clone();
+        let work = on_keychain(cx, fallback, move |store| {
+            write_secrets(store, &job, &label, changes)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let outcomes = work.await;
+            let written: Vec<String> = outcomes
+                .iter()
+                .filter(|(_, change, result)| {
+                    result.is_ok() && matches!(change, SecretChange::Set(_))
+                })
+                .map(|(variable, _, _)| variable.clone())
+                .collect();
+            let error = outcomes.iter().find_map(|(_, _, result)| result.err());
+            let failed: SecretChanges = outcomes
+                .into_iter()
+                .filter(|(_, _, result)| result.is_err())
+                .map(|(variable, change, _)| (variable, change))
+                .collect();
+            let marked = match this.update(cx, |_, cx| {
+                (!written.is_empty()).then(|| JobCenter::mark_stored(cx, job, written, true))
+            }) {
+                Ok(Some(task)) => task.await,
+                _ => Ok(()),
+            };
+            this.update_in(cx, |this, window, cx| {
+                let result = match (error, marked) {
+                    (Some(error), _) => Err(error.message(cx.language())),
+                    (None, Err(message)) => Err(message),
+                    (None, Ok(())) => Ok(()),
+                };
+                let change = JobChange::Secrets {
+                    job,
+                    name,
+                    changes: failed,
+                };
+                this.job_change_done(change, result, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Removes a job's Keychain items, then its rows; a refusal keeps the job.
+    ///
+    /// # Arguments
+    /// * `uid` - The job.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn delete_job_secrets(&mut self, uid: JobUid, window: &mut Window, cx: &mut Context<Self>) {
+        let names: Vec<String> = JobCenter::job(cx, &uid)
+            .map(|job| {
+                job.variables
+                    .into_iter()
+                    .filter(|variable| variable.secret)
+                    .map(|variable| variable.name)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let work = on_keychain(cx, Ok(()), move |store| remove_secrets(store, &uid, &names));
+        cx.spawn_in(window, async move |this, cx| {
+            let removed = work.await;
+            this.update_in(cx, |this, window, cx| match removed {
+                Ok(()) => {
+                    let task = JobCenter::delete(cx, uid);
+                    cx.spawn_in(window, async move |this, cx| {
+                        let result = task.await;
+                        this.update_in(cx, |this, window, cx| {
+                            this.job_change_done(JobChange::Delete(uid), result, window, cx)
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+                Err(error) => {
+                    let message = error.message(cx.language());
+                    this.job_change_done(JobChange::Delete(uid), Err(message), window, cx)
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Shows what a save, a secret write or a delete did.
+    ///
+    /// # Arguments
+    /// * `change` - The save, the secrets or the delete.
     /// * `result` - Nothing, or the failure text.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
@@ -366,7 +543,7 @@ impl Workspace {
             Ok(()) => {
                 self.jobs.failure = None;
                 match &change {
-                    JobChange::Save(_) => {
+                    JobChange::Save(..) | JobChange::Secrets { .. } => {
                         if self.jobs.form.is_some() {
                             self.close_job_form(window, cx);
                         }
@@ -387,11 +564,10 @@ impl Workspace {
                 }
             }
             Err(message) => {
-                let title = match change {
-                    JobChange::Save(_) => Text::JobSaveFailed,
-                    JobChange::Delete(_) => Text::JobDeleteFailed,
-                };
-                let toast = cx.tr(title);
+                if matches!(change, JobChange::Secrets { .. }) && self.jobs.form.is_some() {
+                    self.close_job_form(window, cx);
+                }
+                let toast = cx.tr(change_failed_title(&change));
                 self.toasts
                     .update(cx, |toasts, cx| toasts.push(ToastKind::Error, toast, cx));
                 self.jobs.failure = Some(JobFailure { change, message });
@@ -576,12 +752,8 @@ impl Workspace {
     pub(super) fn render_jobs_banner(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let busy = self.jobs.saving;
         if let Some(failure) = &self.jobs.failure {
-            let title = match failure.change {
-                JobChange::Save(_) => Text::JobSaveFailed,
-                JobChange::Delete(_) => Text::JobDeleteFailed,
-            };
             return Some(failure_banner(
-                cx.tr(title).into(),
+                cx.tr(change_failed_title(&failure.change)).into(),
                 failure.message.clone(),
                 busy,
                 cx.listener(|this, _, window, cx| this.retry_job_change(window, cx)),
