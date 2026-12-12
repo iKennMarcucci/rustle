@@ -1,7 +1,8 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
+use crate::sign::sign;
 use crate::util::{VERSION, XResult, cargo, io_context, output, run, workspace_root};
 
 pub const APP_NAME: &str = "Rustle.app";
@@ -14,7 +15,7 @@ pub fn dmg_name() -> String {
     format!("Rustle-{VERSION}-arm64.dmg")
 }
 
-/// Builds the release binary and assembles the ad-hoc signed application bundle.
+/// Builds the release binary and assembles the signed application bundle.
 ///
 /// # Returns
 /// The path of `dist/Rustle.app`.
@@ -46,32 +47,6 @@ pub fn bundle() -> XResult<PathBuf> {
     sign(&app, &root.join("packaging/Rustle.entitlements"))?;
     println!("bundle: {}", app.display());
     Ok(app)
-}
-
-/// Signs a bundle ad hoc with the hardened runtime and verifies the signature.
-///
-/// # Arguments
-/// * `app` - Path of the application bundle.
-/// * `entitlements` - Path of the entitlements property list.
-///
-/// # Errors
-/// Returns an error when `codesign` fails to sign or verify.
-fn sign(app: &Path, entitlements: &Path) -> XResult<()> {
-    run(Command::new("codesign")
-        .args([
-            "--force",
-            "--options",
-            "runtime",
-            "--timestamp=none",
-            "--sign",
-            "-",
-        ])
-        .arg("--entitlements")
-        .arg(entitlements)
-        .arg(app))?;
-    run(Command::new("codesign")
-        .args(["--verify", "--strict", "--verbose=2"])
-        .arg(app))
 }
 
 /// Builds the bundle and packs it into a compressed disk image with its checksum file.
