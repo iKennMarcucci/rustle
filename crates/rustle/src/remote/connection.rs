@@ -382,8 +382,8 @@ impl Link {
                 (self.observer)(ConnectionNotice::Started);
             }
             Err(error) => {
-                self.close_block(&format!("{}: {error}", attempt.program.display()));
                 (attempt.ended)(FAILED_TO_START);
+                self.close_block(&format!("{}: {error}", attempt.program.display()));
             }
         }
     }
