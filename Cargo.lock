@@ -4000,6 +4000,9 @@ dependencies = [
 [[package]]
 name = "rustle-remote"
 version = "0.0.0"
+dependencies = [
+ "rustle-core",
+]
 
 [[package]]
 name = "rustle-session"
