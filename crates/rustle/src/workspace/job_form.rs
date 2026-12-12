@@ -586,7 +586,7 @@ fn env_row(key: u64, env: &EnvVar, cx: &mut Context<Workspace>) -> EnvRow {
 ///
 /// # Returns
 /// The title.
-fn form_label(label: &str, cx: &App) -> AnyElement {
+pub(super) fn form_label(label: &str, cx: &App) -> AnyElement {
     div()
         .text_size(px(font_size::SM))
         .text_color(cx.theme().text.secondary.hsla())
@@ -602,7 +602,7 @@ fn form_label(label: &str, cx: &App) -> AnyElement {
 ///
 /// # Returns
 /// The line, or `None` without a message.
-fn message_line(message: Option<FieldMessage>, cx: &App) -> Option<AnyElement> {
+pub(super) fn message_line(message: Option<FieldMessage>, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     let (text, color) = match message? {
         FieldMessage::Error(text) => (text, theme.status.error),

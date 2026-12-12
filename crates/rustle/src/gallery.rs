@@ -19,6 +19,7 @@ use rustle_ui::list::{EmptyState, ListRow, Segmented, Status, StatusDot, TabSpec
 use rustle_ui::overlay::{
     MenuAction, MenuEntry, Modal, PopoverMenu, ToastKind, ToastStack, toast_stack,
 };
+use rustle_ui::picker::{PathField, Picker};
 use rustle_ui::state::{
     ToHsla, UiExt, UiState, appearance_of, set_click_muted, set_system_appearance,
 };
@@ -76,6 +77,7 @@ pub struct Gallery {
     command: Entity<TextInput>,
     invalid: Entity<TextInput>,
     secret: Entity<TextInput>,
+    path: Entity<TextInput>,
     notifications: bool,
     compact: bool,
     tab: usize,
@@ -115,6 +117,7 @@ impl Gallery {
             input.set_text("hunter22", cx);
             input
         });
+        let path = cx.new(|cx| TextInput::new("~/.ssh/id_ed25519", cx).mono());
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
@@ -137,6 +140,7 @@ impl Gallery {
             command,
             invalid,
             secret,
+            path,
             notifications: true,
             compact: false,
             tab: 0,
@@ -445,6 +449,13 @@ impl Gallery {
             (Icon::ArrowDown, Text::MoveDown),
             (Icon::History, Text::JobRuns),
             (Icon::Duplicate, Text::Duplicate),
+            (Icon::Gear, Text::EditHost),
+            (Icon::Key, Text::AuthKey),
+            (Icon::Lock, Text::SecretStoredMark),
+            (Icon::Server, Text::HostAddress),
+            (Icon::Plug, Text::Connect),
+            (Icon::Unplug, Text::Disconnect),
+            (Icon::Jump, Text::JumpHost),
         ];
         div()
             .flex()
@@ -548,6 +559,48 @@ impl Gallery {
                         Switch::new("switch-disabled", true)
                             .label(cx.tr(Text::Disabled))
                             .disabled(true),
+                    ),
+            )
+            .child(
+                row()
+                    .gap(px(spacing::S16))
+                    .items_start()
+                    .child(
+                        div().w(px(220.0)).child(Field::new(
+                            cx.tr(Text::JumpHost),
+                            Picker::new("gallery-picker", cx.tr(Text::JumpNone))
+                                .icon(Icon::Jump)
+                                .muted(true)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.menu_at = Some(window.mouse_position());
+                                    cx.notify();
+                                })),
+                        )),
+                    )
+                    .child(
+                        div().w(px(220.0)).child(Field::new(
+                            cx.tr(Text::JumpHost),
+                            Picker::new("gallery-picker-invalid", "Bastion")
+                                .icon(Icon::Jump)
+                                .invalid(true),
+                        )),
+                    )
+                    .child(
+                        div().w(px(340.0)).child(Field::new(
+                            cx.tr(Text::IdentityFile),
+                            PathField::new(
+                                "gallery-path",
+                                self.path.clone(),
+                                cx.tr(Text::ChooseFile),
+                            )
+                            .on_choose(cx.listener(
+                                |this, _, _, cx| {
+                                    this.path.update(cx, |input, cx| {
+                                        input.set_text("~/.ssh/id_ed25519", cx)
+                                    });
+                                },
+                            )),
+                        )),
                     ),
             )
             .child(

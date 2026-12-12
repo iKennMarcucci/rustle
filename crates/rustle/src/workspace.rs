@@ -1,5 +1,7 @@
 mod aliases;
 mod history;
+mod host_form;
+mod hosts;
 mod job_form;
 mod jobs;
 mod play;
@@ -43,10 +45,13 @@ use crate::aliases::AliasBook;
 use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area};
 use crate::jobs::center::JobCenter;
 use crate::recorder::{Recorder, new_uid, now_ms};
+use crate::remote::center::HostCenter;
 use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
 
 use aliases::AliasTab;
 use history::History;
+use host_form::HostSeed;
+use hosts::HostsTab;
 use job_form::Seed;
 use jobs::JobsTab;
 use runs::{RunConfirm, Runs};
@@ -278,6 +283,7 @@ pub struct Workspace {
     history: History,
     aliases: AliasTab,
     jobs: JobsTab,
+    hosts: HostsTab,
     runs: Runs,
     schedules: Schedules,
     toasts: Entity<ToastStack>,
@@ -292,6 +298,7 @@ pub fn bind_keys(cx: &mut App) {
     history::bind_keys(cx);
     aliases::bind_keys(cx);
     job_form::bind_keys(cx);
+    host_form::bind_keys(cx);
     play::bind_keys(cx);
 }
 
@@ -337,6 +344,7 @@ impl Workspace {
                 this.sync_scheduler(window, cx);
                 cx.notify();
             }),
+            cx.observe_global::<HostCenter>(|_, cx| cx.notify()),
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -353,6 +361,7 @@ impl Workspace {
             history: History::new(cx.focus_handle()),
             aliases: AliasTab::new(cx.focus_handle()),
             jobs: JobsTab::new(cx.focus_handle()),
+            hosts: HostsTab::new(cx.focus_handle()),
             runs: Runs::new(cx.focus_handle()),
             schedules: Schedules::default(),
             toasts: toast_stack(cx),
@@ -989,6 +998,9 @@ impl Workspace {
         if tab == SidebarTab::Jobs {
             JobCenter::reload(cx);
         }
+        if tab == SidebarTab::Control {
+            HostCenter::reload(cx);
+        }
         if !self.sidebar_open {
             self.toggle_sidebar(cx);
         }
@@ -1005,7 +1017,7 @@ impl Workspace {
             SidebarTab::Sessions => self.new_session(false, window, cx),
             SidebarTab::Alias => self.open_alias_form(None, window, cx),
             SidebarTab::Jobs => self.open_job_form(Seed::New, window, cx),
-            SidebarTab::Control => self.coming_soon(cx),
+            SidebarTab::Control => self.open_host_form(HostSeed::New, window, cx),
         }
     }
 
@@ -1105,7 +1117,8 @@ impl Workspace {
             }
             SidebarTab::Alias => self.render_aliases(cx),
             SidebarTab::Jobs => self.render_jobs(cx),
-            SidebarTab::Sessions | SidebarTab::Control => self.render_empty_state(cx),
+            SidebarTab::Control => self.render_hosts(cx),
+            SidebarTab::Sessions => self.render_empty_state(cx),
         }
     }
 
@@ -1144,7 +1157,11 @@ impl Workspace {
     /// The sidebar, animated while opening or closing.
     fn render_sidebar(&mut self, viewport: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let editing = matches!(self.tab, SidebarTab::Jobs) && self.jobs.form.is_some();
+        let editing = match self.tab {
+            SidebarTab::Jobs => self.jobs.form.is_some(),
+            SidebarTab::Control => self.hosts.editing(),
+            SidebarTab::Sessions | SidebarTab::Alias => false,
+        };
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let tabs = SidebarTab::ALL
             .iter()
@@ -1160,7 +1177,8 @@ impl Workspace {
         let page = match self.tab {
             SidebarTab::Alias if self.aliases.editing() => Some(self.render_alias_form(cx)),
             SidebarTab::Jobs => self.render_job_page(cx),
-            SidebarTab::Sessions | SidebarTab::Alias | SidebarTab::Control => None,
+            SidebarTab::Control => self.render_host_page(cx),
+            SidebarTab::Sessions | SidebarTab::Alias => None,
         };
         let form_open = page.is_some();
         let inner = div()

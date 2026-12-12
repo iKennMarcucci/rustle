@@ -809,6 +809,7 @@ impl Workspace {
         }
         overlays.extend(self.render_alias_overlays(cx));
         overlays.extend(self.render_job_overlays(cx));
+        overlays.extend(self.render_host_overlays(cx));
         overlays.extend(self.render_play_dialog(cx));
         overlays.extend(self.render_run_confirm(cx));
         overlays

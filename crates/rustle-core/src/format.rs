@@ -128,6 +128,81 @@ pub fn job_copy(language: Language, name: &str) -> String {
     }
 }
 
+/// Names the copy a duplicated host starts as.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The original host's name.
+///
+/// # Returns
+/// Text such as `Web copy` or `Web (copia)`.
+pub fn host_copy(language: Language, name: &str) -> String {
+    job_copy(language, name)
+}
+
+/// Says which saved host a host connects through.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The jump host's name.
+///
+/// # Returns
+/// Text such as `via Bastion`.
+pub fn host_via(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("via {name}"),
+        Language::Es => format!("vía {name}"),
+    }
+}
+
+/// Explains what deleting a host removes and which hosts lose their jump host.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+/// * `secret` - Whether the host has a secret saved in the Keychain.
+/// * `dependents` - Names of the hosts that jump through it.
+///
+/// # Returns
+/// One or two sentences.
+pub fn delete_host_body(
+    language: Language,
+    name: &str,
+    secret: bool,
+    dependents: &[String],
+) -> String {
+    let removed = match (language, secret) {
+        (Language::En, true) => format!("“{name}” and its saved secret will be deleted."),
+        (Language::En, false) => format!("“{name}” will be deleted."),
+        (Language::Es, true) => format!("Se borrará «{name}» y su secreto guardado."),
+        (Language::Es, false) => format!("Se borrará «{name}»."),
+    };
+    let list = dependents.join(", ");
+    let rerouted = match (language, dependents.len()) {
+        (_, 0) => return removed,
+        (Language::En, 1) => format!("{list} uses it as jump host and will connect directly."),
+        (Language::En, _) => format!("{list} use it as jump host and will connect directly."),
+        (Language::Es, 1) => {
+            format!("{list} lo usa como host de salto y se conectará directamente.")
+        }
+        (Language::Es, _) => {
+            format!("{list} lo usan como host de salto y se conectarán directamente.")
+        }
+    };
+    format!("{removed} {rerouted}")
+}
+
+/// Names the label a host's Keychain item carries.
+///
+/// # Arguments
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Rustle — Bastion`.
+pub fn keychain_label(name: &str) -> String {
+    format!("Rustle — {name}")
+}
+
 /// Says which step of a run is going.
 ///
 /// # Arguments
@@ -627,6 +702,27 @@ pub fn freed(language: Language, bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_texts_name_the_jump_and_the_dependents() {
+        assert_eq!(host_via(Language::En, "Bastion"), "via Bastion");
+        assert_eq!(host_via(Language::Es, "Bastion"), "vía Bastion");
+        assert_eq!(
+            delete_host_body(Language::En, "Web", true, &[]),
+            "“Web” and its saved secret will be deleted."
+        );
+        let one = delete_host_body(Language::En, "Gate", false, &["Web".into()]);
+        assert_eq!(
+            one,
+            "“Gate” will be deleted. Web uses it as jump host and will connect directly."
+        );
+        let two = delete_host_body(Language::Es, "Gate", false, &["Web".into(), "Db".into()]);
+        assert!(
+            two.starts_with("Se borrará «Gate». Web, Db lo usan"),
+            "{two}"
+        );
+        assert_eq!(keychain_label("Web"), "Rustle — Web");
+    }
 
     #[test]
     fn run_history_texts_count_runs_and_skips() {
