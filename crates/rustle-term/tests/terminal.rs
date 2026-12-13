@@ -226,6 +226,28 @@ fn resize_reflows_wrapped_lines() {
 }
 
 #[test]
+fn the_default_cursor_gives_way_to_the_program_and_comes_back() {
+    let mut term = terminal(20, 4);
+    term.feed(b"\x1b]0;hola\x07");
+    for line in 0..30 {
+        term.feed(format!("line {line}\r\n").as_bytes());
+    }
+    let history = term.snapshot(None).history_size;
+    term.take_events();
+    term.set_default_cursor(rustle_term::CursorShape::Underline);
+    let shape = |term: &mut Terminal| term.snapshot(None).cursor.unwrap().shape;
+    assert_eq!(shape(&mut term), rustle_term::CursorShape::Underline);
+    term.feed(b"\x1b[2 q");
+    assert_eq!(shape(&mut term), rustle_term::CursorShape::Block);
+    term.feed(b"\x1b[0 q");
+    assert_eq!(shape(&mut term), rustle_term::CursorShape::Underline);
+    assert_eq!(term.snapshot(None).history_size, history);
+    assert!(term.take_events().is_empty(), "the title is not repeated");
+    term.feed(b"\x1b[c");
+    assert!(!term.take_replies().is_empty(), "replies still flow");
+}
+
+#[test]
 fn scrollback_and_clear_buffer() {
     let mut term = terminal(20, 4);
     for line in 0..30 {

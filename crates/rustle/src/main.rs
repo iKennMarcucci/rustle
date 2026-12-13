@@ -188,10 +188,11 @@ fn main() {
         cx.set_global(center);
         rustle_ui::init(cx, ui_config(&settings), appearance);
         fonts::register(cx).ok();
-        terminal::init(cx, settings.font.size);
+        terminal::init(cx, &settings);
         aliases::init(cx);
         actions::register(cx);
         workspace::bind_keys(cx);
+        settings_window::bind_keys(cx);
         let (recorder, opened) = Recorder::start(state_root());
         cx.set_global(recorder);
         if let Ok(worker) = SecretWorker::start(Box::new(MacKeychain::from_env())) {

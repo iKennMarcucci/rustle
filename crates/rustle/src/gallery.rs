@@ -29,6 +29,7 @@ use rustle_ui::overlay::{
     MenuAction, MenuEntry, Modal, PopoverMenu, ToastKind, ToastStack, toast_stack,
 };
 use rustle_ui::picker::{PathField, Picker};
+use rustle_ui::slider::{Range, Slider};
 use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appearance};
 use rustle_ui::switch::Switch;
 
@@ -90,6 +91,7 @@ pub struct Gallery {
     tab: usize,
     selected_row: usize,
     nav: usize,
+    slider: f32,
     menu_at: Option<Point<Pixels>>,
     modal_open: bool,
     modal_focus: FocusHandle,
@@ -154,6 +156,7 @@ impl Gallery {
             tab: 0,
             selected_row: 0,
             nav: 0,
+            slider: terminal_font::SIZE,
             menu_at: None,
             modal_open: false,
             modal_focus: cx.focus_handle(),
@@ -907,6 +910,29 @@ impl Gallery {
                         Switch::new("gallery-setting-switch", self.compact).on_toggle(cx.listener(
                             |this, on: &bool, _, cx| {
                                 this.compact = *on;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::FontSizeLabel))
+                    .description(cx.tr(Text::FontSizeDescription))
+                    .control(
+                        Slider::new(
+                            "gallery-slider",
+                            self.slider,
+                            Range {
+                                min: FONT_SIZE_MIN,
+                                max: FONT_SIZE_MAX,
+                                step: 1.0,
+                            },
+                        )
+                        .label(cx.tr(Text::FontSizeLabel))
+                        .shown(format!("{:.0} pt", self.slider))
+                        .on_change(cx.listener(
+                            |this, value: &f32, _, cx| {
+                                this.slider = *value;
                                 cx.notify();
                             },
                         )),

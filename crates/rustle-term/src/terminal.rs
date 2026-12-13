@@ -7,7 +7,9 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side as GridSide};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::{Handler, NamedColor, Processor, StdSyncHandler};
+use alacritty_terminal::vte::ansi::{
+    CursorShape as AnsiCursorShape, CursorStyle, Handler, NamedColor, Processor, StdSyncHandler,
+};
 use rustle_core::color::Rgba;
 use rustle_core::shell::ShellMarker;
 
@@ -18,7 +20,7 @@ use crate::links::{LinkFinder, LinkKind};
 use crate::markers::MarkerScanner;
 use crate::palette::{ColorResolver, Palette, to_rgb};
 use crate::snapshot::{
-    self, CursorSnapshot, LinkMarks, Row, Snapshot, line_to_viewport, viewport_to_line,
+    self, CursorShape, CursorSnapshot, LinkMarks, Row, Snapshot, line_to_viewport, viewport_to_line,
 };
 use crate::utf8::{self, Utf8Carry};
 
@@ -139,6 +141,7 @@ pub struct Terminal {
     dirty: bool,
     links: LinkFinder,
     live_floor: Option<(BlockId, usize)>,
+    history: usize,
 }
 
 impl Terminal {
@@ -172,6 +175,7 @@ impl Terminal {
             dirty: true,
             links: LinkFinder::default(),
             live_floor: None,
+            history,
         }
     }
 
@@ -293,6 +297,35 @@ impl Terminal {
         self.drain_events();
         self.replies.clear();
         true
+    }
+
+    /// Sets the cursor shape used while the program has not asked for its own.
+    ///
+    /// # Arguments
+    /// * `shape` - The shape; a program's own choice still wins while it runs.
+    pub fn set_default_cursor(&mut self, shape: CursorShape) {
+        let shape = match shape {
+            CursorShape::Block => AnsiCursorShape::Block,
+            CursorShape::HollowBlock => AnsiCursorShape::HollowBlock,
+            CursorShape::Beam => AnsiCursorShape::Beam,
+            CursorShape::Underline => AnsiCursorShape::Underline,
+        };
+        let history = if self.engine.is_some() {
+            UNBOUNDED_HISTORY
+        } else {
+            self.history
+        };
+        self.drain_events();
+        self.term.set_options(Config {
+            scrolling_history: history,
+            default_cursor_style: CursorStyle {
+                shape,
+                blinking: false,
+            },
+            ..Config::default()
+        });
+        let _title_repeat = self.events.try_recv();
+        self.dirty = true;
     }
 
     /// Changes how many history lines the live grid holds before moving the oldest ones into blocks.

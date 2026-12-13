@@ -791,10 +791,17 @@ impl CommandLine {
     /// * `columns` - The pane width in cells.
     /// * `theme` - The UI theme.
     /// * `cwd` - The shell's directory, for `autocd` lint.
+    /// * `caret` - The caret shape.
     ///
     /// # Returns
     /// Rows, caret and selection counted from the first editor row.
-    pub fn rows(&mut self, columns: u16, theme: &Theme, cwd: &str) -> EditorRows {
+    pub fn rows(
+        &mut self,
+        columns: u16,
+        theme: &Theme,
+        cwd: &str,
+        caret: CursorShape,
+    ) -> EditorRows {
         self.refresh_analysis();
         self.refresh_lint(cwd);
         let buffer = self.editor.buffer();
@@ -832,13 +839,20 @@ impl CommandLine {
         {
             append_ghost(last, column, tail, columns, theme);
         }
+        let under = text[buffer.cursor()..]
+            .graphemes(true)
+            .next()
+            .filter(|grapheme| !grapheme.contains('\n'));
+        let glyph = under
+            .filter(|_| caret == CursorShape::Block)
+            .map(|grapheme| caret_glyph(grapheme, cell(column), theme));
         let cursor = (!self.editor.searching()).then_some(CursorSnapshot {
             row: cell(row),
             column: cell(column),
-            cells: 1,
-            shape: CursorShape::Beam,
+            cells: cell(under.map_or(1, cells).max(1)),
+            shape: caret,
             color: theme.accent,
-            glyph: None,
+            glyph,
         });
         let selection = buffer.selection();
         let selection = if selection.is_empty() {
@@ -1100,6 +1114,36 @@ fn find(text: &str, needle: &str) -> Option<Range<usize>> {
     let start = lower.find(needle)?;
     let end = start + needle.len();
     (text.is_char_boundary(start) && text.is_char_boundary(end)).then_some(start..end)
+}
+
+/// Builds the character drawn inside a block caret, in the background colour.
+///
+/// # Arguments
+/// * `grapheme` - The character under the caret.
+/// * `column` - The caret's column.
+/// * `theme` - The UI theme.
+///
+/// # Returns
+/// A one-character run.
+fn caret_glyph(grapheme: &str, column: u16, theme: &Theme) -> TextRun {
+    let size = cells(grapheme).max(1);
+    let text = if grapheme == "\t" {
+        " ".to_string()
+    } else {
+        grapheme.to_string()
+    };
+    TextRun {
+        column,
+        cells: cell(size),
+        text,
+        color: theme.background,
+        bold: false,
+        italic: false,
+        underline: UnderlineStyle::None,
+        underline_color: theme.background,
+        strikethrough: false,
+        wide: size > 1,
+    }
 }
 
 /// Converts a count to a cell coordinate.
@@ -1435,12 +1479,25 @@ mod tests {
         command.take();
         command.insert("git c");
         assert_eq!(command.ghost(), Some("ommit -m 'first'"));
-        let rows = command.rows(80, &theme, "");
+        let rows = command.rows(80, &theme, "", CursorShape::Beam);
         assert_eq!(texts(&rows), vec!["git commit -m 'first'"]);
         let ghost = rows.rows[0].text.last().unwrap();
         assert_eq!(ghost.color, theme.text.tertiary);
         assert_eq!(rows.cursor.unwrap().column, 5);
-        let narrow = command.rows(10, &theme, "");
+        command.buffer_mut().set_cursor(1, false);
+        let block = command
+            .rows(80, &theme, "", CursorShape::Block)
+            .cursor
+            .unwrap();
+        assert_eq!(block.shape, CursorShape::Block);
+        let glyph = block.glyph.unwrap();
+        assert_eq!((glyph.text.as_str(), glyph.column), ("i", 1));
+        assert_eq!(glyph.color, theme.background);
+        let end = command.buffer().text().len();
+        command.buffer_mut().set_cursor(end, false);
+        let underline = command.rows(80, &theme, "", CursorShape::Underline);
+        assert!(underline.cursor.unwrap().glyph.is_none());
+        let narrow = command.rows(10, &theme, "", CursorShape::Beam);
         assert_eq!(texts(&narrow), vec!["git commi…"]);
         command.buffer_mut().set_cursor(0, false);
         assert_eq!(command.ghost(), None);
@@ -1472,7 +1529,7 @@ mod tests {
             Commands::default(),
         );
         command.buffer_mut().set_cursor(0, false);
-        let rows = command.rows(80, &theme, "");
+        let rows = command.rows(80, &theme, "", CursorShape::Beam);
         assert_eq!(texts(&rows), vec!["gti -v 'x' && ls    ok"]);
         let runs = &rows.rows[0].text;
         assert_eq!(runs[0].text, "gti");
@@ -1488,7 +1545,7 @@ mod tests {
         );
         let end = command.buffer().text().len();
         command.buffer_mut().set_cursor(end, false);
-        let rows = command.rows(80, &theme, "");
+        let rows = command.rows(80, &theme, "", CursorShape::Beam);
         let first = &rows.rows[0].text[0];
         assert_eq!(
             (first.text.as_str(), first.underline),
@@ -1512,7 +1569,7 @@ mod tests {
     fn wide_text_wraps_and_selection_covers_line_breaks() {
         let theme = Theme::builtin(Appearance::Light);
         let mut command = line(ShellKind::Bash, "echo 日本\nab");
-        let rows = command.rows(7, &theme, "");
+        let rows = command.rows(7, &theme, "", CursorShape::Beam);
         assert_eq!(texts(&rows), vec!["echo 日", "本", "ab"]);
         assert!(
             rows.rows[0]
@@ -1523,7 +1580,7 @@ mod tests {
         command.buffer_mut().set_cursor(5, false);
         let end = command.buffer().text().len() - 1;
         command.buffer_mut().set_cursor(end, true);
-        let rows = command.rows(7, &theme, "");
+        let rows = command.rows(7, &theme, "", CursorShape::Beam);
         let spans: Vec<(u16, u16, u16)> = rows
             .selection
             .iter()
@@ -1608,7 +1665,12 @@ mod tests {
         assert_eq!(command.search_view(3), None);
         command.open_search();
         assert!(command.searching());
-        assert!(command.rows(80, &theme, "").cursor.is_none());
+        assert!(
+            command
+                .rows(80, &theme, "", CursorShape::Beam)
+                .cursor
+                .is_none()
+        );
         command.insert("GIT\nx");
         let view = command.search_view(2).unwrap();
         assert_eq!(view.query, "GIT x");

@@ -10,6 +10,7 @@ pub mod line_edit;
 pub mod list;
 pub mod overlay;
 pub mod picker;
+pub mod slider;
 pub mod state;
 pub mod switch;
 pub mod tooltip;

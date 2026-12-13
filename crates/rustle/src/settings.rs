@@ -8,7 +8,7 @@ use futures::channel::oneshot;
 use gpui::{App, Global};
 use rustle_config::{DiskConfig, RealFs};
 use rustle_core::config::{FileProblem, Stamp, StoreError, WindowState};
-use rustle_core::config_text::{problems_summary, store_error};
+use rustle_core::config_text::{missing_font, problems_summary, store_error};
 use rustle_core::ports::{SettingsRepo, WindowStateRepo};
 use rustle_core::settings::{SettingChange, Settings};
 use rustle_ui::overlay::ToastKind;
@@ -132,6 +132,19 @@ impl SettingsCenter {
     /// The text, or `None` when the files are fine.
     pub fn problems_notice(cx: &App) -> Option<String> {
         problems_summary(cx.language(), cx.global::<Self>().book.problems())
+    }
+
+    /// Says that the terminal font named in the settings is not installed.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The notice, or `None` while the font is installed.
+    pub fn font_notice(cx: &App) -> Option<String> {
+        TerminalSettings::get(cx)
+            .missing_family
+            .map(|family| missing_font(cx.language(), &family))
     }
 
     /// Uses a new value of one setting and writes it on the settings thread.
@@ -264,8 +277,20 @@ fn apply(cx: &mut App, changes: &[SettingChange]) {
             SettingChange::Language(preference) => set_language_preference(cx, *preference),
             SettingChange::ClickSound(on) => set_click_muted(cx, !on),
             SettingChange::Mode(mode) => set_theme_mode(cx, *mode),
-            SettingChange::FontSize(size) => TerminalSettings::set_font_size(cx, *size),
+            SettingChange::FontFamily(_)
+            | SettingChange::FontSize(_)
+            | SettingChange::LineHeight(_)
+            | SettingChange::Ligatures(_)
+            | SettingChange::TerminalCursor(_)
+            | SettingChange::EditorCursor(_)
+            | SettingChange::CursorBlink(_)
+            | SettingChange::CompactBlocks(_) => TerminalSettings::apply(cx, change),
             _ => {}
+        }
+        if matches!(change, SettingChange::FontFamily(_))
+            && let Some(notice) = SettingsCenter::font_notice(cx)
+        {
+            notify(cx, notice);
         }
     }
     rebuild_menus(cx);

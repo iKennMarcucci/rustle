@@ -1,16 +1,20 @@
+mod font;
+
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, DisplayId, FocusHandle, FontWeight, Global,
-    IntoElement, ParentElement, Render, ScrollHandle, Styled, Subscription, TitlebarOptions,
-    Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
+    IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, Styled, Subscription,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, actions, div, prelude::*,
+    px, size,
 };
 use rustle_core::config::ConfigFile;
 use rustle_core::config_text::{file_name, file_problem};
 use rustle_core::i18n::{Language, LanguagePreference, Text};
 use rustle_core::metrics::{font_size, font_weight, spacing};
+use rustle_core::settings::{CursorStyle, SettingChange};
 use rustle_core::theme::ThemeMode;
 use rustle_pty::home_dir;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
@@ -27,6 +31,10 @@ use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area, traffic_li
 use crate::settings::SettingsCenter;
 use crate::workspace::Workspace;
 
+const CONTEXT: &str = "Settings";
+
+actions!(settings_window, [NextControl, PreviousControl]);
+
 const NAV_WIDTH: f32 = 188.0;
 const CONTENT_MAX_WIDTH: f32 = 560.0;
 const FOLDER_MODE: u32 = 0o755;
@@ -40,11 +48,17 @@ impl Global for SettingsWindow {}
 enum Section {
     General,
     Appearance,
+    Font,
     Data,
 }
 
 impl Section {
-    const ALL: [Section; 3] = [Section::General, Section::Appearance, Section::Data];
+    const ALL: [Section; 4] = [
+        Section::General,
+        Section::Appearance,
+        Section::Font,
+        Section::Data,
+    ];
 
     /// Names the section in the list.
     ///
@@ -54,6 +68,7 @@ impl Section {
         match self {
             Section::General => Text::SectionGeneral,
             Section::Appearance => Text::Appearance,
+            Section::Font => Text::SectionFont,
             Section::Data => Text::SectionData,
         }
     }
@@ -66,9 +81,21 @@ impl Section {
         match self {
             Section::General => Icon::Gear,
             Section::Appearance => Icon::Appearance,
+            Section::Font => Icon::Font,
             Section::Data => Icon::Folder,
         }
     }
+}
+
+/// Binds Tab and Shift-Tab to move between the Settings controls.
+///
+/// # Arguments
+/// * `cx` - Application context.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", NextControl, Some(CONTEXT)),
+        KeyBinding::new("shift-tab", PreviousControl, Some(CONTEXT)),
+    ]);
 }
 
 /// Opens the Settings window once the current update ends, so the main window can be asked for its display.
@@ -179,6 +206,38 @@ fn reveal_folder(folder: &Path, cx: &mut App) {
     }
 }
 
+/// Builds the Block / Bar / Underline choice of a cursor setting.
+///
+/// # Arguments
+/// * `id` - Element id.
+/// * `current` - The style in use.
+/// * `change` - Wraps the chosen style into its setting.
+/// * `cx` - Application context, for the labels.
+///
+/// # Returns
+/// The segmented control.
+fn cursor_choice(
+    id: &'static str,
+    current: CursorStyle,
+    change: fn(CursorStyle) -> SettingChange,
+    cx: &App,
+) -> Segmented {
+    let selected = CursorStyle::ALL
+        .iter()
+        .position(|style| *style == current)
+        .unwrap_or(0);
+    Segmented::new(
+        id,
+        vec![
+            cx.tr(Text::CursorBlock).into(),
+            cx.tr(Text::CursorBar).into(),
+            cx.tr(Text::CursorUnderline).into(),
+        ],
+        selected,
+    )
+    .on_select(move |index, _, cx| SettingsCenter::change(cx, change(CursorStyle::ALL[*index])))
+}
+
 /// Writes a path with the home folder as `~`.
 ///
 /// # Arguments
@@ -197,6 +256,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     section: Section,
     scroll: ScrollHandle,
+    font_menu: Option<font::FontMenu>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -230,6 +290,7 @@ impl SettingsView {
             focus,
             section: Section::General,
             scroll: ScrollHandle::new(),
+            font_menu: None,
             _subscriptions: subscriptions,
         }
     }
@@ -243,6 +304,7 @@ impl SettingsView {
         if self.section != section {
             self.section = section;
             self.scroll = ScrollHandle::new();
+            self.font_menu = None;
             cx.notify();
         }
     }
@@ -398,11 +460,13 @@ impl SettingsView {
     /// * `cx` - The view's context.
     ///
     /// # Returns
-    /// The mode row.
+    /// The mode, compact blocks and cursor rows.
     fn render_appearance(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let modes = [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light];
-        let current = SettingsCenter::get(cx).appearance.mode;
+        let settings = SettingsCenter::get(cx).clone();
+        let current = settings.appearance.mode;
         let selected = modes.iter().position(|mode| *mode == current).unwrap_or(0);
+        let cursor = settings.cursor;
         vec![
             SettingRow::new(cx.tr(Text::AppearanceMode))
                 .description(cx.tr(Text::AppearanceModeDescription))
@@ -417,6 +481,40 @@ impl SettingsView {
                         selected,
                     )
                     .on_select(move |index, _, cx| use_mode(cx, modes[*index])),
+                )
+                .into_any_element(),
+            SettingRow::new(cx.tr(Text::CompactBlocks))
+                .description(cx.tr(Text::CompactBlocksDescription))
+                .control(
+                    Switch::new("settings-compact", settings.appearance.compact_blocks).on_toggle(
+                        |on, _, cx| SettingsCenter::change(cx, SettingChange::CompactBlocks(*on)),
+                    ),
+                )
+                .into_any_element(),
+            SettingRow::new(cx.tr(Text::TerminalCursor))
+                .description(cx.tr(Text::TerminalCursorDescription))
+                .control(cursor_choice(
+                    "settings-terminal-cursor",
+                    cursor.terminal,
+                    SettingChange::TerminalCursor,
+                    cx,
+                ))
+                .into_any_element(),
+            SettingRow::new(cx.tr(Text::EditorCursor))
+                .description(cx.tr(Text::EditorCursorDescription))
+                .control(cursor_choice(
+                    "settings-editor-cursor",
+                    cursor.editor,
+                    SettingChange::EditorCursor,
+                    cx,
+                ))
+                .into_any_element(),
+            SettingRow::new(cx.tr(Text::CursorBlink))
+                .description(cx.tr(Text::CursorBlinkDescription))
+                .control(
+                    Switch::new("settings-cursor-blink", cursor.blink).on_toggle(|on, _, cx| {
+                        SettingsCenter::change(cx, SettingChange::CursorBlink(*on))
+                    }),
                 )
                 .into_any_element(),
         ]
@@ -470,6 +568,7 @@ impl SettingsView {
         let rows = match self.section {
             Section::General => self.render_general(cx),
             Section::Appearance => self.render_appearance(cx),
+            Section::Font => self.render_font(cx),
             Section::Data => self.render_data(cx),
         };
         let page = div()
@@ -501,7 +600,9 @@ impl Render for SettingsView {
         let theme = cx.theme().clone();
         div()
             .id("settings")
-            .key_context("Settings")
+            .key_context(CONTEXT)
+            .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
+            .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
             .track_focus(&self.focus)
             .on_action(|_: &ClosePane, window, _| window.remove_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window())

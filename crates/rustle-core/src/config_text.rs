@@ -1,6 +1,7 @@
 use crate::config::{ConfigFile, FileIssue, FileProblem, ImportNote, StoreError};
 use crate::i18n::{Language, text};
 use crate::keymap::{KeymapProblem, ShortcutError, Taken, find_command};
+use crate::metrics::terminal_font;
 use crate::settings::{SettingIssue, SettingProblem, ValueKind};
 use crate::theme::{Appearance, FallbackReason, ThemeFallback, ThemeProblem};
 
@@ -441,6 +442,27 @@ pub fn store_error(language: Language, error: &StoreError) -> String {
     }
 }
 
+/// Says that the terminal font named in the settings is not installed.
+///
+/// # Arguments
+/// * `language` - The UI language.
+/// * `family` - The family the settings name.
+///
+/// # Returns
+/// Text naming the family and the bundled one used instead.
+pub fn missing_font(language: Language, family: &str) -> String {
+    match language {
+        Language::En => format!(
+            "The font “{family}” isn't installed; the terminal uses {}",
+            terminal_font::FAMILY
+        ),
+        Language::Es => format!(
+            "La fuente «{family}» no está instalada; el terminal usa {}",
+            terminal_font::FAMILY
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,6 +534,14 @@ mod tests {
             }));
         }
         issues
+    }
+
+    #[test]
+    fn a_missing_font_names_itself_and_the_bundled_one() {
+        let english = missing_font(Language::En, "Fira Code");
+        assert!(english.contains("Fira Code") && english.contains(terminal_font::FAMILY));
+        let spanish = missing_font(Language::Es, "Fira Code");
+        assert!(spanish.contains("«Fira Code»") && spanish.contains(terminal_font::FAMILY));
     }
 
     #[test]

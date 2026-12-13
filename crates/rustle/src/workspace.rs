@@ -418,7 +418,11 @@ impl Workspace {
             window_save: None,
             _subscriptions: subscriptions,
         };
-        if let Some(notice) = SettingsCenter::problems_notice(cx) {
+        let notices = [
+            SettingsCenter::problems_notice(cx),
+            SettingsCenter::font_notice(cx),
+        ];
+        for notice in notices.into_iter().flatten() {
             workspace.toast(ToastKind::Error, notice, cx);
         }
         workspace.watch_store(opened, cx);

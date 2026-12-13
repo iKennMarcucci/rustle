@@ -1,11 +1,15 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
+
 use gpui::{
-    Bounds, Font, FontFeatures, FontStyle, FontWeight, Pixels, Point, Size, Window, point, px,
+    Bounds, Font, FontFeatures, FontStyle, FontWeight, Pixels, Point, SharedString, Size, Window,
+    point, px,
 };
-use rustle_core::metrics::terminal_font;
 use rustle_term::{GridSize, Side, ViewportPoint};
+
+use super::TerminalSettings;
 
 pub const PADDING_X: f32 = 10.0;
 pub const PADDING_Y: f32 = 6.0;
@@ -19,32 +23,56 @@ pub struct CellMetrics {
     pub font_size: Pixels,
 }
 
-/// Builds the terminal font for a weight and slant, with ligatures off.
-///
-/// # Arguments
-/// * `bold` - Use the bold face.
-/// * `italic` - Use the italic face.
-///
-/// # Returns
-/// The JetBrains Mono font description.
-pub fn terminal_font(bold: bool, italic: bool) -> Font {
-    Font {
-        family: terminal_font::FAMILY.into(),
-        features: FontFeatures(std::sync::Arc::new(vec![
-            ("calt".into(), 0),
-            ("liga".into(), 0),
-        ])),
-        fallbacks: None,
-        weight: if bold {
-            FontWeight::BOLD
+#[derive(Debug, Clone, PartialEq)]
+pub struct Face {
+    family: SharedString,
+    ligatures: bool,
+}
+
+impl Face {
+    /// Takes the family and ligature choice the terminal draws with.
+    ///
+    /// # Arguments
+    /// * `settings` - The terminal settings.
+    ///
+    /// # Returns
+    /// The face.
+    pub fn of(settings: &TerminalSettings) -> Self {
+        Self {
+            family: settings.family.clone(),
+            ligatures: settings.ligatures,
+        }
+    }
+
+    /// Builds the terminal font for a weight and slant.
+    ///
+    /// # Arguments
+    /// * `bold` - Use the bold face.
+    /// * `italic` - Use the italic face.
+    ///
+    /// # Returns
+    /// The font description; ligatures stay at the font's default when on, and are off otherwise.
+    pub fn font(&self, bold: bool, italic: bool) -> Font {
+        let features = if self.ligatures {
+            Vec::new()
         } else {
-            FontWeight::NORMAL
-        },
-        style: if italic {
-            FontStyle::Italic
-        } else {
-            FontStyle::Normal
-        },
+            vec![("calt".into(), 0), ("liga".into(), 0)]
+        };
+        Font {
+            family: self.family.clone(),
+            features: FontFeatures(Arc::new(features)),
+            fallbacks: None,
+            weight: if bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::NORMAL
+            },
+            style: if italic {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
+        }
     }
 }
 
@@ -53,14 +81,14 @@ impl CellMetrics {
     ///
     /// # Arguments
     /// * `window` - The window, for its text system and scale factor.
-    /// * `font_size` - The terminal font size in points.
+    /// * `settings` - The terminal settings: family, size and line height.
     ///
     /// # Returns
     /// The cell width and height.
-    pub fn measure(window: &Window, font_size: f32) -> Self {
-        let size = px(font_size);
+    pub fn measure(window: &Window, settings: &TerminalSettings) -> Self {
+        let size = px(settings.font_size);
         let text_system = window.text_system();
-        let font_id = text_system.resolve_font(&terminal_font(false, false));
+        let font_id = text_system.resolve_font(&Face::of(settings).font(false, false));
         let advance = text_system
             .advance(font_id, size, 'm')
             .map(|advance| advance.width)
@@ -69,7 +97,7 @@ impl CellMetrics {
         let snap = |value: Pixels| px((f32::from(value) * scale).round().max(1.0) / scale);
         Self {
             width: snap(advance),
-            height: snap(size * terminal_font::LINE_HEIGHT),
+            height: snap(size * settings.line_height),
             font_size: size,
         }
     }

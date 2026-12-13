@@ -1,6 +1,7 @@
 mod askpass;
 mod broker;
 mod click;
+mod fonts;
 mod helper;
 mod keychain;
 mod open_panel;
@@ -15,6 +16,7 @@ pub use broker::{
     EventSink, REQUIRE_VARIABLE, Refusal, Registration, ReleaseFailure, fresh_nonce, fresh_token,
 };
 pub use click::MacClickPlayer;
+pub use fonts::{family_installed, monospaced_families};
 pub use helper::{ask, run_askpass_helper};
 pub use keychain::{KEYCHAIN_VARIABLE, MacKeychain};
 pub use open_panel::choose_file;

@@ -9,12 +9,16 @@ mod keys;
 mod metrics;
 mod pane;
 mod paths;
+mod sample;
 mod shell;
 mod wake;
 
-use gpui::{App, Global, KeyBinding, actions};
+use gpui::{App, Global, KeyBinding, SharedString, actions};
 use rustle_core::metrics::terminal_font;
-use rustle_core::settings::{FONT_SIZE_MAX, FONT_SIZE_MIN, SettingChange};
+use rustle_core::settings::{
+    CursorSettings, CursorStyle, FONT_SIZE_MAX, FONT_SIZE_MIN, SettingChange, Settings,
+};
+use rustle_term::CursorShape;
 use rustle_ui::input as text_input;
 
 use crate::settings::SettingsCenter;
@@ -22,6 +26,7 @@ use crate::settings::SettingsCenter;
 pub(crate) use blocks::{display_path, format_duration};
 pub(crate) use pane::{LOCALE_VARIABLES, REMOVED_ENV, default_locale, palette};
 pub use pane::{PaneEvent, PaneStatus, TerminalPane};
+pub(crate) use sample::{FontSample, SampleSpan};
 pub use shell::{state_root, state_root_in};
 
 const FONT_STEP: f32 = 1.0;
@@ -41,24 +46,63 @@ actions!(
     ]
 );
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TerminalSettings {
+    pub family: SharedString,
+    pub missing_family: Option<SharedString>,
     pub font_size: f32,
+    pub line_height: f32,
+    pub ligatures: bool,
+    pub cursor: CursorSettings,
+    pub compact_blocks: bool,
     pub show_stats: bool,
 }
 
 impl Default for TerminalSettings {
     fn default() -> Self {
-        Self {
-            font_size: terminal_font::SIZE,
-            show_stats: false,
-        }
+        Self::from_settings(&Settings::default())
     }
 }
 
 impl Global for TerminalSettings {}
 
+/// Tells which cursor a setting draws.
+///
+/// # Arguments
+/// * `style` - The setting.
+///
+/// # Returns
+/// The painted shape.
+pub fn cursor_shape(style: CursorStyle) -> CursorShape {
+    match style {
+        CursorStyle::Block => CursorShape::Block,
+        CursorStyle::Bar => CursorShape::Beam,
+        CursorStyle::Underline => CursorShape::Underline,
+    }
+}
+
 impl TerminalSettings {
+    /// Takes the terminal's part of the settings, checking that the font family is installed.
+    ///
+    /// # Arguments
+    /// * `settings` - The settings.
+    ///
+    /// # Returns
+    /// The terminal settings; a missing family is swapped for the bundled one and kept as missing.
+    fn from_settings(settings: &Settings) -> Self {
+        let (family, missing_family) = usable_family(&settings.font.family);
+        Self {
+            family,
+            missing_family,
+            font_size: settings.font.size,
+            line_height: settings.font.line_height,
+            ligatures: settings.font.ligatures,
+            cursor: settings.cursor,
+            compact_blocks: settings.appearance.compact_blocks,
+            show_stats: false,
+        }
+    }
+
     /// Reads the terminal settings.
     ///
     /// # Arguments
@@ -67,7 +111,7 @@ impl TerminalSettings {
     /// # Returns
     /// The current settings, or the defaults before they are installed.
     pub fn get(cx: &App) -> Self {
-        cx.try_global::<Self>().copied().unwrap_or_default()
+        cx.try_global::<Self>().cloned().unwrap_or_default()
     }
 
     /// Changes the settings and lets every pane observe the change.
@@ -81,15 +125,47 @@ impl TerminalSettings {
         cx.set_global(settings);
     }
 
-    /// Changes the font size every pane draws with.
+    /// Uses a changed setting when it belongs to the terminal.
     ///
     /// # Arguments
     /// * `cx` - Application context.
-    /// * `size` - The size in points.
-    pub fn set_font_size(cx: &mut App, size: f32) {
-        if Self::get(cx).font_size != size {
-            Self::update(cx, |settings| settings.font_size = size);
+    /// * `change` - The setting and its new value.
+    pub fn apply(cx: &mut App, change: &SettingChange) {
+        let mut settings = Self::get(cx);
+        match change {
+            SettingChange::FontFamily(family) => {
+                (settings.family, settings.missing_family) = usable_family(family);
+            }
+            SettingChange::FontSize(size) => settings.font_size = *size,
+            SettingChange::LineHeight(height) => settings.line_height = *height,
+            SettingChange::Ligatures(on) => settings.ligatures = *on,
+            SettingChange::TerminalCursor(style) => settings.cursor.terminal = *style,
+            SettingChange::EditorCursor(style) => settings.cursor.editor = *style,
+            SettingChange::CursorBlink(on) => settings.cursor.blink = *on,
+            SettingChange::CompactBlocks(on) => settings.compact_blocks = *on,
+            _ => return,
         }
+        if settings != Self::get(cx) {
+            cx.set_global(settings);
+        }
+    }
+}
+
+/// Checks that a font family can be drawn, falling back to the bundled one.
+///
+/// # Arguments
+/// * `family` - The family named in the settings.
+///
+/// # Returns
+/// The family to draw with, and the missing family when it had to fall back.
+fn usable_family(family: &str) -> (SharedString, Option<SharedString>) {
+    if family == terminal_font::FAMILY || rustle_macos::family_installed(family) {
+        (SharedString::from(family.to_string()), None)
+    } else {
+        (
+            terminal_font::FAMILY.into(),
+            Some(SharedString::from(family.to_string())),
+        )
     }
 }
 
@@ -107,12 +183,9 @@ fn zoom(cx: &mut App, step: f32) {
 ///
 /// # Arguments
 /// * `cx` - Application context.
-/// * `font_size` - The font size read from the settings.
-pub fn init(cx: &mut App, font_size: f32) {
-    cx.set_global(TerminalSettings {
-        font_size,
-        ..TerminalSettings::default()
-    });
+/// * `settings` - The settings read at launch.
+pub fn init(cx: &mut App, settings: &Settings) {
+    cx.set_global(TerminalSettings::from_settings(settings));
     cx.on_action(|_: &ZoomIn, cx: &mut App| zoom(cx, FONT_STEP));
     cx.on_action(|_: &ZoomOut, cx: &mut App| zoom(cx, -FONT_STEP));
     cx.on_action(|_: &ResetZoom, cx: &mut App| {
