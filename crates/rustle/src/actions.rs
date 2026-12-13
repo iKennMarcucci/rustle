@@ -7,6 +7,7 @@ use rustle_ui::state::UiExt;
 
 use crate::gallery;
 use crate::settings::SettingsCenter;
+use crate::settings_window;
 use crate::terminal::{ClearBuffer, ResetZoom, ToggleFrameStats, ZoomIn, ZoomOut};
 use crate::workspace::Workspace;
 
@@ -39,6 +40,7 @@ actions!(
         UseSpanish,
         ToggleClickSound,
         OpenGallery,
+        OpenSettings,
         ResetAllData,
     ]
 );
@@ -87,8 +89,10 @@ pub fn register(cx: &mut App) {
         use_click_sound(cx, muted);
     });
     cx.on_action(|_: &OpenGallery, cx: &mut App| gallery::open(cx));
+    cx.on_action(|_: &OpenSettings, cx: &mut App| settings_window::open(cx));
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-w", ClosePane, None),
         KeyBinding::new("cmd-d", SplitRight, None),
         KeyBinding::new("cmd-shift-d", SplitDown, None),
@@ -146,6 +150,8 @@ pub fn rebuild_menus(cx: &mut App) {
     let muted = cx.click_muted();
     let menus = [
         Menu::new(cx.tr(Text::MenuApp)).items([
+            MenuItem::action(cx.tr(Text::Settings), OpenSettings),
+            MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action(cx.tr(Text::ResetAllData), ResetAllData),

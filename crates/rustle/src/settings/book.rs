@@ -111,6 +111,14 @@ impl SettingsBook {
         Some(back)
     }
 
+    /// Tells whether a change is still being written.
+    ///
+    /// # Returns
+    /// True while a write has not ended.
+    pub fn is_writing(&self) -> bool {
+        self.pending > 0
+    }
+
     /// Tells whether the file must be read again.
     ///
     /// # Arguments
@@ -119,7 +127,7 @@ impl SettingsBook {
     /// # Returns
     /// True when the file changed since it was last read or written and no write is under way.
     pub fn is_stale(&self, stamp: &Stamp) -> bool {
-        self.pending == 0 && *stamp != self.stamp
+        !self.is_writing() && *stamp != self.stamp
     }
 
     /// Takes the settings read again after the file changed outside the app.
@@ -286,6 +294,7 @@ mod tests {
         let mut book = open(&memory);
         let change = SettingChange::CursorBlink(true);
         assert!(book.begin(&change));
+        assert!(book.is_writing());
         memory.edit_outside(SettingChange::FontSize(20.0));
         assert!(!book.is_stale(&memory.stamp()));
         let outcome = write_change(&memory, &change);

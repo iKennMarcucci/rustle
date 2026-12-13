@@ -8,6 +8,7 @@ mod purge;
 mod recorder;
 mod remote;
 mod settings;
+mod settings_window;
 mod terminal;
 mod workspace;
 

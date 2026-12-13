@@ -5,17 +5,26 @@ use gpui::{
     WindowOptions, div, prelude::*, px, size,
 };
 use rustle_core::color::Rgba;
+use rustle_core::config::{ConfigFile, FileIssue, FileProblem};
+use rustle_core::config_text::file_problem;
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text};
 use rustle_core::metrics::{font_size, font_weight, radius, spacing, terminal_font};
+use rustle_core::settings::{
+    FONT_SIZE_MAX, FONT_SIZE_MIN, SettingIssue, SettingKey, SettingProblem,
+};
 use rustle_core::theme::{Theme, ThemeMode};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field, FieldMessage};
 use rustle_ui::icon::Icon;
 use rustle_ui::input::TextInput;
 use rustle_ui::kbd::Kbd;
-use rustle_ui::layout::{Card, ResizeDrag, ResizeHandle, ScrollArea, clamp_panel};
-use rustle_ui::list::{EmptyState, ListRow, Segmented, Status, StatusDot, TabSpec, TabStrip};
+use rustle_ui::layout::{
+    Banner, BannerTone, Card, ResizeDrag, ResizeHandle, ScrollArea, SettingRow, clamp_panel,
+};
+use rustle_ui::list::{
+    EmptyState, ListRow, NavRow, Segmented, Status, StatusDot, TabSpec, TabStrip,
+};
 use rustle_ui::overlay::{
     MenuAction, MenuEntry, Modal, PopoverMenu, ToastKind, ToastStack, toast_stack,
 };
@@ -80,6 +89,7 @@ pub struct Gallery {
     compact: bool,
     tab: usize,
     selected_row: usize,
+    nav: usize,
     menu_at: Option<Point<Pixels>>,
     modal_open: bool,
     modal_focus: FocusHandle,
@@ -143,6 +153,7 @@ impl Gallery {
             compact: false,
             tab: 0,
             selected_row: 0,
+            nav: 0,
             menu_at: None,
             modal_open: false,
             modal_focus: cx.focus_handle(),
@@ -818,6 +829,105 @@ impl Gallery {
             )
     }
 
+    /// Renders the section list, setting rows and banner used by the Settings window.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The settings samples.
+    fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let sections = [
+            (Icon::Gear, Text::SectionGeneral),
+            (Icon::Appearance, Text::Appearance),
+            (Icon::Folder, Text::SectionData),
+        ];
+        let nav = div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S2))
+            .w(px(188.0))
+            .p(px(spacing::S8))
+            .rounded(px(radius::MENU))
+            .bg(theme.surface[1].hsla())
+            .border_1()
+            .border_color(theme.border.subtle.hsla())
+            .children(
+                sections
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (icon, label))| {
+                        NavRow::new(("gallery-nav", index), icon, cx.tr(label))
+                            .selected(self.nav == index)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.nav = index;
+                                cx.notify();
+                            }))
+                    }),
+            );
+        let rows = div()
+            .flex()
+            .flex_col()
+            .w(px(460.0))
+            .gap(px(spacing::S8))
+            .child(
+                Banner::new(
+                    "gallery-banner",
+                    BannerTone::Error,
+                    cx.tr(Text::SettingsProblemsTitle),
+                )
+                .line(file_problem(
+                    cx.language(),
+                    &FileProblem {
+                        file: ConfigFile::Settings,
+                        line: Some(4),
+                        issue: FileIssue::Setting(SettingProblem {
+                            key: SettingKey::FontSize,
+                            issue: SettingIssue::OutOfRange {
+                                min: FONT_SIZE_MIN.into(),
+                                max: FONT_SIZE_MAX.into(),
+                            },
+                        }),
+                    },
+                ))
+                .action(
+                    Button::new("gallery-banner-reveal", cx.tr(Text::RevealFile))
+                        .size(ButtonSize::Small),
+                )
+                .action(
+                    Button::new("gallery-banner-read", cx.tr(Text::ReadAgain))
+                        .size(ButtonSize::Small),
+                ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::ClickSound))
+                    .description(cx.tr(Text::ClickSoundDescription))
+                    .control(
+                        Switch::new("gallery-setting-switch", self.compact).on_toggle(cx.listener(
+                            |this, on: &bool, _, cx| {
+                                this.compact = *on;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::SettingsFolder))
+                    .description(cx.tr(Text::SettingsFolderDescription))
+                    .control(
+                        Button::new("gallery-setting-button", cx.tr(Text::RevealInFinder))
+                            .size(ButtonSize::Small)
+                            .icon(Icon::Folder),
+                    ),
+            );
+        row()
+            .items_start()
+            .gap(px(spacing::S16))
+            .child(nav)
+            .child(rows)
+    }
+
     /// Renders the resizable split and the scrollbar demo.
     ///
     /// # Arguments
@@ -1019,6 +1129,11 @@ impl Render for Gallery {
             ))
             .child(section(cx.tr(Text::Inputs), &theme, self.render_inputs(cx)))
             .child(section(cx.tr(Text::Lists), &theme, self.render_lists(cx)))
+            .child(section(
+                cx.tr(Text::SettingsWindowTitle),
+                &theme,
+                self.render_settings(cx),
+            ))
             .child(section(
                 cx.tr(Text::Overlays),
                 &theme,

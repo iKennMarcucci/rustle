@@ -48,6 +48,7 @@ pub enum Icon {
     Plug,
     Unplug,
     Jump,
+    Appearance,
 }
 
 impl Icon {
@@ -102,6 +103,7 @@ impl Icon {
             Icon::Plug => include_bytes!("../../../assets/icons/plug.svg"),
             Icon::Unplug => include_bytes!("../../../assets/icons/unplug.svg"),
             Icon::Jump => include_bytes!("../../../assets/icons/jump.svg"),
+            Icon::Appearance => include_bytes!("../../../assets/icons/appearance.svg"),
         }
     }
 }

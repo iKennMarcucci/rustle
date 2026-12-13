@@ -424,6 +424,23 @@ pub enum Text {
     JobSecretSaveFailed,
     JobSecretRemoveFailed,
     Settings,
+    SettingsWindowTitle,
+    SystemOption,
+    SectionGeneral,
+    SectionData,
+    LanguageDescription,
+    ClickSoundDescription,
+    AppearanceMode,
+    AppearanceModeDescription,
+    SettingsFolder,
+    SettingsFolderDescription,
+    RevealInFinder,
+    ResetDescription,
+    ResetButton,
+    ResetAllDataLabel,
+    SettingsProblemsTitle,
+    RevealFile,
+    ReadAgain,
     CategoryApp,
     CategorySessions,
     CategoryPanes,
@@ -837,6 +854,29 @@ fn english(key: Text) -> &'static str {
             "The job was saved, but its old secret is still in the Keychain"
         }
         Text::Settings => "Settings…",
+        Text::SettingsWindowTitle => "Settings",
+        Text::SystemOption => "System",
+        Text::SectionGeneral => "General",
+        Text::SectionData => "Data",
+        Text::LanguageDescription => "The language of Rustle's windows and menus",
+        Text::ClickSoundDescription => {
+            "A soft click on buttons, tabs and lists; silent while macOS sound effects are off"
+        }
+        Text::AppearanceMode => "Mode",
+        Text::AppearanceModeDescription => "System follows macOS; Dark and Light stay as chosen",
+        Text::SettingsFolder => "Settings Folder",
+        Text::SettingsFolderDescription => {
+            "Holds config.toml; changes made there are read when Rustle comes to the front"
+        }
+        Text::RevealInFinder => "Reveal in Finder",
+        Text::ResetDescription => {
+            "Removes sessions, settings, aliases and logs, then quits; asks first"
+        }
+        Text::ResetButton => "Reset…",
+        Text::ResetAllDataLabel => "Reset and Remove All Data",
+        Text::SettingsProblemsTitle => "Some settings couldn't be used",
+        Text::RevealFile => "Reveal File",
+        Text::ReadAgain => "Read Again",
         Text::CategoryApp => "App",
         Text::CategorySessions => "Sessions",
         Text::CategoryPanes => "Panes",
@@ -1240,6 +1280,31 @@ fn spanish(key: Text) -> &'static str {
             "La tarea se guardó, pero su secreto anterior sigue en el Llavero"
         }
         Text::Settings => "Ajustes…",
+        Text::SettingsWindowTitle => "Ajustes",
+        Text::SystemOption => "Sistema",
+        Text::SectionGeneral => "General",
+        Text::SectionData => "Datos",
+        Text::LanguageDescription => "El idioma de las ventanas y los menús de Rustle",
+        Text::ClickSoundDescription => {
+            "Un clic suave en botones, pestañas y listas; calla mientras los efectos de sonido de macOS estén desactivados"
+        }
+        Text::AppearanceMode => "Modo",
+        Text::AppearanceModeDescription => {
+            "Sistema sigue a macOS; Oscura y Clara se quedan como se eligen"
+        }
+        Text::SettingsFolder => "Carpeta de ajustes",
+        Text::SettingsFolderDescription => {
+            "Guarda config.toml; lo que se cambie ahí se lee cuando Rustle pasa al frente"
+        }
+        Text::RevealInFinder => "Mostrar en Finder",
+        Text::ResetDescription => {
+            "Borra sesiones, ajustes, alias y registros, y luego se cierra; pregunta antes"
+        }
+        Text::ResetButton => "Restablecer…",
+        Text::ResetAllDataLabel => "Restablecer y borrar todos los datos",
+        Text::SettingsProblemsTitle => "Algunos ajustes no se pudieron usar",
+        Text::RevealFile => "Mostrar archivo",
+        Text::ReadAgain => "Volver a leer",
         Text::CategoryApp => "App",
         Text::CategorySessions => "Sesiones",
         Text::CategoryPanes => "Paneles",

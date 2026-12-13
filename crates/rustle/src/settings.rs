@@ -1,13 +1,13 @@
 mod book;
 mod writer;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::channel::oneshot;
 use gpui::{App, Global};
 use rustle_config::{DiskConfig, RealFs};
-use rustle_core::config::{Stamp, StoreError, WindowState};
+use rustle_core::config::{FileProblem, Stamp, StoreError, WindowState};
 use rustle_core::config_text::{problems_summary, store_error};
 use rustle_core::ports::{SettingsRepo, WindowStateRepo};
 use rustle_core::settings::{SettingChange, Settings};
@@ -25,6 +25,7 @@ pub const CONFIG_DIR: &str = ".config/rustle";
 const WRITER_GONE: &str = "the settings thread stopped";
 
 pub struct SettingsCenter {
+    config_dir: PathBuf,
     book: SettingsBook,
     repo: Arc<dyn SettingsRepo>,
     windows: Arc<dyn WindowStateRepo>,
@@ -44,21 +45,27 @@ impl SettingsCenter {
     /// The center, reading `~/.config/rustle` and the app's state folder.
     pub fn load(home: &Path) -> Self {
         let disk = Arc::new(disk_config(home));
-        Self::with_repos(disk.clone(), disk)
+        Self::with_repos(home.join(CONFIG_DIR), disk.clone(), disk)
     }
 
     /// Reads the settings and the window state from the given stores.
     ///
     /// # Arguments
+    /// * `config_dir` - The folder shown to the user, where `config.toml` lives.
     /// * `repo` - Where the settings live.
     /// * `windows` - Where the window frame and sidebar width live.
     ///
     /// # Returns
     /// The center, with its writer thread started.
-    pub fn with_repos(repo: Arc<dyn SettingsRepo>, windows: Arc<dyn WindowStateRepo>) -> Self {
+    pub fn with_repos(
+        config_dir: PathBuf,
+        repo: Arc<dyn SettingsRepo>,
+        windows: Arc<dyn WindowStateRepo>,
+    ) -> Self {
         let book = SettingsBook::new(repo.load(), repo.stamp());
         let window = windows.load().clamped();
         Self {
+            config_dir,
             book,
             repo,
             windows,
@@ -81,6 +88,39 @@ impl SettingsCenter {
     /// The state, already clamped to usable values.
     pub fn window_state(&self) -> &WindowState {
         &self.window
+    }
+
+    /// Gives the settings in use.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The settings.
+    pub fn get(cx: &App) -> &Settings {
+        cx.global::<Self>().book.settings()
+    }
+
+    /// Gives the problems found the last time the settings were read.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The problems, in line order.
+    pub fn problems(cx: &App) -> &[FileProblem] {
+        cx.global::<Self>().book.problems()
+    }
+
+    /// Gives the folder that holds `config.toml`.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// `~/.config/rustle`, which may not exist yet.
+    pub fn config_dir(cx: &App) -> PathBuf {
+        cx.global::<Self>().config_dir.clone()
     }
 
     /// Sums up the problems found reading the settings, for the notice shown at launch.
@@ -142,9 +182,27 @@ impl SettingsCenter {
     /// # Arguments
     /// * `cx` - Application context.
     pub fn reread(cx: &mut App) {
+        Self::read_again(cx, false);
+    }
+
+    /// Reads the settings file again even when it looks unchanged, as "Read Again" asks.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    pub fn reload(cx: &mut App) {
+        Self::read_again(cx, true);
+    }
+
+    /// Reads the settings file again and uses what changed, unless a write is under way.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `always` - True to read even when the file's stamp did not change.
+    fn read_again(cx: &mut App, always: bool) {
         let repo = cx.global::<Self>().repo.clone();
         let stamp = repo.stamp();
-        if !cx.global::<Self>().book.is_stale(&stamp) {
+        let book = &cx.global::<Self>().book;
+        if book.is_writing() || !(always || book.is_stale(&stamp)) {
             return;
         }
         let Refresh { changes, problems } =
@@ -213,22 +271,24 @@ fn apply(cx: &mut App, changes: &[SettingChange]) {
     rebuild_menus(cx);
 }
 
-/// Shows a settings notice in the main window.
+/// Shows a settings notice in the main window once the current update ends.
 ///
 /// # Arguments
 /// * `cx` - Application context.
 /// * `message` - The text.
 fn notify(cx: &mut App, message: String) {
-    let main = cx
-        .windows()
-        .into_iter()
-        .find_map(|handle| handle.downcast::<Workspace>());
-    if let Some(main) = main {
-        main.update(cx, |workspace, _, cx| {
-            workspace.toast(ToastKind::Error, message, cx)
-        })
-        .ok();
-    }
+    cx.defer(move |cx| {
+        let main = cx
+            .windows()
+            .into_iter()
+            .find_map(|handle| handle.downcast::<Workspace>());
+        if let Some(main) = main {
+            main.update(cx, |workspace, _, cx| {
+                workspace.toast(ToastKind::Error, message, cx)
+            })
+            .ok();
+        }
+    });
 }
 
 #[cfg(test)]
