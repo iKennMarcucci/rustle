@@ -1,5 +1,7 @@
 mod font;
 mod keyboard;
+mod limits;
+mod privacy;
 mod theme_editor;
 mod themes;
 
@@ -56,16 +58,20 @@ enum Section {
     Themes,
     Font,
     Keyboard,
+    Limits,
+    Privacy,
     Data,
 }
 
 impl Section {
-    const ALL: [Section; 6] = [
+    const ALL: [Section; 8] = [
         Section::General,
         Section::Appearance,
         Section::Themes,
         Section::Font,
         Section::Keyboard,
+        Section::Limits,
+        Section::Privacy,
         Section::Data,
     ];
 
@@ -80,6 +86,8 @@ impl Section {
             Section::Themes => Text::SectionThemes,
             Section::Font => Text::SectionFont,
             Section::Keyboard => Text::SectionKeyboard,
+            Section::Limits => Text::SectionLimits,
+            Section::Privacy => Text::SectionPrivacy,
             Section::Data => Text::SectionData,
         }
     }
@@ -95,6 +103,8 @@ impl Section {
             Section::Themes => Icon::Palette,
             Section::Font => Icon::Font,
             Section::Keyboard => Icon::Keyboard,
+            Section::Limits => Icon::Clock,
+            Section::Privacy => Icon::Lock,
             Section::Data => Icon::Folder,
         }
     }
@@ -277,6 +287,9 @@ pub struct SettingsView {
     key_search: Option<keyboard::KeySearch>,
     recording: Option<keyboard::Recording>,
     resetting_keys: bool,
+    limit_fields: Option<limits::LimitFields>,
+    lowering: Option<limits::Lowering>,
+    redact_input: Option<privacy::RedactInput>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -304,8 +317,12 @@ impl SettingsView {
             cx.observe_global_in::<UiState>(window, |this, window, cx| {
                 window.set_window_title(cx.tr(Text::SettingsWindowTitle));
                 this.retitle_key_search(cx);
+                this.retitle_redact_input(cx);
             }),
-            cx.observe_global::<SettingsCenter>(|_, cx| cx.notify()),
+            cx.observe_global::<SettingsCenter>(|this, cx| {
+                this.sync_limit_fields(cx);
+                cx.notify();
+            }),
             cx.on_release(|_, cx| set_theme_preview(cx, None)),
         ];
         let focus = cx.focus_handle();
@@ -322,6 +339,9 @@ impl SettingsView {
             key_search: None,
             recording: None,
             resetting_keys: false,
+            limit_fields: None,
+            lowering: None,
+            redact_input: None,
             _subscriptions: subscriptions,
         }
     }
@@ -330,16 +350,20 @@ impl SettingsView {
     ///
     /// # Arguments
     /// * `section` - The section.
+    /// * `window` - The Settings window.
     /// * `cx` - The view's context.
-    fn show(&mut self, section: Section, cx: &mut Context<Self>) {
+    fn show(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         if self.section != section {
             self.section = section;
             self.scroll = ScrollHandle::new();
             self.font_menu = None;
             self.theme_menu = None;
             self.recording = None;
-            if section == Section::Keyboard {
-                self.prepare_key_search(cx);
+            match section {
+                Section::Keyboard => self.prepare_key_search(cx),
+                Section::Limits => self.prepare_limits(window, cx),
+                Section::Privacy => self.prepare_redact_input(cx),
+                _ => {}
             }
             cx.notify();
         }
@@ -400,7 +424,7 @@ impl SettingsView {
                     cx.tr(section.label()),
                 )
                 .selected(self.section == section)
-                .on_click(cx.listener(move |this, _, _, cx| this.show(section, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.show(section, window, cx)))
             }))
     }
 
@@ -611,6 +635,8 @@ impl SettingsView {
             Section::Themes => self.render_themes(cx),
             Section::Font => self.render_font(cx),
             Section::Keyboard => self.render_keyboard(cx),
+            Section::Limits => self.render_limits(cx),
+            Section::Privacy => self.render_privacy(cx),
             Section::Data => self.render_data(cx),
         };
         let page = div()
@@ -666,5 +692,6 @@ impl Render for SettingsView {
             )
             .children(self.render_delete_theme(cx))
             .children(self.render_reset_keys(cx))
+            .children(self.render_lowering(cx))
     }
 }

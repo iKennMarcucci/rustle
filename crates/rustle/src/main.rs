@@ -5,6 +5,7 @@ mod fonts;
 mod gallery;
 mod jobs;
 mod keymap;
+mod limits;
 mod purge;
 mod recorder;
 mod remote;
@@ -198,7 +199,11 @@ fn main() {
         aliases::init(cx);
         actions::register(cx);
         keymap::rebind(cx);
-        let (recorder, opened) = Recorder::start(state_root());
+        let (recorder, opened) = Recorder::start(
+            state_root(),
+            limits::redactor(&settings),
+            limits::session_retention(&settings),
+        );
         cx.set_global(recorder);
         if let Ok(worker) = SecretWorker::start(Box::new(MacKeychain::from_env())) {
             Keychain::install(cx, worker);

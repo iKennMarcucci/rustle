@@ -5,7 +5,7 @@ use crate::record::{
     SessionSummary, SessionUid, StoreError, Usage, duration_millis, millis,
 };
 use crate::redact::Redactor;
-use crate::retention::{Retention, plan};
+use crate::retention::{Retention, RetentionCost, cost, plan};
 use crate::store::SessionStore;
 use crate::tree::{PaneKey, PaneTree};
 
@@ -402,6 +402,47 @@ impl<S: SessionStore> Library<S> {
     /// Returns the storage failure.
     pub fn usage(&self) -> Result<Usage, StoreError> {
         self.store.usage()
+    }
+
+    /// Uses new storage limits from now on; nothing is removed until `enforce`.
+    ///
+    /// # Arguments
+    /// * `retention` - The limits.
+    pub fn set_retention(&mut self, retention: Retention) {
+        self.retention = retention;
+    }
+
+    /// Hides other texts from what is stored from now on.
+    ///
+    /// # Arguments
+    /// * `redactor` - The redactor.
+    pub fn set_redactor(&mut self, redactor: Redactor) {
+        self.redactor = redactor;
+    }
+
+    /// Gives the redactor used for what is stored.
+    ///
+    /// # Returns
+    /// The redactor.
+    pub fn redactor(&self) -> &Redactor {
+        &self.redactor
+    }
+
+    /// Measures what other limits would remove, without removing anything.
+    ///
+    /// # Arguments
+    /// * `retention` - The limits to try.
+    /// * `now_ms` - The current time in Unix milliseconds.
+    ///
+    /// # Returns
+    /// The sessions deleted and shortened and the bytes freed.
+    ///
+    /// # Errors
+    /// Returns the storage failure.
+    pub fn preview(&self, retention: &Retention, now_ms: i64) -> Result<RetentionCost, StoreError> {
+        let sessions = self.store.sessions()?;
+        let decision = plan(&sessions, retention, now_ms);
+        Ok(cost(&sessions, &decision, retention))
     }
 
     /// Applies the retention limits now.

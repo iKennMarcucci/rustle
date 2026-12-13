@@ -990,8 +990,12 @@ impl JobStore for SqliteStore {
         self.remove_rows(None, &targets)
     }
 
+    fn all_runs(&self) -> Result<Vec<RunSummary>, JobStoreError> {
+        self.run_summaries("1 = 1", &[])
+    }
+
     fn trim_runs(&mut self, now_ms: i64, retention: &RunRetention) -> Result<u64, JobStoreError> {
-        let summaries = self.run_summaries("1 = 1", &[])?;
+        let summaries = self.all_runs()?;
         let doomed = expired(&summaries, now_ms, retention);
         self.delete_runs(&doomed)
     }

@@ -21,6 +21,7 @@ use rustle_ui::state::{
 
 use crate::actions::rebuild_menus;
 use crate::keymap::rebind;
+use crate::limits;
 use crate::terminal::{TerminalSettings, state_root_in};
 use crate::workspace::Workspace;
 
@@ -628,6 +629,10 @@ fn disk_config(home: &Path) -> DiskConfig {
 /// * `cx` - Application context.
 /// * `changes` - The values to use.
 fn apply(cx: &mut App, changes: &[SettingChange]) {
+    let touched = limits::storage_change(changes);
+    if touched != limits::StorageChange::default() {
+        limits::apply(cx, touched);
+    }
     for change in changes {
         match change {
             SettingChange::Language(preference) => set_language_preference(cx, *preference),

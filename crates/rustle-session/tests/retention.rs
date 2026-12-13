@@ -4,7 +4,7 @@ mod support;
 
 use std::time::Duration;
 
-use rustle_session::{Retention, SessionState, SessionSummary, plan};
+use rustle_session::{Retention, RetentionCost, SessionState, SessionSummary, cost, plan};
 use support::uid;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -109,4 +109,34 @@ fn session_limits_turn_into_store_limits() {
     assert_eq!(lower.max_age, day);
     assert_eq!(lower.max_sessions, 3);
     assert_eq!(lower.max_total_bytes, 16 * 1024 * 1024);
+}
+
+#[test]
+fn the_cost_counts_deleted_and_shortened_sessions_and_the_bytes_freed() {
+    let sessions = vec![
+        session(1, 40, 70),
+        session(2, 1, 180),
+        session(3, 2, 60),
+        session(4, 3, 50),
+        session(5, 4, 40),
+    ];
+    let decision = plan(&sessions, &limits(), NOW);
+    assert_eq!(decision.delete, vec![uid(1), uid(5)]);
+    assert_eq!(decision.trim, vec![uid(2)]);
+    assert_eq!(
+        cost(&sessions, &decision, &limits()),
+        RetentionCost {
+            deleted: 2,
+            trimmed: 1,
+            bytes: 70 + 40 + 80,
+        }
+    );
+    let roomy = Retention {
+        max_sessions: 10,
+        max_session_bytes: 1000,
+        max_total_bytes: 10_000,
+        ..limits()
+    };
+    let none = cost(&sessions[1..], &plan(&sessions[1..], &roomy, NOW), &roomy);
+    assert!(none.is_empty());
 }

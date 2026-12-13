@@ -3,9 +3,7 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 use gpui::{App, Global, Task};
-use rustle_jobs::{
-    Job, JobStore, JobStoreError, JobUid, RunRetention, RunSummary, RunUid, Skipped, list_order,
-};
+use rustle_jobs::{Job, JobStore, JobStoreError, JobUid, RunSummary, RunUid, Skipped, list_order};
 use rustle_macos::MacLocalTime;
 use rustle_session::Library;
 use rustle_store::SqliteStore;
@@ -13,6 +11,7 @@ use rustle_term::Block;
 
 use super::live::{LogTexts, log_blocks};
 use super::scheduler::{SEEN_KEY, closed_gap, skipped_entry};
+use crate::limits::run_retention;
 use crate::recorder::{Recorder, now_ms, random_bytes};
 
 const UNAVAILABLE: &str = "the job store is not available";
@@ -248,11 +247,10 @@ impl JobCenter {
     /// # Arguments
     /// * `cx` - Application context.
     pub fn start(cx: &mut App) {
-        Self::apply(cx, |store| {
+        let retention = run_retention(cx);
+        Self::apply(cx, move |store| {
             store.reconcile_runs()?;
-            store
-                .trim_runs(now_ms(), &RunRetention::default())
-                .map(|_| ())
+            store.trim_runs(now_ms(), &retention).map(|_| ())
         });
     }
 
@@ -262,6 +260,7 @@ impl JobCenter {
     /// * `cx` - Application context.
     /// * `skipped` - The entries.
     pub fn skip(cx: &mut App, skipped: Vec<Skipped>) {
+        let retention = run_retention(cx);
         Self::apply(cx, move |store| {
             for entry in &skipped {
                 match store.skip_run(entry) {
@@ -269,9 +268,7 @@ impl JobCenter {
                     Err(error) => return Err(error),
                 }
             }
-            store
-                .trim_runs(now_ms(), &RunRetention::default())
-                .map(|_| ())
+            store.trim_runs(now_ms(), &retention).map(|_| ())
         });
     }
 
@@ -281,6 +278,7 @@ impl JobCenter {
     /// * `cx` - Application context.
     /// * `now` - The current time in Unix milliseconds.
     pub fn log_closed(cx: &mut App, now: i64) {
+        let retention = run_retention(cx);
         Self::apply(cx, move |store| {
             let jobs = store.jobs()?;
             if !jobs.iter().any(|job| job.schedule.is_on()) {
@@ -300,7 +298,7 @@ impl JobCenter {
                 }
             }
             store.set_meta(SEEN_KEY, &now.to_string())?;
-            store.trim_runs(now, &RunRetention::default()).map(|_| ())
+            store.trim_runs(now, &retention).map(|_| ())
         });
     }
 
@@ -336,10 +334,9 @@ impl JobCenter {
     /// # Arguments
     /// * `cx` - Application context.
     pub fn trim(cx: &mut App) {
-        Self::apply(cx, |store| {
-            store
-                .trim_runs(now_ms(), &RunRetention::default())
-                .map(|_| ())
+        let retention = run_retention(cx);
+        Self::apply(cx, move |store| {
+            store.trim_runs(now_ms(), &retention).map(|_| ())
         });
     }
 

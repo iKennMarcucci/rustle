@@ -37,6 +37,12 @@ impl RunRetention {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunCost {
+    pub runs: usize,
+    pub bytes: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
     used: u64,
@@ -79,6 +85,28 @@ pub fn expired(runs: &[RunSummary], now_ms: i64, retention: &RunRetention) -> Ve
     delete
 }
 
+/// Measures what the run limits would remove, with the same choice `expired` makes.
+///
+/// # Arguments
+/// * `runs` - Every stored run of every job.
+/// * `now_ms` - The current time in Unix milliseconds.
+/// * `retention` - The limits to try.
+///
+/// # Returns
+/// The runs deleted and their stored bytes.
+pub fn expired_cost(runs: &[RunSummary], now_ms: i64, retention: &RunRetention) -> RunCost {
+    let doomed = expired(runs, now_ms, retention);
+    let bytes = runs
+        .iter()
+        .filter(|run| doomed.binary_search(&run.uid).is_ok())
+        .map(|run| run.bytes)
+        .sum();
+    RunCost {
+        runs: doomed.len(),
+        bytes,
+    }
+}
+
 impl Budget {
     /// Starts a run's budget.
     ///
@@ -97,6 +125,14 @@ impl Budget {
     /// Bytes left under the per-run limit.
     pub fn allowance(&self) -> u64 {
         self.limit.saturating_sub(self.used)
+    }
+
+    /// Counts the run's stored bytes again from the total the store reports.
+    ///
+    /// # Arguments
+    /// * `total` - The bytes the run has stored so far.
+    pub fn restart(&mut self, total: u64) {
+        self.used = total;
     }
 
     /// Counts output the run stored.

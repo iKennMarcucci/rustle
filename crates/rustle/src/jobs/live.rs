@@ -76,20 +76,27 @@ impl<N: Notice> NoticeReceiver<N> {
 ///
 /// # Arguments
 /// * `block` - The attempt's finished block.
+/// * `hidden` - The redactor for what is stored: built-in rules and the user's entries.
 /// * `secrets` - The run's secret values; those shorter than four characters are left alone.
 /// * `allowance` - Bytes the run may still store.
 /// * `notice` - The line put where output was dropped to fit.
 ///
 /// # Returns
 /// The whole block when it fits, else its last lines under the notice, else its header and the notice.
-pub fn fit_frame(block: &Block, secrets: &[String], allowance: u64, notice: &str) -> Vec<u8> {
+pub fn fit_frame(
+    block: &Block,
+    hidden: &Redactor,
+    secrets: &[String],
+    allowance: u64,
+    notice: &str,
+) -> Vec<u8> {
     let mut block = recordable(block);
     let literals = secrets
         .iter()
         .filter(|secret| secret.chars().count() >= MIN_MASKED_CHARS)
         .cloned()
         .collect();
-    Redactor::new(literals).block(&mut block);
+    hidden.clone().with_literals(literals).block(&mut block);
     let whole = encode_block(&block);
     if fits(&whole, allowance) {
         return whole;
@@ -263,6 +270,7 @@ mod tests {
             &block(
                 "token is hunter22 and pin abc\r\nkey ghp_abcdefghijklmnopqrstuvwxyz0123456789\r\n",
             ),
+            &Redactor::default(),
             &["hunter22".to_string(), "abc".to_string()],
             u64::MAX,
             NOTICE,
@@ -282,15 +290,31 @@ mod tests {
     }
 
     #[test]
+    fn the_log_hides_the_users_entries_too() {
+        let hidden = Redactor::from_entries(&["tok_live_*".to_string()]);
+        let frame = fit_frame(
+            &block("deploy tok_live_9x8y7z done\r\n"),
+            &hidden,
+            &[],
+            u64::MAX,
+            NOTICE,
+        );
+        let decoded = decode_block(&frame).unwrap();
+        let line = decoded.lines[0].text().to_string();
+        assert!(!line.contains("tok_live_9x8y7z"), "{line}");
+        assert!(line.ends_with(" done"), "{line}");
+    }
+
+    #[test]
     fn output_over_the_allowance_keeps_its_last_lines_under_a_notice() {
         let output: String = (0..400)
             .map(|line| format!("line {line} secret hunter22 {}\r\n", "x".repeat(line % 37)))
             .collect();
         let step = block(&output);
         let secrets = ["hunter22".to_string()];
-        let whole = fit_frame(&step, &secrets, u64::MAX, NOTICE);
+        let whole = fit_frame(&step, &Redactor::default(), &secrets, u64::MAX, NOTICE);
         let allowance = u64::try_from(whole.len() / 3).unwrap();
-        let frame = fit_frame(&step, &secrets, allowance, NOTICE);
+        let frame = fit_frame(&step, &Redactor::default(), &secrets, allowance, NOTICE);
         assert!(u64::try_from(frame.len()).unwrap() <= allowance);
         let decoded = decode_block(&frame).unwrap();
         let lines = texts(&decoded);
@@ -303,14 +327,26 @@ mod tests {
                 .starts_with("line 399 secret ********")
         );
         assert!(lines.iter().all(|line| !line.contains("hunter22")));
-        let more = fit_frame(&step, &secrets, allowance + 512, NOTICE);
+        let more = fit_frame(
+            &step,
+            &Redactor::default(),
+            &secrets,
+            allowance + 512,
+            NOTICE,
+        );
         assert!(decode_block(&more).unwrap().lines.len() >= decoded.lines.len());
         assert_eq!(decoded.info.command, step.info.command);
     }
 
     #[test]
     fn a_spent_run_keeps_only_the_header_and_the_notice() {
-        let frame = fit_frame(&block("one\r\ntwo\r\n"), &[], 0, NOTICE);
+        let frame = fit_frame(
+            &block("one\r\ntwo\r\n"),
+            &Redactor::default(),
+            &[],
+            0,
+            NOTICE,
+        );
         let decoded = decode_block(&frame).unwrap();
         assert_eq!(texts(&decoded), vec![NOTICE]);
         assert_eq!(decoded.info.exit, Some(0));
@@ -333,7 +369,13 @@ mod tests {
             started_ms: Some(1_700_000_000_000),
             duration_ms: Some(1500),
         };
-        let kept = fit_frame(&block("done\r\n"), &[], u64::MAX, NOTICE);
+        let kept = fit_frame(
+            &block("done\r\n"),
+            &Redactor::default(),
+            &[],
+            u64::MAX,
+            NOTICE,
+        );
         let blocks = log_blocks(
             &[
                 (record(0, 0, Some(0)), kept),

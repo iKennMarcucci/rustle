@@ -367,6 +367,7 @@ impl Workspace {
                     }
                 }
             }),
+            cx.observe_global::<SettingsCenter>(|this: &mut Self, cx| this.follow_limits(cx)),
             cx.observe_global::<UiState>(|this: &mut Self, cx| {
                 let placeholder = cx.tr(Text::Search);
                 this.search

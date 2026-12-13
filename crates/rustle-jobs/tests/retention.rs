@@ -2,8 +2,8 @@
 
 use rustle_core::settings::JobLimits;
 use rustle_jobs::{
-    Budget, JobUid, Outcome, RunRetention, RunStatus, RunSummary, RunUid, SkipReason, Trigger,
-    expired,
+    Budget, JobUid, Outcome, RunCost, RunRetention, RunStatus, RunSummary, RunUid, SkipReason,
+    Trigger, expired, expired_cost,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -130,4 +130,34 @@ fn lower_limits_keep_fewer_and_younger_runs() {
     expected.sort();
     assert_eq!(expired(&runs, NOW, &retention), expected);
     assert_eq!(Budget::new(retention.run_bytes).allowance(), 1024 * 1024);
+}
+
+#[test]
+fn the_cost_of_lower_limits_counts_the_runs_and_bytes_expired_picks() {
+    let retention = RunRetention::from_limits(&JobLimits {
+        runs_per_job: 1,
+        days: 30,
+        run_mb: 10,
+    });
+    let mut runs = vec![
+        run(1, 0, NOW, done()),
+        run(1, 1, NOW - 1, done()),
+        run(1, 2, NOW - 2, RunStatus::Running),
+        run(2, 0, NOW - 3, done()),
+    ];
+    runs[1].bytes = 300;
+    runs[2].bytes = 900;
+    runs[3].bytes = 50;
+    assert_eq!(
+        expired_cost(&runs, NOW, &retention),
+        RunCost {
+            runs: 1,
+            bytes: 300,
+        }
+    );
+    assert_eq!(expired_cost(&runs, NOW, &limits()), RunCost::default());
+    let mut budget = Budget::new(1000);
+    budget.spend(400);
+    budget.restart(250);
+    assert_eq!(budget.allowance(), 750);
 }

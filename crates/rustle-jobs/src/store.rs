@@ -130,6 +130,15 @@ pub trait JobStore {
     /// Returns the storage failure.
     fn runs(&self, job: &JobUid) -> Result<Vec<RunSummary>, JobStoreError>;
 
+    /// Lists every stored run of every job.
+    ///
+    /// # Returns
+    /// Newest first.
+    ///
+    /// # Errors
+    /// Returns the storage failure.
+    fn all_runs(&self) -> Result<Vec<RunSummary>, JobStoreError>;
+
     /// Reads a run with its step attempts and their encoded output.
     ///
     /// # Arguments

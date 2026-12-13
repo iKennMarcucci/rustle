@@ -946,6 +946,97 @@ pub fn freed(language: Language, bytes: u64) -> String {
     }
 }
 
+/// Counts stored sessions with their size.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `count` - How many sessions.
+/// * `bytes` - Their size.
+///
+/// # Returns
+/// Text such as `143 sessions · 212 MB` or `1 sesión · 4 KB`.
+pub fn stored_sessions(language: Language, count: usize, bytes: u64) -> String {
+    let total = size(language, bytes);
+    match (language, count) {
+        (Language::En, 1) => format!("1 session · {total}"),
+        (Language::En, _) => format!("{count} sessions · {total}"),
+        (Language::Es, 1) => format!("1 sesión · {total}"),
+        (Language::Es, _) => format!("{count} sesiones · {total}"),
+    }
+}
+
+/// Counts stored job runs with their size.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `count` - How many runs.
+/// * `bytes` - Their size.
+///
+/// # Returns
+/// Text such as `57 runs · 3.1 MB` or `1 ejecución · 8 KB`.
+pub fn stored_runs(language: Language, count: usize, bytes: u64) -> String {
+    let total = size(language, bytes);
+    match (language, count) {
+        (Language::En, 1) => format!("1 run · {total}"),
+        (Language::En, _) => format!("{count} runs · {total}"),
+        (Language::Es, 1) => format!("1 ejecución · {total}"),
+        (Language::Es, _) => format!("{count} ejecuciones · {total}"),
+    }
+}
+
+/// Says what a lower session limit removes at once.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `deleted` - Sessions deleted.
+/// * `trimmed` - Sessions shortened.
+/// * `bytes` - The space freed.
+///
+/// # Returns
+/// Text such as `This removes 12 sessions (48 MB) now.`
+pub fn session_removal(language: Language, deleted: usize, trimmed: usize, bytes: u64) -> String {
+    let freed = size(language, bytes);
+    let sessions = |count: usize| match (language, count) {
+        (Language::En, 1) => "1 session".to_string(),
+        (Language::En, _) => format!("{count} sessions"),
+        (Language::Es, 1) => "1 sesión".to_string(),
+        (Language::Es, _) => format!("{count} sesiones"),
+    };
+    match (language, deleted, trimmed) {
+        (Language::En, _, 0) => format!("This removes {} ({freed}) now.", sessions(deleted)),
+        (Language::Es, _, 0) => format!("Esto borra {} ({freed}) ahora.", sessions(deleted)),
+        (Language::En, 0, _) => format!("This shortens {} ({freed}) now.", sessions(trimmed)),
+        (Language::Es, 0, _) => format!("Esto acorta {} ({freed}) ahora.", sessions(trimmed)),
+        (Language::En, _, _) => format!(
+            "This removes {} and shortens {trimmed} ({freed}) now.",
+            sessions(deleted)
+        ),
+        (Language::Es, _, _) => format!(
+            "Esto borra {} y acorta {trimmed} ({freed}) ahora.",
+            sessions(deleted)
+        ),
+    }
+}
+
+/// Says what a lower run limit removes at once.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `runs` - Runs deleted.
+/// * `bytes` - The space freed.
+///
+/// # Returns
+/// Text such as `This removes 30 runs (5 MB) now.`
+pub fn run_removal(language: Language, runs: usize, bytes: u64) -> String {
+    let freed = size(language, bytes);
+    match (language, runs) {
+        (Language::En, 1) => format!("This removes 1 run ({freed}) now."),
+        (Language::En, _) => format!("This removes {runs} runs ({freed}) now."),
+        (Language::Es, 1) => format!("Esto borra 1 ejecución ({freed}) ahora."),
+        (Language::Es, _) => format!("Esto borra {runs} ejecuciones ({freed}) ahora."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1099,6 +1190,36 @@ mod tests {
         );
         assert!(alias_hides_command(Language::Es, "ls").contains("“ls”"));
         assert!(alias_replaces_shell_alias(Language::En, "ll").contains("“ll”"));
+    }
+
+    #[test]
+    fn storage_limit_texts_count_in_both_languages() {
+        let mb = 1024 * 1024;
+        assert_eq!(
+            stored_sessions(Language::En, 143, 212 * mb),
+            "143 sessions · 212 MB"
+        );
+        assert_eq!(stored_sessions(Language::Es, 1, 4096), "1 sesión · 4 KB");
+        assert_eq!(
+            stored_runs(Language::Es, 57, 3 * mb + mb / 10),
+            "57 ejecuciones · 3,1 MB"
+        );
+        assert_eq!(
+            session_removal(Language::En, 12, 0, 48 * mb),
+            "This removes 12 sessions (48 MB) now."
+        );
+        assert_eq!(
+            session_removal(Language::Es, 0, 1, mb),
+            "Esto acorta 1 sesión (1 MB) ahora."
+        );
+        assert_eq!(
+            session_removal(Language::En, 2, 3, 60 * mb),
+            "This removes 2 sessions and shortens 3 (60 MB) now."
+        );
+        assert_eq!(
+            run_removal(Language::Es, 30, 5 * mb),
+            "Esto borra 30 ejecuciones (5 MB) ahora."
+        );
     }
 
     #[test]

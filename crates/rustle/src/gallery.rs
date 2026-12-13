@@ -25,6 +25,7 @@ use rustle_ui::layout::{
 use rustle_ui::list::{
     EmptyState, ListRow, NavRow, Segmented, Status, StatusDot, TabSpec, TabStrip,
 };
+use rustle_ui::number::{NumberEvent, NumberField};
 use rustle_ui::overlay::{
     MenuAction, MenuEntry, Modal, PopoverMenu, ToastKind, ToastStack, toast_stack,
 };
@@ -87,6 +88,7 @@ pub struct Gallery {
     invalid: Entity<TextInput>,
     secret: Entity<TextInput>,
     path: Entity<TextInput>,
+    days: Entity<NumberField>,
     notifications: bool,
     compact: bool,
     tab: usize,
@@ -130,6 +132,11 @@ impl Gallery {
             input
         });
         let path = cx.new(|cx| TextInput::new("~/.ssh/id_ed25519", cx).mono());
+        let days = cx.new(|cx| NumberField::new(30, 1, 365, window, cx));
+        let days_changes = cx.subscribe(&days, |_, days, event: &NumberEvent, cx| {
+            let NumberEvent::Committed(value) = *event;
+            days.update(cx, |days, cx| days.set_value(value, cx));
+        });
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
@@ -153,6 +160,7 @@ impl Gallery {
             invalid,
             secret,
             path,
+            days,
             notifications: true,
             compact: false,
             tab: 0,
@@ -167,7 +175,7 @@ impl Gallery {
             page_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
             toasts: toast_stack(cx),
-            _subscriptions: subscriptions,
+            _subscriptions: subscriptions.into_iter().chain([days_changes]).collect(),
         }
     }
 
@@ -940,6 +948,11 @@ impl Gallery {
                             },
                         )),
                     ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::SessionDaysLabel))
+                    .description(cx.tr(Text::SessionDaysDescription))
+                    .control(self.days.clone()),
             )
             .child(
                 SettingRow::new(cx.tr(Text::Hue)).control(

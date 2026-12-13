@@ -8,6 +8,7 @@ pub mod kbd;
 pub mod layout;
 pub mod line_edit;
 pub mod list;
+pub mod number;
 pub mod overlay;
 pub mod picker;
 pub mod slider;
