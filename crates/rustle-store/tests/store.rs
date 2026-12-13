@@ -97,6 +97,7 @@ fn new_session(seed: u8) -> NewSession {
         title: format!("{MARKER} title {seed}"),
         layout: PaneTree::new().to_layout(),
         created_ms: 1_000,
+        host: None,
     }
 }
 
@@ -219,10 +220,27 @@ fn the_store_is_private_and_keeps_sessions_across_reopening() {
         let segment = session.join("panes/1/seg-000001.bin");
         assert_eq!(mode(&segment), 0o600);
         assert!(fs::read(&segment).unwrap().starts_with(FILE_HEADER));
+        store
+            .create(&NewSession {
+                host: Some("ab".repeat(16)),
+                ..new_session(3)
+            })
+            .unwrap();
     }
     let store = SqliteStore::open(&root.0).unwrap();
     let list = store.sessions().unwrap();
-    assert_eq!(list.len(), 1);
+    assert_eq!(list.len(), 2);
+    let ssh = list.iter().find(|summary| summary.uid == uid(3)).unwrap();
+    assert_eq!(ssh.host, Some("ab".repeat(16)));
+    assert_eq!(
+        store.load(&uid(3)).unwrap().unwrap().summary.host,
+        Some("ab".repeat(16))
+    );
+    let list: Vec<_> = list
+        .into_iter()
+        .filter(|summary| summary.uid == uid(1))
+        .collect();
+    assert_eq!(list[0].host, None);
     assert_eq!(list[0].display_title(), "deploy");
     assert!(list[0].pinned);
     assert_eq!(list[0].commands, 3);
@@ -232,7 +250,12 @@ fn the_store_is_private_and_keeps_sessions_across_reopening() {
     assert_eq!(loaded.commands[2].0.text, format!("echo {MARKER} 2"));
     assert_eq!(loaded.panes[0].shell, "zsh");
     assert_eq!(store.search("DEPLOY").unwrap(), vec![uid(1)]);
-    assert_eq!(store.search(&format!("{MARKER} 1")).unwrap(), vec![uid(1)]);
+    assert!(
+        store
+            .search(&format!("{MARKER} 1"))
+            .unwrap()
+            .contains(&uid(1))
+    );
     assert!(store.search("100%").unwrap().is_empty());
     assert!(store.search("echo_").unwrap().is_empty());
     assert_eq!(store.load(&uid(2)).unwrap(), None);

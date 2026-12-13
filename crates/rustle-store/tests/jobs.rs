@@ -68,12 +68,14 @@ fn full_job(seed: u8) -> Job {
                 name: "target".to_string(),
                 default: Some("prod".to_string()),
                 secret: false,
+                stored: false,
                 last: Some("staging".to_string()),
             },
             Variable {
                 name: "token".to_string(),
                 default: Some(SECRET.to_string()),
                 secret: true,
+                stored: true,
                 last: Some(SECRET.to_string()),
             },
         ],
@@ -238,6 +240,41 @@ fn last_values_are_remembered_only_for_plain_variables() {
         store.remember_values(&job_uid(9), &[]),
         Err(JobStoreError::UnknownJob)
     );
+}
+
+#[test]
+fn the_stored_flag_belongs_to_secret_variables_only() {
+    let root = Root::new();
+    let mut store = SqliteStore::open(&root.0).unwrap();
+    let mut job = full_job(1);
+    job.variables[0].stored = true;
+    job.variables[1].stored = false;
+    store.save(&job).unwrap();
+    let flags = |store: &SqliteStore| -> Vec<bool> {
+        store.jobs().unwrap()[0]
+            .variables
+            .iter()
+            .map(|variable| variable.stored)
+            .collect()
+    };
+    assert_eq!(flags(&store), [false, false]);
+    let names = [
+        "target".to_string(),
+        "token".to_string(),
+        "gone".to_string(),
+    ];
+    store.mark_stored(&job_uid(1), &names, true).unwrap();
+    assert_eq!(flags(&store), [false, true]);
+    drop(store);
+    let mut store = SqliteStore::open(&root.0).unwrap();
+    assert_eq!(flags(&store), [false, true]);
+    store.mark_stored(&job_uid(1), &names[1..2], false).unwrap();
+    assert_eq!(flags(&store), [false, false]);
+    assert_eq!(
+        store.mark_stored(&job_uid(9), &names, true),
+        Err(JobStoreError::UnknownJob)
+    );
+    assert_absent(&root.0, SECRET);
 }
 
 #[test]

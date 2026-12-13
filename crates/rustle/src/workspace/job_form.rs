@@ -6,6 +6,7 @@ use gpui::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing, terminal_font};
+use rustle_core::secret::{SecretProblem, secret_problem};
 use rustle_jobs::{
     EnvVar, Every, Field, Job, JobUid, MAX_ENV, MAX_STEPS, Mode, Policy, Problem, Schedule, Step,
     Unit, Variable, next_fire,
@@ -24,7 +25,8 @@ use rustle_ui::switch::Switch;
 use super::Workspace;
 use super::jobs::{JobChange, JobConfirm};
 use super::schedule::next_run_line;
-use crate::jobs::center::new_job_uid;
+use crate::jobs::center::{JobCenter, new_job_uid};
+use crate::jobs::secrets::{SecretChanges, secret_changes};
 use crate::recorder::now_ms;
 
 const FORM_CONTEXT: &str = "JobForm";
@@ -51,6 +53,7 @@ enum Source {
     Command(u64),
     Retries,
     Default,
+    SecretValue,
     Cwd,
     EnvName(u64),
     EnvValue(u64),
@@ -210,10 +213,42 @@ pub(super) fn seed_job(seed: Seed, fresh: JobUid, language: Language) -> (Option
             job.updated_ms = 0;
             for variable in &mut job.variables {
                 variable.last = None;
+                variable.stored = false;
             }
             (None, job)
         }
     }
+}
+
+/// Finds what keeps a secret's typed value from being saved in the Keychain.
+///
+/// # Arguments
+/// * `keep` - True when the secret is to be kept in the Keychain.
+/// * `stored` - True when a value is stored for it already.
+/// * `typed` - The value typed.
+///
+/// # Returns
+/// The problem, or `None` when the value can be kept as it is.
+pub(super) fn secret_value_problem(keep: bool, stored: bool, typed: &str) -> Option<SecretProblem> {
+    if !keep {
+        return None;
+    }
+    if typed.is_empty() {
+        return (!stored).then_some(SecretProblem::Empty);
+    }
+    secret_problem(typed.as_bytes())
+}
+
+/// Tells whether a secret value's problem shows yet: an empty value waits for an edit or a save attempt.
+///
+/// # Arguments
+/// * `problem` - The problem.
+/// * `touched` - True after an edit of the value or a save attempt.
+///
+/// # Returns
+/// True when the form shows it.
+pub(super) fn shows_value_problem(problem: SecretProblem, touched: bool) -> bool {
+    touched || problem != SecretProblem::Empty
 }
 
 /// Finds the first shown problem a part of the form owns.
@@ -272,9 +307,41 @@ struct StepCard {
 struct VariableRow {
     name: String,
     default: Entity<TextInput>,
+    value: Entity<TextInput>,
     secret: bool,
+    keep: bool,
+    stored: bool,
+    edited: bool,
     last: Option<String>,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl VariableRow {
+    /// Returns the value typed for a secret kept in the Keychain.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The text, empty when nothing is typed or the secret is not kept.
+    fn typed<'a>(&self, cx: &'a App) -> &'a str {
+        if self.secret && self.keep {
+            self.value.read(cx).text()
+        } else {
+            ""
+        }
+    }
+
+    /// Finds what keeps this row's secret value from being saved.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The problem, or `None`.
+    fn value_problem(&self, cx: &App) -> Option<SecretProblem> {
+        secret_value_problem(self.secret && self.keep, self.stored, self.typed(cx))
+    }
 }
 
 struct EnvRow {
@@ -362,10 +429,12 @@ impl JobForm {
             .iter()
             .map(|row| {
                 let default = read(&row.default);
+                let kept = row.secret && row.keep && (row.stored || !row.typed(cx).is_empty());
                 Variable {
                     name: row.name.clone(),
                     default: (!row.secret && !default.is_empty()).then_some(default),
                     secret: row.secret,
+                    stored: kept,
                     last: if row.secret { None } else { row.last.clone() },
                 }
             })
@@ -437,7 +506,45 @@ impl JobForm {
     /// # Returns
     /// True when closing it would lose typing.
     fn dirty(&self, cx: &App) -> bool {
-        self.draft(cx) != self.initial
+        self.draft(cx) != self.initial || self.variables.iter().any(|row| !row.typed(cx).is_empty())
+    }
+
+    /// Tells whether every secret kept in the Keychain has a usable value.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// True when no secret value keeps the form from saving.
+    fn secrets_ready(&self, cx: &App) -> bool {
+        self.variables
+            .iter()
+            .all(|row| row.value_problem(cx).is_none())
+    }
+
+    /// Lists the Keychain writes and removals a save makes.
+    ///
+    /// # Arguments
+    /// * `job` - The job about to be saved.
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The changes, or `None` when a typed value cannot be stored.
+    fn secret_changes(&self, job: &Job, cx: &App) -> Option<SecretChanges> {
+        let before = match self.editing {
+            Some(uid) => JobCenter::job(cx, &uid)
+                .map(|saved| saved.variables)
+                .unwrap_or_else(|| self.base.variables.clone()),
+            None => Vec::new(),
+        };
+        let typed = |name: &str| {
+            self.variables
+                .iter()
+                .find(|row| row.name == name)
+                .map(|row| row.typed(cx).to_string())
+                .unwrap_or_default()
+        };
+        secret_changes(&before, &job.variables, typed).ok()
     }
 
     /// Collects which parts were edited, to decide which empty-field errors show.
@@ -537,19 +644,45 @@ fn step_card(key: u64, step: &Step, cx: &mut Context<Workspace>) -> StepCard {
 /// # Returns
 /// The row.
 fn variable_row(variable: &Variable, cx: &mut Context<Workspace>) -> VariableRow {
-    let (default, subscription) = job_input(
+    let (default, on_default) = job_input(
         "".into(),
         variable.default.as_deref().unwrap_or_default(),
         true,
         Source::Default,
         cx,
     );
+    let hint = if variable.stored {
+        Text::SecretSavedPlaceholder
+    } else {
+        Text::SecretValuePlaceholder
+    };
+    let placeholder: SharedString = cx.tr(hint).into();
+    let value = cx.new(|cx| TextInput::new(placeholder, cx).mono().masked());
+    let name = variable.name.clone();
+    let on_value = cx.subscribe(
+        &value,
+        move |this: &mut Workspace, _, _: &InputEvent, cx| {
+            if let Some(row) = this
+                .jobs
+                .form
+                .as_mut()
+                .and_then(|form| form.variables.iter_mut().find(|row| row.name == name))
+            {
+                row.edited = true;
+            }
+            this.job_input_changed(Source::SecretValue, cx);
+        },
+    );
     VariableRow {
         name: variable.name.clone(),
         default,
+        value,
         secret: variable.secret,
+        keep: variable.secret && variable.stored,
+        stored: variable.secret && variable.stored,
+        edited: false,
         last: variable.last.clone(),
-        _subscription: subscription,
+        _subscriptions: vec![on_default, on_value],
     }
 }
 
@@ -586,7 +719,7 @@ fn env_row(key: u64, env: &EnvVar, cx: &mut Context<Workspace>) -> EnvRow {
 ///
 /// # Returns
 /// The title.
-fn form_label(label: &str, cx: &App) -> AnyElement {
+pub(super) fn form_label(label: &str, cx: &App) -> AnyElement {
     div()
         .text_size(px(font_size::SM))
         .text_color(cx.theme().text.secondary.hsla())
@@ -602,7 +735,7 @@ fn form_label(label: &str, cx: &App) -> AnyElement {
 ///
 /// # Returns
 /// The line, or `None` without a message.
-fn message_line(message: Option<FieldMessage>, cx: &App) -> Option<AnyElement> {
+pub(super) fn message_line(message: Option<FieldMessage>, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     let (text, color) = match message? {
         FieldMessage::Error(text) => (text, theme.status.error),
@@ -747,7 +880,11 @@ impl Workspace {
                 }
             }
             Source::Amount | Source::Cron => form.schedule_edited = true,
-            Source::Description | Source::Retries | Source::Default | Source::Cwd => {}
+            Source::Description
+            | Source::Retries
+            | Source::Default
+            | Source::SecretValue
+            | Source::Cwd => {}
         }
         if matches!(
             source,
@@ -824,6 +961,10 @@ impl Workspace {
         }
         for (index, row) in form.variables.iter().enumerate() {
             marks.push((row.default.clone(), owns(Field::Variable(index))));
+            let value = row
+                .value_problem(cx)
+                .is_some_and(|problem| shows_value_problem(problem, row.edited || form.tried));
+            marks.push((row.value.clone(), value));
         }
         for (index, row) in form.env.iter().enumerate() {
             marks.push((row.name.clone(), owns(Field::EnvName(index))));
@@ -852,14 +993,17 @@ impl Workspace {
         let now = now_ms();
         let mut job = form.draft(cx);
         job.schedule = form.schedule_at(cx, now);
-        if !job.problems().is_empty() || self.jobs.saving {
+        if !job.problems().is_empty() || !form.secrets_ready(cx) || self.jobs.saving {
             return;
         }
+        let Some(secrets) = form.secret_changes(&job, cx) else {
+            return;
+        };
         if form.editing.is_none() {
             job.created_ms = now;
         }
         job.updated_ms = now;
-        self.apply_job_change(JobChange::Save(job), window, cx);
+        self.apply_job_change(JobChange::Save(job, secrets), window, cx);
     }
 
     /// Closes the form, asking first when it holds changes.
@@ -1017,7 +1161,7 @@ impl Workspace {
     ///
     /// # Arguments
     /// * `name` - The variable.
-    /// * `secret` - True to ask for it every time and never save it.
+    /// * `secret` - True to keep its value out of the job's settings.
     /// * `cx` - The view's context.
     fn set_variable_secret(&mut self, name: &str, secret: bool, cx: &mut Context<Self>) {
         let Some(form) = self.jobs.form.as_mut() else {
@@ -1025,6 +1169,37 @@ impl Workspace {
         };
         if let Some(row) = form.variables.iter_mut().find(|row| row.name == name) {
             row.secret = secret;
+        }
+        self.refresh_job_invalid(cx);
+        cx.notify();
+    }
+
+    /// Keeps a secret variable's value in the Keychain or asks for it at each run.
+    ///
+    /// # Arguments
+    /// * `name` - The variable.
+    /// * `keep` - True to save it in the Keychain.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn set_variable_keep(
+        &mut self,
+        name: &str,
+        keep: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = self.jobs.form.as_mut() else {
+            return;
+        };
+        let Some(row) = form.variables.iter_mut().find(|row| row.name == name) else {
+            return;
+        };
+        row.keep = keep;
+        let value = row.value.clone();
+        if keep {
+            value.focus_handle(cx).focus(window, cx);
+        } else {
+            value.update(cx, |input, cx| input.set_text("", cx));
         }
         self.refresh_job_invalid(cx);
         cx.notify();
@@ -1299,10 +1474,35 @@ impl Workspace {
                 )
             })
             .when(row.secret, |el| {
-                el.children(message_line(
-                    Some(FieldMessage::Hint(cx.tr(Text::SecretHint).into())),
+                let tried = self.jobs.form.as_ref().is_some_and(|form| form.tried);
+                let value_message = row
+                    .value_problem(cx)
+                    .filter(|problem| shows_value_problem(*problem, row.edited || tried))
+                    .map(|problem| FieldMessage::Error(problem.message(language).into()));
+                let hint = if row.keep {
+                    Text::SecretKeptHint
+                } else {
+                    Text::SecretHint
+                };
+                let keep_name = row.name.clone();
+                let keep_entity = cx.entity().downgrade();
+                el.child(
+                    Switch::new(("job-variable-keep", index), row.keep)
+                        .label(cx.tr(Text::SaveInKeychain))
+                        .on_toggle(move |keep, window, cx| {
+                            keep_entity
+                                .update(cx, |this, cx| {
+                                    this.set_variable_keep(&keep_name, *keep, window, cx)
+                                })
+                                .ok();
+                        }),
+                )
+                .when(row.keep, |el| el.child(row.value.clone()))
+                .children(message_line(
+                    Some(FieldMessage::Hint(cx.tr(hint).into())),
                     cx,
                 ))
+                .children(message_line(value_message, cx))
                 .children(message_line(message.clone(), cx))
             })
             .into_any_element()
@@ -1376,7 +1576,7 @@ impl Workspace {
         let theme = cx.theme().clone();
         let language = cx.language();
         let problems = form.draft(cx).problems();
-        let can_save = problems.is_empty();
+        let can_save = problems.is_empty() && form.secrets_ready(cx);
         let touched = form.touched();
         let shown: Vec<Problem> = problems
             .into_iter()
@@ -1679,12 +1879,14 @@ mod tests {
                 name: "target".to_string(),
                 default: Some("all".to_string()),
                 secret: false,
+                stored: false,
                 last: Some("release".to_string()),
             },
             Variable {
                 name: "host".to_string(),
                 default: Some("example.com".to_string()),
                 secret: false,
+                stored: false,
                 last: None,
             },
         ];
@@ -1692,6 +1894,29 @@ mod tests {
         job.created_ms = 1_000;
         job.updated_ms = 2_000;
         job
+    }
+
+    #[test]
+    fn a_kept_secret_needs_a_usable_value_unless_one_is_stored() {
+        assert_eq!(secret_value_problem(false, false, ""), None);
+        assert_eq!(
+            secret_value_problem(true, false, ""),
+            Some(SecretProblem::Empty)
+        );
+        assert_eq!(secret_value_problem(true, true, ""), None);
+        assert_eq!(secret_value_problem(true, true, "fresh"), None);
+        assert_eq!(
+            secret_value_problem(true, true, "a\nb"),
+            Some(SecretProblem::Multiline)
+        );
+        let long = "x".repeat(5000);
+        assert_eq!(
+            secret_value_problem(true, false, &long),
+            Some(SecretProblem::TooLong)
+        );
+        assert!(!shows_value_problem(SecretProblem::Empty, false));
+        assert!(shows_value_problem(SecretProblem::Empty, true));
+        assert!(shows_value_problem(SecretProblem::Multiline, false));
     }
 
     #[test]
@@ -1734,7 +1959,7 @@ mod tests {
         assert!(fresh.shows(&Problem::CwdRelative));
         let interval = Problem::Schedule(rustle_jobs::ScheduleError::Interval);
         assert!(!fresh.shows(&interval));
-        assert!(fresh.shows(&Problem::ScheduleWithSecret));
+        assert!(fresh.shows(&Problem::ScheduleWithSecret(0)));
         assert!(fresh.shows(&Problem::ScheduleNeedsDefault(0)));
         let typed = Touched {
             schedule: true,
@@ -1745,7 +1970,13 @@ mod tests {
 
     #[test]
     fn editing_keeps_the_job_and_duplicating_makes_an_unscheduled_copy() {
-        let original = deploy();
+        let mut original = deploy();
+        original.steps.push(Step::new("login {{token}}"));
+        original.variables.push(Variable {
+            secret: true,
+            stored: true,
+            ..Variable::named("token")
+        });
         let (editing, edited) = seed_job(
             Seed::Edit(original.clone()),
             JobUid::from_bytes([9; 16]),
@@ -1763,6 +1994,8 @@ mod tests {
         assert_eq!(copy.steps, original.steps);
         assert_eq!(copy.variables[0].default.as_deref(), Some("all"));
         assert_eq!(copy.variables[0].last, None);
+        assert!(copy.variables[2].secret);
+        assert!(!copy.variables[2].stored);
         let (_, english) = seed_job(Seed::Duplicate(original), fresh, Language::En);
         assert_eq!(english.name, "Deploy copy");
     }

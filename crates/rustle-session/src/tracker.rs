@@ -20,15 +20,22 @@ impl Tracker {
     /// * `uid` - The stored session's id.
     /// * `current` - The session as it is now.
     /// * `created_ms` - The creation time in Unix milliseconds.
+    /// * `host` - The id of the saved host it connects to, for an ssh session.
     ///
     /// # Returns
     /// The tracker, which still owes the pane records, and the row to create.
-    pub fn new(uid: SessionUid, current: &Snapshot, created_ms: i64) -> (Self, NewSession) {
+    pub fn new(
+        uid: SessionUid,
+        current: &Snapshot,
+        created_ms: i64,
+        host: Option<String>,
+    ) -> (Self, NewSession) {
         let session = NewSession {
             uid,
             title: current.title.clone(),
             layout: current.layout.clone(),
             created_ms,
+            host,
         };
         let sent = Snapshot {
             panes: Vec::new(),

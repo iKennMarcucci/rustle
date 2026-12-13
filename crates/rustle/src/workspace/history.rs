@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Styled,
-    Subscription, Task, Window, actions, div, prelude::*, px, relative,
+    AnyElement, App, AppContext, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
+    Stateful, Styled, Subscription, Task, Window, actions, div, prelude::*, px, relative,
 };
 use rustle_core::format;
 use rustle_core::i18n::Text;
@@ -278,6 +278,9 @@ impl Workspace {
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     pub(super) fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_dialog(window, cx) {
+            return;
+        }
         match self.active_pane() {
             Some(pane) => pane.focus_handle(cx).focus(window, cx),
             None => self.focus.focus(window, cx),
@@ -565,7 +568,7 @@ impl Workspace {
             for view in &views {
                 view.update(cx, |pane, _| pane.set_recording(true));
             }
-            self.start_record(id, uid, cx);
+            self.start_record(id, uid, None, cx);
             if let Some(recorder) = cx.try_global::<Recorder>() {
                 recorder.write(move |library| {
                     library.rename(&uid, name.as_deref())?;
@@ -597,6 +600,9 @@ impl Workspace {
             this.update_in(cx, |this, window, cx| {
                 this.history.opening = None;
                 match loaded {
+                    Ok(Ok(Some(restored))) if restored.summary.host.is_some() => {
+                        this.resume_link(restored, window, cx)
+                    }
                     Ok(Ok(Some(restored))) => this.resume_session(restored, window, cx),
                     _ => {
                         let message = cx.tr(Text::OpenFailed);
@@ -809,8 +815,10 @@ impl Workspace {
         }
         overlays.extend(self.render_alias_overlays(cx));
         overlays.extend(self.render_job_overlays(cx));
+        overlays.extend(self.render_host_overlays(cx));
         overlays.extend(self.render_play_dialog(cx));
         overlays.extend(self.render_run_confirm(cx));
+        overlays.extend(self.render_link_dialog(cx));
         overlays
     }
 
@@ -950,6 +958,9 @@ impl Workspace {
         if session.run.is_some() {
             return self.render_run_row(session, cx);
         }
+        if let Some(link) = self.session_link(session) {
+            return self.render_link_row(session, link, cx);
+        }
         let id = session.id;
         let row = RowRef::Open(id);
         if let Some(rename) = self.renaming(row) {
@@ -1065,8 +1076,13 @@ impl Workspace {
             format::size(language, summary.bytes)
         );
         let uid = summary.uid;
+        let icon = if summary.host.is_some() {
+            Icon::Control
+        } else {
+            Icon::Terminal
+        };
         let item = ListRow::new(stored_id("row", uid), summary.display_title().to_string())
-            .icon(Icon::Terminal)
+            .icon(icon)
             .subtitle(subtitle)
             .on_click(cx.listener(move |this, _, window, cx| this.open_stored(uid, window, cx)))
             .trailing(
@@ -1252,6 +1268,48 @@ pub(super) fn section(label: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Renders the title of a section that folds, with its count and a chevron.
+///
+/// # Arguments
+/// * `id` - The element id, for the caller's click handler.
+/// * `label` - The title.
+/// * `count` - How many rows the section holds.
+/// * `open` - True while the section shows its rows.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The clickable header, without its click handler.
+pub(super) fn fold_header(
+    id: &'static str,
+    label: &str,
+    count: usize,
+    open: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let chevron = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(spacing::S4))
+        .px(px(spacing::S12 + spacing::S6))
+        .pt(px(spacing::S8))
+        .pb(px(spacing::S2))
+        .cursor_pointer()
+        .text_size(px(font_size::SM))
+        .font_weight(FontWeight(font_weight::SEMIBOLD))
+        .text_color(theme.text.tertiary.hsla())
+        .child(label.to_string())
+        .child(format!("({count})"))
+        .child(IconView::new(chevron, theme.text.tertiary.hsla()).size(12.0))
+}
+
 /// Renders the small marker of a pinned session.
 ///
 /// # Arguments
@@ -1280,6 +1338,7 @@ mod tests {
             state,
             bytes,
             commands: 0,
+            host: None,
         }
     }
 

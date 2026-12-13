@@ -77,6 +77,7 @@ impl SessionStore for MemoryStore {
                     state: SessionState::Open,
                     bytes: 0,
                     commands: 0,
+                    host: session.host.clone(),
                 },
                 layout: session.layout.clone(),
                 panes: Vec::new(),

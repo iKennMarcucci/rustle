@@ -38,9 +38,10 @@ use rustle_ui::input;
 use rustle_ui::overlay::{MenuAction, MenuEntry, PopoverMenu};
 use rustle_ui::state::{ToHsla, UiExt, UiState};
 
+use crate::HOOK_VARIABLES;
 use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
-use crate::{DISPLAY_VARIABLE, NO_ACTIVATE_VARIABLE};
+use crate::remote::connection::ConnectionHandle;
 
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
@@ -132,6 +133,7 @@ struct MouseState {
 enum Channel {
     Pty(PtyHandle),
     Run(RunHandle),
+    Remote(ConnectionHandle),
 }
 
 #[derive(Default)]
@@ -321,6 +323,7 @@ impl Channel {
                 pty.write(bytes);
             }
             Channel::Run(run) => run.write(bytes),
+            Channel::Remote(remote) => remote.write(bytes),
         }
     }
 
@@ -334,6 +337,7 @@ impl Channel {
                 pty.resize(pty_size(size)).ok();
             }
             Channel::Run(run) => run.resize(size),
+            Channel::Remote(remote) => remote.resize(size),
         }
     }
 }
@@ -375,6 +379,30 @@ impl TerminalPane {
     ) -> Self {
         let mut pane = Self::build(run.terminal(), None, window, cx);
         pane.channel = Some(Channel::Run(run));
+        pane.run = true;
+        pane.status = PaneStatus::Running;
+        pane.shell = name.to_string();
+        pane
+    }
+
+    /// Creates a pane that shows an ssh connection and sends the keys to it.
+    ///
+    /// # Arguments
+    /// * `remote` - The connection.
+    /// * `name` - The host's name, the pane's title while ssh sets none.
+    /// * `window` - The window hosting the pane.
+    /// * `cx` - The pane's context.
+    ///
+    /// # Returns
+    /// The pane; it spawns nothing.
+    pub fn for_host(
+        remote: ConnectionHandle,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut pane = Self::build(remote.terminal(), None, window, cx);
+        pane.channel = Some(Channel::Remote(remote));
         pane.run = true;
         pane.status = PaneStatus::Running;
         pane.shell = name.to_string();
@@ -962,7 +990,11 @@ impl TerminalPane {
             args: Vec::new(),
             cwd,
             env,
-            env_remove: REMOVED_ENV.iter().map(|name| name.to_string()).collect(),
+            env_remove: REMOVED_ENV
+                .iter()
+                .chain(HOOK_VARIABLES.iter())
+                .map(|name| name.to_string())
+                .collect(),
             clear_env: false,
             size: pty_size(size),
         };
@@ -1042,8 +1074,6 @@ impl TerminalPane {
         spec.args = launch.args;
         spec.env.extend(launch.env);
         spec.env_remove.extend(launch.env_remove);
-        spec.env_remove.push(NO_ACTIVATE_VARIABLE.to_string());
-        spec.env_remove.push(DISPLAY_VARIABLE.to_string());
         spec.env_remove
             .retain(|key| !spec.env.iter().any(|(name, _)| name == key));
         if launch.kind.integrated() {

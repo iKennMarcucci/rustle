@@ -421,7 +421,7 @@ impl SqliteStore {
             };
             let (default, last) = (keep(&variable.default), keep(&variable.last));
             self.connection.execute(
-                "INSERT OR REPLACE INTO job_variables (job_id, position, name, default_value, secret, last_value) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT OR REPLACE INTO job_variables (job_id, position, name, default_value, secret, last_value, stored) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 &[
                     Value::Int(id),
                     Value::Int(int(position)),
@@ -429,6 +429,7 @@ impl SqliteStore {
                     Value::from(default.as_deref()),
                     Value::Int(i64::from(variable.secret)),
                     Value::from(last.as_deref()),
+                    Value::Int(i64::from(variable.secret && variable.stored)),
                 ],
             )?;
         }
@@ -464,12 +465,13 @@ impl SqliteStore {
             },
         )?;
         job.variables = self.connection.query(
-            "SELECT name, default_value, secret, last_value FROM job_variables WHERE job_id = ?1 ORDER BY position",
+            "SELECT name, default_value, secret, last_value, stored FROM job_variables WHERE job_id = ?1 ORDER BY position",
             &[Value::Int(id)],
             |row| Variable {
                 name: row.text(0),
                 default: row.opt_text(1),
                 secret: row.int(2) != 0,
+                stored: row.int(2) != 0 && row.int(4) != 0,
                 last: row.opt_text(3),
             },
         )?;
@@ -758,6 +760,24 @@ impl JobStore for SqliteStore {
                 self.connection.execute(
                     "UPDATE job_variables SET last_value = ?3 WHERE job_id = ?1 AND name = ?2 AND secret = 0",
                     &[Value::Int(id), Value::Text(name), Value::Text(value)],
+                )?;
+            }
+            Ok::<_, JobStoreError>(())
+        })
+    }
+
+    fn mark_stored(
+        &mut self,
+        uid: &JobUid,
+        names: &[String],
+        stored: bool,
+    ) -> Result<(), JobStoreError> {
+        let id = self.job_id(uid)?;
+        self.connection.transaction(|| {
+            for name in names {
+                self.connection.execute(
+                    "UPDATE job_variables SET stored = ?3 WHERE job_id = ?1 AND name = ?2 AND secret = 1",
+                    &[Value::Int(id), Value::Text(name), Value::Int(i64::from(stored))],
                 )?;
             }
             Ok::<_, JobStoreError>(())
@@ -1082,21 +1102,21 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         {
             let store = SqliteStore::open(&root).unwrap();
-            assert_eq!(version(&store), Some(3));
+            assert_eq!(version(&store), Some(4));
         }
         let index = root.join(INDEX_FILE);
         Connection::open(&index)
             .unwrap()
-            .batch("DROP TABLE job_run_steps; DROP TABLE job_runs; DROP TABLE job_env; DROP TABLE job_variables; DROP TABLE job_steps; DROP TABLE jobs; DROP TABLE meta; PRAGMA user_version = 2;")
+            .batch("DROP TABLE ssh_hosts; ALTER TABLE sessions DROP COLUMN host_uid; DROP TABLE job_run_steps; DROP TABLE job_runs; DROP TABLE job_env; DROP TABLE job_variables; DROP TABLE job_steps; DROP TABLE jobs; DROP TABLE meta; PRAGMA user_version = 2;")
             .unwrap();
         let mut store = SqliteStore::open(&root).unwrap();
-        assert_eq!(version(&store), Some(3));
+        assert_eq!(version(&store), Some(4));
         store.save(&job(1)).unwrap();
         assert_eq!(store.jobs().unwrap(), vec![job(1)]);
         drop(store);
         Connection::open(&index)
             .unwrap()
-            .batch("PRAGMA user_version = 4;")
+            .batch("PRAGMA user_version = 5;")
             .unwrap();
         assert!(SqliteStore::open(&root).is_err());
         fs::remove_dir_all(&root).unwrap();

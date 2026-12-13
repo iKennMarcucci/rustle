@@ -29,6 +29,8 @@ Aún no hay versiones publicadas. Cuando existan estarán en [GitHub Releases](h
 
 Rustle no está notarizado por Apple. Las instrucciones de instalación se publicarán con la primera pre-release.
 
+Las versiones publicadas se firman con un certificado propio de Rustle (autofirmado). macOS no lo reconoce como desarrollador identificado, así que la primera apertura pide la misma aprobación que una app sin notarizar. A cambio, el Llavero reconoce cada actualización como la misma app: los secretos guardados siguen disponibles sin volver a preguntar.
+
 ## Compilar desde el código fuente
 
 Necesitas Rust estable 1.100 o superior y Xcode con el componente Metal Toolchain:
@@ -45,6 +47,12 @@ Para generar el `.app` y el DMG:
 
 ```bash
 cargo xtask dmg
+```
+
+Sin más configuración, el `.app` se firma ad hoc y el Llavero trata cada compilación como una app distinta, así que vuelve a pedir acceso a los secretos guardados. Para firmar con un certificado de firma de código que tengas en tu Llavero, indica su nombre:
+
+```bash
+RUSTLE_SIGN_IDENTITY="Rustle Code Signing" cargo xtask dmg
 ```
 
 ## Contribuir

@@ -48,6 +48,22 @@ pub trait JobStore {
         values: &[(String, String)],
     ) -> Result<(), JobStoreError>;
 
+    /// Records whether the Keychain holds the values of some of the job's secret variables.
+    ///
+    /// # Arguments
+    /// * `uid` - The job.
+    /// * `names` - The secret variables; other names are ignored.
+    /// * `stored` - True when their values are in the Keychain now.
+    ///
+    /// # Errors
+    /// `UnknownJob`, else the storage failure.
+    fn mark_stored(
+        &mut self,
+        uid: &JobUid,
+        names: &[String],
+        stored: bool,
+    ) -> Result<(), JobStoreError>;
+
     /// Adds a run, marked running.
     ///
     /// # Arguments

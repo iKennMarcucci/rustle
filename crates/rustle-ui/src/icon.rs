@@ -41,6 +41,13 @@ pub enum Icon {
     ArrowDown,
     History,
     Duplicate,
+    Gear,
+    Key,
+    Lock,
+    Server,
+    Plug,
+    Unplug,
+    Jump,
 }
 
 impl Icon {
@@ -88,6 +95,13 @@ impl Icon {
             Icon::ArrowDown => include_bytes!("../../../assets/icons/arrow-down.svg"),
             Icon::History => include_bytes!("../../../assets/icons/history.svg"),
             Icon::Duplicate => include_bytes!("../../../assets/icons/duplicate.svg"),
+            Icon::Gear => include_bytes!("../../../assets/icons/gear.svg"),
+            Icon::Key => include_bytes!("../../../assets/icons/key.svg"),
+            Icon::Lock => include_bytes!("../../../assets/icons/lock.svg"),
+            Icon::Server => include_bytes!("../../../assets/icons/server.svg"),
+            Icon::Plug => include_bytes!("../../../assets/icons/plug.svg"),
+            Icon::Unplug => include_bytes!("../../../assets/icons/unplug.svg"),
+            Icon::Jump => include_bytes!("../../../assets/icons/jump.svg"),
         }
     }
 }

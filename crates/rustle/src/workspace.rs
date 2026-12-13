@@ -1,9 +1,13 @@
 mod aliases;
+mod connect;
 mod history;
+mod host_form;
+mod hosts;
 mod job_form;
 mod jobs;
 mod play;
 mod rc;
+mod remotes;
 mod run_history;
 mod runs;
 mod schedule;
@@ -17,6 +21,7 @@ use gpui::{
     FocusHandle, Focusable, FontWeight, IntoElement, ParentElement, Pixels, Render, SharedString,
     Styled, Subscription, Task, Window, div, prelude::*, px, relative,
 };
+use rustle_alias::Alias;
 use rustle_core::i18n::Text;
 use rustle_core::ids::{IdAllocator, SessionId};
 use rustle_core::metrics::{CubicBezier, Motion, font_size, font_weight, size, spacing};
@@ -24,8 +29,10 @@ use rustle_jobs::RunUid;
 use rustle_session::{
     Branch, CloseOutcome, Direction, PaneKey, PaneNode, PaneRecord, PaneTree, RESTORED_LINES,
     RestoredSession, SessionState, SessionUid, Snapshot, SplitAxis, StoreError, Tracker,
-    pane_blocks,
+    pane_blocks, without_output,
 };
+use rustle_shell::runs_remote;
+use rustle_term::Block;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, PressKeepsFocus};
 use rustle_ui::icon::Icon;
 use rustle_ui::input::{InputEvent, TextInput};
@@ -43,12 +50,16 @@ use crate::aliases::AliasBook;
 use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area};
 use crate::jobs::center::JobCenter;
 use crate::recorder::{Recorder, new_uid, now_ms};
+use crate::remote::center::HostCenter;
 use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
 
 use aliases::AliasTab;
 use history::History;
+use host_form::HostSeed;
+use hosts::HostsTab;
 use job_form::Seed;
 use jobs::JobsTab;
+use remotes::{LinkKey, Links};
 use runs::{RunConfirm, Runs};
 use schedule::Schedules;
 
@@ -148,6 +159,7 @@ struct Session {
     pinned: bool,
     incognito: bool,
     run: Option<RunUid>,
+    remote: Option<LinkKey>,
 }
 
 impl Session {
@@ -190,11 +202,15 @@ impl Session {
                 }
             })
             .collect();
-        Snapshot {
-            title: self
+        let title = match (&self.remote, &self.name) {
+            (Some(_), Some(name)) => name.clone(),
+            _ => self
                 .focused_pane()
                 .map(|pane| pane.read(cx).title())
                 .unwrap_or_default(),
+        };
+        Snapshot {
+            title,
             layout: self.tree.to_layout(),
             panes,
         }
@@ -278,7 +294,9 @@ pub struct Workspace {
     history: History,
     aliases: AliasTab,
     jobs: JobsTab,
+    hosts: HostsTab,
     runs: Runs,
+    links: Links,
     schedules: Schedules,
     toasts: Entity<ToastStack>,
     _subscriptions: Vec<Subscription>,
@@ -292,7 +310,9 @@ pub fn bind_keys(cx: &mut App) {
     history::bind_keys(cx);
     aliases::bind_keys(cx);
     job_form::bind_keys(cx);
+    host_form::bind_keys(cx);
     play::bind_keys(cx);
+    connect::bind_keys(cx);
 }
 
 impl Workspace {
@@ -322,6 +342,9 @@ impl Workspace {
                     if this.tab == SidebarTab::Alias {
                         this.refresh_rc(cx);
                     }
+                    if this.tab == SidebarTab::Control {
+                        HostCenter::reload_config(cx);
+                    }
                 }
             }),
             cx.observe_global::<UiState>(|this: &mut Self, cx| {
@@ -336,6 +359,19 @@ impl Workspace {
             cx.observe_global_in::<JobCenter>(window, |this: &mut Self, window, cx| {
                 this.sync_scheduler(window, cx);
                 cx.notify();
+            }),
+            cx.observe_global::<HostCenter>(|_, cx| cx.notify()),
+            cx.on_app_quit(|this: &mut Self, cx| {
+                this.seal_link_records(cx);
+                this.links.stop_broker();
+                let flushed = cx
+                    .try_global::<Recorder>()
+                    .map(|recorder| recorder.query(|_| ()));
+                async move {
+                    if let Some(flushed) = flushed {
+                        flushed.await.ok();
+                    }
+                }
             }),
         ];
         let focus = cx.focus_handle();
@@ -353,7 +389,9 @@ impl Workspace {
             history: History::new(cx.focus_handle()),
             aliases: AliasTab::new(cx.focus_handle()),
             jobs: JobsTab::new(cx.focus_handle()),
+            hosts: HostsTab::new(cx.focus_handle()),
             runs: Runs::new(cx.focus_handle()),
+            links: Links::new(cx.focus_handle()),
             schedules: Schedules::default(),
             toasts: toast_stack(cx),
             _subscriptions: subscriptions,
@@ -418,9 +456,10 @@ impl Workspace {
             pinned: false,
             incognito,
             run: None,
+            remote: None,
         });
         if let Some(uid) = uid {
-            self.start_record(id, uid, cx);
+            self.start_record(id, uid, None, cx);
         }
         self.activate(id, window, cx);
     }
@@ -475,6 +514,7 @@ impl Workspace {
             pinned: summary.pinned,
             incognito: false,
             run: None,
+            remote: None,
         });
         if let Some(recorder) = cx.try_global::<Recorder>() {
             recorder.write(move |library| library.set_state(&uid, SessionState::Open, now_ms()));
@@ -489,12 +529,19 @@ impl Workspace {
     /// # Arguments
     /// * `id` - The open session.
     /// * `uid` - Its new stored id.
+    /// * `host` - The saved host an ssh session connects to.
     /// * `cx` - The view's context.
-    fn start_record(&mut self, id: SessionId, uid: SessionUid, cx: &mut Context<Self>) {
+    fn start_record(
+        &mut self,
+        id: SessionId,
+        uid: SessionUid,
+        host: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(snapshot) = self.session(id).map(|session| session.snapshot(cx)) else {
             return;
         };
-        let (tracker, row) = Tracker::new(uid, &snapshot, now_ms());
+        let (tracker, row) = Tracker::new(uid, &snapshot, now_ms(), host);
         if let Some(recorder) = cx.try_global::<Recorder>() {
             recorder.write(move |library| library.open(row));
         }
@@ -553,12 +600,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let blocks = view.update(cx, |pane, _| pane.take_finished());
-        let Some(uid) = self
-            .session(id)
-            .and_then(|session| session.tracker.as_ref())
-            .map(Tracker::uid)
-        else {
+        let Some((uid, remote)) = self.session(id).and_then(|session| {
+            let uid = session.tracker.as_ref().map(Tracker::uid)?;
+            Some((uid, session.remote.is_some()))
+        }) else {
             return;
+        };
+        let blocks = if remote {
+            blocks
+        } else {
+            local_blocks(
+                blocks,
+                &AliasBook::aliases(cx),
+                cx.tr(Text::RemoteOutputNotKept),
+            )
         };
         if let Some(recorder) = cx.try_global::<Recorder>() {
             recorder.write(move |library| {
@@ -721,6 +776,7 @@ impl Workspace {
         if let Some(pane) = session.focused_pane() {
             pane.focus_handle(cx).focus(window, cx);
         }
+        self.focus_dialog(window, cx);
         cx.notify();
     }
 
@@ -733,7 +789,7 @@ impl Workspace {
     fn split(&mut self, axis: SplitAxis, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self
             .active_session()
-            .filter(|session| session.run.is_none())
+            .filter(|session| session.run.is_none() && session.remote.is_none())
         else {
             return;
         };
@@ -877,7 +933,7 @@ impl Workspace {
             .is_some_and(|run| run.is_live());
         if live {
             self.ask_run(RunConfirm::Close(id), window, cx);
-        } else {
+        } else if !self.ask_close_link(id, window, cx) {
             self.discard_session(id, window, cx);
         }
     }
@@ -889,6 +945,7 @@ impl Workspace {
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn discard_session(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        self.seal_link_record(id, cx);
         self.sync_record(id, cx);
         let Some(index) = self.sessions.iter().position(|session| session.id == id) else {
             return;
@@ -896,6 +953,9 @@ impl Workspace {
         let session = self.sessions.remove(index);
         if let Some(uid) = session.run {
             self.run_session_closed(uid);
+        }
+        if let Some(key) = session.remote {
+            self.link_session_closed(key);
         }
         if let (Some(tracker), Some(recorder)) = (&session.tracker, cx.try_global::<Recorder>()) {
             let uid = tracker.uid();
@@ -989,6 +1049,10 @@ impl Workspace {
         if tab == SidebarTab::Jobs {
             JobCenter::reload(cx);
         }
+        if tab == SidebarTab::Control {
+            HostCenter::reload(cx);
+            HostCenter::reload_config(cx);
+        }
         if !self.sidebar_open {
             self.toggle_sidebar(cx);
         }
@@ -1005,18 +1069,8 @@ impl Workspace {
             SidebarTab::Sessions => self.new_session(false, window, cx),
             SidebarTab::Alias => self.open_alias_form(None, window, cx),
             SidebarTab::Jobs => self.open_job_form(Seed::New, window, cx),
-            SidebarTab::Control => self.coming_soon(cx),
+            SidebarTab::Control => self.open_host_form(HostSeed::New, window, cx),
         }
-    }
-
-    /// Announces that a feature belongs to a later phase.
-    ///
-    /// # Arguments
-    /// * `cx` - The view's context.
-    fn coming_soon(&mut self, cx: &mut Context<Self>) {
-        let message = cx.tr(Text::ComingSoon);
-        self.toasts
-            .update(cx, |toasts, cx| toasts.push(ToastKind::Info, message, cx));
     }
 
     /// Resizes the sidebar while its divider is dragged.
@@ -1105,7 +1159,8 @@ impl Workspace {
             }
             SidebarTab::Alias => self.render_aliases(cx),
             SidebarTab::Jobs => self.render_jobs(cx),
-            SidebarTab::Sessions | SidebarTab::Control => self.render_empty_state(cx),
+            SidebarTab::Control => self.render_hosts(cx),
+            SidebarTab::Sessions => self.render_empty_state(cx),
         }
     }
 
@@ -1144,7 +1199,11 @@ impl Workspace {
     /// The sidebar, animated while opening or closing.
     fn render_sidebar(&mut self, viewport: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let editing = matches!(self.tab, SidebarTab::Jobs) && self.jobs.form.is_some();
+        let editing = match self.tab {
+            SidebarTab::Jobs => self.jobs.form.is_some(),
+            SidebarTab::Control => self.hosts.editing(),
+            SidebarTab::Sessions | SidebarTab::Alias => false,
+        };
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let tabs = SidebarTab::ALL
             .iter()
@@ -1160,7 +1219,8 @@ impl Workspace {
         let page = match self.tab {
             SidebarTab::Alias if self.aliases.editing() => Some(self.render_alias_form(cx)),
             SidebarTab::Jobs => self.render_job_page(cx),
-            SidebarTab::Sessions | SidebarTab::Alias | SidebarTab::Control => None,
+            SidebarTab::Control => self.render_host_page(cx),
+            SidebarTab::Sessions | SidebarTab::Alias => None,
         };
         let form_open = page.is_some();
         let inner = div()
@@ -1522,4 +1582,100 @@ impl Render for Workspace {
 fn recording_uid(cx: &App) -> Option<SessionUid> {
     cx.try_global::<Recorder>()?;
     new_uid().ok()
+}
+
+/// Replaces the output of blocks that ran a remote program with a notice, for a normal session.
+///
+/// # Arguments
+/// * `blocks` - The finished blocks with their branch.
+/// * `aliases` - Rustle's aliases, so an alias to `ssh` counts too.
+/// * `notice` - The line stored in place of remote output.
+///
+/// # Returns
+/// The blocks to store.
+fn local_blocks(
+    blocks: Vec<(Block, Option<String>)>,
+    aliases: &[Alias],
+    notice: &str,
+) -> Vec<(Block, Option<String>)> {
+    let alias = |name: &str| {
+        aliases
+            .iter()
+            .find(|alias| alias.name == name)
+            .map(|alias| alias.value.clone())
+    };
+    blocks
+        .into_iter()
+        .map(|(block, branch)| {
+            if runs_remote(&block.info.command, &alias) {
+                (without_output(&block, notice), branch)
+            } else {
+                (block, branch)
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::SystemTime;
+
+    use rustle_term::{BlockId, BlockInfo, BlockKind, FrozenLine};
+
+    use super::*;
+
+    fn block(kind: BlockKind, command: &str) -> Block {
+        Block {
+            info: BlockInfo {
+                id: BlockId(1),
+                kind,
+                command: command.to_string(),
+                cwd: "/tmp".to_string(),
+                exit: Some(0),
+                started: SystemTime::UNIX_EPOCH,
+                duration: None,
+            },
+            lines: vec![FrozenLine::notice("prod$ cat token")],
+        }
+    }
+
+    fn output(blocks: &[(Block, Option<String>)]) -> Vec<String> {
+        blocks
+            .iter()
+            .map(|(block, _)| block.lines[0].text().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_normal_session_keeps_the_command_of_a_remote_block_but_not_its_output() {
+        let aliases = [Alias {
+            name: "prod".to_string(),
+            value: "ssh deploy@prod".to_string(),
+            description: None,
+        }];
+        let blocks = vec![
+            (
+                block(BlockKind::Command, "ssh prod"),
+                Some("main".to_string()),
+            ),
+            (block(BlockKind::Command, "prod"), None),
+            (block(BlockKind::Command, "git push"), None),
+            (block(BlockKind::Command, "sshfs prod:/ /mnt"), None),
+            (block(BlockKind::Process, "ssh prod"), None),
+        ];
+        let kept = local_blocks(blocks, &aliases, "Remote output is not kept");
+        assert_eq!(
+            output(&kept),
+            [
+                "Remote output is not kept",
+                "Remote output is not kept",
+                "prod$ cat token",
+                "prod$ cat token",
+                "Remote output is not kept",
+            ]
+        );
+        assert_eq!(kept[0].0.info.command, "ssh prod");
+        assert_eq!(kept[0].0.info.exit, Some(0));
+        assert_eq!(kept[0].1.as_deref(), Some("main"));
+    }
 }

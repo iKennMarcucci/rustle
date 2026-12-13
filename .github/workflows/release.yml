@@ -34,7 +34,34 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo xtask check-deps
+      - name: Import signing certificate
+        env:
+          SIGNING_P12: ${{ secrets.RUSTLE_SIGNING_P12 }}
+          SIGNING_PASSWORD: ${{ secrets.RUSTLE_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "${SIGNING_P12}" ] || [ -z "${SIGNING_PASSWORD}" ]; then
+            echo "RUSTLE_SIGNING_P12 and RUSTLE_SIGNING_PASSWORD must be set to sign a release"
+            exit 1
+          fi
+          keychain="${RUNNER_TEMP}/rustle-signing.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          umask 077
+          printf '%s' "${SIGNING_P12}" | base64 --decode > "${RUNNER_TEMP}/rustle-signing.p12"
+          security create-keychain -p "${keychain_password}" "${keychain}"
+          security set-keychain-settings -lut 3600 "${keychain}"
+          security unlock-keychain -p "${keychain_password}" "${keychain}"
+          security import "${RUNNER_TEMP}/rustle-signing.p12" -k "${keychain}" -f pkcs12 \
+            -P "${SIGNING_PASSWORD}" -T /usr/bin/codesign
+          rm -f "${RUNNER_TEMP}/rustle-signing.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "${keychain_password}" "${keychain}" > /dev/null
+          echo "RUSTLE_SIGN_KEYCHAIN=${keychain}" >> "${GITHUB_ENV}"
+          echo "RUSTLE_SIGN_IDENTITY=$(cat packaging/signing-certificate.sha1)" >> "${GITHUB_ENV}"
       - run: cargo xtask dmg
+      - run: cargo xtask check-signature
+      - name: Delete signing keychain
+        if: always()
+        run: security delete-keychain "${RUNNER_TEMP}/rustle-signing.keychain-db" 2>/dev/null || true
       - run: cargo xtask size-report --gate
       - name: Generate release notes
         uses: orhun/git-cliff-action@v4

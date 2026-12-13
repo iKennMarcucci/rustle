@@ -21,6 +21,7 @@ fn session(seed: u8, age_days: i64, bytes: u64) -> SessionSummary {
         state: SessionState::Closed,
         bytes,
         commands: 1,
+        host: None,
     }
 }
 

@@ -159,6 +159,7 @@ mod tests {
                 title: "zsh".to_string(),
                 layout: "1".to_string(),
                 created_ms: now_ms(),
+                host: None,
             })
         });
         recorder.write(move |library| {
@@ -194,6 +195,7 @@ mod tests {
                 title: "zsh".to_string(),
                 layout: "1".to_string(),
                 created_ms: now_ms(),
+                host: None,
             })
         });
         assert_eq!(block_on(recorder.stop()), Ok(()));

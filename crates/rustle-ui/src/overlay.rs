@@ -340,12 +340,14 @@ impl RenderOnce for Modal {
                     .text_color(theme.text.primary.hsla())
                     .child(self.title),
             )
-            .child(
-                div()
-                    .text_size(px(font_size::BASE))
-                    .text_color(theme.text.secondary.hsla())
-                    .child(self.body),
-            )
+            .when(!self.body.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_size(px(font_size::BASE))
+                        .text_color(theme.text.secondary.hsla())
+                        .child(self.body),
+                )
+            })
             .children(self.content)
             .child(
                 div()

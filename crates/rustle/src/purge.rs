@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use rustle_alias::{RcRemoval, remove_rc_lines};
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
-use rustle_core::ports::SystemPreferences;
-use rustle_macos::MacSystemPreferences;
+use rustle_core::ports::{SecretStore, SystemPreferences};
+use rustle_core::secret::{SecretError, Service};
+use rustle_macos::{MacKeychain, MacSystemPreferences, socket_roots, sweep_stale};
 use rustle_pty::home_dir;
 use rustle_store::{FileAliasFs, PurgeReport, purge};
 
@@ -15,19 +16,21 @@ pub const FLAG: &str = "--purge-all-data";
 const CONFIG_DIR: &str = ".config/rustle";
 const LOGS_DIR: &str = "Library/Logs/Rustle";
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PurgeOutcome {
     pub lines: Vec<RcRemoval>,
     pub files: PurgeReport,
+    pub keychain: Result<usize, SecretError>,
 }
 
 impl PurgeOutcome {
     /// Tells whether anything could not be removed or edited.
     ///
     /// # Returns
-    /// True when a folder or a startup file was left as it was by an error.
+    /// True when a folder, a startup file or the Keychain items were left as they were by an error.
     pub fn failed(&self) -> bool {
-        !self.files.failed.is_empty()
+        self.keychain.is_err()
+            || !self.files.failed.is_empty()
             || self
                 .lines
                 .iter()
@@ -50,26 +53,61 @@ pub fn paths(home: &Path) -> Vec<PathBuf> {
     ]
 }
 
-/// Takes Rustle's line out of the startup files, then removes every place Rustle keeps files.
+/// Takes Rustle's line out of the startup files, removes every place Rustle keeps files, then its Keychain items.
 ///
 /// # Arguments
 /// * `home` - The home folder.
 /// * `zdotdir` - The user's `ZDOTDIR`, when set.
+/// * `secrets` - The Keychain.
 ///
 /// # Returns
 /// What was edited, kept, removed and what could not be.
-pub fn purge_home_in(home: &Path, zdotdir: Option<&Path>) -> PurgeOutcome {
+pub fn purge_home_in(
+    home: &Path,
+    zdotdir: Option<&Path>,
+    secrets: &dyn SecretStore,
+) -> PurgeOutcome {
     let lines = remove_rc_lines(&FileAliasFs, home, zdotdir);
     let files = purge(&paths(home));
-    PurgeOutcome { lines, files }
+    let keychain = remove_secrets(secrets);
+    PurgeOutcome {
+        lines,
+        files,
+        keychain,
+    }
 }
 
-/// Purges the user's own home folder.
+/// Removes every Keychain item of Rustle's services.
+///
+/// # Arguments
+/// * `secrets` - The Keychain.
+///
+/// # Returns
+/// How many items went; no Keychain counts as none.
+///
+/// # Errors
+/// Returns the first failure other than an unavailable Keychain.
+fn remove_secrets(secrets: &dyn SecretStore) -> Result<usize, SecretError> {
+    Service::ALL
+        .iter()
+        .try_fold(0, |count, service| match secrets.delete_all(*service) {
+            Ok(removed) => Ok(count + removed),
+            Err(SecretError::Unavailable) => Ok(count),
+            Err(error) => Err(error),
+        })
+}
+
+/// Purges the user's own home folder and Keychain items, and removes socket folders left by exited runs.
 ///
 /// # Returns
 /// What was edited, kept, removed and what could not be.
 pub fn purge_home() -> PurgeOutcome {
-    purge_home_in(&home_dir(), user_zdotdir().as_deref())
+    sweep_stale(&socket_roots());
+    purge_home_in(
+        &home_dir(),
+        user_zdotdir().as_deref(),
+        &MacKeychain::from_env(),
+    )
 }
 
 /// Describes a purge line by line.
@@ -104,7 +142,16 @@ pub fn describe(language: Language, outcome: &PurgeOutcome) -> Vec<String> {
     );
     if !report.removed.is_empty() || !report.failed.is_empty() {
         lines.push(format::freed(language, report.bytes_freed()));
-    } else if lines.is_empty() {
+    }
+    match outcome.keychain {
+        Ok(0) => {}
+        Ok(count) => lines.push(format::keychain_removed(language, count)),
+        Err(error) => lines.push(format::keychain_not_removed(
+            language,
+            &error.message(language),
+        )),
+    }
+    if lines.is_empty() {
         lines.push(text(language, Text::NothingToRemove).to_string());
     }
     lines
@@ -128,6 +175,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use rustle_alias::RC_LINE;
+    use rustle_core::secret::{MemorySecrets, Secret, SecretId};
 
     use super::*;
 
@@ -147,7 +195,7 @@ mod tests {
         std::fs::write(places[0].join("index.sqlite"), vec![7u8; 3072]).unwrap();
         std::fs::create_dir_all(&places[1]).unwrap();
         std::fs::write(home.join("keep.txt"), "mine").unwrap();
-        let outcome = purge_home_in(&home, None);
+        let outcome = purge_home_in(&home, None, &MemorySecrets::new());
         assert_eq!(outcome.files.removed.len(), 2);
         assert!(!outcome.failed());
         assert!(places.iter().all(|place| !place.exists()));
@@ -156,7 +204,10 @@ mod tests {
         assert_eq!(lines.len(), 3);
         assert!(lines[0].starts_with("Removed "));
         assert_eq!(lines[2], "Freed 3 KB");
-        let again = describe(Language::Es, &purge_home_in(&home, None));
+        let again = describe(
+            Language::Es,
+            &purge_home_in(&home, None, &MemorySecrets::new()),
+        );
         assert_eq!(again, vec!["No hay nada que borrar".to_string()]);
         std::fs::remove_dir_all(&home).unwrap();
     }
@@ -170,7 +221,7 @@ mod tests {
         std::fs::write(home.join(".bashrc"), bashrc).unwrap();
         std::fs::create_dir_all(home.join(CONFIG_DIR)).unwrap();
         std::fs::write(home.join(CONFIG_DIR).join("aliases.sh"), "alias a='b'\n").unwrap();
-        let outcome = purge_home_in(&home, None);
+        let outcome = purge_home_in(&home, None, &MemorySecrets::new());
         assert!(!outcome.failed());
         assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap(), zshrc);
         assert_eq!(
@@ -183,9 +234,53 @@ mod tests {
         assert!(lines[0].ends_with(".zshrc"));
         assert!(lines[1].starts_with("Left your own line in "));
         assert!(lines.last().unwrap().starts_with("Freed "));
-        let again = describe(Language::En, &purge_home_in(&home, None));
+        let again = describe(
+            Language::En,
+            &purge_home_in(&home, None, &MemorySecrets::new()),
+        );
         assert_eq!(again.len(), 1);
         assert!(again[0].starts_with("Left your own line in "));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn purging_removes_every_keychain_item_and_reports_it() {
+        let home = fresh_home("purge-keychain");
+        let secrets = MemorySecrets::new();
+        for (index, id) in [
+            SecretId::host("aa"),
+            SecretId::host("bb"),
+            SecretId::job_variable("cc", "TOKEN"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let secret = Secret::new(format!("value-{index}").into_bytes()).unwrap();
+            secrets.set(&id, &secret, "label").unwrap();
+        }
+        let outcome = purge_home_in(&home, None, &secrets);
+        assert_eq!(outcome.keychain, Ok(3));
+        assert!(!outcome.failed());
+        assert_eq!(
+            describe(Language::En, &outcome),
+            vec!["Removed 3 Keychain items".to_string()]
+        );
+        assert_eq!(
+            describe(Language::Es, &purge_home_in(&home, None, &secrets)),
+            vec!["No hay nada que borrar".to_string()]
+        );
+        secrets.fail_with(Some(SecretError::Unavailable));
+        assert_eq!(purge_home_in(&home, None, &secrets).keychain, Ok(0));
+        secrets.fail_with(Some(SecretError::Denied));
+        let denied = purge_home_in(&home, None, &secrets);
+        assert!(denied.failed());
+        assert_eq!(
+            describe(Language::En, &denied),
+            vec![
+                "Keychain items could not be removed: Access to the Keychain was denied — remove them in Keychain Access, search for Rustle"
+                    .to_string()
+            ]
+        );
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -198,6 +293,7 @@ mod tests {
                 message: "denied".into(),
             })],
             files: PurgeReport::default(),
+            keychain: Ok(0),
         };
         assert!(outcome.failed());
         assert_eq!(

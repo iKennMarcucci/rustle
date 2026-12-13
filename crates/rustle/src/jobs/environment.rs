@@ -245,11 +245,43 @@ impl EnvCache {
 /// * `env` - The environment.
 /// * `name` - The variable.
 /// * `value` - Its value.
-fn set(env: &mut Vec<(String, String)>, name: &str, value: &str) {
+pub fn set_var(env: &mut Vec<(String, String)>, name: &str, value: &str) {
     match env.iter_mut().find(|(key, _)| key == name) {
         Some(entry) => entry.1 = value.to_string(),
         None => env.push((name.to_string(), value.to_string())),
     }
+}
+
+/// Builds what a program in a Rustle terminal starts from: the login environment and the terminal identity.
+///
+/// # Arguments
+/// * `login` - The captured login environment.
+///
+/// # Returns
+/// The login environment without Rustle's and the parent terminal's variables, plus `TERM`, `COLORTERM`, `TERM_PROGRAM…` and a locale.
+pub fn terminal_env(login: &LoginEnv) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = login
+        .vars
+        .iter()
+        .filter(|(name, _)| {
+            !name.starts_with(RESERVED_PREFIX)
+                && !DROPPED.contains(&name.as_str())
+                && !REMOVED_ENV.contains(&name.as_str())
+        })
+        .cloned()
+        .collect();
+    set_var(&mut env, "TERM", "xterm-256color");
+    set_var(&mut env, "COLORTERM", "truecolor");
+    set_var(&mut env, "TERM_PROGRAM", "Rustle");
+    set_var(&mut env, "TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
+    let has_locale = LOCALE_VARIABLES.iter().any(|locale| {
+        env.iter()
+            .any(|(name, value)| name == locale && !value.is_empty())
+    });
+    if !has_locale {
+        set_var(&mut env, "LANG", &default_locale());
+    }
+    env
 }
 
 /// Builds the environment every step of a run starts from.
@@ -261,38 +293,18 @@ fn set(env: &mut Vec<(String, String)>, name: &str, value: &str) {
 /// * `extra` - The job's own variables, then the secrets.
 ///
 /// # Returns
-/// The login environment without Rustle's and the parent terminal's variables, plus the terminal identity and `extra`.
+/// The terminal environment plus `PWD`, `RUSTLE_JOB` and `extra`.
 pub fn job_env(
     login: &LoginEnv,
     job: &str,
     cwd: &Path,
     extra: &[(String, String)],
 ) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = login
-        .vars
-        .iter()
-        .filter(|(name, _)| {
-            !name.starts_with(RESERVED_PREFIX)
-                && !DROPPED.contains(&name.as_str())
-                && !REMOVED_ENV.contains(&name.as_str())
-        })
-        .cloned()
-        .collect();
-    set(&mut env, "TERM", "xterm-256color");
-    set(&mut env, "COLORTERM", "truecolor");
-    set(&mut env, "TERM_PROGRAM", "Rustle");
-    set(&mut env, "TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
-    let has_locale = LOCALE_VARIABLES.iter().any(|locale| {
-        env.iter()
-            .any(|(name, value)| name == locale && !value.is_empty())
-    });
-    if !has_locale {
-        set(&mut env, "LANG", &default_locale());
-    }
-    set(&mut env, "PWD", &cwd.to_string_lossy());
-    set(&mut env, "RUSTLE_JOB", job);
+    let mut env = terminal_env(login);
+    set_var(&mut env, "PWD", &cwd.to_string_lossy());
+    set_var(&mut env, "RUSTLE_JOB", job);
     for (name, value) in extra {
-        set(&mut env, name, value);
+        set_var(&mut env, name, value);
     }
     env
 }

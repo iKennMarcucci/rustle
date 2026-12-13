@@ -1,4 +1,5 @@
 use crate::i18n::Language;
+use crate::secret::SecretError;
 
 const KIB: f64 = 1024.0;
 const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
@@ -126,6 +127,122 @@ pub fn job_copy(language: Language, name: &str) -> String {
         Language::En => format!("{name} copy"),
         Language::Es => format!("{name} (copia)"),
     }
+}
+
+/// Names the copy a duplicated host starts as.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The original host's name.
+///
+/// # Returns
+/// Text such as `Web copy` or `Web (copia)`.
+pub fn host_copy(language: Language, name: &str) -> String {
+    job_copy(language, name)
+}
+
+/// Says which saved host a host connects through.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The jump host's name.
+///
+/// # Returns
+/// Text such as `via Bastion`.
+pub fn host_via(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("via {name}"),
+        Language::Es => format!("vía {name}"),
+    }
+}
+
+/// Explains what deleting a host removes and which hosts lose their jump host.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+/// * `secret` - Whether the host has a secret saved in the Keychain.
+/// * `dependents` - Names of the hosts that jump through it.
+///
+/// # Returns
+/// One or two sentences.
+pub fn delete_host_body(
+    language: Language,
+    name: &str,
+    secret: bool,
+    dependents: &[String],
+) -> String {
+    let removed = match (language, secret) {
+        (Language::En, true) => format!("“{name}” and its saved secret will be deleted."),
+        (Language::En, false) => format!("“{name}” will be deleted."),
+        (Language::Es, true) => format!("Se borrará «{name}» y su secreto guardado."),
+        (Language::Es, false) => format!("Se borrará «{name}»."),
+    };
+    let list = dependents.join(", ");
+    let rerouted = match (language, dependents.len()) {
+        (_, 0) => return removed,
+        (Language::En, 1) => format!("{list} uses it as jump host and will connect directly."),
+        (Language::En, _) => format!("{list} use it as jump host and will connect directly."),
+        (Language::Es, 1) => {
+            format!("{list} lo usa como host de salto y se conectará directamente.")
+        }
+        (Language::Es, _) => {
+            format!("{list} lo usan como host de salto y se conectarán directamente.")
+        }
+    };
+    format!("{removed} {rerouted}")
+}
+
+/// Names the label a host's Keychain item carries.
+///
+/// # Arguments
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Rustle — Bastion`.
+pub fn keychain_label(name: &str) -> String {
+    format!("Rustle — {name}")
+}
+
+/// Names a job secret's item so Keychain Access shows what it is.
+///
+/// # Arguments
+/// * `job` - The job's name.
+/// * `variable` - The secret variable.
+///
+/// # Returns
+/// Text such as `Rustle — Deploy · TOKEN`.
+pub fn job_keychain_label(job: &str, variable: &str) -> String {
+    format!("Rustle — {job} · {variable}")
+}
+
+/// Says why a job secret could not be read from the Keychain.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `variable` - The secret variable.
+/// * `error` - The Keychain's error, or `None` when nothing is stored.
+///
+/// # Returns
+/// Text such as `Keychain: access denied · TOKEN`.
+pub fn keychain_read_problem(
+    language: Language,
+    variable: &str,
+    error: Option<SecretError>,
+) -> String {
+    let reason = match (error, language) {
+        (None, Language::En) => "secret missing".to_string(),
+        (None, Language::Es) => "falta el secreto".to_string(),
+        (Some(SecretError::Denied), Language::En) => "access denied".to_string(),
+        (Some(SecretError::Denied), Language::Es) => "acceso denegado".to_string(),
+        (Some(SecretError::Unavailable), Language::En) => "not available".to_string(),
+        (Some(SecretError::Unavailable), Language::Es) => "no disponible".to_string(),
+        (Some(SecretError::Invalid), Language::En) => "secret damaged".to_string(),
+        (Some(SecretError::Invalid), Language::Es) => "secreto dañado".to_string(),
+        (Some(SecretError::Failed(code)), Language::En) => format!("failed ({code})"),
+        (Some(SecretError::Failed(code)), Language::Es) => format!("falló ({code})"),
+    };
+    keychain_failure(language, &format!("{reason} · {variable}"))
 }
 
 /// Says which step of a run is going.
@@ -285,6 +402,175 @@ pub fn running_jobs(language: Language, count: usize) -> String {
         (Language::Es, _) => {
             format!("Hay {count} tareas en marcha. Rustle las detiene antes de salir.")
         }
+    }
+}
+
+/// Says what quitting stops: running jobs, open SSH connections or both.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `runs` - How many jobs run.
+/// * `connections` - How many SSH connections are open.
+///
+/// # Returns
+/// Text such as `2 jobs running, 1 SSH connection open. Rustle stops them before quitting.`.
+pub fn running_work(language: Language, runs: usize, connections: usize) -> String {
+    if connections == 0 {
+        return running_jobs(language, runs);
+    }
+    let (open, adjective) = match (language, connections) {
+        (Language::En, 1) => ("1 SSH connection".to_string(), "is open"),
+        (Language::En, _) => (format!("{connections} SSH connections"), "are open"),
+        (Language::Es, 1) => ("1 conexión SSH".to_string(), "abierta"),
+        (Language::Es, _) => (format!("{connections} conexiones SSH"), "abiertas"),
+    };
+    match (language, runs, connections) {
+        (Language::En, 0, 1) => format!("{open} {adjective}. Rustle closes it before quitting."),
+        (Language::En, 0, _) => format!("{open} {adjective}. Rustle closes them before quitting."),
+        (Language::En, 1, _) => {
+            format!("1 job running, {open} open. Rustle stops them before quitting.")
+        }
+        (Language::En, _, _) => {
+            format!("{runs} jobs running, {open} open. Rustle stops them before quitting.")
+        }
+        (Language::Es, 0, 1) => format!("Hay {open} {adjective}. Rustle la cierra antes de salir."),
+        (Language::Es, 0, _) => {
+            format!("Hay {open} {adjective}. Rustle las cierra antes de salir.")
+        }
+        (Language::Es, 1, _) => {
+            format!("1 tarea en marcha y {open} {adjective}. Rustle las detiene antes de salir.")
+        }
+        (Language::Es, _, _) => format!(
+            "{runs} tareas en marcha y {open} {adjective}. Rustle las detiene antes de salir."
+        ),
+    }
+}
+
+/// Says that a host session is still connected.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Web is still connected.`.
+pub fn still_connected(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("{name} is still connected."),
+        Language::Es => format!("{name} sigue conectado."),
+    }
+}
+
+/// Says that a connection waits for an answer in a session that is not in front.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Web is waiting for you`.
+pub fn waiting_for_you(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("{name} is waiting for you"),
+        Language::Es => format!("{name} espera tu respuesta"),
+    }
+}
+
+/// Titles the dialog that asks for a host's password or key passphrase.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `passphrase` - True for a key passphrase, false for a password.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Password for Web` or `Frase de contraseña de Web`.
+pub fn secret_title(language: Language, passphrase: bool, name: &str) -> String {
+    match (language, passphrase) {
+        (Language::En, false) => format!("Password for {name}"),
+        (Language::En, true) => format!("Passphrase for {name}"),
+        (Language::Es, false) => format!("Contraseña de {name}"),
+        (Language::Es, true) => format!("Frase de contraseña de {name}"),
+    }
+}
+
+/// Says that a secret typed at connect was saved in the Keychain.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Saved the secret for Web in your Keychain`.
+pub fn secret_saved(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("Saved the secret for {name} in your Keychain"),
+        Language::Es => format!("Secreto de {name} guardado en tu Llavero"),
+    }
+}
+
+/// Says that a secret typed at connect could not be saved.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+/// * `reason` - The Keychain's reason.
+///
+/// # Returns
+/// Text such as `Could not save the secret for Web: access denied`.
+pub fn secret_not_saved(language: Language, name: &str, reason: &str) -> String {
+    match language {
+        Language::En => format!("Could not save the secret for {name}: {reason}"),
+        Language::Es => format!("No se pudo guardar el secreto de {name}: {reason}"),
+    }
+}
+
+/// Says that a host seems to refuse its saved secret.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Web did not accept its saved secret; you will be asked next time`.
+pub fn secret_refused(language: Language, name: &str) -> String {
+    match language {
+        Language::En => {
+            format!("{name} did not accept its saved secret; you will be asked next time")
+        }
+        Language::Es => {
+            format!("{name} no aceptó su secreto guardado; la próxima vez se te preguntará")
+        }
+    }
+}
+
+/// Says that a connection to a host failed.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The host's name.
+///
+/// # Returns
+/// Text such as `Could not connect to Web`.
+pub fn connection_failed(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("Could not connect to {name}"),
+        Language::Es => format!("No se pudo conectar a {name}"),
+    }
+}
+
+/// Prefixes a Keychain failure so the reader knows where it comes from.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `message` - The failure's message.
+///
+/// # Returns
+/// Text such as `Keychain: access denied`.
+pub fn keychain_failure(language: Language, message: &str) -> String {
+    match language {
+        Language::En => format!("Keychain: {message}"),
+        Language::Es => format!("Llavero: {message}"),
     }
 }
 
@@ -608,6 +894,42 @@ pub fn not_removed(language: Language, path: &str, reason: &str) -> String {
     }
 }
 
+/// Reports how many Keychain items a purge removed.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `count` - How many items went.
+///
+/// # Returns
+/// Text such as `Removed 2 Keychain items`.
+pub fn keychain_removed(language: Language, count: usize) -> String {
+    match (language, count) {
+        (Language::En, 1) => "Removed 1 Keychain item".to_string(),
+        (Language::En, _) => format!("Removed {count} Keychain items"),
+        (Language::Es, 1) => "Se quitó 1 elemento del Llavero".to_string(),
+        (Language::Es, _) => format!("Se quitaron {count} elementos del Llavero"),
+    }
+}
+
+/// Reports that a purge could not remove Rustle's Keychain items, and where to do it by hand.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `reason` - Why.
+///
+/// # Returns
+/// The line.
+pub fn keychain_not_removed(language: Language, reason: &str) -> String {
+    match language {
+        Language::En => format!(
+            "Keychain items could not be removed: {reason} — remove them in Keychain Access, search for Rustle"
+        ),
+        Language::Es => format!(
+            "No se pudieron quitar los elementos del Llavero: {reason} — quítalos en Acceso a Llaveros buscando Rustle"
+        ),
+    }
+}
+
 /// Reports the total space a purge freed.
 ///
 /// # Arguments
@@ -627,6 +949,76 @@ pub fn freed(language: Language, bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_texts_name_the_jump_and_the_dependents() {
+        assert_eq!(host_via(Language::En, "Bastion"), "via Bastion");
+        assert_eq!(host_via(Language::Es, "Bastion"), "vía Bastion");
+        assert_eq!(
+            delete_host_body(Language::En, "Web", true, &[]),
+            "“Web” and its saved secret will be deleted."
+        );
+        let one = delete_host_body(Language::En, "Gate", false, &["Web".into()]);
+        assert_eq!(
+            one,
+            "“Gate” will be deleted. Web uses it as jump host and will connect directly."
+        );
+        let two = delete_host_body(Language::Es, "Gate", false, &["Web".into(), "Db".into()]);
+        assert!(
+            two.starts_with("Se borrará «Gate». Web, Db lo usan"),
+            "{two}"
+        );
+        assert_eq!(keychain_label("Web"), "Rustle — Web");
+    }
+
+    #[test]
+    fn job_secret_texts_name_the_variable_and_the_reason() {
+        assert_eq!(
+            job_keychain_label("Deploy", "TOKEN"),
+            "Rustle — Deploy · TOKEN"
+        );
+        assert_eq!(
+            keychain_read_problem(Language::En, "TOKEN", None),
+            "Keychain: secret missing · TOKEN"
+        );
+        assert_eq!(
+            keychain_read_problem(Language::En, "TOKEN", Some(SecretError::Denied)),
+            "Keychain: access denied · TOKEN"
+        );
+        assert_eq!(
+            keychain_read_problem(Language::Es, "TOKEN", Some(SecretError::Unavailable)),
+            "Llavero: no disponible · TOKEN"
+        );
+        assert_eq!(
+            keychain_read_problem(Language::Es, "TOKEN", Some(SecretError::Failed(-1))),
+            "Llavero: falló (-1) · TOKEN"
+        );
+    }
+
+    #[test]
+    fn quit_texts_count_jobs_and_connections() {
+        assert_eq!(
+            running_work(Language::En, 2, 0),
+            running_jobs(Language::En, 2)
+        );
+        assert_eq!(
+            running_work(Language::En, 0, 1),
+            "1 SSH connection is open. Rustle closes it before quitting."
+        );
+        assert_eq!(
+            running_work(Language::En, 2, 1),
+            "2 jobs running, 1 SSH connection open. Rustle stops them before quitting."
+        );
+        assert_eq!(
+            running_work(Language::Es, 0, 3),
+            "Hay 3 conexiones SSH abiertas. Rustle las cierra antes de salir."
+        );
+        assert_eq!(
+            secret_title(Language::Es, true, "Web"),
+            "Frase de contraseña de Web"
+        );
+        assert_eq!(secret_title(Language::En, false, "Web"), "Password for Web");
+    }
 
     #[test]
     fn run_history_texts_count_runs_and_skips() {

@@ -21,7 +21,7 @@ pub const INDEX_FILE: &str = "index.sqlite";
 const SESSIONS_DIR: &str = "sessions";
 pub(crate) const TRASH_DIR: &str = ".trash";
 const PANES_DIR: &str = "panes";
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 const OPEN: &str = "open";
 const CLOSED: &str = "closed";
 const DELETING: &str = "deleting";
@@ -145,7 +145,26 @@ CREATE TABLE meta (
 );
 PRAGMA user_version = 3;
 ";
-const SUMMARY_COLUMNS: &str = "s.uid, s.title, s.custom_title, s.created, s.last_active, s.pinned, s.state, s.bytes, (SELECT COUNT(*) FROM commands c WHERE c.session_id = s.id)";
+const MIGRATE_V4: &str = "
+CREATE TABLE ssh_hosts (
+    id INTEGER PRIMARY KEY,
+    uid TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    address TEXT NOT NULL,
+    user TEXT NOT NULL,
+    port INTEGER,
+    auth TEXT NOT NULL CHECK (auth IN ('agent', 'key', 'password')),
+    identity TEXT NOT NULL,
+    jump_uid TEXT,
+    save_output INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+ALTER TABLE job_variables ADD COLUMN stored INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN host_uid TEXT;
+PRAGMA user_version = 4;
+";
+const SUMMARY_COLUMNS: &str = "s.uid, s.title, s.custom_title, s.created, s.last_active, s.pinned, s.state, s.bytes, (SELECT COUNT(*) FROM commands c WHERE c.session_id = s.id), s.host_uid";
 const LIST_ORDER: &str = "ORDER BY s.pinned DESC, s.last_active DESC, s.id DESC";
 
 #[derive(Default)]
@@ -267,6 +286,7 @@ fn summary(row: &Row<'_>) -> Option<SessionSummary> {
         },
         bytes: u64::try_from(row.int(7)).unwrap_or(0),
         commands: u64::try_from(row.int(8)).unwrap_or(0),
+        host: row.opt_text(9),
     })
 }
 
@@ -307,7 +327,8 @@ impl SqliteStore {
                 connection
                     .transaction(|| {
                         connection.batch(SCHEMA)?;
-                        connection.batch(MIGRATE_V3)
+                        connection.batch(MIGRATE_V3)?;
+                        connection.batch(MIGRATE_V4)
                     })
                     .map_err(db)?;
             }
@@ -315,13 +336,22 @@ impl SqliteStore {
                 connection
                     .transaction(|| {
                         connection.batch(MIGRATE_V2)?;
-                        connection.batch(MIGRATE_V3)
+                        connection.batch(MIGRATE_V3)?;
+                        connection.batch(MIGRATE_V4)
                     })
                     .map_err(db)?;
             }
             Some(2) => {
                 connection
-                    .transaction(|| connection.batch(MIGRATE_V3))
+                    .transaction(|| {
+                        connection.batch(MIGRATE_V3)?;
+                        connection.batch(MIGRATE_V4)
+                    })
+                    .map_err(db)?;
+            }
+            Some(3) => {
+                connection
+                    .transaction(|| connection.batch(MIGRATE_V4))
                     .map_err(db)?;
             }
             Some(SCHEMA_VERSION) => {}
@@ -668,12 +698,13 @@ impl SessionStore for SqliteStore {
         let uid = session.uid.to_string();
         self.connection
             .execute(
-                "INSERT INTO sessions (uid, title, created, last_active, state, layout) VALUES (?1, ?2, ?3, ?3, 'open', ?4)",
+                "INSERT INTO sessions (uid, title, created, last_active, state, layout, host_uid) VALUES (?1, ?2, ?3, ?3, 'open', ?4, ?5)",
                 &[
                     Value::Text(&uid),
                     Value::Text(&session.title),
                     Value::Int(session.created_ms),
                     Value::Text(&session.layout),
+                    Value::from(session.host.as_deref()),
                 ],
             )
             .map_err(db)?;
@@ -820,7 +851,7 @@ impl SessionStore for SqliteStore {
             .query(
                 &format!("SELECT {SUMMARY_COLUMNS}, s.layout, s.id FROM sessions s WHERE s.uid = ?1 AND s.state != 'deleting'"),
                 &[Value::Text(&text)],
-                |row| (summary(row), row.text(9), row.int(10)),
+                |row| (summary(row), row.text(10), row.int(11)),
             )
             .map_err(db)?
             .into_iter()
@@ -1093,6 +1124,7 @@ mod tests {
                     title: "zsh".to_string(),
                     layout: PaneTree::new().to_layout(),
                     created_ms: 1,
+                    host: None,
                 })
                 .unwrap();
             store.change(&uid, &pane(false)).unwrap();
@@ -1100,7 +1132,7 @@ mod tests {
         let index = root.join(INDEX_FILE);
         Connection::open(&index)
             .unwrap()
-            .batch("ALTER TABLE panes DROP COLUMN suggestions; DROP TABLE job_run_steps; DROP TABLE job_runs; DROP TABLE job_env; DROP TABLE job_variables; DROP TABLE job_steps; DROP TABLE jobs; DROP TABLE meta; PRAGMA user_version = 1;")
+            .batch("DROP TABLE ssh_hosts; ALTER TABLE sessions DROP COLUMN host_uid; ALTER TABLE panes DROP COLUMN suggestions; DROP TABLE job_run_steps; DROP TABLE job_runs; DROP TABLE job_env; DROP TABLE job_variables; DROP TABLE job_steps; DROP TABLE jobs; DROP TABLE meta; PRAGMA user_version = 1;")
             .unwrap();
         let mut store = SqliteStore::open(&root).unwrap();
         assert_eq!(
@@ -1116,7 +1148,7 @@ mod tests {
         drop(store);
         Connection::open(&index)
             .unwrap()
-            .batch("PRAGMA user_version = 4;")
+            .batch("PRAGMA user_version = 5;")
             .unwrap();
         assert!(SqliteStore::open(&root).is_err());
         fs::remove_dir_all(&root).unwrap();

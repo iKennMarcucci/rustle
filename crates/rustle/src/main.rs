@@ -6,6 +6,7 @@ mod gallery;
 mod jobs;
 mod purge;
 mod recorder;
+mod remote;
 mod terminal;
 mod workspace;
 
@@ -18,16 +19,27 @@ use rustle_core::i18n::LanguagePreference;
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
 use rustle_core::sound::click_wav;
 use rustle_core::theme::ThemeMode;
-use rustle_macos::{MacClickPlayer, MacSystemPreferences};
+use rustle_macos::{
+    KEYCHAIN_VARIABLE, MacClickPlayer, MacKeychain, MacSystemPreferences, SecretWorker,
+    run_askpass_helper, socket_roots, sweep_stale,
+};
 use rustle_ui::state::{UiConfig, appearance_of};
 
 use crate::jobs::center::JobCenter;
 use crate::recorder::Recorder;
+use crate::remote::center::Keychain;
 use crate::terminal::state_root;
 use crate::workspace::Workspace;
 
 pub const NO_ACTIVATE_VARIABLE: &str = "RUSTLE_NO_ACTIVATE";
 pub const DISPLAY_VARIABLE: &str = "RUSTLE_DISPLAY";
+pub const SSH_CONFIG_VARIABLE: &str = "RUSTLE_SSH_CONFIG";
+pub const HOOK_VARIABLES: [&str; 4] = [
+    NO_ACTIVATE_VARIABLE,
+    DISPLAY_VARIABLE,
+    KEYCHAIN_VARIABLE,
+    SSH_CONFIG_VARIABLE,
+];
 
 /// Builds the options of the main window.
 ///
@@ -96,6 +108,9 @@ fn starts_in_background() -> bool {
 
 /// Starts the application and opens the main window.
 fn main() {
+    if let Some(code) = run_askpass_helper() {
+        std::process::exit(code);
+    }
     if std::env::args().skip(1).any(|arg| arg == purge::FLAG) {
         std::process::exit(purge::run_cli());
     }
@@ -113,6 +128,12 @@ fn main() {
         workspace::bind_keys(cx);
         let (recorder, opened) = Recorder::start(state_root());
         cx.set_global(recorder);
+        if let Ok(worker) = SecretWorker::start(Box::new(MacKeychain::from_env())) {
+            Keychain::install(cx, worker);
+        }
+        cx.background_executor()
+            .spawn(async { sweep_stale(&socket_roots()) })
+            .detach();
         cx.on_app_quit(|cx| {
             JobCenter::note_quit(cx);
             let flushed = cx.global::<Recorder>().query(|_| ());

@@ -5,3 +5,4 @@ pub mod runner;
 #[cfg(test)]
 mod runner_tests;
 pub mod scheduler;
+pub mod secrets;

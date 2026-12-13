@@ -6,6 +6,7 @@ pub mod i18n;
 pub mod ids;
 pub mod metrics;
 pub mod ports;
+pub mod secret;
 pub mod shell;
 pub mod sound;
 pub mod theme;
