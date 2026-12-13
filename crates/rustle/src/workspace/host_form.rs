@@ -1,14 +1,17 @@
 use std::path::{Path, PathBuf};
 
+use futures::channel::oneshot;
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
-    IntoElement, KeyBinding, ParentElement, PathPromptOptions, Pixels, Point, SharedString, Styled,
-    Subscription, Window, actions, div, prelude::*, px,
+    IntoElement, KeyBinding, ParentElement, Pixels, Point, SharedString, Styled, Subscription,
+    Window, actions, div, prelude::*, px,
 };
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing};
 use rustle_core::secret::{Secret, SecretProblem};
+use rustle_macos::choose_file;
+use rustle_pty::home_dir;
 use rustle_remote::{
     Auth, ConfigHost, Field, Host, HostUid, Problem, expand_home, identity_problem, parse_port,
 };
@@ -252,6 +255,20 @@ pub(super) fn collapse_home(path: &Path, home: &str) -> String {
 
 fn home() -> String {
     std::env::var("HOME").unwrap_or_default()
+}
+
+/// # Arguments
+/// * `home` - The home folder.
+///
+/// # Returns
+/// `~/.ssh` when it is a folder, the home folder otherwise.
+fn key_folder(home: &Path) -> PathBuf {
+    let ssh = home.join(".ssh");
+    if ssh.is_dir() {
+        ssh
+    } else {
+        home.to_path_buf()
+    }
 }
 
 fn auth_label(auth: Auth) -> Text {
@@ -582,17 +599,16 @@ impl Workspace {
     }
 
     fn choose_identity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(cx.tr(Text::ChooseKeyPrompt).into()),
-        });
+        let (sender, chosen) = oneshot::channel();
+        choose_file(
+            &key_folder(&home_dir()),
+            cx.tr(Text::ChooseKeyPrompt),
+            move |path| {
+                let _ = sender.send(path);
+            },
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
+            let Ok(Some(path)) = chosen.await else {
                 return;
             };
             this.update_in(cx, |this, window, cx| this.chose_identity(path, window, cx))
@@ -1303,5 +1319,19 @@ mod tests {
             "/Volumes/keys/k"
         );
         assert_eq!(collapse_home(Path::new("/k"), ""), "/k");
+    }
+
+    #[test]
+    fn the_key_chooser_opens_in_dot_ssh_or_else_home() {
+        let home = std::env::temp_dir().join(format!("rustle-key-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(key_folder(&home), home);
+        std::fs::write(home.join(".ssh"), "not a folder").unwrap();
+        assert_eq!(key_folder(&home), home);
+        std::fs::remove_file(home.join(".ssh")).unwrap();
+        std::fs::create_dir(home.join(".ssh")).unwrap();
+        assert_eq!(key_folder(&home), home.join(".ssh"));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }
