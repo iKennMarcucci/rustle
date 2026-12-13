@@ -179,7 +179,7 @@ fn zoom(cx: &mut App, step: f32) {
     SettingsCenter::change(cx, SettingChange::FontSize(size));
 }
 
-/// Installs terminal settings, global actions and key bindings.
+/// Installs terminal settings and global actions.
 ///
 /// # Arguments
 /// * `cx` - Application context.
@@ -194,25 +194,20 @@ pub fn init(cx: &mut App, settings: &Settings) {
     cx.on_action(|_: &ToggleFrameStats, cx: &mut App| {
         TerminalSettings::update(cx, |settings| settings.show_stats = !settings.show_stats)
     });
+}
+
+/// Gives the terminal's fixed keys: copy, paste and the other editing keys.
+///
+/// # Returns
+/// The bindings, active while a terminal has focus.
+pub fn bindings() -> Vec<KeyBinding> {
     let context = Some("Terminal");
-    cx.bind_keys([
+    vec![
         KeyBinding::new("cmd-c", text_input::Copy, context),
         KeyBinding::new("cmd-v", text_input::Paste, context),
         KeyBinding::new("cmd-a", text_input::SelectAll, context),
         KeyBinding::new("cmd-x", text_input::Cut, context),
         KeyBinding::new("cmd-z", text_input::Undo, context),
         KeyBinding::new("cmd-shift-z", text_input::Redo, context),
-        KeyBinding::new("cmd-k", ClearBuffer, context),
-        KeyBinding::new("shift-pageup", ScrollPageUp, context),
-        KeyBinding::new("shift-pagedown", ScrollPageDown, context),
-        KeyBinding::new("shift-home", ScrollToTop, context),
-        KeyBinding::new("shift-end", ScrollToBottom, context),
-        KeyBinding::new("cmd-home", ScrollToTop, context),
-        KeyBinding::new("cmd-end", ScrollToBottom, context),
-        KeyBinding::new("cmd-=", ZoomIn, None),
-        KeyBinding::new("cmd-+", ZoomIn, None),
-        KeyBinding::new("cmd--", ZoomOut, None),
-        KeyBinding::new("cmd-0", ResetZoom, None),
-        KeyBinding::new("alt-cmd-f", ToggleFrameStats, None),
-    ]);
+    ]
 }

@@ -57,7 +57,7 @@ pub fn read_keymap(text: &str) -> Result<(Keymap, Vec<Located>), Located> {
     Ok((keymap, problems))
 }
 
-/// Writes the keymap's overrides into the text of `keymap.toml`, keeping comments and other keys.
+/// Writes the commands whose shortcuts changed into the text of `keymap.toml`, leaving the rest as written.
 ///
 /// # Arguments
 /// * `text` - The file's text, or `None` when there is no file yet.
@@ -70,18 +70,51 @@ pub fn read_keymap(text: &str) -> Result<(Keymap, Vec<Located>), Located> {
 /// Returns the line and reason when the current text is not valid TOML.
 pub fn write_keymap(text: Option<&str>, keymap: &Keymap) -> Result<String, Located> {
     let mut document = parse_mut(text)?;
+    let written = match text {
+        Some(text) => read_keymap(text)?.0,
+        None => Keymap::default(),
+    };
     let overrides: HashMap<&str, Vec<String>> = keymap.entries().into_iter().collect();
     let root = document.as_table_mut();
     for command in &COMMANDS {
-        remove_dotted(root, command.id);
+        if written.shortcuts_of(command.id) == keymap.shortcuts_of(command.id) {
+            continue;
+        }
         match overrides.get(command.id) {
-            Some(shortcuts) => set_value(root, command.id, shortcut_value(shortcuts)),
-            None => {
-                root.remove(command.id);
-            }
+            Some(shortcuts) => write_entry(root, command.id, shortcut_value(shortcuts)),
+            None => remove_entry(root, command.id),
         }
     }
     Ok(document.to_string())
+}
+
+/// Writes a command's value where the file already has its group, else as a quoted key at the top.
+///
+/// # Arguments
+/// * `root` - The document's root table.
+/// * `id` - The command id.
+/// * `value` - The new value.
+fn write_entry(root: &mut toml_edit::Table, id: &str, value: Value) {
+    let group = id
+        .split_once('.')
+        .and_then(|(group, name)| Some((root.get_mut(group)?.as_table_like_mut()?, name)));
+    match group {
+        Some((table, name)) => {
+            set_value(table, name, value);
+            root.remove(id);
+        }
+        None => set_value(root, id, value),
+    }
+}
+
+/// Removes a command written as a quoted key or under its group.
+///
+/// # Arguments
+/// * `root` - The document's root table.
+/// * `id` - The command id.
+fn remove_entry(root: &mut toml_edit::Table, id: &str) {
+    root.remove(id);
+    remove_dotted(root, id);
 }
 
 /// Reads the shortcut texts written for a command.
@@ -117,7 +150,7 @@ fn shortcut_value(shortcuts: &[String]) -> Value {
     }
 }
 
-/// Removes a command written with dotted keys, such as `session.new = …` unquoted.
+/// Removes a command written with dotted keys or in its group's table, dropping the group once empty unless it carries a comment.
 ///
 /// # Arguments
 /// * `root` - The document's root table.
@@ -130,7 +163,18 @@ fn remove_dotted(root: &mut toml_edit::Table, id: &str) {
         return;
     };
     table.remove(name);
-    if table.is_empty() {
+    let commented = root
+        .get(group)
+        .and_then(Item::as_table)
+        .and_then(|table| table.decor().prefix())
+        .and_then(|prefix| prefix.as_str())
+        .is_some_and(|prefix| prefix.contains('#'));
+    if root
+        .get(group)
+        .and_then(Item::as_table_like)
+        .is_some_and(|table| table.is_empty())
+        && !commented
+    {
         root.remove(group);
     }
 }
@@ -219,6 +263,29 @@ mod tests {
             "# my keys\n\"session.new\" = \"cmd-u\" # muscle memory\n\"no.such\" = \"cmd-j\"\n\"pane.split_down\" = [\"cmd-e\", \"f6\"]\n"
         );
         assert_eq!(read_keymap(&written).unwrap().0, keymap);
+    }
+
+    #[test]
+    fn only_changed_commands_are_touched_and_tables_keep_their_comments() {
+        let text = "# My shortcuts\n[pane]\nsplit_right = [\"cmd-d\", \"cmd-e\"] # two\n\n# zoom\n[view]\nzoom_in = \"hyper-z\"\nzoom_out = \"cmd-j\"\n";
+        let (mut keymap, _) = read_keymap(text).unwrap();
+        keymap.set(
+            "pane.split_right",
+            vec![parse_shortcut("cmd-d"), parse_shortcut("cmd-t")],
+        );
+        keymap.set("session.new", Vec::new());
+        keymap.set("view.zoom_out", vec![parse_shortcut("cmd--")]);
+        let written = write_keymap(Some(text), &keymap).unwrap();
+        assert_eq!(
+            written,
+            "\"session.new\" = \"\"\n# My shortcuts\n[pane]\nsplit_right = [\"cmd-d\", \"cmd-t\"] # two\n\n# zoom\n[view]\nzoom_in = \"hyper-z\"\n"
+        );
+        assert_eq!(read_keymap(&written).unwrap().0, keymap);
+        let mut reset = keymap.clone();
+        reset.set("pane.split_right", vec![parse_shortcut("cmd-d")]);
+        let again = write_keymap(Some(&written), &reset).unwrap();
+        assert!(again.contains("# My shortcuts\n[pane]\n"), "{again}");
+        assert!(!again.contains("split_right"), "{again}");
     }
 
     #[test]

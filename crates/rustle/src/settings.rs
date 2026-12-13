@@ -1,4 +1,5 @@
 mod book;
+mod keys;
 mod writer;
 
 use std::path::{Path, PathBuf};
@@ -9,7 +10,8 @@ use gpui::{App, Global};
 use rustle_config::{DiskConfig, RealFs};
 use rustle_core::config::{FileProblem, Stamp, StoreError, StoredTheme, WindowState};
 use rustle_core::config_text::{missing_font, problems_summary, store_error, theme_fallback};
-use rustle_core::ports::{SettingsRepo, ThemeRepo, WindowStateRepo};
+use rustle_core::keymap::Keymap;
+use rustle_core::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
 use rustle_core::settings::{AppearanceSettings, DARK_THEME, LIGHT_THEME, SettingChange, Settings};
 use rustle_core::theme::{Appearance, ThemeBase, ThemeFallback, ThemeSet, same_name};
 use rustle_ui::overlay::ToastKind;
@@ -18,10 +20,12 @@ use rustle_ui::state::{
 };
 
 use crate::actions::rebuild_menus;
+use crate::keymap::rebind;
 use crate::terminal::{TerminalSettings, state_root_in};
 use crate::workspace::Workspace;
 
 use book::{Refresh, SettingsBook, write_change};
+use keys::KeyBook;
 use writer::Writer;
 
 pub const CONFIG_DIR: &str = ".config/rustle";
@@ -36,6 +40,8 @@ pub struct SettingsCenter {
     window: WindowState,
     theme_repo: Arc<dyn ThemeRepo>,
     library: ThemeLibrary,
+    keymap_repo: Arc<dyn KeymapRepo>,
+    keys: KeyBook,
     writer: Writer,
 }
 
@@ -85,7 +91,13 @@ impl SettingsCenter {
     /// The center, reading `~/.config/rustle` and the app's state folder.
     pub fn load(home: &Path) -> Self {
         let disk = Arc::new(disk_config(home));
-        Self::with_repos(home.join(CONFIG_DIR), disk.clone(), disk.clone(), disk)
+        Self::with_repos(
+            home.join(CONFIG_DIR),
+            disk.clone(),
+            disk.clone(),
+            disk.clone(),
+            disk,
+        )
     }
 
     /// Reads the settings and the window state from the given stores.
@@ -95,6 +107,7 @@ impl SettingsCenter {
     /// * `repo` - Where the settings live.
     /// * `windows` - Where the window frame and sidebar width live.
     /// * `theme_repo` - Where the user's themes live.
+    /// * `keymap_repo` - Where the shortcut overrides live.
     ///
     /// # Returns
     /// The center, with its writer thread started.
@@ -103,10 +116,12 @@ impl SettingsCenter {
         repo: Arc<dyn SettingsRepo>,
         windows: Arc<dyn WindowStateRepo>,
         theme_repo: Arc<dyn ThemeRepo>,
+        keymap_repo: Arc<dyn KeymapRepo>,
     ) -> Self {
         let book = SettingsBook::new(repo.load(), repo.stamp());
         let window = windows.load().clamped();
         let library = ThemeLibrary::read(theme_repo.as_ref());
+        let keys = KeyBook::new(keymap_repo.load(), keymap_repo.stamp());
         Self {
             config_dir,
             book,
@@ -115,7 +130,115 @@ impl SettingsCenter {
             window,
             theme_repo,
             library,
+            keymap_repo,
+            keys,
             writer: Writer::start(),
+        }
+    }
+
+    /// Gives the shortcuts in use.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The keymap.
+    pub fn keymap(cx: &App) -> &Keymap {
+        cx.global::<Self>().keys.keymap()
+    }
+
+    /// Gives the entries of `keymap.toml` that were skipped.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The problems.
+    pub fn keymap_problems(cx: &App) -> &[FileProblem] {
+        cx.global::<Self>().keys.problems()
+    }
+
+    /// Sums up the skipped entries of `keymap.toml`, for the notice shown at launch.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The text, or `None` when the file is fine.
+    pub fn keymap_notice(cx: &App) -> Option<String> {
+        problems_summary(cx.language(), cx.global::<Self>().keys.problems())
+    }
+
+    /// Uses new shortcuts at once and writes them on the settings thread.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `keymap` - The new keymap; an unchanged one is ignored.
+    pub fn change_keymap(cx: &mut App, keymap: Keymap) {
+        let Some(previous) = cx.global_mut::<Self>().keys.begin(keymap.clone()) else {
+            return;
+        };
+        rebind(cx);
+        let center = cx.global::<Self>();
+        let repo = center.keymap_repo.clone();
+        let written = keymap.clone();
+        let reply = center
+            .writer
+            .run(move || repo.write(&written).map(|()| repo.stamp()));
+        cx.spawn(async move |cx| {
+            let outcome = reply
+                .await
+                .unwrap_or_else(|_| Err(StoreError::Io(WRITER_GONE.into())));
+            cx.update(|cx| Self::keymap_written(cx, &keymap, previous, outcome));
+        })
+        .detach();
+    }
+
+    /// Ends a keymap write: goes back to the previous shortcuts and says why when it failed.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `written` - The keymap written.
+    /// * `previous` - The keymap it replaced.
+    /// * `outcome` - The file's new stamp, or why it could not be written.
+    fn keymap_written(
+        cx: &mut App,
+        written: &Keymap,
+        previous: Keymap,
+        outcome: Result<Stamp, StoreError>,
+    ) {
+        let error = outcome.as_ref().err().cloned();
+        if cx
+            .global_mut::<Self>()
+            .keys
+            .finish(written, previous, outcome)
+        {
+            rebind(cx);
+        }
+        if let Some(error) = error {
+            let message = store_error(cx.language(), &error);
+            notify(cx, message);
+        }
+    }
+
+    /// Reads `keymap.toml` again when it changed outside the app, and binds what it says.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `always` - True to read even when the file's stamp did not change.
+    fn reread_keymap(cx: &mut App, always: bool) {
+        let repo = cx.global::<Self>().keymap_repo.clone();
+        let stamp = repo.stamp();
+        let keys = &cx.global::<Self>().keys;
+        if keys.is_writing() || !(always || keys.is_stale(&stamp)) {
+            return;
+        }
+        let changed = cx.global_mut::<Self>().keys.refresh(repo.load(), stamp);
+        if changed {
+            rebind(cx);
+        }
+        if let Some(message) = Self::keymap_notice(cx) {
+            notify(cx, message);
         }
     }
 
@@ -409,12 +532,23 @@ impl SettingsCenter {
         Self::read_again(cx, true);
     }
 
-    /// Reads the settings file again and uses what changed, unless a write is under way.
+    /// Reads the settings, theme and keymap files again, each when it changed or when asked to.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `always` - True to read even when a file's stamp did not change.
+    fn read_again(cx: &mut App, always: bool) {
+        Self::reread_settings(cx, always);
+        Self::reread_themes(cx, always);
+        Self::reread_keymap(cx, always);
+    }
+
+    /// Reads `config.toml` again and uses what changed, unless a write is under way.
     ///
     /// # Arguments
     /// * `cx` - Application context.
     /// * `always` - True to read even when the file's stamp did not change.
-    fn read_again(cx: &mut App, always: bool) {
+    fn reread_settings(cx: &mut App, always: bool) {
         let repo = cx.global::<Self>().repo.clone();
         let stamp = repo.stamp();
         let book = &cx.global::<Self>().book;
@@ -429,7 +563,6 @@ impl SettingsCenter {
         if let Some(message) = problems_summary(cx.language(), &problems) {
             notify(cx, message);
         }
-        Self::reread_themes(cx, always);
     }
 
     /// Reads the theme files again when one changed outside the app, and repaints with them.

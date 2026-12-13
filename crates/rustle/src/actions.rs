@@ -66,7 +66,7 @@ fn quit(cx: &mut App) {
     }
 }
 
-/// Registers application actions, key bindings and the menu bar.
+/// Registers the application actions.
 ///
 /// # Arguments
 /// * `cx` - Application context.
@@ -90,27 +90,14 @@ pub fn register(cx: &mut App) {
     });
     cx.on_action(|_: &OpenGallery, cx: &mut App| gallery::open(cx));
     cx.on_action(|_: &OpenSettings, cx: &mut App| settings_window::open(cx));
-    cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-,", OpenSettings, None),
-        KeyBinding::new("cmd-w", ClosePane, None),
-        KeyBinding::new("cmd-d", SplitRight, None),
-        KeyBinding::new("cmd-shift-d", SplitDown, None),
-        KeyBinding::new("alt-cmd-left", SelectPaneLeft, None),
-        KeyBinding::new("alt-cmd-right", SelectPaneRight, None),
-        KeyBinding::new("alt-cmd-up", SelectPaneAbove, None),
-        KeyBinding::new("alt-cmd-down", SelectPaneBelow, None),
-        KeyBinding::new("cmd-shift-w", CloseWindow, None),
-        KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new("cmd-\\", ToggleSidebar, None),
-        KeyBinding::new("cmd-1", ShowSessions, None),
-        KeyBinding::new("cmd-2", ShowJobs, None),
-        KeyBinding::new("cmd-3", ShowControl, None),
-        KeyBinding::new("cmd-4", ShowAlias, None),
-        KeyBinding::new("cmd-t", NewSession, None),
-        KeyBinding::new("cmd-shift-n", NewIncognitoSession, None),
-    ]);
-    rebuild_menus(cx);
+}
+
+/// Gives the keys that always quit, whatever the keymap says.
+///
+/// # Returns
+/// The ⌘Q binding.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![KeyBinding::new("cmd-q", Quit, None)]
 }
 
 /// Chooses the appearance mode through the settings, so it is saved.

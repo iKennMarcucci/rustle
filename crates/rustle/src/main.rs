@@ -4,6 +4,7 @@ mod chrome;
 mod fonts;
 mod gallery;
 mod jobs;
+mod keymap;
 mod purge;
 mod recorder;
 mod remote;
@@ -196,8 +197,7 @@ fn main() {
         terminal::init(cx, &settings);
         aliases::init(cx);
         actions::register(cx);
-        workspace::bind_keys(cx);
-        settings_window::bind_keys(cx);
+        keymap::rebind(cx);
         let (recorder, opened) = Recorder::start(state_root());
         cx.set_global(recorder);
         if let Ok(worker) = SecretWorker::start(Box::new(MacKeychain::from_env())) {

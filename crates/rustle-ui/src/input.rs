@@ -52,8 +52,16 @@ actions!(
 /// # Arguments
 /// * `cx` - Application context receiving the bindings.
 pub fn bind_input_keys(cx: &mut App) {
+    cx.bind_keys(bindings());
+}
+
+/// Gives the text input keys: caret moves, selection, clipboard and undo.
+///
+/// # Returns
+/// The bindings, active while a text input has focus.
+pub fn bindings() -> Vec<KeyBinding> {
     let context = Some(CONTEXT);
-    cx.bind_keys([
+    vec![
         KeyBinding::new("backspace", Backspace, context),
         KeyBinding::new("delete", Delete, context),
         KeyBinding::new("alt-backspace", DeleteWordLeft, context),
@@ -78,7 +86,7 @@ pub fn bind_input_keys(cx: &mut App) {
         KeyBinding::new("cmd-z", Undo, context),
         KeyBinding::new("cmd-shift-z", Redo, context),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
-    ]);
+    ]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

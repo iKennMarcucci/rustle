@@ -1,4 +1,5 @@
 mod font;
+mod keyboard;
 mod theme_editor;
 mod themes;
 
@@ -54,15 +55,17 @@ enum Section {
     Appearance,
     Themes,
     Font,
+    Keyboard,
     Data,
 }
 
 impl Section {
-    const ALL: [Section; 5] = [
+    const ALL: [Section; 6] = [
         Section::General,
         Section::Appearance,
         Section::Themes,
         Section::Font,
+        Section::Keyboard,
         Section::Data,
     ];
 
@@ -76,6 +79,7 @@ impl Section {
             Section::Appearance => Text::Appearance,
             Section::Themes => Text::SectionThemes,
             Section::Font => Text::SectionFont,
+            Section::Keyboard => Text::SectionKeyboard,
             Section::Data => Text::SectionData,
         }
     }
@@ -90,20 +94,21 @@ impl Section {
             Section::Appearance => Icon::Appearance,
             Section::Themes => Icon::Palette,
             Section::Font => Icon::Font,
+            Section::Keyboard => Icon::Keyboard,
             Section::Data => Icon::Folder,
         }
     }
 }
 
-/// Binds Tab and Shift-Tab to move between the Settings controls.
+/// Gives Tab and Shift-Tab to move between the Settings controls.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+/// # Returns
+/// The bindings.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("tab", NextControl, Some(CONTEXT)),
         KeyBinding::new("shift-tab", PreviousControl, Some(CONTEXT)),
-    ]);
+    ]
 }
 
 /// Opens the Settings window once the current update ends, so the main window can be asked for its display.
@@ -269,6 +274,9 @@ pub struct SettingsView {
     editor: Option<theme_editor::ThemeEditor>,
     deleting: Option<StoredTheme>,
     import_problem: Option<Vec<String>>,
+    key_search: Option<keyboard::KeySearch>,
+    recording: Option<keyboard::Recording>,
+    resetting_keys: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -286,13 +294,16 @@ impl SettingsView {
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
             }),
-            cx.observe_window_activation(window, |_, window, cx| {
+            cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     SettingsCenter::reread(cx);
+                } else {
+                    this.stop_recording(cx);
                 }
             }),
-            cx.observe_global_in::<UiState>(window, |_, window, cx| {
+            cx.observe_global_in::<UiState>(window, |this, window, cx| {
                 window.set_window_title(cx.tr(Text::SettingsWindowTitle));
+                this.retitle_key_search(cx);
             }),
             cx.observe_global::<SettingsCenter>(|_, cx| cx.notify()),
             cx.on_release(|_, cx| set_theme_preview(cx, None)),
@@ -308,6 +319,9 @@ impl SettingsView {
             editor: None,
             deleting: None,
             import_problem: None,
+            key_search: None,
+            recording: None,
+            resetting_keys: false,
             _subscriptions: subscriptions,
         }
     }
@@ -323,6 +337,10 @@ impl SettingsView {
             self.scroll = ScrollHandle::new();
             self.font_menu = None;
             self.theme_menu = None;
+            self.recording = None;
+            if section == Section::Keyboard {
+                self.prepare_key_search(cx);
+            }
             cx.notify();
         }
     }
@@ -592,6 +610,7 @@ impl SettingsView {
             Section::Appearance => self.render_appearance(cx),
             Section::Themes => self.render_themes(cx),
             Section::Font => self.render_font(cx),
+            Section::Keyboard => self.render_keyboard(cx),
             Section::Data => self.render_data(cx),
         };
         let page = div()
@@ -646,5 +665,6 @@ impl Render for SettingsView {
                     .child(self.render_page(cx)),
             )
             .children(self.render_delete_theme(cx))
+            .children(self.render_reset_keys(cx))
     }
 }

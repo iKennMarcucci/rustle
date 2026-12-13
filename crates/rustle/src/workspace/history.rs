@@ -111,15 +111,15 @@ impl History {
     }
 }
 
-/// Binds Enter and Escape for the inline rename field.
+/// Gives Enter and Escape for the inline rename field.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+/// # Returns
+/// The bindings.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("enter", ConfirmRename, Some(RENAME_CONTEXT)),
         KeyBinding::new("escape", CancelRename, Some(RENAME_CONTEXT)),
-    ]);
+    ]
 }
 
 /// Tells whether a text contains a query, ignoring case.

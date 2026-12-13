@@ -18,8 +18,8 @@ use std::time::Duration;
 use futures::channel::oneshot;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext, Axis, Context, DragMoveEvent, Entity,
-    FocusHandle, Focusable, FontWeight, IntoElement, ParentElement, Pixels, Render, SharedString,
-    Styled, Subscription, Task, Window, WindowBounds, div, prelude::*, px, relative,
+    FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, ParentElement, Pixels, Render,
+    SharedString, Styled, Subscription, Task, Window, WindowBounds, div, prelude::*, px, relative,
 };
 use rustle_alias::Alias;
 use rustle_core::config::{Frame, SavedWindow, WindowState};
@@ -307,17 +307,20 @@ pub struct Workspace {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Binds the keys of the sidebar's inline fields and forms.
+/// Gives the fixed keys of the sidebar forms and dialogs.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    history::bind_keys(cx);
-    aliases::bind_keys(cx);
-    job_form::bind_keys(cx);
-    host_form::bind_keys(cx);
-    play::bind_keys(cx);
-    connect::bind_keys(cx);
+/// # Returns
+/// The bindings, each active only in its form.
+pub fn bindings() -> Vec<KeyBinding> {
+    [
+        history::bindings(),
+        aliases::bindings(),
+        job_form::bindings(),
+        host_form::bindings(),
+        play::bindings(),
+        connect::bindings(),
+    ]
+    .concat()
 }
 
 impl Workspace {
@@ -426,6 +429,7 @@ impl Workspace {
             .into_iter()
             .flatten()
             .chain(SettingsCenter::theme_notices(cx))
+            .chain(SettingsCenter::keymap_notice(cx))
             .collect();
         for notice in notices {
             workspace.toast(ToastKind::Error, notice, cx);
