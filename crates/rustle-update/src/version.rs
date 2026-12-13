@@ -7,7 +7,7 @@ enum Identifier {
     Text(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Version {
     pub major: u64,
     pub minor: u64,

@@ -1,5 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
+use rustle_core::i18n::Text;
+
 const BUNDLE_EXTENSION: &str = "app";
 const TRANSLOCATION: &str = "AppTranslocation";
 
@@ -18,6 +20,30 @@ pub enum Reason {
     ReadOnlyVolume,
     NotWritable,
     NotOfficial,
+}
+
+impl Reason {
+    pub const ALL: [Reason; 5] = [
+        Reason::NotBundled,
+        Reason::Translocated,
+        Reason::ReadOnlyVolume,
+        Reason::NotWritable,
+        Reason::NotOfficial,
+    ];
+
+    /// Names the text that explains why this copy cannot update itself.
+    ///
+    /// # Returns
+    /// The text key.
+    pub fn text(self) -> Text {
+        match self {
+            Reason::NotBundled => Text::ReasonNotBundled,
+            Reason::Translocated => Text::ReasonTranslocated,
+            Reason::ReadOnlyVolume => Text::ReasonReadOnly,
+            Reason::NotWritable => Text::ReasonNotWritable,
+            Reason::NotOfficial => Text::ReasonNotOfficial,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

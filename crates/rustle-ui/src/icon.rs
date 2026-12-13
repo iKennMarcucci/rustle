@@ -52,6 +52,7 @@ pub enum Icon {
     Font,
     Palette,
     Keyboard,
+    Update,
 }
 
 impl Icon {
@@ -110,6 +111,7 @@ impl Icon {
             Icon::Font => include_bytes!("../../../assets/icons/font.svg"),
             Icon::Palette => include_bytes!("../../../assets/icons/palette.svg"),
             Icon::Keyboard => include_bytes!("../../../assets/icons/keyboard.svg"),
+            Icon::Update => include_bytes!("../../../assets/icons/update.svg"),
         }
     }
 }

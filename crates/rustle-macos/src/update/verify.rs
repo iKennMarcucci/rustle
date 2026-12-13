@@ -55,22 +55,6 @@ impl CodesignVerifier {
         })
     }
 
-    /// Detaches and removes every image an earlier run left open under the mounts folder.
-    pub fn sweep(&self) {
-        let Ok(entries) = fs::read_dir(&self.mounts) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            if entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(MOUNT_PREFIX)
-            {
-                drop(Mounted(entry.path()));
-            }
-        }
-    }
-
     /// Tells whether a bundle is Rustle signed by the pinned certificate.
     ///
     /// # Arguments
@@ -240,5 +224,20 @@ impl Verifier for CodesignVerifier {
         self.trusted(staging)
             .then(|| declared_version(staging))
             .flatten()
+    }
+
+    fn sweep(&self) {
+        let Ok(entries) = fs::read_dir(&self.mounts) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(MOUNT_PREFIX)
+            {
+                drop(Mounted(entry.path()));
+            }
+        }
     }
 }

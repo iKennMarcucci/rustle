@@ -1037,8 +1037,133 @@ pub fn run_removal(language: Language, runs: usize, bytes: u64) -> String {
     }
 }
 
+/// Says that a version of Rustle can be installed.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `version` - The version.
+///
+/// # Returns
+/// Text such as `Rustle 0.5.1 is available`.
+pub fn update_available(language: Language, version: &str) -> String {
+    match language {
+        Language::En => format!("Rustle {version} is available"),
+        Language::Es => format!("Rustle {version} está disponible"),
+    }
+}
+
+/// Says that a downloaded version of Rustle waits to be installed.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `version` - The version.
+///
+/// # Returns
+/// Text such as `Rustle 0.5.1 is ready to install`.
+pub fn update_ready(language: Language, version: &str) -> String {
+    match language {
+        Language::En => format!("Rustle {version} is ready to install"),
+        Language::Es => format!("Rustle {version} está lista para instalarse"),
+    }
+}
+
+/// Shows how far a download is.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `received` - Bytes so far.
+/// * `total` - Bytes expected.
+///
+/// # Returns
+/// Text such as `Downloading… 42%` or `Descargando… 42 %`.
+pub fn update_downloading(language: Language, received: u64, total: u64) -> String {
+    let percent = download_percent(received, total);
+    match language {
+        Language::En => format!("Downloading… {percent}%"),
+        Language::Es => format!("Descargando… {percent} %"),
+    }
+}
+
+/// Works out the whole percent of a download, never past 100.
+///
+/// # Arguments
+/// * `received` - Bytes so far.
+/// * `total` - Bytes expected.
+///
+/// # Returns
+/// 0 to 100.
+pub fn download_percent(received: u64, total: u64) -> u64 {
+    if total == 0 {
+        0
+    } else {
+        let whole = u128::from(received.min(total)) * 100 / u128::from(total);
+        u64::try_from(whole).unwrap_or(100)
+    }
+}
+
+/// Says that Rustle is current and when it last looked.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `ago` - When, as `ago` writes it.
+///
+/// # Returns
+/// Text such as `Up to date · checked 5 min ago`.
+pub fn update_checked(language: Language, ago: &str) -> String {
+    match language {
+        Language::En => format!("Up to date · checked {ago}"),
+        Language::Es => format!("Al día · comprobado {ago}"),
+    }
+}
+
+/// Explains why a check or an update did not work.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `checking` - True when it was the check that failed, false for the download or install.
+/// * `problem` - What went wrong.
+///
+/// # Returns
+/// Text such as `Couldn't update Rustle: The download is damaged`.
+pub fn update_problem(language: Language, checking: bool, problem: &str) -> String {
+    match (language, checking) {
+        (Language::En, true) => format!("Couldn't check for updates: {problem}"),
+        (Language::En, false) => format!("Couldn't update Rustle: {problem}"),
+        (Language::Es, true) => format!("No se pudo buscar actualizaciones: {problem}"),
+        (Language::Es, false) => format!("No se pudo actualizar Rustle: {problem}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn update_texts_name_the_version_and_progress_in_both_languages() {
+        assert_eq!(
+            update_available(Language::En, "0.5.1"),
+            "Rustle 0.5.1 is available"
+        );
+        assert_eq!(
+            update_ready(Language::Es, "0.5.1"),
+            "Rustle 0.5.1 está lista para instalarse"
+        );
+        assert_eq!(update_downloading(Language::En, 21, 50), "Downloading… 42%");
+        assert_eq!(update_downloading(Language::Es, 99, 0), "Descargando… 0 %");
+        assert_eq!(download_percent(80, 50), 100);
+        assert_eq!(download_percent(u64::MAX / 200, u64::MAX / 100), 50);
+        assert_eq!(
+            update_checked(Language::Es, "hace 5 min"),
+            "Al día · comprobado hace 5 min"
+        );
+        assert_eq!(
+            update_problem(Language::En, true, "No internet connection"),
+            "Couldn't check for updates: No internet connection"
+        );
+        assert_eq!(
+            update_problem(Language::Es, false, "La descarga está dañada"),
+            "No se pudo actualizar Rustle: La descarga está dañada"
+        );
+    }
+
     use super::*;
 
     #[test]

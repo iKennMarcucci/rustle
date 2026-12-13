@@ -86,6 +86,9 @@ pub trait Verifier: Send + Sync {
     /// # Returns
     /// Its version when it is Rustle signed by the pinned certificate, else `None`.
     fn staged(&self, staging: &Path) -> Option<Version>;
+
+    /// Closes the images an earlier run left open.
+    fn sweep(&self);
 }
 
 pub trait Installer: Send + Sync {

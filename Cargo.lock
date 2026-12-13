@@ -3950,6 +3950,7 @@ dependencies = [
  "rustle-store",
  "rustle-term",
  "rustle-ui",
+ "rustle-update",
  "unicode-segmentation",
  "unicode-width",
 ]

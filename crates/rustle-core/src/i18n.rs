@@ -554,6 +554,44 @@ pub enum Text {
     RunGone,
     HostGone,
     MenuServices,
+    UpdatesSection,
+    CheckForUpdates,
+    UpdateNow,
+    RestartToUpdate,
+    CheckNow,
+    SkipVersion,
+    WhatsNew,
+    UpToDate,
+    UpdateChecking,
+    UpdateVerifying,
+    UpdateCheckLabel,
+    UpdateCheckDescription,
+    UpdateChannelLabel,
+    UpdateChannelDescription,
+    ChannelAuto,
+    ChannelStable,
+    ChannelPrerelease,
+    UpdateVersionLabel,
+    UpdateManualTitle,
+    UpdateManualHint,
+    ReasonNotBundled,
+    ReasonTranslocated,
+    ReasonReadOnly,
+    ReasonNotWritable,
+    ReasonNotOfficial,
+    ProblemOffline,
+    ProblemRateLimited,
+    ProblemFeedUnreadable,
+    ProblemDownloadFailed,
+    ProblemSizeMismatch,
+    ProblemChecksumMismatch,
+    ProblemBadSignature,
+    ProblemWrongApp,
+    ProblemWrongVersion,
+    ProblemNotNewer,
+    ProblemNoSpace,
+    ProblemStageFailed,
+    ProblemInstallFailed,
     BuiltinRulesTitle,
     BuiltinRulesDescription,
     RuleAws,
@@ -1123,6 +1161,52 @@ fn english(key: Text) -> &'static str {
         Text::RunGone => "The run no longer exists",
         Text::HostGone => "The host no longer exists",
         Text::MenuServices => "Services",
+        Text::UpdatesSection => "Updates",
+        Text::CheckForUpdates => "Check for Updates…",
+        Text::UpdateNow => "Update",
+        Text::RestartToUpdate => "Restart to Update",
+        Text::CheckNow => "Check Now",
+        Text::SkipVersion => "Skip This Version",
+        Text::WhatsNew => "What's New",
+        Text::UpToDate => "Rustle is up to date",
+        Text::UpdateChecking => "Checking for updates…",
+        Text::UpdateVerifying => "Verifying the download…",
+        Text::UpdateCheckLabel => "Check Automatically",
+        Text::UpdateCheckDescription => {
+            "At launch and once a day. Rustle sends GitHub only its version number."
+        }
+        Text::UpdateChannelLabel => "Channel",
+        Text::UpdateChannelDescription => {
+            "Pre-releases arrive first and may still have rough edges."
+        }
+        Text::ChannelAuto => "Like This Version",
+        Text::ChannelStable => "Stable",
+        Text::ChannelPrerelease => "Pre-release",
+        Text::UpdateVersionLabel => "Installed Version",
+        Text::UpdateManualTitle => "This copy can't update itself",
+        Text::UpdateManualHint => "Install updates with this command in a terminal:",
+        Text::ReasonNotBundled => "Rustle isn't running as an installed app (development build).",
+        Text::ReasonTranslocated => {
+            "macOS is running Rustle from a temporary copy. Move Rustle to Applications and open it again."
+        }
+        Text::ReasonReadOnly => {
+            "Rustle is running from a read-only disk. Copy it to Applications first."
+        }
+        Text::ReasonNotWritable => "Rustle can't write to the folder it's installed in.",
+        Text::ReasonNotOfficial => "This build isn't signed with Rustle's certificate.",
+        Text::ProblemOffline => "No internet connection",
+        Text::ProblemRateLimited => "GitHub asked Rustle to wait; it will try again later",
+        Text::ProblemFeedUnreadable => "The list of releases could not be read",
+        Text::ProblemDownloadFailed => "The download failed",
+        Text::ProblemSizeMismatch => "The download is incomplete",
+        Text::ProblemChecksumMismatch => "The download is damaged",
+        Text::ProblemBadSignature => "The download isn't signed by Rustle",
+        Text::ProblemWrongApp => "The download doesn't contain Rustle",
+        Text::ProblemWrongVersion => "The download isn't the version announced",
+        Text::ProblemNotNewer => "The download isn't newer than this version",
+        Text::ProblemNoSpace => "There isn't enough disk space",
+        Text::ProblemStageFailed => "The update could not be prepared",
+        Text::ProblemInstallFailed => "The update could not be installed",
         Text::BuiltinRulesTitle => "Always Hidden",
         Text::BuiltinRulesDescription => "Built in; they can’t be turned off.",
         Text::RuleAws => "AWS access keys",
@@ -1692,6 +1776,54 @@ fn spanish(key: Text) -> &'static str {
         Text::RunGone => "La ejecución ya no existe",
         Text::HostGone => "El host ya no existe",
         Text::MenuServices => "Servicios",
+        Text::UpdatesSection => "Actualizaciones",
+        Text::CheckForUpdates => "Buscar actualizaciones…",
+        Text::UpdateNow => "Actualizar",
+        Text::RestartToUpdate => "Reiniciar para actualizar",
+        Text::CheckNow => "Buscar ahora",
+        Text::SkipVersion => "Omitir esta versión",
+        Text::WhatsNew => "Novedades",
+        Text::UpToDate => "Rustle está al día",
+        Text::UpdateChecking => "Buscando actualizaciones…",
+        Text::UpdateVerifying => "Verificando la descarga…",
+        Text::UpdateCheckLabel => "Buscar automáticamente",
+        Text::UpdateCheckDescription => {
+            "Al abrir y una vez al día. Rustle solo envía a GitHub su número de versión."
+        }
+        Text::UpdateChannelLabel => "Canal",
+        Text::UpdateChannelDescription => {
+            "Las versiones preliminares llegan antes y aún pueden tener fallos."
+        }
+        Text::ChannelAuto => "Como esta versión",
+        Text::ChannelStable => "Estable",
+        Text::ChannelPrerelease => "Preliminar",
+        Text::UpdateVersionLabel => "Versión instalada",
+        Text::UpdateManualTitle => "Esta copia no puede actualizarse sola",
+        Text::UpdateManualHint => "Instala las actualizaciones con este comando en una terminal:",
+        Text::ReasonNotBundled => {
+            "Rustle no se está ejecutando como app instalada (build de desarrollo)."
+        }
+        Text::ReasonTranslocated => {
+            "macOS ejecuta Rustle desde una copia temporal. Mueve Rustle a Aplicaciones y vuelve a abrirlo."
+        }
+        Text::ReasonReadOnly => {
+            "Rustle se ejecuta desde un disco de solo lectura. Cópialo antes a Aplicaciones."
+        }
+        Text::ReasonNotWritable => "Rustle no puede escribir en la carpeta donde está instalado.",
+        Text::ReasonNotOfficial => "Esta build no está firmada con el certificado de Rustle.",
+        Text::ProblemOffline => "No hay conexión a internet",
+        Text::ProblemRateLimited => "GitHub pidió esperar; Rustle lo intentará más tarde",
+        Text::ProblemFeedUnreadable => "No se pudo leer la lista de versiones",
+        Text::ProblemDownloadFailed => "La descarga falló",
+        Text::ProblemSizeMismatch => "La descarga está incompleta",
+        Text::ProblemChecksumMismatch => "La descarga está dañada",
+        Text::ProblemBadSignature => "La descarga no está firmada por Rustle",
+        Text::ProblemWrongApp => "La descarga no contiene Rustle",
+        Text::ProblemWrongVersion => "La descarga no es la versión anunciada",
+        Text::ProblemNotNewer => "La descarga no es más nueva que esta versión",
+        Text::ProblemNoSpace => "No hay suficiente espacio en disco",
+        Text::ProblemStageFailed => "No se pudo preparar la actualización",
+        Text::ProblemInstallFailed => "No se pudo instalar la actualización",
         Text::BuiltinRulesTitle => "Siempre ocultos",
         Text::BuiltinRulesDescription => "Incluidos; no se pueden desactivar.",
         Text::RuleAws => "Claves de acceso de AWS",

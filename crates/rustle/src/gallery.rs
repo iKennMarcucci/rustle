@@ -855,6 +855,7 @@ impl Gallery {
         let sections = [
             (Icon::Gear, Text::SectionGeneral),
             (Icon::Appearance, Text::Appearance),
+            (Icon::Update, Text::UpdatesSection),
             (Icon::Folder, Text::SectionData),
         ];
         let nav = div()
@@ -947,6 +948,34 @@ impl Gallery {
                                 cx.notify();
                             },
                         )),
+                    ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::UpdateVersionLabel))
+                    .description(format::update_downloading(cx.language(), 84, 200))
+                    .control(
+                        div()
+                            .flex()
+                            .gap(px(spacing::S6))
+                            .child(
+                                Button::new("gallery-update-now", cx.tr(Text::UpdateNow))
+                                    .size(ButtonSize::Small)
+                                    .variant(ButtonVariant::Primary)
+                                    .icon(Icon::Update),
+                            )
+                            .child(
+                                Button::new(
+                                    "gallery-update-progress",
+                                    format::update_downloading(cx.language(), 84, 200),
+                                )
+                                .size(ButtonSize::Small),
+                            )
+                            .child(
+                                Button::new("gallery-update-restart", cx.tr(Text::RestartToUpdate))
+                                    .size(ButtonSize::Small)
+                                    .variant(ButtonVariant::Primary)
+                                    .icon(Icon::Update),
+                            ),
                     ),
             )
             .child(

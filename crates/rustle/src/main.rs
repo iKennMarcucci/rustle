@@ -12,6 +12,7 @@ mod remote;
 mod settings;
 mod settings_window;
 mod terminal;
+mod update;
 mod version;
 mod workspace;
 
@@ -42,11 +43,12 @@ use crate::workspace::Workspace;
 pub const NO_ACTIVATE_VARIABLE: &str = "RUSTLE_NO_ACTIVATE";
 pub const DISPLAY_VARIABLE: &str = "RUSTLE_DISPLAY";
 pub const SSH_CONFIG_VARIABLE: &str = "RUSTLE_SSH_CONFIG";
-pub const HOOK_VARIABLES: [&str; 4] = [
+pub const HOOK_VARIABLES: [&str; 5] = [
     NO_ACTIVATE_VARIABLE,
     DISPLAY_VARIABLE,
     KEYCHAIN_VARIABLE,
     SSH_CONFIG_VARIABLE,
+    update::FEED_VARIABLE,
 ];
 
 /// Builds the options of the main window.
@@ -212,11 +214,16 @@ fn main() {
         cx.background_executor()
             .spawn(async { sweep_stale(&socket_roots()) })
             .detach();
+        update::UpdateCenter::start(cx);
         cx.on_app_quit(|cx| {
             JobCenter::note_quit(cx);
             let flushed = cx.global::<Recorder>().query(|_| ());
+            let settled = update::UpdateCenter::on_quit(cx);
             async move {
                 flushed.await.ok();
+                if let Some(settled) = settled {
+                    settled.await;
+                }
             }
         })
         .detach();
