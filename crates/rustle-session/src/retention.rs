@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use rustle_core::settings::{SessionLimits, Settings};
+
 use crate::record::{SessionState, SessionSummary, SessionUid, duration_millis};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -21,11 +23,24 @@ pub struct RetentionPlan {
 
 impl Default for Retention {
     fn default() -> Self {
+        Self::from_limits(&Settings::default().limits.sessions)
+    }
+}
+
+impl Retention {
+    /// Builds the store limits from the session limits in the settings.
+    ///
+    /// # Arguments
+    /// * `limits` - Days kept, session count and megabytes per session and in all.
+    ///
+    /// # Returns
+    /// The limits as a duration, a count and bytes.
+    pub fn from_limits(limits: &SessionLimits) -> Self {
         Self {
-            max_age: DAY * 30,
-            max_sessions: 200,
-            max_session_bytes: 10 * MEGABYTE,
-            max_total_bytes: 512 * MEGABYTE,
+            max_age: DAY * limits.days,
+            max_sessions: limits.count as usize,
+            max_session_bytes: u64::from(limits.session_mb) * MEGABYTE,
+            max_total_bytes: u64::from(limits.total_mb) * MEGABYTE,
         }
     }
 }

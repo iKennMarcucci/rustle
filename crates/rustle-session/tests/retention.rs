@@ -87,3 +87,26 @@ fn oversized_sessions_are_trimmed_and_count_at_the_cap() {
     assert_eq!(decision.delete, vec![uid(6)]);
     assert_eq!(decision.trim, vec![uid(5)]);
 }
+
+#[test]
+fn session_limits_turn_into_store_limits() {
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    assert_eq!(
+        Retention::default(),
+        Retention {
+            max_age: day * 30,
+            max_sessions: 200,
+            max_session_bytes: 10 * 1024 * 1024,
+            max_total_bytes: 512 * 1024 * 1024,
+        }
+    );
+    let lower = Retention::from_limits(&rustle_core::settings::SessionLimits {
+        days: 1,
+        count: 3,
+        session_mb: 1,
+        total_mb: 16,
+    });
+    assert_eq!(lower.max_age, day);
+    assert_eq!(lower.max_sessions, 3);
+    assert_eq!(lower.max_total_bytes, 16 * 1024 * 1024);
+}

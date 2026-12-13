@@ -423,6 +423,22 @@ pub enum Text {
     SecretValuePlaceholder,
     JobSecretSaveFailed,
     JobSecretRemoveFailed,
+    Settings,
+    CategoryApp,
+    CategorySessions,
+    CategoryPanes,
+    CategorySidebar,
+    CategoryTerminal,
+    CategoryView,
+    CategoryWindow,
+    ShowSessionsTab,
+    ShowJobsTab,
+    ShowControlTab,
+    ShowAliasTab,
+    ScrollPageUp,
+    ScrollPageDown,
+    ScrollToTop,
+    ScrollToBottom,
 }
 
 /// Returns the user-facing string for a key in a language.
@@ -820,6 +836,22 @@ fn english(key: Text) -> &'static str {
         Text::JobSecretRemoveFailed => {
             "The job was saved, but its old secret is still in the Keychain"
         }
+        Text::Settings => "Settings…",
+        Text::CategoryApp => "App",
+        Text::CategorySessions => "Sessions",
+        Text::CategoryPanes => "Panes",
+        Text::CategorySidebar => "Sidebar",
+        Text::CategoryTerminal => "Terminal",
+        Text::CategoryView => "View",
+        Text::CategoryWindow => "Window",
+        Text::ShowSessionsTab => "Show Sessions",
+        Text::ShowJobsTab => "Show Jobs",
+        Text::ShowControlTab => "Show Control",
+        Text::ShowAliasTab => "Show Alias",
+        Text::ScrollPageUp => "Scroll Up a Page",
+        Text::ScrollPageDown => "Scroll Down a Page",
+        Text::ScrollToTop => "Scroll to Top",
+        Text::ScrollToBottom => "Scroll to Bottom",
     }
 }
 
@@ -1207,6 +1239,22 @@ fn spanish(key: Text) -> &'static str {
         Text::JobSecretRemoveFailed => {
             "La tarea se guardó, pero su secreto anterior sigue en el Llavero"
         }
+        Text::Settings => "Ajustes…",
+        Text::CategoryApp => "App",
+        Text::CategorySessions => "Sesiones",
+        Text::CategoryPanes => "Paneles",
+        Text::CategorySidebar => "Barra lateral",
+        Text::CategoryTerminal => "Terminal",
+        Text::CategoryView => "Visualización",
+        Text::CategoryWindow => "Ventana",
+        Text::ShowSessionsTab => "Mostrar Sesiones",
+        Text::ShowJobsTab => "Mostrar Tareas",
+        Text::ShowControlTab => "Mostrar Control",
+        Text::ShowAliasTab => "Mostrar Alias",
+        Text::ScrollPageUp => "Subir una página",
+        Text::ScrollPageDown => "Bajar una página",
+        Text::ScrollToTop => "Ir al principio",
+        Text::ScrollToBottom => "Ir al final",
     }
 }
 

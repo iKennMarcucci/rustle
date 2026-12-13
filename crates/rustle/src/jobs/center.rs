@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 use gpui::{App, Global, Task};
-use rustle_jobs::{Job, JobStore, JobStoreError, JobUid, RunSummary, RunUid, Skipped, list_order};
+use rustle_jobs::{
+    Job, JobStore, JobStoreError, JobUid, RunRetention, RunSummary, RunUid, Skipped, list_order,
+};
 use rustle_macos::MacLocalTime;
 use rustle_session::Library;
 use rustle_store::SqliteStore;
@@ -248,7 +250,9 @@ impl JobCenter {
     pub fn start(cx: &mut App) {
         Self::apply(cx, |store| {
             store.reconcile_runs()?;
-            store.trim_runs(now_ms()).map(|_| ())
+            store
+                .trim_runs(now_ms(), &RunRetention::default())
+                .map(|_| ())
         });
     }
 
@@ -265,7 +269,9 @@ impl JobCenter {
                     Err(error) => return Err(error),
                 }
             }
-            store.trim_runs(now_ms()).map(|_| ())
+            store
+                .trim_runs(now_ms(), &RunRetention::default())
+                .map(|_| ())
         });
     }
 
@@ -294,7 +300,7 @@ impl JobCenter {
                 }
             }
             store.set_meta(SEEN_KEY, &now.to_string())?;
-            store.trim_runs(now).map(|_| ())
+            store.trim_runs(now, &RunRetention::default()).map(|_| ())
         });
     }
 
@@ -330,7 +336,11 @@ impl JobCenter {
     /// # Arguments
     /// * `cx` - Application context.
     pub fn trim(cx: &mut App) {
-        Self::apply(cx, |store| store.trim_runs(now_ms()).map(|_| ()));
+        Self::apply(cx, |store| {
+            store
+                .trim_runs(now_ms(), &RunRetention::default())
+                .map(|_| ())
+        });
     }
 
     /// Runs a change whose failure is shown as the list's failure.

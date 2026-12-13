@@ -232,6 +232,270 @@ pub fn light_base() -> ThemeBase {
     }
 }
 
+pub const ANSI_NAMES: [&str; 16] = [
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "bright_black",
+    "bright_red",
+    "bright_green",
+    "bright_yellow",
+    "bright_blue",
+    "bright_magenta",
+    "bright_cyan",
+    "bright_white",
+];
+pub const MAX_NAME_CHARS: usize = 64;
+pub const MIN_TEXT_CONTRAST: f32 = MIN_LIGHT_CONTRAST;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThemeProblem {
+    EmptyName,
+    LongName,
+    ReservedName,
+    DuplicateName,
+    LowContrast(f32),
+}
+
+impl ThemeProblem {
+    /// Tells whether the problem stops the theme from being saved.
+    ///
+    /// # Returns
+    /// False only for the contrast warning.
+    pub fn blocks_saving(&self) -> bool {
+        !matches!(self, ThemeProblem::LowContrast(_))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FallbackReason {
+    Missing,
+    WrongAppearance,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeFallback {
+    pub name: String,
+    pub appearance: Appearance,
+    pub reason: FallbackReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ThemeSet {
+    user: Vec<ThemeBase>,
+}
+
+impl ThemeBase {
+    /// Checks the theme's name against the others and its text contrast.
+    ///
+    /// # Arguments
+    /// * `others` - Names of the other user themes, without this one.
+    ///
+    /// # Returns
+    /// Every problem found; see `ThemeProblem::blocks_saving`.
+    pub fn problems(&self, others: &[&str]) -> Vec<ThemeProblem> {
+        let mut problems = Vec::new();
+        let name = self.name.trim();
+        if name.is_empty() {
+            problems.push(ThemeProblem::EmptyName);
+        } else if name.chars().count() > MAX_NAME_CHARS || name.chars().any(char::is_control) {
+            problems.push(ThemeProblem::LongName);
+        } else if is_reserved(name) {
+            problems.push(ThemeProblem::ReservedName);
+        } else if others.iter().any(|other| same_name(other, name)) {
+            problems.push(ThemeProblem::DuplicateName);
+        }
+        let ratio = self.foreground.contrast(self.background);
+        if ratio < MIN_TEXT_CONTRAST {
+            problems.push(ThemeProblem::LowContrast(ratio));
+        }
+        problems
+    }
+}
+
+/// Gives the status colors a theme file may leave out.
+///
+/// # Arguments
+/// * `appearance` - The theme's appearance.
+///
+/// # Returns
+/// The built-in theme's status colors for that appearance.
+pub fn default_status(appearance: Appearance) -> StatusColors {
+    match appearance {
+        Appearance::Dark => DARK_STATUS,
+        Appearance::Light => light_base().status,
+    }
+}
+
+impl ThemeSet {
+    /// Creates a set over the user's themes; built-in names among them are dropped.
+    ///
+    /// # Arguments
+    /// * `user` - The themes read from the themes folder.
+    ///
+    /// # Returns
+    /// The set.
+    pub fn new(user: Vec<ThemeBase>) -> Self {
+        let mut kept: Vec<ThemeBase> = Vec::new();
+        for theme in user {
+            let clash = is_reserved(&theme.name)
+                || kept.iter().any(|other| same_name(&other.name, &theme.name));
+            if !clash {
+                kept.push(theme);
+            }
+        }
+        kept.sort_by_key(|theme| theme.name.to_lowercase());
+        Self { user: kept }
+    }
+
+    /// Lists the user's themes.
+    ///
+    /// # Returns
+    /// The themes, sorted by name.
+    pub fn user(&self) -> &[ThemeBase] {
+        &self.user
+    }
+
+    /// Lists the themes of one appearance, built-in first.
+    ///
+    /// # Arguments
+    /// * `appearance` - Dark or light.
+    ///
+    /// # Returns
+    /// The built-in theme followed by the user's themes of that appearance.
+    pub fn of(&self, appearance: Appearance) -> Vec<ThemeBase> {
+        let builtin = match appearance {
+            Appearance::Dark => dark_base(),
+            Appearance::Light => light_base(),
+        };
+        std::iter::once(builtin)
+            .chain(
+                self.user
+                    .iter()
+                    .filter(|theme| theme.appearance == appearance)
+                    .cloned(),
+            )
+            .collect()
+    }
+
+    /// Finds a theme by name, built-in ones included, ignoring case.
+    ///
+    /// # Arguments
+    /// * `name` - The theme name.
+    ///
+    /// # Returns
+    /// The theme, or `None` when there is none by that name.
+    pub fn find(&self, name: &str) -> Option<ThemeBase> {
+        [dark_base(), light_base()]
+            .into_iter()
+            .chain(self.user.iter().cloned())
+            .find(|theme| same_name(&theme.name, name))
+    }
+
+    /// Picks the theme named for an appearance, or the built-in one when it cannot be used.
+    ///
+    /// # Arguments
+    /// * `appearance` - The appearance being resolved.
+    /// * `name` - The theme named in the settings for it.
+    ///
+    /// # Returns
+    /// The theme to use, and the reason when it is the fallback.
+    pub fn resolve(
+        &self,
+        appearance: Appearance,
+        name: &str,
+    ) -> (ThemeBase, Option<ThemeFallback>) {
+        let fallback = |reason| {
+            let builtin = self.of(appearance).swap_remove(0);
+            let fallback = ThemeFallback {
+                name: name.to_string(),
+                appearance,
+                reason,
+            };
+            (builtin, Some(fallback))
+        };
+        match self.find(name) {
+            Some(theme) if theme.appearance == appearance => (theme, None),
+            Some(_) => fallback(FallbackReason::WrongAppearance),
+            None => fallback(FallbackReason::Missing),
+        }
+    }
+}
+
+/// Turns a theme name into a file name stem.
+///
+/// # Arguments
+/// * `name` - The theme name.
+///
+/// # Returns
+/// Lower-case ASCII letters and digits joined by `-`, or `theme` when none are left.
+pub fn slug(name: &str) -> String {
+    let mut slug = String::new();
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        "theme".into()
+    } else {
+        slug.into()
+    }
+}
+
+/// Turns a theme name into a file name stem no other theme uses.
+///
+/// # Arguments
+/// * `name` - The theme name.
+/// * `taken` - The stems already in use.
+///
+/// # Returns
+/// The slug, with `-2`, `-3`… added on a collision.
+pub fn unique_slug(name: &str, taken: &[String]) -> String {
+    let base = slug(name);
+    let mut candidate = base.clone();
+    let mut number = 2;
+    while taken
+        .iter()
+        .any(|stem| stem.eq_ignore_ascii_case(&candidate))
+    {
+        candidate = format!("{base}-{number}");
+        number += 1;
+    }
+    candidate
+}
+
+/// Tells whether a name belongs to a built-in theme.
+///
+/// # Arguments
+/// * `name` - A theme name.
+///
+/// # Returns
+/// True for the names of the built-in themes, whatever the case.
+fn is_reserved(name: &str) -> bool {
+    same_name(name, "Rustle Dark") || same_name(name, "Rustle Light")
+}
+
+/// Compares two theme names.
+///
+/// # Arguments
+/// * `left` - A theme name.
+/// * `right` - Another theme name.
+///
+/// # Returns
+/// True when they are the same name, ignoring case and surrounding spaces.
+fn same_name(left: &str, right: &str) -> bool {
+    left.trim().to_lowercase() == right.trim().to_lowercase()
+}
+
 /// Picks white text when it is readable on a fill color, else the better of black and white.
 ///
 /// # Arguments
@@ -303,6 +567,120 @@ mod tests {
             assert_eq!(theme.on_accent, Rgba::WHITE);
             assert!(theme.on_accent.contrast(theme.accent_fill) >= MIN_LIGHT_CONTRAST);
         }
+    }
+
+    fn user_theme(name: &str, appearance: Appearance) -> ThemeBase {
+        let mut base = match appearance {
+            Appearance::Dark => dark_base(),
+            Appearance::Light => light_base(),
+        };
+        base.name = name.into();
+        base
+    }
+
+    #[test]
+    fn theme_names_must_be_present_short_free_and_not_built_in() {
+        let problems =
+            |name: &str, others: &[&str]| user_theme(name, Appearance::Dark).problems(others);
+        assert!(problems("Solarized", &["Nord"]).is_empty());
+        assert_eq!(problems("  ", &[]), vec![ThemeProblem::EmptyName]);
+        assert_eq!(problems(&"x".repeat(65), &[]), vec![ThemeProblem::LongName]);
+        assert!(problems(&"x".repeat(64), &[]).is_empty());
+        assert_eq!(
+            problems("rustle dark", &[]),
+            vec![ThemeProblem::ReservedName]
+        );
+        assert_eq!(
+            problems("Rustle Light ", &[]),
+            vec![ThemeProblem::ReservedName]
+        );
+        assert_eq!(
+            problems("NORD", &["Nord"]),
+            vec![ThemeProblem::DuplicateName]
+        );
+        assert!(ThemeProblem::DuplicateName.blocks_saving());
+    }
+
+    #[test]
+    fn low_text_contrast_is_a_warning_that_does_not_block() {
+        let mut theme = user_theme("Murky", Appearance::Dark);
+        theme.foreground = Rgba::from_hex(0x333333);
+        let problems = theme.problems(&[]);
+        assert_eq!(problems.len(), 1);
+        assert!(matches!(problems[0], ThemeProblem::LowContrast(ratio) if ratio < 4.5));
+        assert!(!problems[0].blocks_saving());
+    }
+
+    #[test]
+    fn slugs_are_ascii_and_unique() {
+        assert_eq!(slug("Solarized Dark"), "solarized-dark");
+        assert_eq!(slug("  Tokyo -- Night!! "), "tokyo-night");
+        assert_eq!(slug("Café Noir"), "caf-noir");
+        assert_eq!(slug("日本"), "theme");
+        let taken = vec!["nord".to_string(), "nord-2".to_string()];
+        assert_eq!(unique_slug("Nord", &taken), "nord-3");
+        assert_eq!(unique_slug("NORD", &["Nord".to_string()]), "nord-2");
+        assert_eq!(unique_slug("Ayu", &taken), "ayu");
+    }
+
+    #[test]
+    fn theme_set_keeps_one_theme_per_name_and_lists_built_in_first() {
+        let set = ThemeSet::new(vec![
+            user_theme("Zenburn", Appearance::Dark),
+            user_theme("ayu", Appearance::Light),
+            user_theme("ZENBURN", Appearance::Dark),
+            user_theme("Rustle Dark", Appearance::Dark),
+        ]);
+        let names = |appearance| -> Vec<String> {
+            set.of(appearance)
+                .into_iter()
+                .map(|theme| theme.name)
+                .collect()
+        };
+        assert_eq!(names(Appearance::Dark), vec!["Rustle Dark", "Zenburn"]);
+        assert_eq!(names(Appearance::Light), vec!["Rustle Light", "ayu"]);
+        assert_eq!(set.user().len(), 2);
+        assert_eq!(
+            set.find("AYU").map(|theme| theme.appearance),
+            Some(Appearance::Light)
+        );
+        assert_eq!(set.find("rustle light"), Some(light_base()));
+    }
+
+    #[test]
+    fn a_missing_or_mismatched_theme_falls_back_to_the_built_in_one() {
+        let set = ThemeSet::new(vec![user_theme("Ayu", Appearance::Light)]);
+        assert_eq!(
+            set.resolve(Appearance::Light, "ayu"),
+            (set.find("Ayu").unwrap(), None)
+        );
+        assert_eq!(
+            set.resolve(Appearance::Dark, "Rustle Dark"),
+            (dark_base(), None)
+        );
+        let (theme, fallback) = set.resolve(Appearance::Dark, "Ayu");
+        assert_eq!(theme, dark_base());
+        assert_eq!(
+            fallback.map(|fallback| fallback.reason),
+            Some(FallbackReason::WrongAppearance)
+        );
+        let (theme, fallback) = set.resolve(Appearance::Light, "Gone");
+        assert_eq!(theme, light_base());
+        assert_eq!(
+            fallback,
+            Some(ThemeFallback {
+                name: "Gone".into(),
+                appearance: Appearance::Light,
+                reason: FallbackReason::Missing
+            })
+        );
+    }
+
+    #[test]
+    fn default_status_matches_the_built_in_themes() {
+        assert_eq!(default_status(Appearance::Dark), dark_base().status);
+        assert_eq!(default_status(Appearance::Light), light_base().status);
+        assert_eq!(ANSI_NAMES.len(), 16);
     }
 
     #[test]
