@@ -1,4 +1,4 @@
-use crate::config::{ConfigFile, FileIssue, FileProblem, ImportNote};
+use crate::config::{ConfigFile, FileIssue, FileProblem, ImportNote, StoreError};
 use crate::i18n::{Language, text};
 use crate::keymap::{KeymapProblem, ShortcutError, Taken, find_command};
 use crate::settings::{SettingIssue, SettingProblem, ValueKind};
@@ -397,6 +397,50 @@ pub fn import_note(language: Language, line: Option<usize>, note: &ImportNote) -
     }
 }
 
+/// Sums up the problems found in the configuration files for one notice.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `problems` - The problems, first one shown in full.
+///
+/// # Returns
+/// The first problem and how many more there are, or `None` when there is none.
+pub fn problems_summary(language: Language, problems: &[FileProblem]) -> Option<String> {
+    let first = file_problem(language, problems.first()?);
+    Some(match (problems.len() - 1, language) {
+        (0, _) => first,
+        (more, Language::En) => format!("{first} (and {more} more)"),
+        (more, Language::Es) => format!("{first} (y {more} más)"),
+    })
+}
+
+/// Explains why a setting changed in the app could not be saved.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `error` - What the file store answered.
+///
+/// # Returns
+/// Text that also says the previous value is back.
+pub fn store_error(language: Language, error: &StoreError) -> String {
+    match (error, language) {
+        (StoreError::Broken(file), Language::En) => format!(
+            "Not saved: {} has an error; fix it to change settings",
+            file_name(file)
+        ),
+        (StoreError::Broken(file), Language::Es) => format!(
+            "No se guardó: {} tiene un error; corrígelo para cambiar los ajustes",
+            file_name(file)
+        ),
+        (StoreError::Io(reason), Language::En) => {
+            format!("Not saved: the settings couldn't be written ({reason})")
+        }
+        (StoreError::Io(reason), Language::Es) => {
+            format!("No se guardó: no se pudieron escribir los ajustes ({reason})")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,6 +629,48 @@ mod tests {
                 &fallback(FallbackReason::WrongAppearance, Appearance::Light)
             ),
             "“Nord” es un tema oscuro; para el claro se usa Rustle Light"
+        );
+    }
+
+    #[test]
+    fn a_summary_shows_the_first_problem_and_counts_the_rest() {
+        let problem = |line| FileProblem {
+            file: ConfigFile::Settings,
+            line: Some(line),
+            issue: FileIssue::UnknownKey("font.colour".into()),
+        };
+        assert_eq!(problems_summary(Language::En, &[]), None);
+        let one = problems_summary(Language::En, &[problem(4)]).unwrap();
+        assert!(one.starts_with("config.toml, line 4: "));
+        assert!(!one.contains("more"));
+        let three = [problem(4), problem(7), problem(9)];
+        assert!(
+            problems_summary(Language::En, &three)
+                .unwrap()
+                .ends_with("(and 2 more)")
+        );
+        let spanish = problems_summary(Language::Es, &three).unwrap();
+        assert!(spanish.starts_with("config.toml, línea 4: "));
+        assert!(spanish.ends_with("(y 2 más)"));
+    }
+
+    #[test]
+    fn a_failed_save_names_the_file_in_both_languages() {
+        let broken = StoreError::Broken(ConfigFile::Settings);
+        let io = StoreError::Io("disk full".into());
+        for error in [broken, io] {
+            let english = store_error(Language::En, &error);
+            let spanish = store_error(Language::Es, &error);
+            assert_ne!(english, spanish);
+            assert!(english.starts_with("Not saved"));
+            assert!(spanish.starts_with("No se guardó"));
+        }
+        assert!(
+            store_error(Language::En, &StoreError::Broken(ConfigFile::Settings))
+                .contains("config.toml")
+        );
+        assert!(
+            store_error(Language::Es, &StoreError::Io("disk full".into())).contains("disk full")
         );
     }
 }

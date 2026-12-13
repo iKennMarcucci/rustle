@@ -156,24 +156,28 @@ impl WindowState {
         }
     }
 
-    /// Decides where the window reopens among the connected displays.
+    /// Decides on which display, and where on it, the window reopens.
     ///
     /// # Arguments
-    /// * `displays` - The visible area of each connected display.
+    /// * `displays` - Each connected display, its area in its own coordinates.
     /// * `forced` - A display the window must open on, such as the live-test one.
     ///
     /// # Returns
-    /// The saved frame when enough of it is visible on an allowed display, else `None`.
-    pub fn restore(&self, displays: &[DisplayArea], forced: Option<&str>) -> Option<Frame> {
+    /// The display id and the saved frame when enough of it is visible there, else `None`.
+    pub fn restore(
+        &self,
+        displays: &[DisplayArea],
+        forced: Option<&str>,
+    ) -> Option<(String, Frame)> {
         let saved = self.window.as_ref()?;
-        displays
-            .iter()
-            .filter(|display| forced.is_none_or(|id| display.id == id))
-            .find(|display| {
-                let (width, height) = saved.frame.overlap(&display.frame);
-                width >= MIN_VISIBLE_WIDTH && height >= MIN_VISIBLE_HEIGHT
-            })
-            .map(|_| saved.frame)
+        let target = forced.or(saved.display.as_deref());
+        let display = match target {
+            Some(id) => displays.iter().find(|display| display.id == id)?,
+            None => displays.first()?,
+        };
+        let (width, height) = saved.frame.overlap(&display.frame);
+        (width >= MIN_VISIBLE_WIDTH && height >= MIN_VISIBLE_HEIGHT)
+            .then(|| (display.id.clone(), saved.frame))
     }
 }
 
@@ -475,56 +479,93 @@ mod tests {
         }
     }
 
-    fn saved(frame: Frame) -> WindowState {
+    fn saved(frame: Frame, display: Option<&str>) -> WindowState {
         WindowState {
             window: Some(SavedWindow {
                 frame,
-                display: None,
+                display: display.map(String::from),
             }),
             sidebar_width: None,
         }
     }
 
+    fn placed(id: &str, frame: Frame) -> Option<(String, Frame)> {
+        Some((id.to_string(), frame))
+    }
+
     #[test]
     fn a_saved_frame_comes_back_while_enough_of_it_is_visible() {
         let main = display("main", frame(0.0, 0.0, 1920.0, 1080.0));
-        let side = display("side", frame(1920.0, 0.0, 1920.0, 1080.0));
         let window = frame(100.0, 100.0, 1000.0, 700.0);
+        let only = std::slice::from_ref(&main);
         assert_eq!(
-            saved(window).restore(std::slice::from_ref(&main), None),
-            Some(window)
-        );
-        let on_side = frame(2000.0, 100.0, 1000.0, 700.0);
-        assert_eq!(
-            saved(on_side).restore(&[main.clone(), side.clone()], None),
-            Some(on_side)
+            saved(window, Some("main")).restore(only, None),
+            placed("main", window)
         );
         assert_eq!(
-            saved(on_side).restore(std::slice::from_ref(&main), None),
-            None
+            saved(window, None).restore(only, None),
+            placed("main", window)
         );
         let edge = frame(1920.0 - 200.0, 1080.0 - 120.0, 800.0, 600.0);
         assert_eq!(
-            saved(edge).restore(std::slice::from_ref(&main), None),
-            Some(edge)
+            saved(edge, Some("main")).restore(only, None),
+            placed("main", edge)
         );
         let barely = frame(1920.0 - 199.0, 100.0, 800.0, 600.0);
+        assert_eq!(saved(barely, Some("main")).restore(only, None), None);
+        let above = frame(100.0, -700.0 + 119.0, 1000.0, 700.0);
+        assert_eq!(saved(above, Some("main")).restore(only, None), None);
+        assert_eq!(WindowState::default().restore(only, None), None);
+        assert_eq!(saved(window, None).restore(&[], None), None);
+    }
+
+    #[test]
+    fn the_window_goes_back_to_its_own_display_while_it_is_connected() {
+        let main = display("main", frame(0.0, 0.0, 1920.0, 1080.0));
+        let side = display("side", frame(0.0, 0.0, 1280.0, 800.0));
+        let window = frame(1000.0, 100.0, 1000.0, 600.0);
+        let both = [main.clone(), side.clone()];
         assert_eq!(
-            saved(barely).restore(std::slice::from_ref(&main), None),
-            None
+            saved(window, Some("main")).restore(&both, None),
+            placed("main", window)
         );
-        assert_eq!(WindowState::default().restore(&[main], None), None);
+        let on_side = frame(100.0, 100.0, 1000.0, 600.0);
+        assert_eq!(
+            saved(on_side, Some("side")).restore(&both, None),
+            placed("side", on_side)
+        );
+        assert_eq!(
+            saved(window, Some("side")).restore(&both, None),
+            placed("side", window)
+        );
+        let past_side = frame(1100.0, 100.0, 1000.0, 600.0);
+        assert_eq!(saved(past_side, Some("side")).restore(&both, None), None);
+        assert_eq!(saved(on_side, Some("gone")).restore(&both, None), None);
     }
 
     #[test]
     fn a_forced_display_overrides_the_saved_one() {
         let main = display("main", frame(0.0, 0.0, 1920.0, 1080.0));
-        let side = display("side", frame(1920.0, 0.0, 1920.0, 1080.0));
-        let window = frame(100.0, 100.0, 1000.0, 700.0);
+        let side = display("side", frame(0.0, 0.0, 1280.0, 800.0));
+        let window = frame(1000.0, 100.0, 1000.0, 600.0);
         let displays = [main, side];
-        assert_eq!(saved(window).restore(&displays, Some("side")), None);
-        assert_eq!(saved(window).restore(&displays, Some("main")), Some(window));
-        assert_eq!(saved(window).restore(&displays, Some("gone")), None);
+        assert_eq!(
+            saved(window, Some("main")).restore(&displays, Some("side")),
+            placed("side", window)
+        );
+        let wide = frame(1100.0, 100.0, 700.0, 600.0);
+        assert_eq!(
+            saved(wide, Some("main")).restore(&displays, Some("side")),
+            None
+        );
+        assert_eq!(
+            saved(wide, Some("side")).restore(&displays, Some("main")),
+            placed("main", wide)
+        );
+        assert_eq!(
+            saved(window, Some("main")).restore(&displays, Some("gone")),
+            None
+        );
     }
 
     #[test]
@@ -549,7 +590,7 @@ mod tests {
         .clamped();
         assert_eq!(state.window, None);
         assert_eq!(state.sidebar_width, Some(SIDEBAR_MIN));
-        let good = saved(frame(-50.0, 20.0, 480.0, 320.0)).clamped();
+        let good = saved(frame(-50.0, 20.0, 480.0, 320.0), None).clamped();
         assert!(good.window.is_some());
         assert_eq!(
             WindowState {

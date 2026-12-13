@@ -7,27 +7,30 @@ mod jobs;
 mod purge;
 mod recorder;
 mod remote;
+mod settings;
 mod terminal;
 mod workspace;
 
 use gpui::{
-    App, AppContext, Bounds, DisplayId, TitlebarOptions, WindowBounds, WindowOptions, prelude::*,
-    px, size,
+    App, AppContext, Bounds, DisplayId, TitlebarOptions, WindowBounds, WindowOptions, point,
+    prelude::*, px, size,
 };
 use gpui_platform::application;
-use rustle_core::i18n::LanguagePreference;
+use rustle_core::config::{DisplayArea, Frame, WindowState};
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
+use rustle_core::settings::Settings;
 use rustle_core::sound::click_wav;
-use rustle_core::theme::ThemeMode;
 use rustle_macos::{
     KEYCHAIN_VARIABLE, MacClickPlayer, MacKeychain, MacSystemPreferences, SecretWorker,
     run_askpass_helper, socket_roots, sweep_stale,
 };
+use rustle_pty::home_dir;
 use rustle_ui::state::{UiConfig, appearance_of};
 
 use crate::jobs::center::JobCenter;
 use crate::recorder::Recorder;
 use crate::remote::center::Keychain;
+use crate::settings::SettingsCenter;
 use crate::terminal::state_root;
 use crate::workspace::Workspace;
 
@@ -44,21 +47,31 @@ pub const HOOK_VARIABLES: [&str; 4] = [
 /// Builds the options of the main window.
 ///
 /// # Arguments
-/// * `cx` - Application context used to center the window on the active display.
+/// * `cx` - Application context used to find the displays.
 /// * `focus` - Whether the window becomes key when shown.
+/// * `saved` - The frame and display saved by the last run.
 ///
 /// # Returns
-/// Window options with a transparent titlebar and an unthrottled inactive frame rate.
-fn main_window_options(cx: &App, focus: bool) -> WindowOptions {
-    let display = chosen_display(cx);
+/// Window options at the saved frame when it still fits, else centered at the default size.
+fn main_window_options(cx: &App, focus: bool, saved: &WindowState) -> WindowOptions {
+    let forced = chosen_display(cx);
+    let (display, bounds) = match restored_frame(cx, saved, forced) {
+        Some((display, frame)) => (
+            Some(display),
+            Bounds::new(
+                point(px(frame.x), px(frame.y)),
+                size(px(frame.width), px(frame.height)),
+            ),
+        ),
+        None => (
+            forced,
+            Bounds::centered(forced, size(px(1100.0), px(720.0)), cx),
+        ),
+    };
     WindowOptions {
         focus,
         display_id: display,
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            display,
-            size(px(1100.0), px(720.0)),
-            cx,
-        ))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some("Rustle".into()),
             appears_transparent: true,
@@ -70,17 +83,65 @@ fn main_window_options(cx: &App, focus: bool) -> WindowOptions {
     }
 }
 
-/// Builds the UI configuration from the macOS adapters.
+/// Finds where the saved frame reopens among the connected displays.
+///
+/// # Arguments
+/// * `cx` - Application context.
+/// * `saved` - The frame and display saved by the last run.
+/// * `forced` - The display live tests ask for.
 ///
 /// # Returns
-/// Defaults that follow the system, with the synthesized click loaded.
-fn ui_config() -> UiConfig {
+/// The display and the frame in its coordinates, or `None` to center the window.
+fn restored_frame(
+    cx: &App,
+    saved: &WindowState,
+    forced: Option<DisplayId>,
+) -> Option<(DisplayId, Frame)> {
+    let displays: Vec<(DisplayId, DisplayArea)> = cx
+        .displays()
+        .iter()
+        .filter_map(|display| {
+            let size = display.bounds().size;
+            let area = DisplayArea {
+                id: display.uuid().ok()?.to_string(),
+                frame: Frame {
+                    x: 0.0,
+                    y: 0.0,
+                    width: size.width.as_f32(),
+                    height: size.height.as_f32(),
+                },
+            };
+            Some((display.id(), area))
+        })
+        .collect();
+    let forced = forced.and_then(|forced| {
+        displays
+            .iter()
+            .find(|(id, _)| *id == forced)
+            .map(|(_, area)| area.id.clone())
+    });
+    let areas: Vec<DisplayArea> = displays.iter().map(|(_, area)| area.clone()).collect();
+    let (uuid, frame) = saved.restore(&areas, forced.as_deref())?;
+    displays
+        .iter()
+        .find(|(_, area)| area.id == uuid)
+        .map(|(id, _)| (*id, frame))
+}
+
+/// Builds the UI configuration from the settings and the macOS adapters.
+///
+/// # Arguments
+/// * `settings` - The settings read at launch.
+///
+/// # Returns
+/// The appearance, language and click sound chosen, with the synthesized click loaded.
+fn ui_config(settings: &Settings) -> UiConfig {
     let player =
         MacClickPlayer::new(&click_wav()).map(|player| Box::new(player) as Box<dyn UiSoundPlayer>);
     UiConfig {
-        theme_mode: ThemeMode::System,
-        language_preference: LanguagePreference::System,
-        click_muted: false,
+        theme_mode: settings.appearance.mode,
+        language_preference: settings.general.language,
+        click_muted: !settings.general.click_sound,
         preferences: Box::new(MacSystemPreferences),
         player,
     }
@@ -120,9 +181,13 @@ fn main() {
     application().run(|cx: &mut App| {
         cx.set_reduce_motion(MacSystemPreferences.reduce_motion());
         let appearance = appearance_of(cx.window_appearance());
-        rustle_ui::init(cx, ui_config(), appearance);
+        let center = SettingsCenter::load(&home_dir());
+        let settings = center.settings().clone();
+        let saved = center.window_state().clone();
+        cx.set_global(center);
+        rustle_ui::init(cx, ui_config(&settings), appearance);
         fonts::register(cx).ok();
-        terminal::init(cx);
+        terminal::init(cx, settings.font.size);
         aliases::init(cx);
         actions::register(cx);
         workspace::bind_keys(cx);
@@ -149,9 +214,10 @@ fn main() {
         })
         .detach();
         let background = starts_in_background();
-        cx.open_window(main_window_options(cx, !background), |window, cx| {
-            cx.new(|cx| Workspace::new(window, cx, opened))
-        })
+        cx.open_window(
+            main_window_options(cx, !background, &saved),
+            |window, cx| cx.new(|cx| Workspace::new(window, cx, opened)),
+        )
         .detach_and_log_err(cx);
         if !background {
             cx.activate(true);

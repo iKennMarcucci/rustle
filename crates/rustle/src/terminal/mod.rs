@@ -14,15 +14,16 @@ mod wake;
 
 use gpui::{App, Global, KeyBinding, actions};
 use rustle_core::metrics::terminal_font;
+use rustle_core::settings::{FONT_SIZE_MAX, FONT_SIZE_MIN, SettingChange};
 use rustle_ui::input as text_input;
+
+use crate::settings::SettingsCenter;
 
 pub(crate) use blocks::{display_path, format_duration};
 pub(crate) use pane::{LOCALE_VARIABLES, REMOVED_ENV, default_locale, palette};
 pub use pane::{PaneEvent, PaneStatus, TerminalPane};
 pub use shell::{state_root, state_root_in};
 
-const MIN_FONT_SIZE: f32 = 8.0;
-const MAX_FONT_SIZE: f32 = 32.0;
 const FONT_STEP: f32 = 1.0;
 
 actions!(
@@ -79,26 +80,43 @@ impl TerminalSettings {
         change(&mut settings);
         cx.set_global(settings);
     }
+
+    /// Changes the font size every pane draws with.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `size` - The size in points.
+    pub fn set_font_size(cx: &mut App, size: f32) {
+        if Self::get(cx).font_size != size {
+            Self::update(cx, |settings| settings.font_size = size);
+        }
+    }
+}
+
+/// Asks the settings for a font size one step away from the one in use.
+///
+/// # Arguments
+/// * `cx` - Application context.
+/// * `step` - Points to add, negative to shrink.
+fn zoom(cx: &mut App, step: f32) {
+    let size = (TerminalSettings::get(cx).font_size + step).clamp(FONT_SIZE_MIN, FONT_SIZE_MAX);
+    SettingsCenter::change(cx, SettingChange::FontSize(size));
 }
 
 /// Installs terminal settings, global actions and key bindings.
 ///
 /// # Arguments
 /// * `cx` - Application context.
-pub fn init(cx: &mut App) {
-    cx.set_global(TerminalSettings::default());
-    cx.on_action(|_: &ZoomIn, cx: &mut App| {
-        TerminalSettings::update(cx, |settings| {
-            settings.font_size = (settings.font_size + FONT_STEP).min(MAX_FONT_SIZE);
-        })
+/// * `font_size` - The font size read from the settings.
+pub fn init(cx: &mut App, font_size: f32) {
+    cx.set_global(TerminalSettings {
+        font_size,
+        ..TerminalSettings::default()
     });
-    cx.on_action(|_: &ZoomOut, cx: &mut App| {
-        TerminalSettings::update(cx, |settings| {
-            settings.font_size = (settings.font_size - FONT_STEP).max(MIN_FONT_SIZE);
-        })
-    });
+    cx.on_action(|_: &ZoomIn, cx: &mut App| zoom(cx, FONT_STEP));
+    cx.on_action(|_: &ZoomOut, cx: &mut App| zoom(cx, -FONT_STEP));
     cx.on_action(|_: &ResetZoom, cx: &mut App| {
-        TerminalSettings::update(cx, |settings| settings.font_size = terminal_font::SIZE)
+        SettingsCenter::change(cx, SettingChange::FontSize(terminal_font::SIZE))
     });
     cx.on_action(|_: &ToggleFrameStats, cx: &mut App| {
         TerminalSettings::update(cx, |settings| settings.show_stats = !settings.show_stats)

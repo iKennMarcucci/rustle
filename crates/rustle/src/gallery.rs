@@ -20,12 +20,10 @@ use rustle_ui::overlay::{
     MenuAction, MenuEntry, Modal, PopoverMenu, ToastKind, ToastStack, toast_stack,
 };
 use rustle_ui::picker::{PathField, Picker};
-use rustle_ui::state::{
-    ToHsla, UiExt, UiState, appearance_of, set_click_muted, set_system_appearance,
-};
+use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appearance};
 use rustle_ui::switch::Switch;
 
-use crate::actions::{CloseWindow, Minimize, apply_language, apply_theme, rebuild_menus};
+use crate::actions::{CloseWindow, Minimize, use_click_sound, use_language, use_mode};
 use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area, traffic_light_position};
 
 const SPLIT_DRAG: &str = "gallery-split";
@@ -283,7 +281,7 @@ impl Gallery {
                 )
                 .on_select(|index, _, cx| {
                     let mode = [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light][*index];
-                    apply_theme(cx, mode);
+                    use_mode(cx, mode);
                 }),
             )
             .child(
@@ -302,15 +300,14 @@ impl Gallery {
                         LanguagePreference::Fixed(Language::En),
                         LanguagePreference::Fixed(Language::Es),
                     ][*index];
-                    apply_language(cx, preference);
+                    use_language(cx, preference);
                 }),
             )
             .child(
                 Switch::new("gallery-sound", !cx.click_muted())
                     .label(cx.tr(Text::ClickSound))
                     .on_toggle(|on, _, cx| {
-                        set_click_muted(cx, !*on);
-                        rebuild_menus(cx);
+                        use_click_sound(cx, *on);
                         cx.refresh_windows();
                     }),
             )

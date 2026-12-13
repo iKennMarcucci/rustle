@@ -39,6 +39,7 @@ rustle-core = { path = "crates/rustle-core" }
 rustle-ui = { path = "crates/rustle-ui" }
 rustle-macos = { path = "crates/rustle-macos" }
 rustle-jobs = { path = "crates/rustle-jobs" }
+rustle-config = { path = "crates/rustle-config" }
 rustle-remote = { path = "crates/rustle-remote" }
 
 [workspace.lints.rust]

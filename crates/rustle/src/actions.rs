@@ -1,10 +1,12 @@
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
 use rustle_core::i18n::{Language, LanguagePreference, Text};
+use rustle_core::settings::SettingChange;
 use rustle_core::theme::ThemeMode;
 use rustle_ui::input;
-use rustle_ui::state::{UiExt, set_click_muted, set_language_preference, set_theme_mode};
+use rustle_ui::state::UiExt;
 
 use crate::gallery;
+use crate::settings::SettingsCenter;
 use crate::terminal::{ClearBuffer, ResetZoom, ToggleFrameStats, ZoomIn, ZoomOut};
 use crate::workspace::Workspace;
 
@@ -68,22 +70,21 @@ fn quit(cx: &mut App) {
 /// * `cx` - Application context.
 pub fn register(cx: &mut App) {
     cx.on_action(|_: &Quit, cx: &mut App| quit(cx));
-    cx.on_action(|_: &UseSystemAppearance, cx: &mut App| apply_theme(cx, ThemeMode::System));
-    cx.on_action(|_: &UseDarkAppearance, cx: &mut App| apply_theme(cx, ThemeMode::Dark));
-    cx.on_action(|_: &UseLightAppearance, cx: &mut App| apply_theme(cx, ThemeMode::Light));
+    cx.on_action(|_: &UseSystemAppearance, cx: &mut App| use_mode(cx, ThemeMode::System));
+    cx.on_action(|_: &UseDarkAppearance, cx: &mut App| use_mode(cx, ThemeMode::Dark));
+    cx.on_action(|_: &UseLightAppearance, cx: &mut App| use_mode(cx, ThemeMode::Light));
     cx.on_action(|_: &UseSystemLanguage, cx: &mut App| {
-        apply_language(cx, LanguagePreference::System)
+        use_language(cx, LanguagePreference::System)
     });
     cx.on_action(|_: &UseEnglish, cx: &mut App| {
-        apply_language(cx, LanguagePreference::Fixed(Language::En))
+        use_language(cx, LanguagePreference::Fixed(Language::En))
     });
     cx.on_action(|_: &UseSpanish, cx: &mut App| {
-        apply_language(cx, LanguagePreference::Fixed(Language::Es))
+        use_language(cx, LanguagePreference::Fixed(Language::Es))
     });
     cx.on_action(|_: &ToggleClickSound, cx: &mut App| {
         let muted = cx.click_muted();
-        set_click_muted(cx, !muted);
-        rebuild_menus(cx);
+        use_click_sound(cx, muted);
     });
     cx.on_action(|_: &OpenGallery, cx: &mut App| gallery::open(cx));
     cx.bind_keys([
@@ -108,24 +109,31 @@ pub fn register(cx: &mut App) {
     rebuild_menus(cx);
 }
 
-/// Applies a theme mode and refreshes the menu checkmarks.
+/// Chooses the appearance mode through the settings, so it is saved.
 ///
 /// # Arguments
 /// * `cx` - Application context.
 /// * `mode` - System, dark or light.
-pub fn apply_theme(cx: &mut App, mode: ThemeMode) {
-    set_theme_mode(cx, mode);
-    rebuild_menus(cx);
+pub fn use_mode(cx: &mut App, mode: ThemeMode) {
+    SettingsCenter::change(cx, SettingChange::Mode(mode));
 }
 
-/// Applies a language preference and rebuilds the localized menus.
+/// Chooses the language through the settings, so it is saved.
 ///
 /// # Arguments
 /// * `cx` - Application context.
 /// * `preference` - System or a fixed language.
-pub fn apply_language(cx: &mut App, preference: LanguagePreference) {
-    set_language_preference(cx, preference);
-    rebuild_menus(cx);
+pub fn use_language(cx: &mut App, preference: LanguagePreference) {
+    SettingsCenter::change(cx, SettingChange::Language(preference));
+}
+
+/// Turns the click sound on or off through the settings, so it is saved.
+///
+/// # Arguments
+/// * `cx` - Application context.
+/// * `on` - True to hear the click.
+pub fn use_click_sound(cx: &mut App, on: bool) {
+    SettingsCenter::change(cx, SettingChange::ClickSound(on));
 }
 
 /// Rebuilds the localized menu bar from the current UI state.
