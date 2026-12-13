@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use rustle_core::ports::SecretStore;
@@ -33,7 +33,13 @@ const SIZE: PtySize = PtySize {
     cell_height: 16,
 };
 
+const CONTAINER_VARIABLE: &str = "RUSTLE_TEST_SSHD";
+const IMAGE: &str = "rustle-test-sshd";
+const CONTAINER_USER: &str = "rustle";
+const DOCKERFILE: &str = "FROM alpine:3\nRUN apk add --no-cache openssh-server openssh-server-pam linux-pam && ssh-keygen -A && adduser -D -s /bin/sh rustle\n";
+
 static NEXT: AtomicU32 = AtomicU32::new(0);
+static IMAGE_BUILT: OnceLock<bool> = OnceLock::new();
 
 struct Scratch {
     dir: PathBuf,
@@ -42,6 +48,11 @@ struct Scratch {
 
 struct Sshd {
     child: Child,
+    port: u16,
+}
+
+struct Container {
+    id: String,
     port: u16,
 }
 
@@ -237,6 +248,39 @@ impl Scratch {
         expected_for(host, &effective, &home, &self.user, stored, false)
     }
 
+    fn trust_container(&self, container: &Container) {
+        let public = docker_output(&[
+            "exec",
+            &container.id,
+            "cat",
+            "/etc/ssh/ssh_host_ed25519_key.pub",
+        ]);
+        let key: Vec<&str> = public.split_whitespace().take(2).collect();
+        let mut known = fs::OpenOptions::new()
+            .append(true)
+            .open(self.dir.join("known_hosts"))
+            .unwrap();
+        writeln!(
+            known,
+            "[127.0.0.1]:{} {} {}",
+            container.port, key[0], key[1]
+        )
+        .unwrap();
+    }
+
+    fn password_host(&self, byte: u8, container: &Container) -> Host {
+        let mut host = Host::new(
+            HostUid::from_bytes([byte; 16]),
+            &format!("Container {byte}"),
+            "127.0.0.1",
+            0,
+        );
+        host.user = CONTAINER_USER.to_string();
+        host.port = Some(container.port);
+        host.auth = Auth::Password;
+        host
+    }
+
     fn files_contain(&self, needle: &[u8]) -> Vec<PathBuf> {
         let mut found = Vec::new();
         let mut stack = vec![self.dir.clone()];
@@ -271,6 +315,97 @@ impl Drop for Sshd {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+impl Container {
+    fn start(pam: bool, password: &str) -> Option<Self> {
+        if std::env::var(CONTAINER_VARIABLE).as_deref() != Ok("1") {
+            eprintln!("skipped: set {CONTAINER_VARIABLE}=1 with OrbStack running");
+            return None;
+        }
+        assert!(
+            *IMAGE_BUILT
+                .get_or_init(|| docker_with_input(&["build", "-q", "-t", IMAGE, "-"], DOCKERFILE)),
+            "docker build of {IMAGE} failed"
+        );
+        let id = docker_output(&[
+            "run",
+            "-d",
+            "--rm",
+            "-p",
+            "127.0.0.1::22",
+            IMAGE,
+            "sleep",
+            "600",
+        ])
+        .trim()
+        .to_string();
+        let mut container = Self { id, port: 0 };
+        assert!(docker_with_input(
+            &[
+                "exec",
+                "-i",
+                &container.id,
+                "sh",
+                "-c",
+                "cat > /etc/ssh/rustle.conf"
+            ],
+            &container_config(pam),
+        ));
+        assert!(docker_with_input(
+            &["exec", "-i", &container.id, "chpasswd"],
+            &format!("{CONTAINER_USER}:{password}\n"),
+        ));
+        docker_output(&[
+            "exec",
+            "-d",
+            &container.id,
+            "/usr/sbin/sshd",
+            "-D",
+            "-e",
+            "-f",
+            "/etc/ssh/rustle.conf",
+        ]);
+        let mapping = docker_output(&["port", &container.id, "22/tcp"]);
+        container.port = mapping
+            .lines()
+            .next()
+            .and_then(|line| line.rsplit(':').next())
+            .and_then(|port| port.trim().parse().ok())
+            .expect("no port mapping");
+        container.wait_for_banner();
+        Some(container)
+    }
+
+    fn wait_for_banner(&self) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let mut banner = [0u8; 4];
+            let answered = TcpStream::connect(("127.0.0.1", self.port)).is_ok_and(|mut stream| {
+                stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+                stream.read_exact(&mut banner).is_ok() && &banner == b"SSH-"
+            });
+            if answered {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "sshd in {} never answered",
+                self.id
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Container {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["rm", "-f", &self.id])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
@@ -470,6 +605,54 @@ impl Session {
 fn run(program: &str, args: &[&str], last: &Path) {
     let status = Command::new(program).args(args).arg(last).status().unwrap();
     assert!(status.success(), "{program} failed");
+}
+
+fn docker_output(args: &[&str]) -> String {
+    let output = Command::new("docker").args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "docker {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn docker_with_input(args: &[&str], input: &str) -> bool {
+    let mut child = Command::new("docker")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait().unwrap().success()
+}
+
+fn container_config(pam: bool) -> String {
+    let auth = if pam {
+        "PasswordAuthentication no\nKbdInteractiveAuthentication yes\nUsePAM yes\nSshdSessionPath /usr/lib/ssh/sshd-session.pam\nSshdAuthPath /usr/lib/ssh/sshd-auth.pam\n"
+    } else {
+        "PasswordAuthentication yes\nKbdInteractiveAuthentication no\n"
+    };
+    format!(
+        "Port 22\nHostKey /etc/ssh/ssh_host_ed25519_key\n{auth}PubkeyAuthentication no\nPermitRootLogin no\nAllowUsers {CONTAINER_USER}\nForceCommand /bin/sh -c 'printf \"{READY}\\n\"; IFS= read -r line; printf \"RUSTLE-ECHO:%s\\n\" \"$line\"'\nLogLevel VERBOSE\n"
+    )
+}
+
+fn until_dialog(harness: &Harness) -> (Vec<BrokerEvent>, Dialog) {
+    let mut before = Vec::new();
+    loop {
+        match harness.next() {
+            BrokerEvent::Dialog(dialog) => return (before, dialog),
+            other => before.push(other),
+        }
+    }
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -979,4 +1162,128 @@ fn simulated_password_prompts_are_released_or_asked_by_principal() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_stored_password_logs_in_to_a_real_sshd_and_leaks_nowhere() {
+    let password = unique("pw-real");
+    let Some(container) = Container::start(false, &password) else {
+        return;
+    };
+    let before = kenns_known_hosts();
+    let scratch = Scratch::new("container");
+    scratch.trust_container(&container);
+    let harness = Harness::keychain(&scratch);
+    let host = scratch.password_host(11, &container);
+    harness.save(&host, &password);
+    let session = harness.connect(
+        &scratch,
+        &host,
+        &[],
+        vec![scratch.expected(&host, &[], true)],
+    );
+    session.wait_for(READY);
+    let listing = processes(false);
+    let environments = processes(true);
+    session.type_line("hello");
+    session.wait_for("RUSTLE-ECHO:hello");
+    assert_eq!(harness.finish(&session), 0);
+    let events = harness.drain();
+    assert_eq!(released(&events), vec![host.uid]);
+    assert_eq!(dialogs(&events), 0);
+    assert!(!listing.contains(&password));
+    assert!(!environments.contains(&password));
+    assert!(!session.text().contains(&password));
+    assert_eq!(
+        scratch.files_contain(password.as_bytes()),
+        Vec::<PathBuf>::new()
+    );
+    assert_eq!(kenns_known_hosts(), before);
+}
+
+#[test]
+fn a_wrong_stored_password_is_released_once_then_asked_and_replaced() {
+    let password = unique("pw-right");
+    let Some(container) = Container::start(false, &password) else {
+        return;
+    };
+    let scratch = Scratch::new("container-wrong");
+    scratch.trust_container(&container);
+    let harness = Harness::memory();
+    let host = scratch.password_host(12, &container);
+    harness.save(&host, "not-the-password");
+    let session = harness.connect(
+        &scratch,
+        &host,
+        &[],
+        vec![scratch.expected(&host, &[], true)],
+    );
+    let (before, dialog) = until_dialog(&harness);
+    assert_eq!(released(&before), vec![host.uid]);
+    assert_eq!(
+        dialog.action,
+        Action::Ask {
+            host: Some(host.uid),
+            kind: SecretKind::Password,
+            note: AskNote::SavedRejected
+        }
+    );
+    dialog.answer(DialogAnswer::Reply {
+        secret: secret(&password),
+        save: true,
+    });
+    session.wait_for(READY);
+    harness.commit();
+    let deadline = Instant::now() + WAIT;
+    let mut saved = false;
+    while !saved && Instant::now() < deadline {
+        if let BrokerEvent::Saved {
+            host: uid, result, ..
+        } = harness.next()
+        {
+            assert_eq!((uid, result), (host.uid, Ok(())));
+            saved = true;
+        }
+    }
+    assert!(saved);
+    assert_eq!(harness.stored(&host), Some(secret(&password)));
+    session.type_line("bye");
+    session.wait_for("RUSTLE-ECHO:bye");
+    assert_eq!(harness.finish(&session), 0);
+    assert!(!released(&harness.drain()).contains(&host.uid));
+}
+
+#[test]
+fn keyboard_interactive_prompts_from_real_pam_are_asked_not_answered() {
+    let password = unique("pw-pam");
+    let Some(container) = Container::start(true, &password) else {
+        return;
+    };
+    let scratch = Scratch::new("container-pam");
+    scratch.trust_container(&container);
+    let harness = Harness::memory();
+    let host = scratch.password_host(13, &container);
+    harness.save(&host, &password);
+    let session = harness.connect(
+        &scratch,
+        &host,
+        &[],
+        vec![scratch.expected(&host, &[], true)],
+    );
+    let (before, dialog) = until_dialog(&harness);
+    assert_eq!(released(&before), Vec::<HostUid>::new());
+    assert_eq!(
+        dialog.action,
+        Action::AskOther(format!("({CONTAINER_USER}@127.0.0.1) Password: "))
+    );
+    dialog.answer(DialogAnswer::Reply {
+        secret: secret(&password),
+        save: false,
+    });
+    session.wait_for(READY);
+    session.type_line("otp");
+    session.wait_for("RUSTLE-ECHO:otp");
+    assert_eq!(harness.finish(&session), 0);
+    assert_eq!(released(&harness.drain()), Vec::<HostUid>::new());
+    assert!(!session.text().contains(&password));
 }
