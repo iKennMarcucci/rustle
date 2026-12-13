@@ -1,4 +1,9 @@
-# Rustle
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/rustle-logo-dark.svg">
+    <img src="assets/brand/rustle-logo-light.svg" alt="Rustle" width="320">
+  </picture>
+</h1>
 
 Terminal para macOS escrita 100% en Rust: minimalista, rápida, liviana y totalmente personalizable, con una experiencia de usuario inspirada en Warp.
 

@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::image::{APP_ICON, BUNDLE_ICON, add_volume_icon, pack_image};
 use crate::sign::sign;
 use crate::util::{VERSION, XResult, cargo, io_context, output, run, workspace_root};
 
@@ -34,6 +35,8 @@ pub fn bundle() -> XResult<PathBuf> {
     let contents = app.join("Contents");
     fs::create_dir_all(contents.join("MacOS")).map_err(io_context("create MacOS dir"))?;
     fs::create_dir_all(contents.join("Resources")).map_err(io_context("create Resources dir"))?;
+    fs::copy(root.join(APP_ICON), app.join(BUNDLE_ICON))
+        .map_err(io_context("copy the app icon"))?;
     fs::copy(
         root.join("target/release/rustle"),
         contents.join("MacOS/rustle"),
@@ -67,7 +70,7 @@ fn build_number(version: &str) -> &str {
 /// The path of the created disk image.
 ///
 /// # Errors
-/// Returns an error when bundling, staging, `hdiutil` or `shasum` fails.
+/// Returns an error when bundling, staging, `hdiutil`, `xattr` or `shasum` fails.
 pub fn dmg() -> XResult<PathBuf> {
     let app = bundle()?;
     let dist = workspace_root().join("dist");
@@ -79,15 +82,10 @@ pub fn dmg() -> XResult<PathBuf> {
     run(Command::new("ditto").arg(&app).arg(staging.join(APP_NAME)))?;
     std::os::unix::fs::symlink("/Applications", staging.join("Applications"))
         .map_err(io_context("link Applications"))?;
+    add_volume_icon(&staging, &workspace_root())?;
     let name = dmg_name();
     let dmg = dist.join(&name);
-    run(Command::new("hdiutil")
-        .args([
-            "create", "-volname", "Rustle", "-fs", "HFS+", "-format", "ULMO", "-ov",
-        ])
-        .arg("-srcfolder")
-        .arg(&staging)
-        .arg(&dmg))?;
+    pack_image(&staging, &dmg)?;
     fs::remove_dir_all(&staging).map_err(io_context("remove staging"))?;
     let checksum = output(
         Command::new("shasum")

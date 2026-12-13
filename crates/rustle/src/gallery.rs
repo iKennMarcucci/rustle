@@ -763,6 +763,26 @@ impl Gallery {
                         ),
                     ),
             )
+            .child(
+                div()
+                    .w(px(420.0))
+                    .h(px(300.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(radius::MENU))
+                    .bg(surface)
+                    .border_1()
+                    .border_color(border)
+                    .child(
+                        EmptyState::new(
+                            Icon::Terminal,
+                            cx.tr(Text::PaneWelcomeTitle),
+                            cx.tr(Text::PaneWelcomeBody),
+                        )
+                        .logo(),
+                    ),
+            )
     }
 
     /// Renders the menu, dialog, tooltip and toast triggers.

@@ -6,6 +6,7 @@ use gpui::{
     RenderOnce, Role, SharedString, Styled, Window, div, prelude::*, px,
 };
 use rustle_core::metrics::{font_size, font_weight, radius, size, spacing, terminal_font};
+use rustle_core::theme::BRAND;
 
 use crate::button::{ClickHandler, focus_ring};
 use crate::icon::{Icon, IconView};
@@ -607,12 +608,15 @@ impl RenderOnce for Segmented {
     }
 }
 
+const LOGO_SIZE: f32 = 96.0;
+
 #[derive(IntoElement)]
 pub struct EmptyState {
     icon: Icon,
     title: SharedString,
     body: SharedString,
     action: Option<AnyElement>,
+    logo: bool,
 }
 
 impl EmptyState {
@@ -631,7 +635,17 @@ impl EmptyState {
             title: title.into(),
             body: body.into(),
             action: None,
+            logo: false,
         }
+    }
+
+    /// Shows Rustle's logo in its brand color above the title, in place of the icon.
+    ///
+    /// # Returns
+    /// The empty state with the logo.
+    pub fn logo(mut self) -> Self {
+        self.logo = true;
+        self
     }
 
     /// Adds an action under the text, usually a button.
@@ -658,7 +672,11 @@ impl RenderOnce for EmptyState {
             .gap(px(spacing::S8))
             .p(px(spacing::S24))
             .max_w(px(320.0))
-            .child(
+            .child(if self.logo {
+                div()
+                    .mb(px(spacing::S8))
+                    .child(IconView::new(Icon::Logo, BRAND.hsla()).size(LOGO_SIZE))
+            } else {
                 div()
                     .flex()
                     .items_center()
@@ -669,8 +687,8 @@ impl RenderOnce for EmptyState {
                     .bg(theme.surface[1].hsla())
                     .border_1()
                     .border_color(theme.border.subtle.hsla())
-                    .child(IconView::new(self.icon, theme.text.secondary.hsla()).size(18.0)),
-            )
+                    .child(IconView::new(self.icon, theme.text.secondary.hsla()).size(18.0))
+            })
             .child(
                 div()
                     .text_size(px(font_size::MD))

@@ -251,6 +251,7 @@ pub const ANSI_NAMES: [&str; 16] = [
     "bright_white",
 ];
 pub const MAX_NAME_CHARS: usize = 64;
+pub const BRAND: Rgba = Rgba::from_hex(0xE0532A);
 pub const MIN_TEXT_CONTRAST: f32 = MIN_LIGHT_CONTRAST;
 
 #[derive(Debug, Clone, PartialEq)]

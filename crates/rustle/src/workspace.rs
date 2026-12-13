@@ -1545,6 +1545,7 @@ impl Workspace {
                             cx.tr(Text::PaneWelcomeTitle),
                             cx.tr(Text::PaneWelcomeBody),
                         )
+                        .logo()
                         .action(
                             Button::new("pane-new-session", cx.tr(Text::NewSession))
                                 .variant(ButtonVariant::Primary)
