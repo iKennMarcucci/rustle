@@ -110,3 +110,50 @@ fn blocks_are_redacted_in_the_command_output_and_links() {
     assert_eq!(texts[3], "-----END RSA PRIVATE KEY-----");
     assert_eq!(texts[4], "plain ñ line");
 }
+
+#[test]
+fn user_prefix_entries_hide_the_token_after_the_prefix() {
+    let redactor = Redactor::from_entries(&["sk_live_*".to_string(), "hunter22".to_string()]);
+    assert_eq!(
+        redactor.text("key=sk_live_AbC-12.x/y+z= done"),
+        "key=********************* done"
+    );
+    assert_eq!(redactor.text("sk_live_ alone"), "******** alone");
+    assert_eq!(redactor.text("say hunter22!"), "say ********!");
+    assert_eq!(redactor.text("sk_test_abc"), "sk_test_abc");
+}
+
+#[test]
+fn user_entries_inside_longer_words_and_beside_built_in_matches_merge() {
+    let redactor = Redactor::from_entries(&["corp".to_string(), "AKIA*".to_string()]);
+    assert_eq!(redactor.text("xcorpx"), "x****x");
+    let aws = "AKIAABCDEFGHIJKLMNOP";
+    assert_eq!(redactor.text(aws), "*".repeat(aws.len()));
+    assert_eq!(redactor.ranges(&format!("{aws} corp")), vec![0..20, 21..25]);
+}
+
+#[test]
+fn user_entries_respect_utf8_boundaries() {
+    let redactor = Redactor::from_entries(&["clé*".to_string(), "ñandú".to_string()]);
+    assert_eq!(redactor.text("una clé9x y ñandú."), "una ***** y *****.");
+    for range in redactor.ranges("ñandú clé") {
+        assert!("ñandú clé".is_char_boundary(range.start));
+        assert!("ñandú clé".is_char_boundary(range.end));
+    }
+}
+
+#[test]
+fn unusable_user_entries_are_skipped_but_secrets_stay_literal() {
+    let redactor = Redactor::from_entries(&[
+        "x".to_string(),
+        "*".to_string(),
+        "a*".to_string(),
+        String::new(),
+    ]);
+    assert_eq!(redactor, Redactor::default());
+    let secrets = Redactor::new(vec!["pa*ss".to_string(), "end*".to_string()]);
+    assert_eq!(secrets.text("pa*ss endless end*"), "***** endless ****");
+    let both =
+        Redactor::from_entries(&["tok_*".to_string()]).with_literals(vec!["s3cr3t".to_string()]);
+    assert_eq!(both.text("tok_1 s3cr3t"), "***** ******");
+}

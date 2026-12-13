@@ -10,10 +10,10 @@ use rustle_pty::home_dir;
 use rustle_store::{FileAliasFs, PurgeReport, purge};
 
 use crate::aliases::user_zdotdir;
+use crate::settings::CONFIG_DIR;
 use crate::terminal::state_root_in;
 
 pub const FLAG: &str = "--purge-all-data";
-const CONFIG_DIR: &str = ".config/rustle";
 const LOGS_DIR: &str = "Library/Logs/Rustle";
 
 #[derive(Debug, Clone)]

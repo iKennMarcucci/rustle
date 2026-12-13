@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rustle_jobs::{
-    EnvVar, Every, Job, JobStore, JobStoreError, JobUid, MAX_RUN_AGE_MS, Mode, NewRun, Outcome,
-    Policy, RunStatus, RunUid, Schedule, SkipReason, Skipped, Step, StepRecord, StepResult,
+    EnvVar, Every, Job, JobStore, JobStoreError, JobUid, Mode, NewRun, Outcome, Policy,
+    RunRetention, RunStatus, RunUid, Schedule, SkipReason, Skipped, Step, StepRecord, StepResult,
     StepState, Trigger, Unit, Variable,
 };
 use rustle_store::{RUNS_DIR, SqliteStore};
@@ -515,10 +515,20 @@ fn trimming_keeps_twenty_recent_runs_per_job() {
     let runs: Vec<RunUid> = (0..25)
         .map(|index| finished_run(&mut store, 1, index, NOW - i64::from(index) * 1000))
         .collect();
-    let old = finished_run(&mut store, 2, 0, NOW - MAX_RUN_AGE_MS - 1);
+    let old = finished_run(
+        &mut store,
+        2,
+        0,
+        NOW - RunRetention::default().max_age_ms - 1,
+    );
     let recent = finished_run(&mut store, 2, 1, NOW);
-    let live = start(&mut store, 2, 2, NOW - MAX_RUN_AGE_MS - 5);
-    assert!(store.trim_runs(NOW).unwrap() > 0);
+    let live = start(
+        &mut store,
+        2,
+        2,
+        NOW - RunRetention::default().max_age_ms - 5,
+    );
+    assert!(store.trim_runs(NOW, &RunRetention::default()).unwrap() > 0);
     let left: Vec<RunUid> = store
         .runs(&job_uid(1))
         .unwrap()

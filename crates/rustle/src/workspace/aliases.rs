@@ -219,17 +219,17 @@ impl AliasTab {
     }
 }
 
-/// Binds Enter, Escape and Tab inside the alias form.
+/// Gives Enter, Escape and Tab inside the alias form.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+/// # Returns
+/// The bindings.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("enter", SaveAlias, Some(FORM_CONTEXT)),
         KeyBinding::new("escape", CancelAlias, Some(FORM_CONTEXT)),
         KeyBinding::new("tab", NextField, Some(FORM_CONTEXT)),
         KeyBinding::new("shift-tab", PreviousField, Some(FORM_CONTEXT)),
-    ]);
+    ]
 }
 
 /// Checks the name typed in the form.

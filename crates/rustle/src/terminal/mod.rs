@@ -9,20 +9,26 @@ mod keys;
 mod metrics;
 mod pane;
 mod paths;
+mod sample;
 mod shell;
 mod wake;
 
-use gpui::{App, Global, KeyBinding, actions};
+use gpui::{App, Global, KeyBinding, SharedString, actions};
 use rustle_core::metrics::terminal_font;
+use rustle_core::settings::{
+    CursorSettings, CursorStyle, FONT_SIZE_MAX, FONT_SIZE_MIN, SettingChange, Settings,
+};
+use rustle_term::CursorShape;
 use rustle_ui::input as text_input;
+
+use crate::settings::SettingsCenter;
 
 pub(crate) use blocks::{display_path, format_duration};
 pub(crate) use pane::{LOCALE_VARIABLES, REMOVED_ENV, default_locale, palette};
 pub use pane::{PaneEvent, PaneStatus, TerminalPane};
+pub(crate) use sample::{FontSample, SampleSpan};
 pub use shell::{state_root, state_root_in};
 
-const MIN_FONT_SIZE: f32 = 8.0;
-const MAX_FONT_SIZE: f32 = 32.0;
 const FONT_STEP: f32 = 1.0;
 
 actions!(
@@ -40,24 +46,63 @@ actions!(
     ]
 );
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TerminalSettings {
+    pub family: SharedString,
+    pub missing_family: Option<SharedString>,
     pub font_size: f32,
+    pub line_height: f32,
+    pub ligatures: bool,
+    pub cursor: CursorSettings,
+    pub compact_blocks: bool,
     pub show_stats: bool,
 }
 
 impl Default for TerminalSettings {
     fn default() -> Self {
-        Self {
-            font_size: terminal_font::SIZE,
-            show_stats: false,
-        }
+        Self::from_settings(&Settings::default())
     }
 }
 
 impl Global for TerminalSettings {}
 
+/// Tells which cursor a setting draws.
+///
+/// # Arguments
+/// * `style` - The setting.
+///
+/// # Returns
+/// The painted shape.
+pub fn cursor_shape(style: CursorStyle) -> CursorShape {
+    match style {
+        CursorStyle::Block => CursorShape::Block,
+        CursorStyle::Bar => CursorShape::Beam,
+        CursorStyle::Underline => CursorShape::Underline,
+    }
+}
+
 impl TerminalSettings {
+    /// Takes the terminal's part of the settings, checking that the font family is installed.
+    ///
+    /// # Arguments
+    /// * `settings` - The settings.
+    ///
+    /// # Returns
+    /// The terminal settings; a missing family is swapped for the bundled one and kept as missing.
+    fn from_settings(settings: &Settings) -> Self {
+        let (family, missing_family) = usable_family(&settings.font.family);
+        Self {
+            family,
+            missing_family,
+            font_size: settings.font.size,
+            line_height: settings.font.line_height,
+            ligatures: settings.font.ligatures,
+            cursor: settings.cursor,
+            compact_blocks: settings.appearance.compact_blocks,
+            show_stats: false,
+        }
+    }
+
     /// Reads the terminal settings.
     ///
     /// # Arguments
@@ -66,7 +111,7 @@ impl TerminalSettings {
     /// # Returns
     /// The current settings, or the defaults before they are installed.
     pub fn get(cx: &App) -> Self {
-        cx.try_global::<Self>().copied().unwrap_or_default()
+        cx.try_global::<Self>().cloned().unwrap_or_default()
     }
 
     /// Changes the settings and lets every pane observe the change.
@@ -79,49 +124,90 @@ impl TerminalSettings {
         change(&mut settings);
         cx.set_global(settings);
     }
+
+    /// Uses a changed setting when it belongs to the terminal.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `change` - The setting and its new value.
+    pub fn apply(cx: &mut App, change: &SettingChange) {
+        let mut settings = Self::get(cx);
+        match change {
+            SettingChange::FontFamily(family) => {
+                (settings.family, settings.missing_family) = usable_family(family);
+            }
+            SettingChange::FontSize(size) => settings.font_size = *size,
+            SettingChange::LineHeight(height) => settings.line_height = *height,
+            SettingChange::Ligatures(on) => settings.ligatures = *on,
+            SettingChange::TerminalCursor(style) => settings.cursor.terminal = *style,
+            SettingChange::EditorCursor(style) => settings.cursor.editor = *style,
+            SettingChange::CursorBlink(on) => settings.cursor.blink = *on,
+            SettingChange::CompactBlocks(on) => settings.compact_blocks = *on,
+            _ => return,
+        }
+        if settings != Self::get(cx) {
+            cx.set_global(settings);
+        }
+    }
 }
 
-/// Installs terminal settings, global actions and key bindings.
+/// Checks that a font family can be drawn, falling back to the bundled one.
+///
+/// # Arguments
+/// * `family` - The family named in the settings.
+///
+/// # Returns
+/// The family to draw with, and the missing family when it had to fall back.
+fn usable_family(family: &str) -> (SharedString, Option<SharedString>) {
+    if family == terminal_font::FAMILY || rustle_macos::family_installed(family) {
+        (SharedString::from(family.to_string()), None)
+    } else {
+        (
+            terminal_font::FAMILY.into(),
+            Some(SharedString::from(family.to_string())),
+        )
+    }
+}
+
+/// Asks the settings for a font size one step away from the one in use.
 ///
 /// # Arguments
 /// * `cx` - Application context.
-pub fn init(cx: &mut App) {
-    cx.set_global(TerminalSettings::default());
-    cx.on_action(|_: &ZoomIn, cx: &mut App| {
-        TerminalSettings::update(cx, |settings| {
-            settings.font_size = (settings.font_size + FONT_STEP).min(MAX_FONT_SIZE);
-        })
-    });
-    cx.on_action(|_: &ZoomOut, cx: &mut App| {
-        TerminalSettings::update(cx, |settings| {
-            settings.font_size = (settings.font_size - FONT_STEP).max(MIN_FONT_SIZE);
-        })
-    });
+/// * `step` - Points to add, negative to shrink.
+fn zoom(cx: &mut App, step: f32) {
+    let size = (TerminalSettings::get(cx).font_size + step).clamp(FONT_SIZE_MIN, FONT_SIZE_MAX);
+    SettingsCenter::change(cx, SettingChange::FontSize(size));
+}
+
+/// Installs terminal settings and global actions.
+///
+/// # Arguments
+/// * `cx` - Application context.
+/// * `settings` - The settings read at launch.
+pub fn init(cx: &mut App, settings: &Settings) {
+    cx.set_global(TerminalSettings::from_settings(settings));
+    cx.on_action(|_: &ZoomIn, cx: &mut App| zoom(cx, FONT_STEP));
+    cx.on_action(|_: &ZoomOut, cx: &mut App| zoom(cx, -FONT_STEP));
     cx.on_action(|_: &ResetZoom, cx: &mut App| {
-        TerminalSettings::update(cx, |settings| settings.font_size = terminal_font::SIZE)
+        SettingsCenter::change(cx, SettingChange::FontSize(terminal_font::SIZE))
     });
     cx.on_action(|_: &ToggleFrameStats, cx: &mut App| {
         TerminalSettings::update(cx, |settings| settings.show_stats = !settings.show_stats)
     });
+}
+
+/// Gives the terminal's fixed keys: copy, paste and the other editing keys.
+///
+/// # Returns
+/// The bindings, active while a terminal has focus.
+pub fn bindings() -> Vec<KeyBinding> {
     let context = Some("Terminal");
-    cx.bind_keys([
+    vec![
         KeyBinding::new("cmd-c", text_input::Copy, context),
         KeyBinding::new("cmd-v", text_input::Paste, context),
         KeyBinding::new("cmd-a", text_input::SelectAll, context),
         KeyBinding::new("cmd-x", text_input::Cut, context),
         KeyBinding::new("cmd-z", text_input::Undo, context),
         KeyBinding::new("cmd-shift-z", text_input::Redo, context),
-        KeyBinding::new("cmd-k", ClearBuffer, context),
-        KeyBinding::new("shift-pageup", ScrollPageUp, context),
-        KeyBinding::new("shift-pagedown", ScrollPageDown, context),
-        KeyBinding::new("shift-home", ScrollToTop, context),
-        KeyBinding::new("shift-end", ScrollToBottom, context),
-        KeyBinding::new("cmd-home", ScrollToTop, context),
-        KeyBinding::new("cmd-end", ScrollToBottom, context),
-        KeyBinding::new("cmd-=", ZoomIn, None),
-        KeyBinding::new("cmd-+", ZoomIn, None),
-        KeyBinding::new("cmd--", ZoomOut, None),
-        KeyBinding::new("cmd-0", ResetZoom, None),
-        KeyBinding::new("alt-cmd-f", ToggleFrameStats, None),
-    ]);
+    ]
 }

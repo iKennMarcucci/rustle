@@ -363,17 +363,17 @@ impl HostForm {
     }
 }
 
-/// Binds the host form's keys.
+/// Gives the host form's keys.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+/// # Returns
+/// The bindings.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("cmd-enter", SaveHost, Some(FORM_CONTEXT)),
         KeyBinding::new("escape", CancelHost, Some(FORM_CONTEXT)),
         KeyBinding::new("tab", NextHostField, Some(FORM_CONTEXT)),
         KeyBinding::new("shift-tab", PreviousHostField, Some(FORM_CONTEXT)),
-    ]);
+    ]
 }
 
 fn host_input(

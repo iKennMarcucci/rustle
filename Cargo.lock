@@ -3938,6 +3938,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "rustle-alias",
+ "rustle-config",
  "rustle-core",
  "rustle-editor",
  "rustle-jobs",
@@ -3958,6 +3959,14 @@ name = "rustle-alias"
 version = "0.0.0"
 dependencies = [
  "rustle-shell",
+]
+
+[[package]]
+name = "rustle-config"
+version = "0.0.0"
+dependencies = [
+ "rustle-core",
+ "toml_edit",
 ]
 
 [[package]]

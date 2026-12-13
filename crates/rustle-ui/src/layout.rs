@@ -1,10 +1,11 @@
 use gpui::{
-    AnyElement, App, AppContext, Axis, Context, CursorStyle, ElementId, Empty, IntoElement,
-    MouseButton, ParentElement, Pixels, Render, RenderOnce, ScrollHandle, SharedString, Styled,
-    Window, div, point, prelude::*, px,
+    AnyElement, App, AppContext, Axis, Context, CursorStyle, ElementId, Empty, FontWeight,
+    IntoElement, MouseButton, ParentElement, Pixels, Render, RenderOnce, Role, ScrollHandle,
+    SharedString, Styled, Window, div, point, prelude::*, px,
 };
-use rustle_core::metrics::{radius, size, spacing};
+use rustle_core::metrics::{font_size, font_weight, radius, size, spacing};
 
+use crate::icon::{Icon, IconView};
 use crate::state::{ToHsla, UiExt};
 
 const THUMB_MARGIN: f32 = 2.0;
@@ -51,6 +52,212 @@ impl RenderOnce for Card {
             .border_1()
             .border_color(theme.border.subtle.hsla())
             .children(self.children)
+    }
+}
+
+#[derive(IntoElement)]
+pub struct SettingRow {
+    label: SharedString,
+    description: Option<SharedString>,
+    control: Option<AnyElement>,
+}
+
+impl SettingRow {
+    /// Creates a settings row with a label on the left.
+    ///
+    /// # Arguments
+    /// * `label` - What the setting is.
+    ///
+    /// # Returns
+    /// The row, without a description or control yet.
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            label: label.into(),
+            description: None,
+            control: None,
+        }
+    }
+
+    /// Adds a one-line explanation under the label.
+    ///
+    /// # Arguments
+    /// * `text` - The explanation.
+    ///
+    /// # Returns
+    /// The row.
+    pub fn description(mut self, text: impl Into<SharedString>) -> Self {
+        self.description = Some(text.into());
+        self
+    }
+
+    /// Puts the control that changes the setting on the right.
+    ///
+    /// # Arguments
+    /// * `control` - A switch, segmented control, button or field.
+    ///
+    /// # Returns
+    /// The row.
+    pub fn control(mut self, control: impl IntoElement) -> Self {
+        self.control = Some(control.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for SettingRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(spacing::S16))
+            .py(px(spacing::S12))
+            .border_b_1()
+            .border_color(theme.border.subtle.hsla())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(spacing::S2))
+                    .child(
+                        div()
+                            .text_size(px(font_size::MD))
+                            .font_weight(FontWeight(font_weight::MEDIUM))
+                            .text_color(theme.text.primary.hsla())
+                            .child(self.label),
+                    )
+                    .when_some(self.description, |el, text| {
+                        el.child(
+                            div()
+                                .text_size(px(font_size::SM))
+                                .text_color(theme.text.secondary.hsla())
+                                .child(text),
+                        )
+                    }),
+            )
+            .when_some(self.control, |el, control| {
+                el.child(div().flex_none().child(control))
+            })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BannerTone {
+    Info,
+    Error,
+}
+
+#[derive(IntoElement)]
+pub struct Banner {
+    id: ElementId,
+    tone: BannerTone,
+    title: SharedString,
+    lines: Vec<SharedString>,
+    actions: Vec<AnyElement>,
+}
+
+impl Banner {
+    /// Creates a notice that stays at the top of a page until its cause is gone.
+    ///
+    /// # Arguments
+    /// * `id` - Element id, unique on the page.
+    /// * `tone` - Info or error.
+    /// * `title` - What the notice is about.
+    ///
+    /// # Returns
+    /// The banner, without details or actions yet.
+    pub fn new(id: impl Into<ElementId>, tone: BannerTone, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            tone,
+            title: title.into(),
+            lines: Vec::new(),
+            actions: Vec::new(),
+        }
+    }
+
+    /// Adds one line of detail under the title.
+    ///
+    /// # Arguments
+    /// * `line` - The detail.
+    ///
+    /// # Returns
+    /// The banner.
+    pub fn line(mut self, line: impl Into<SharedString>) -> Self {
+        self.lines.push(line.into());
+        self
+    }
+
+    /// Adds a button under the details.
+    ///
+    /// # Arguments
+    /// * `action` - The button.
+    ///
+    /// # Returns
+    /// The banner.
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.actions.push(action.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for Banner {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let (icon, color) = match self.tone {
+            BannerTone::Info => (Icon::Info, theme.status.info),
+            BannerTone::Error => (Icon::Warning, theme.status.error),
+        };
+        let has_actions = !self.actions.is_empty();
+        div()
+            .id(self.id)
+            .role(Role::Alert)
+            .aria_label(self.title.clone())
+            .flex()
+            .gap(px(spacing::S8))
+            .p(px(spacing::S12))
+            .rounded(px(radius::CONTROL + 2.0))
+            .bg(theme.surface[1].hsla())
+            .border_1()
+            .border_color(color.hsla())
+            .child(
+                div()
+                    .flex_none()
+                    .pt(px(1.0))
+                    .child(IconView::new(icon, color.hsla())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(spacing::S4))
+                    .child(
+                        div()
+                            .text_size(px(font_size::MD))
+                            .font_weight(FontWeight(font_weight::MEDIUM))
+                            .text_color(theme.text.primary.hsla())
+                            .child(self.title),
+                    )
+                    .children(self.lines.into_iter().map(|line| {
+                        div()
+                            .text_size(px(font_size::SM))
+                            .text_color(theme.text.secondary.hsla())
+                            .child(line)
+                    }))
+                    .when(has_actions, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .gap(px(spacing::S8))
+                                .pt(px(spacing::S4))
+                                .children(self.actions),
+                        )
+                    }),
+            )
     }
 }
 

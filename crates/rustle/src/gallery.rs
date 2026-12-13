@@ -5,27 +5,37 @@ use gpui::{
     WindowOptions, div, prelude::*, px, size,
 };
 use rustle_core::color::Rgba;
+use rustle_core::config::{ConfigFile, FileIssue, FileProblem};
+use rustle_core::config_text::file_problem;
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text};
 use rustle_core::metrics::{font_size, font_weight, radius, spacing, terminal_font};
+use rustle_core::settings::{
+    FONT_SIZE_MAX, FONT_SIZE_MIN, SettingIssue, SettingKey, SettingProblem,
+};
 use rustle_core::theme::{Theme, ThemeMode};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field, FieldMessage};
 use rustle_ui::icon::Icon;
 use rustle_ui::input::TextInput;
 use rustle_ui::kbd::Kbd;
-use rustle_ui::layout::{Card, ResizeDrag, ResizeHandle, ScrollArea, clamp_panel};
-use rustle_ui::list::{EmptyState, ListRow, Segmented, Status, StatusDot, TabSpec, TabStrip};
+use rustle_ui::layout::{
+    Banner, BannerTone, Card, ResizeDrag, ResizeHandle, ScrollArea, SettingRow, clamp_panel,
+};
+use rustle_ui::list::{
+    EmptyState, ListRow, NavRow, Segmented, Status, StatusDot, TabSpec, TabStrip,
+};
+use rustle_ui::number::{NumberEvent, NumberField};
 use rustle_ui::overlay::{
     MenuAction, MenuEntry, Modal, PopoverMenu, ToastKind, ToastStack, toast_stack,
 };
 use rustle_ui::picker::{PathField, Picker};
-use rustle_ui::state::{
-    ToHsla, UiExt, UiState, appearance_of, set_click_muted, set_system_appearance,
-};
+use rustle_ui::slider::{Range, Slider};
+use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appearance};
+use rustle_ui::swatch::ColorSwatch;
 use rustle_ui::switch::Switch;
 
-use crate::actions::{CloseWindow, Minimize, apply_language, apply_theme, rebuild_menus};
+use crate::actions::{CloseWindow, Minimize, use_click_sound, use_language, use_mode};
 use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area, traffic_light_position};
 
 const SPLIT_DRAG: &str = "gallery-split";
@@ -78,10 +88,14 @@ pub struct Gallery {
     invalid: Entity<TextInput>,
     secret: Entity<TextInput>,
     path: Entity<TextInput>,
+    days: Entity<NumberField>,
     notifications: bool,
     compact: bool,
     tab: usize,
     selected_row: usize,
+    nav: usize,
+    slider: f32,
+    hue: f32,
     menu_at: Option<Point<Pixels>>,
     modal_open: bool,
     modal_focus: FocusHandle,
@@ -118,6 +132,11 @@ impl Gallery {
             input
         });
         let path = cx.new(|cx| TextInput::new("~/.ssh/id_ed25519", cx).mono());
+        let days = cx.new(|cx| NumberField::new(30, 1, 365, window, cx));
+        let days_changes = cx.subscribe(&days, |_, days, event: &NumberEvent, cx| {
+            let NumberEvent::Committed(value) = *event;
+            days.update(cx, |days, cx| days.set_value(value, cx));
+        });
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
@@ -141,10 +160,14 @@ impl Gallery {
             invalid,
             secret,
             path,
+            days,
             notifications: true,
             compact: false,
             tab: 0,
             selected_row: 0,
+            nav: 0,
+            slider: terminal_font::SIZE,
+            hue: 210.0,
             menu_at: None,
             modal_open: false,
             modal_focus: cx.focus_handle(),
@@ -152,7 +175,7 @@ impl Gallery {
             page_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
             toasts: toast_stack(cx),
-            _subscriptions: subscriptions,
+            _subscriptions: subscriptions.into_iter().chain([days_changes]).collect(),
         }
     }
 
@@ -283,7 +306,7 @@ impl Gallery {
                 )
                 .on_select(|index, _, cx| {
                     let mode = [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light][*index];
-                    apply_theme(cx, mode);
+                    use_mode(cx, mode);
                 }),
             )
             .child(
@@ -302,15 +325,14 @@ impl Gallery {
                         LanguagePreference::Fixed(Language::En),
                         LanguagePreference::Fixed(Language::Es),
                     ][*index];
-                    apply_language(cx, preference);
+                    use_language(cx, preference);
                 }),
             )
             .child(
                 Switch::new("gallery-sound", !cx.click_muted())
                     .label(cx.tr(Text::ClickSound))
                     .on_toggle(|on, _, cx| {
-                        set_click_muted(cx, !*on);
-                        rebuild_menus(cx);
+                        use_click_sound(cx, *on);
                         cx.refresh_windows();
                     }),
             )
@@ -821,6 +843,171 @@ impl Gallery {
             )
     }
 
+    /// Renders the section list, setting rows and banner used by the Settings window.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The settings samples.
+    fn render_settings(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let sections = [
+            (Icon::Gear, Text::SectionGeneral),
+            (Icon::Appearance, Text::Appearance),
+            (Icon::Folder, Text::SectionData),
+        ];
+        let nav = div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S2))
+            .w(px(188.0))
+            .p(px(spacing::S8))
+            .rounded(px(radius::MENU))
+            .bg(theme.surface[1].hsla())
+            .border_1()
+            .border_color(theme.border.subtle.hsla())
+            .children(
+                sections
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (icon, label))| {
+                        NavRow::new(("gallery-nav", index), icon, cx.tr(label))
+                            .selected(self.nav == index)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.nav = index;
+                                cx.notify();
+                            }))
+                    }),
+            );
+        let rows = div()
+            .flex()
+            .flex_col()
+            .w(px(460.0))
+            .gap(px(spacing::S8))
+            .child(
+                Banner::new(
+                    "gallery-banner",
+                    BannerTone::Error,
+                    cx.tr(Text::SettingsProblemsTitle),
+                )
+                .line(file_problem(
+                    cx.language(),
+                    &FileProblem {
+                        file: ConfigFile::Settings,
+                        line: Some(4),
+                        issue: FileIssue::Setting(SettingProblem {
+                            key: SettingKey::FontSize,
+                            issue: SettingIssue::OutOfRange {
+                                min: FONT_SIZE_MIN.into(),
+                                max: FONT_SIZE_MAX.into(),
+                            },
+                        }),
+                    },
+                ))
+                .action(
+                    Button::new("gallery-banner-reveal", cx.tr(Text::RevealFile))
+                        .size(ButtonSize::Small),
+                )
+                .action(
+                    Button::new("gallery-banner-read", cx.tr(Text::ReadAgain))
+                        .size(ButtonSize::Small),
+                ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::ClickSound))
+                    .description(cx.tr(Text::ClickSoundDescription))
+                    .control(
+                        Switch::new("gallery-setting-switch", self.compact).on_toggle(cx.listener(
+                            |this, on: &bool, _, cx| {
+                                this.compact = *on;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::FontSizeLabel))
+                    .description(cx.tr(Text::FontSizeDescription))
+                    .control(
+                        Slider::new(
+                            "gallery-slider",
+                            self.slider,
+                            Range {
+                                min: FONT_SIZE_MIN,
+                                max: FONT_SIZE_MAX,
+                                step: 1.0,
+                            },
+                        )
+                        .label(cx.tr(Text::FontSizeLabel))
+                        .shown(format!("{:.0} pt", self.slider))
+                        .on_change(cx.listener(
+                            |this, value: &f32, _, cx| {
+                                this.slider = *value;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::SessionDaysLabel))
+                    .description(cx.tr(Text::SessionDaysDescription))
+                    .control(self.days.clone()),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::Hue)).control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::S8))
+                        .child(ColorSwatch::new(
+                            "gallery-swatch",
+                            gpui::hsla(self.hue / 360.0, 0.6, 0.5, 1.0),
+                            cx.tr(Text::Hue),
+                        ))
+                        .child(
+                            Slider::new(
+                                "gallery-hue",
+                                self.hue,
+                                Range {
+                                    min: 0.0,
+                                    max: 360.0,
+                                    step: 1.0,
+                                },
+                            )
+                            .label(cx.tr(Text::Hue))
+                            .shown(format!("{:.0}°", self.hue))
+                            .gradient(
+                                [0.0, 60.0, 120.0, 180.0, 240.0, 300.0, 360.0]
+                                    .iter()
+                                    .map(|hue| gpui::hsla(hue / 360.0, 1.0, 0.5, 1.0))
+                                    .collect(),
+                            )
+                            .on_change(cx.listener(
+                                |this, value: &f32, _, cx| {
+                                    this.hue = *value;
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::SettingsFolder))
+                    .description(cx.tr(Text::SettingsFolderDescription))
+                    .control(
+                        Button::new("gallery-setting-button", cx.tr(Text::RevealInFinder))
+                            .size(ButtonSize::Small)
+                            .icon(Icon::Folder),
+                    ),
+            );
+        row()
+            .items_start()
+            .gap(px(spacing::S16))
+            .child(nav)
+            .child(rows)
+    }
+
     /// Renders the resizable split and the scrollbar demo.
     ///
     /// # Arguments
@@ -1022,6 +1209,11 @@ impl Render for Gallery {
             ))
             .child(section(cx.tr(Text::Inputs), &theme, self.render_inputs(cx)))
             .child(section(cx.tr(Text::Lists), &theme, self.render_lists(cx)))
+            .child(section(
+                cx.tr(Text::SettingsWindowTitle),
+                &theme,
+                self.render_settings(cx),
+            ))
             .child(section(
                 cx.tr(Text::Overlays),
                 &theme,

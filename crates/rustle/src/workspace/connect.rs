@@ -36,16 +36,16 @@ pub(super) struct Pending {
     problem: Option<String>,
 }
 
-/// Binds Enter and Tab inside the connect dialogs.
+/// Gives Enter and Tab inside the connect dialogs.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+/// # Returns
+/// The bindings.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("enter", SubmitSshDialog, Some(DIALOG_CONTEXT)),
         KeyBinding::new("tab", NextSshField, Some(DIALOG_CONTEXT)),
         KeyBinding::new("shift-tab", PreviousSshField, Some(DIALOG_CONTEXT)),
-    ]);
+    ]
 }
 
 /// Says why a secret is asked although one is saved, or that the last answer failed.

@@ -46,17 +46,17 @@ pub(super) enum FieldNote {
     Hint(String),
 }
 
-/// Binds Enter, ⌘↩ and Tab inside the run dialog.
+/// Gives Enter, ⌘↩ and Tab inside the run dialog.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+/// # Returns
+/// The bindings.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("enter", SubmitPlayField, Some(PLAY_CONTEXT)),
         KeyBinding::new("cmd-enter", RunPlay, Some(PLAY_CONTEXT)),
         KeyBinding::new("tab", NextPlayField, Some(PLAY_CONTEXT)),
         KeyBinding::new("shift-tab", PreviousPlayField, Some(PLAY_CONTEXT)),
-    ]);
+    ]
 }
 
 /// Picks the value a variable's field starts with.

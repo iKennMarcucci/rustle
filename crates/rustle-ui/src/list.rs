@@ -11,6 +11,117 @@ use crate::button::{ClickHandler, focus_ring};
 use crate::icon::{Icon, IconView};
 use crate::state::{ToHsla, UiExt, play_click};
 
+#[derive(IntoElement)]
+pub struct NavRow {
+    id: ElementId,
+    icon: Icon,
+    label: SharedString,
+    selected: bool,
+    on_click: Option<ClickHandler>,
+}
+
+impl NavRow {
+    /// Creates one entry of a section list.
+    ///
+    /// # Arguments
+    /// * `id` - Element id, unique in the list.
+    /// * `icon` - The section's icon.
+    /// * `label` - The section's name.
+    ///
+    /// # Returns
+    /// The entry, not selected.
+    pub fn new(id: impl Into<ElementId>, icon: Icon, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            icon,
+            label: label.into(),
+            selected: false,
+            on_click: None,
+        }
+    }
+
+    /// Marks the entry as the section shown.
+    ///
+    /// # Arguments
+    /// * `selected` - True for the current section.
+    ///
+    /// # Returns
+    /// The entry.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Sets what a click on the entry does.
+    ///
+    /// # Arguments
+    /// * `handler` - The click handler.
+    ///
+    /// # Returns
+    /// The entry.
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for NavRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let hover = theme.overlay.hover.hsla();
+        let press = theme.overlay.press.hsla();
+        let ring = focus_ring(theme);
+        let (icon_color, text_color) = if self.selected {
+            (theme.accent, theme.text.primary)
+        } else {
+            (theme.text.secondary, theme.text.secondary)
+        };
+        div()
+            .id(self.id)
+            .role(Role::Tab)
+            .aria_label(self.label.clone())
+            .aria_selected(self.selected)
+            .flex()
+            .items_center()
+            .gap(px(spacing::S8))
+            .h(px(size::CONTROL_MD))
+            .px(px(spacing::S8))
+            .rounded(px(radius::CONTROL))
+            .when(self.selected, |el| el.bg(theme.overlay.selected.hsla()))
+            .when(!self.selected, |el| {
+                el.hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(press))
+            })
+            .focusable()
+            .press_keeps_focus()
+            .tab_stop(true)
+            .cursor_pointer()
+            .focus_visible(move |style| style.shadow(ring))
+            .child(IconView::new(self.icon, icon_color.hsla()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(font_size::MD))
+                    .when(self.selected, |el| {
+                        el.font_weight(FontWeight(font_weight::MEDIUM))
+                    })
+                    .text_color(text_color.hsla())
+                    .child(self.label),
+            )
+            .when_some(self.on_click, |el, handler| {
+                el.on_click(move |event, window, cx| {
+                    play_click(cx);
+                    handler(event, window, cx);
+                })
+            })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Running,

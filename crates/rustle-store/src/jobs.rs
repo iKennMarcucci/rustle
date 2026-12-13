@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use rustle_jobs::{
     EnvVar, Every, Job, JobStore, JobStoreError, JobUid, MAX_MISSED, Mode, NewRun, Outcome, Policy,
-    RunStatus, RunSummary, RunUid, Schedule, SkipReason, Skipped, Step, StepRecord, StepResult,
-    StepState, StoredRun, Trigger, Unit, Variable, expired,
+    RunRetention, RunStatus, RunSummary, RunUid, Schedule, SkipReason, Skipped, Step, StepRecord,
+    StepResult, StepState, StoredRun, Trigger, Unit, Variable, expired,
 };
 use rustle_session::StoreError;
 
@@ -990,9 +990,13 @@ impl JobStore for SqliteStore {
         self.remove_rows(None, &targets)
     }
 
-    fn trim_runs(&mut self, now_ms: i64) -> Result<u64, JobStoreError> {
-        let summaries = self.run_summaries("1 = 1", &[])?;
-        let doomed = expired(&summaries, now_ms);
+    fn all_runs(&self) -> Result<Vec<RunSummary>, JobStoreError> {
+        self.run_summaries("1 = 1", &[])
+    }
+
+    fn trim_runs(&mut self, now_ms: i64, retention: &RunRetention) -> Result<u64, JobStoreError> {
+        let summaries = self.all_runs()?;
+        let doomed = expired(&summaries, now_ms, retention);
         self.delete_runs(&doomed)
     }
 

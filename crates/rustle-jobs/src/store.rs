@@ -1,6 +1,7 @@
 use crate::ids::{JobUid, RunUid};
 use crate::model::Job;
 use crate::record::{JobStoreError, NewRun, RunSummary, Skipped, StepRecord, StoredRun};
+use crate::retention::RunRetention;
 use crate::run::Outcome;
 
 pub trait JobStore {
@@ -129,6 +130,15 @@ pub trait JobStore {
     /// Returns the storage failure.
     fn runs(&self, job: &JobUid) -> Result<Vec<RunSummary>, JobStoreError>;
 
+    /// Lists every stored run of every job.
+    ///
+    /// # Returns
+    /// Newest first.
+    ///
+    /// # Errors
+    /// Returns the storage failure.
+    fn all_runs(&self) -> Result<Vec<RunSummary>, JobStoreError>;
+
     /// Reads a run with its step attempts and their encoded output.
     ///
     /// # Arguments
@@ -169,13 +179,14 @@ pub trait JobStore {
     ///
     /// # Arguments
     /// * `now_ms` - The current time in Unix milliseconds.
+    /// * `retention` - How many runs each job keeps and for how long.
     ///
     /// # Returns
     /// The bytes freed.
     ///
     /// # Errors
     /// Returns the storage failure.
-    fn trim_runs(&mut self, now_ms: i64) -> Result<u64, JobStoreError>;
+    fn trim_runs(&mut self, now_ms: i64, retention: &RunRetention) -> Result<u64, JobStoreError>;
 
     /// Repairs run history after a crash: marks runs left running as interrupted and drops orphans.
     ///

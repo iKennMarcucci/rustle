@@ -18,10 +18,11 @@ use std::time::Duration;
 use futures::channel::oneshot;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext, Axis, Context, DragMoveEvent, Entity,
-    FocusHandle, Focusable, FontWeight, IntoElement, ParentElement, Pixels, Render, SharedString,
-    Styled, Subscription, Task, Window, div, prelude::*, px, relative,
+    FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, ParentElement, Pixels, Render,
+    SharedString, Styled, Subscription, Task, Window, WindowBounds, div, prelude::*, px, relative,
 };
 use rustle_alias::Alias;
+use rustle_core::config::{Frame, SavedWindow, WindowState};
 use rustle_core::i18n::Text;
 use rustle_core::ids::{IdAllocator, SessionId};
 use rustle_core::metrics::{CubicBezier, Motion, font_size, font_weight, size, spacing};
@@ -51,6 +52,7 @@ use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area};
 use crate::jobs::center::JobCenter;
 use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
+use crate::settings::SettingsCenter;
 use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
 
 use aliases::AliasTab;
@@ -69,6 +71,7 @@ const MIN_PANE_WIDTH: f32 = 120.0;
 const MIN_PANE_HEIGHT: f32 = 80.0;
 const INACTIVE_SCRIM: f32 = 0.35;
 const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(400);
+const WINDOW_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
@@ -299,20 +302,25 @@ pub struct Workspace {
     links: Links,
     schedules: Schedules,
     toasts: Entity<ToastStack>,
+    window_state: WindowState,
+    window_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Binds the keys of the sidebar's inline fields and forms.
+/// Gives the fixed keys of the sidebar forms and dialogs.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    history::bind_keys(cx);
-    aliases::bind_keys(cx);
-    job_form::bind_keys(cx);
-    host_form::bind_keys(cx);
-    play::bind_keys(cx);
-    connect::bind_keys(cx);
+/// # Returns
+/// The bindings, each active only in its form.
+pub fn bindings() -> Vec<KeyBinding> {
+    [
+        history::bindings(),
+        aliases::bindings(),
+        job_form::bindings(),
+        host_form::bindings(),
+        play::bindings(),
+        connect::bindings(),
+    ]
+    .concat()
 }
 
 impl Workspace {
@@ -332,12 +340,24 @@ impl Workspace {
     ) -> Self {
         let placeholder = cx.tr(Text::Search);
         let search = cx.new(|cx| TextInput::new(placeholder, cx));
+        let saved = cx.global::<SettingsCenter>().window_state().clone();
+        let window_state = WindowState {
+            window: saved_window(window, cx).or(saved.window),
+            sidebar_width: saved.sidebar_width,
+        };
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
             }),
+            cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
+                if let Some(saved) = saved_window(window, cx) {
+                    this.window_state.window = Some(saved);
+                    this.schedule_window_save(cx);
+                }
+            }),
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 if window.is_window_active() {
+                    SettingsCenter::reread(cx);
                     AliasBook::reload(cx);
                     if this.tab == SidebarTab::Alias {
                         this.refresh_rc(cx);
@@ -347,6 +367,7 @@ impl Workspace {
                     }
                 }
             }),
+            cx.observe_global::<SettingsCenter>(|this: &mut Self, cx| this.follow_limits(cx)),
             cx.observe_global::<UiState>(|this: &mut Self, cx| {
                 let placeholder = cx.tr(Text::Search);
                 this.search
@@ -364,6 +385,8 @@ impl Workspace {
             cx.on_app_quit(|this: &mut Self, cx| {
                 this.seal_link_records(cx);
                 this.links.stop_broker();
+                SettingsCenter::save_window(cx, this.window_state.clone());
+                let settings = SettingsCenter::flush(cx);
                 let flushed = cx
                     .try_global::<Recorder>()
                     .map(|recorder| recorder.query(|_| ()));
@@ -371,6 +394,7 @@ impl Workspace {
                     if let Some(flushed) = flushed {
                         flushed.await.ok();
                     }
+                    settings.await.ok();
                 }
             }),
         ];
@@ -383,7 +407,7 @@ impl Workspace {
             active: None,
             tab: SidebarTab::Sessions,
             sidebar_open: true,
-            sidebar_width: px(size::SIDEBAR_DEFAULT),
+            sidebar_width: px(window_state.sidebar_width.unwrap_or(size::SIDEBAR_DEFAULT)),
             sidebar_animating: false,
             search,
             history: History::new(cx.focus_handle()),
@@ -394,8 +418,23 @@ impl Workspace {
             links: Links::new(cx.focus_handle()),
             schedules: Schedules::default(),
             toasts: toast_stack(cx),
+            window_state,
+            window_save: None,
             _subscriptions: subscriptions,
         };
+        let notices = [
+            SettingsCenter::problems_notice(cx),
+            SettingsCenter::font_notice(cx),
+        ];
+        let notices: Vec<String> = notices
+            .into_iter()
+            .flatten()
+            .chain(SettingsCenter::theme_notices(cx))
+            .chain(SettingsCenter::keymap_notice(cx))
+            .collect();
+        for notice in notices {
+            workspace.toast(ToastKind::Error, notice, cx);
+        }
         workspace.watch_store(opened, cx);
         JobCenter::start(cx);
         workspace.new_session(false, window, cx);
@@ -406,6 +445,37 @@ impl Workspace {
                 .unwrap_or(true)
         });
         workspace
+    }
+
+    /// Shows a notice at the bottom of the main window.
+    ///
+    /// # Arguments
+    /// * `kind` - Info, success or error.
+    /// * `message` - The text.
+    /// * `cx` - The view's context.
+    pub fn toast(
+        &mut self,
+        kind: ToastKind,
+        message: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let message = message.into();
+        self.toasts
+            .update(cx, |toasts, cx| toasts.push(kind, message, cx));
+    }
+
+    /// Saves the window frame and sidebar width once they stop changing.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    fn schedule_window_save(&mut self, cx: &mut Context<Self>) {
+        self.window_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WINDOW_SAVE_DELAY).await;
+            this.update(cx, |this, cx| {
+                SettingsCenter::save_window(cx, this.window_state.clone())
+            })
+            .ok();
+        }));
     }
 
     /// Warns once when the session store could not open, since nothing will be saved.
@@ -1089,6 +1159,8 @@ impl Workspace {
         }
         let proposed = event.event.position.x - event.bounds.left();
         self.sidebar_width = clamp_panel(proposed, size::SIDEBAR_MIN, size::SIDEBAR_MAX);
+        self.window_state.sidebar_width = Some(self.sidebar_width.as_f32());
+        self.schedule_window_save(cx);
         cx.notify();
     }
 
@@ -1614,6 +1686,32 @@ fn local_blocks(
             }
         })
         .collect()
+}
+
+/// Reads where the window is, to open it there next time.
+///
+/// # Arguments
+/// * `window` - The main window.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The windowed frame, the one before full screen or zoom included, and its display; `None` without a display.
+fn saved_window(window: &Window, cx: &App) -> Option<SavedWindow> {
+    let bounds = match window.window_bounds() {
+        WindowBounds::Windowed(bounds)
+        | WindowBounds::Maximized(bounds)
+        | WindowBounds::Fullscreen(bounds) => bounds,
+    };
+    let display = window.display(cx)?.uuid().ok()?.to_string();
+    Some(SavedWindow {
+        frame: Frame {
+            x: bounds.origin.x.as_f32(),
+            y: bounds.origin.y.as_f32(),
+            width: bounds.size.width.as_f32(),
+            height: bounds.size.height.as_f32(),
+        },
+        display: Some(display),
+    })
 }
 
 #[cfg(test)]

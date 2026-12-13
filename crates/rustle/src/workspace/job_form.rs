@@ -563,17 +563,17 @@ impl JobForm {
     }
 }
 
-/// Binds ⌘↩, Escape and Tab inside the job form.
+/// Gives ⌘↩, Escape and Tab inside the job form.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+/// # Returns
+/// The bindings.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("cmd-enter", SaveJob, Some(FORM_CONTEXT)),
         KeyBinding::new("escape", CancelJob, Some(FORM_CONTEXT)),
         KeyBinding::new("tab", NextJobField, Some(FORM_CONTEXT)),
         KeyBinding::new("shift-tab", PreviousJobField, Some(FORM_CONTEXT)),
-    ]);
+    ]
 }
 
 /// Creates a form input that reports its changes to the workspace.

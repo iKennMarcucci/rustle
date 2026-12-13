@@ -17,7 +17,7 @@ pub use record::{
     millis,
 };
 pub use redact::Redactor;
-pub use retention::{Retention, RetentionPlan, plan};
+pub use retention::{Retention, RetentionCost, RetentionPlan, cost, plan};
 pub use store::SessionStore;
 pub use tracker::{Snapshot, Tracker};
 pub use tree::{Branch, CloseOutcome, Direction, PaneKey, PaneNode, PaneTree, Rect, SplitAxis};

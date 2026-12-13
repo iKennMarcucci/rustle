@@ -423,6 +423,162 @@ pub enum Text {
     SecretValuePlaceholder,
     JobSecretSaveFailed,
     JobSecretRemoveFailed,
+    Settings,
+    SettingsWindowTitle,
+    SystemOption,
+    SectionGeneral,
+    SectionData,
+    LanguageDescription,
+    ClickSoundDescription,
+    AppearanceMode,
+    AppearanceModeDescription,
+    SettingsFolder,
+    SettingsFolderDescription,
+    RevealInFinder,
+    ResetDescription,
+    ResetButton,
+    ResetAllDataLabel,
+    SettingsProblemsTitle,
+    RevealFile,
+    ReadAgain,
+    SectionFont,
+    FontFamily,
+    FontFamilyDescription,
+    FontSizeLabel,
+    FontSizeDescription,
+    LineHeight,
+    LineHeightDescription,
+    Ligatures,
+    LigaturesDescription,
+    FontPreview,
+    SearchFonts,
+    NotInstalled,
+    CompactBlocks,
+    CompactBlocksDescription,
+    TerminalCursor,
+    TerminalCursorDescription,
+    EditorCursor,
+    EditorCursorDescription,
+    CursorBlock,
+    CursorBar,
+    CursorUnderline,
+    CursorBlink,
+    CursorBlinkDescription,
+    SectionThemes,
+    DarkTheme,
+    DarkThemeDescription,
+    LightTheme,
+    LightThemeDescription,
+    NewTheme,
+    NewThemeName,
+    ImportWarpTheme,
+    ImportPrompt,
+    BuiltInTheme,
+    ThemeInUse,
+    ThemeCopy,
+    EditTheme,
+    ThemePreviewNote,
+    ThemeBackground,
+    ThemeForeground,
+    ThemeAccent,
+    TerminalColors,
+    TerminalColorsDescription,
+    StatusColors,
+    StatusColorsDescription,
+    ShowAdvanced,
+    StatusSuccess,
+    StatusWarning,
+    StatusError,
+    StatusInfo,
+    Hue,
+    Saturation,
+    Lightness,
+    HexColor,
+    DeleteThemeTitle,
+    DeleteThemeBody,
+    ThemeProblemsTitle,
+    ImportFailedTitle,
+    ImportNotesTitle,
+    ThemeFileTooBig,
+    SectionKeyboard,
+    SearchCommands,
+    NoCommandsFound,
+    AddShortcut,
+    ResetShortcut,
+    ResetAllShortcuts,
+    ResetAllShortcutsTitle,
+    ResetAllShortcutsBody,
+    ResetAllShortcutsConfirm,
+    PressShortcut,
+    RecordingHelp,
+    ShortcutNeedsModifier,
+    ReplaceShortcut,
+    NoShortcut,
+    ChangeShortcut,
+    KeymapProblemsTitle,
+    SectionLimits,
+    SectionPrivacy,
+    LimitsSessionsTitle,
+    LimitsSessionsNote,
+    LimitsJobsTitle,
+    LimitsJobsNote,
+    SessionDaysLabel,
+    SessionDaysDescription,
+    SessionCountLabel,
+    SessionCountDescription,
+    SessionSizeLabel,
+    SessionSizeDescription,
+    TotalSizeLabel,
+    TotalSizeDescription,
+    JobRunsLabel,
+    JobRunsDescription,
+    JobDaysLabel,
+    JobDaysDescription,
+    RunSizeLabel,
+    RunSizeDescription,
+    UnitMegabytes,
+    LowerLimitTitle,
+    LowerLimitConfirm,
+    PrivacyIntro,
+    RedactTitle,
+    RedactHint,
+    RedactPlaceholder,
+    RedactAdd,
+    RedactRemove,
+    RedactEmpty,
+    RedactTooShort,
+    RedactDuplicate,
+    JobStoreUnavailable,
+    HostStoreUnavailable,
+    JobGone,
+    RunGone,
+    HostGone,
+    MenuServices,
+    BuiltinRulesTitle,
+    BuiltinRulesDescription,
+    RuleAws,
+    RuleGithub,
+    RuleSlack,
+    RuleJwt,
+    RuleBearer,
+    RuleUrlPassword,
+    RulePrivateKey,
+    RuleAssignment,
+    CategoryApp,
+    CategorySessions,
+    CategoryPanes,
+    CategorySidebar,
+    CategoryTerminal,
+    CategoryView,
+    CategoryWindow,
+    ShowSessionsTab,
+    ShowJobsTab,
+    ShowControlTab,
+    ShowAliasTab,
+    ScrollPageUp,
+    ScrollPageDown,
+    ScrollToTop,
+    ScrollToBottom,
 }
 
 /// Returns the user-facing string for a key in a language.
@@ -820,6 +976,178 @@ fn english(key: Text) -> &'static str {
         Text::JobSecretRemoveFailed => {
             "The job was saved, but its old secret is still in the Keychain"
         }
+        Text::Settings => "Settings…",
+        Text::SettingsWindowTitle => "Settings",
+        Text::SystemOption => "System",
+        Text::SectionGeneral => "General",
+        Text::SectionData => "Data",
+        Text::LanguageDescription => "The language of Rustle's windows and menus",
+        Text::ClickSoundDescription => {
+            "A soft click on buttons, tabs and lists; silent while macOS sound effects are off"
+        }
+        Text::AppearanceMode => "Mode",
+        Text::AppearanceModeDescription => "System follows macOS; Dark and Light stay as chosen",
+        Text::SettingsFolder => "Settings Folder",
+        Text::SettingsFolderDescription => {
+            "Holds config.toml; changes made there are read when Rustle comes to the front"
+        }
+        Text::RevealInFinder => "Reveal in Finder",
+        Text::ResetDescription => {
+            "Removes sessions, settings, aliases and logs, then quits; asks first"
+        }
+        Text::ResetButton => "Reset…",
+        Text::ResetAllDataLabel => "Reset and Remove All Data",
+        Text::SettingsProblemsTitle => "Some settings couldn't be used",
+        Text::RevealFile => "Reveal File",
+        Text::ReadAgain => "Read Again",
+        Text::SectionFont => "Font",
+        Text::FontFamily => "Family",
+        Text::FontFamilyDescription => {
+            "Monospaced fonts installed on this Mac; JetBrains Mono comes with Rustle"
+        }
+        Text::FontSizeLabel => "Size",
+        Text::FontSizeDescription => "⌘+ and ⌘− change it too",
+        Text::LineHeight => "Line Height",
+        Text::LineHeightDescription => "Space between terminal lines, as a multiple of the size",
+        Text::Ligatures => "Ligatures",
+        Text::LigaturesDescription => "Joins pairs such as -> and != when the font has them",
+        Text::FontPreview => "Preview",
+        Text::SearchFonts => "Search fonts",
+        Text::NotInstalled => "not installed",
+        Text::CompactBlocks => "Compact Blocks",
+        Text::CompactBlocksDescription => "No blank line between commands",
+        Text::TerminalCursor => "Terminal Cursor",
+        Text::TerminalCursorDescription => "Programs such as vim can still choose their own",
+        Text::EditorCursor => "Command Editor Cursor",
+        Text::EditorCursorDescription => "The caret where you type commands",
+        Text::CursorBlock => "Block",
+        Text::CursorBar => "Bar",
+        Text::CursorUnderline => "Underline",
+        Text::CursorBlink => "Blinking Cursor",
+        Text::CursorBlinkDescription => "Stays still while Reduce Motion is on",
+        Text::SectionThemes => "Themes",
+        Text::DarkTheme => "Dark Theme",
+        Text::DarkThemeDescription => "Used while the mode is dark",
+        Text::LightTheme => "Light Theme",
+        Text::LightThemeDescription => "Used while the mode is light",
+        Text::NewTheme => "New Theme",
+        Text::NewThemeName => "My Theme",
+        Text::ImportWarpTheme => "Import Warp Theme…",
+        Text::ImportPrompt => "Import",
+        Text::BuiltInTheme => "Built-in",
+        Text::ThemeInUse => "In Use",
+        Text::ThemeCopy => "copy",
+        Text::EditTheme => "Edit Theme",
+        Text::ThemePreviewNote => {
+            "Rustle shows this theme while you edit it; Cancel puts the previous one back"
+        }
+        Text::ThemeBackground => "Background",
+        Text::ThemeForeground => "Text",
+        Text::ThemeAccent => "Accent",
+        Text::TerminalColors => "Terminal Colors",
+        Text::TerminalColorsDescription => "Normal on the first row, bright on the second",
+        Text::StatusColors => "Status Colors",
+        Text::StatusColorsDescription => "Success, warning, error and information",
+        Text::ShowAdvanced => "Advanced",
+        Text::StatusSuccess => "Success",
+        Text::StatusWarning => "Warning",
+        Text::StatusError => "Error",
+        Text::StatusInfo => "Information",
+        Text::Hue => "Hue",
+        Text::Saturation => "Saturation",
+        Text::Lightness => "Lightness",
+        Text::HexColor => "Hex Code",
+        Text::DeleteThemeTitle => "Delete this theme?",
+        Text::DeleteThemeBody => {
+            "Its file is removed from this Mac. If it is in use, Rustle goes back to the built-in theme."
+        }
+        Text::ThemeProblemsTitle => "Some theme files can't be used",
+        Text::ImportFailedTitle => "Couldn't import the theme",
+        Text::ImportNotesTitle => "Imported with changes",
+        Text::ThemeFileTooBig => "The file is larger than 1 MB",
+        Text::SectionKeyboard => "Keyboard",
+        Text::SearchCommands => "Search commands",
+        Text::NoCommandsFound => "No command matches",
+        Text::AddShortcut => "Add Shortcut",
+        Text::ResetShortcut => "Reset to Default",
+        Text::ResetAllShortcuts => "Reset All…",
+        Text::ResetAllShortcutsTitle => "Reset every shortcut?",
+        Text::ResetAllShortcutsBody => "Every command goes back to its default shortcuts.",
+        Text::ResetAllShortcutsConfirm => "Reset All",
+        Text::PressShortcut => "Press the new shortcut",
+        Text::RecordingHelp => "Esc cancels · ⌫ removes it",
+        Text::ShortcutNeedsModifier => "Use ⌘, ⌃ or ⌥, or a function key",
+        Text::ReplaceShortcut => "Replace",
+        Text::NoShortcut => "None",
+        Text::ChangeShortcut => "Change shortcut",
+        Text::KeymapProblemsTitle => "Some shortcuts can't be used",
+        Text::SectionLimits => "Limits",
+        Text::SectionPrivacy => "Privacy",
+        Text::LimitsSessionsTitle => "Session History",
+        Text::LimitsSessionsNote => "Open and pinned sessions are never removed.",
+        Text::LimitsJobsTitle => "Job Runs",
+        Text::LimitsJobsNote => "A run still going is never removed.",
+        Text::SessionDaysLabel => "Keep Sessions For",
+        Text::SessionDaysDescription => "Closed sessions unused this long are removed · 1–365 days",
+        Text::SessionCountLabel => "Most Sessions",
+        Text::SessionCountDescription => "Past this, the least recently used go first · 1–5000",
+        Text::SessionSizeLabel => "Size per Session",
+        Text::SessionSizeDescription => "Longer sessions lose their oldest output · 1–100 MB",
+        Text::TotalSizeLabel => "Total Size",
+        Text::TotalSizeDescription => "Room for every stored session · 16–8192 MB",
+        Text::JobRunsLabel => "Runs per Job",
+        Text::JobRunsDescription => "Past this, each job’s oldest runs go first · 1–200",
+        Text::JobDaysLabel => "Keep Runs For",
+        Text::JobDaysDescription => "Runs older than this are removed · 1–365 days",
+        Text::RunSizeLabel => "Output per Run",
+        Text::RunSizeDescription => "Applies to new runs · 1–100 MB",
+        Text::UnitMegabytes => "MB",
+        Text::LowerLimitTitle => "Lower the limit?",
+        Text::LowerLimitConfirm => "Remove Now",
+        Text::PrivacyIntro => {
+            "Rustle hides these texts in the sessions and job runs it stores from now on. What is already stored is not rewritten."
+        }
+        Text::RedactTitle => "Hidden Texts",
+        Text::RedactHint => {
+            "End with * to hide a prefix and the rest of its token, such as sk_live_*. Don’t type a whole secret: entries are kept in config.toml as plain text."
+        }
+        Text::RedactPlaceholder => "Text or prefix*",
+        Text::RedactAdd => "Add",
+        Text::RedactRemove => "Remove",
+        Text::RedactEmpty => "No hidden texts yet",
+        Text::RedactTooShort => "Use at least two characters on one line",
+        Text::RedactDuplicate => "Already in the list",
+        Text::JobStoreUnavailable => "Can't open the job store",
+        Text::HostStoreUnavailable => "Can't open the host store",
+        Text::JobGone => "The job no longer exists",
+        Text::RunGone => "The run no longer exists",
+        Text::HostGone => "The host no longer exists",
+        Text::MenuServices => "Services",
+        Text::BuiltinRulesTitle => "Always Hidden",
+        Text::BuiltinRulesDescription => "Built in; they can’t be turned off.",
+        Text::RuleAws => "AWS access keys",
+        Text::RuleGithub => "GitHub tokens",
+        Text::RuleSlack => "Slack tokens",
+        Text::RuleJwt => "JSON Web Tokens",
+        Text::RuleBearer => "Bearer tokens",
+        Text::RuleUrlPassword => "Passwords in URLs",
+        Text::RulePrivateKey => "Private keys",
+        Text::RuleAssignment => "Values after password=, token=, api_key= and the like",
+        Text::CategoryApp => "App",
+        Text::CategorySessions => "Sessions",
+        Text::CategoryPanes => "Panes",
+        Text::CategorySidebar => "Sidebar",
+        Text::CategoryTerminal => "Terminal",
+        Text::CategoryView => "View",
+        Text::CategoryWindow => "Window",
+        Text::ShowSessionsTab => "Show Sessions",
+        Text::ShowJobsTab => "Show Jobs",
+        Text::ShowControlTab => "Show Control",
+        Text::ShowAliasTab => "Show Alias",
+        Text::ScrollPageUp => "Scroll Up a Page",
+        Text::ScrollPageDown => "Scroll Down a Page",
+        Text::ScrollToTop => "Scroll to Top",
+        Text::ScrollToBottom => "Scroll to Bottom",
     }
 }
 
@@ -1207,12 +1535,266 @@ fn spanish(key: Text) -> &'static str {
         Text::JobSecretRemoveFailed => {
             "La tarea se guardó, pero su secreto anterior sigue en el Llavero"
         }
+        Text::Settings => "Ajustes…",
+        Text::SettingsWindowTitle => "Ajustes",
+        Text::SystemOption => "Sistema",
+        Text::SectionGeneral => "General",
+        Text::SectionData => "Datos",
+        Text::LanguageDescription => "El idioma de las ventanas y los menús de Rustle",
+        Text::ClickSoundDescription => {
+            "Un clic suave en botones, pestañas y listas; calla mientras los efectos de sonido de macOS estén desactivados"
+        }
+        Text::AppearanceMode => "Modo",
+        Text::AppearanceModeDescription => {
+            "Sistema sigue a macOS; Oscura y Clara se quedan como se eligen"
+        }
+        Text::SettingsFolder => "Carpeta de ajustes",
+        Text::SettingsFolderDescription => {
+            "Guarda config.toml; lo que se cambie ahí se lee cuando Rustle pasa al frente"
+        }
+        Text::RevealInFinder => "Mostrar en Finder",
+        Text::ResetDescription => {
+            "Borra sesiones, ajustes, alias y registros, y luego se cierra; pregunta antes"
+        }
+        Text::ResetButton => "Restablecer…",
+        Text::ResetAllDataLabel => "Restablecer y borrar todos los datos",
+        Text::SettingsProblemsTitle => "Algunos ajustes no se pudieron usar",
+        Text::RevealFile => "Mostrar archivo",
+        Text::ReadAgain => "Volver a leer",
+        Text::SectionFont => "Fuente",
+        Text::FontFamily => "Familia",
+        Text::FontFamilyDescription => {
+            "Fuentes monoespaciadas instaladas en este Mac; JetBrains Mono viene con Rustle"
+        }
+        Text::FontSizeLabel => "Tamaño",
+        Text::FontSizeDescription => "⌘+ y ⌘− también lo cambian",
+        Text::LineHeight => "Interlineado",
+        Text::LineHeightDescription => {
+            "Espacio entre líneas del terminal, como múltiplo del tamaño"
+        }
+        Text::Ligatures => "Ligaduras",
+        Text::LigaturesDescription => "Une pares como -> y != cuando la fuente los tiene",
+        Text::FontPreview => "Vista previa",
+        Text::SearchFonts => "Buscar fuentes",
+        Text::NotInstalled => "no instalada",
+        Text::CompactBlocks => "Bloques compactos",
+        Text::CompactBlocksDescription => "Sin línea en blanco entre comandos",
+        Text::TerminalCursor => "Cursor del terminal",
+        Text::TerminalCursorDescription => "Programas como vim aún pueden elegir el suyo",
+        Text::EditorCursor => "Cursor del editor de comandos",
+        Text::EditorCursorDescription => "El cursor donde escribes los comandos",
+        Text::CursorBlock => "Bloque",
+        Text::CursorBar => "Barra",
+        Text::CursorUnderline => "Subrayado",
+        Text::CursorBlink => "Cursor parpadeante",
+        Text::CursorBlinkDescription => "Queda fijo mientras Reducir movimiento esté activado",
+        Text::SectionThemes => "Temas",
+        Text::DarkTheme => "Tema oscuro",
+        Text::DarkThemeDescription => "Se usa mientras el modo es oscuro",
+        Text::LightTheme => "Tema claro",
+        Text::LightThemeDescription => "Se usa mientras el modo es claro",
+        Text::NewTheme => "Nuevo tema",
+        Text::NewThemeName => "Mi tema",
+        Text::ImportWarpTheme => "Importar tema de Warp…",
+        Text::ImportPrompt => "Importar",
+        Text::BuiltInTheme => "Incluido",
+        Text::ThemeInUse => "En uso",
+        Text::ThemeCopy => "copia",
+        Text::EditTheme => "Editar tema",
+        Text::ThemePreviewNote => {
+            "Rustle muestra este tema mientras lo editas; Cancelar vuelve al anterior"
+        }
+        Text::ThemeBackground => "Fondo",
+        Text::ThemeForeground => "Texto",
+        Text::ThemeAccent => "Acento",
+        Text::TerminalColors => "Colores del terminal",
+        Text::TerminalColorsDescription => "Normales en la primera fila, brillantes en la segunda",
+        Text::StatusColors => "Colores de estado",
+        Text::StatusColorsDescription => "Éxito, aviso, error e información",
+        Text::ShowAdvanced => "Avanzado",
+        Text::StatusSuccess => "Éxito",
+        Text::StatusWarning => "Aviso",
+        Text::StatusError => "Error",
+        Text::StatusInfo => "Información",
+        Text::Hue => "Tono",
+        Text::Saturation => "Saturación",
+        Text::Lightness => "Luminosidad",
+        Text::HexColor => "Código hex",
+        Text::DeleteThemeTitle => "¿Eliminar este tema?",
+        Text::DeleteThemeBody => {
+            "Se borra su archivo de este Mac. Si está en uso, Rustle vuelve al tema incluido."
+        }
+        Text::ThemeProblemsTitle => "Algunos archivos de tema no se pueden usar",
+        Text::ImportFailedTitle => "No se pudo importar el tema",
+        Text::ImportNotesTitle => "Importado con cambios",
+        Text::ThemeFileTooBig => "El archivo pesa más de 1 MB",
+        Text::SectionKeyboard => "Teclado",
+        Text::SearchCommands => "Buscar comandos",
+        Text::NoCommandsFound => "Ningún comando coincide",
+        Text::AddShortcut => "Añadir atajo",
+        Text::ResetShortcut => "Restablecer",
+        Text::ResetAllShortcuts => "Restablecer todo…",
+        Text::ResetAllShortcutsTitle => "¿Restablecer todos los atajos?",
+        Text::ResetAllShortcutsBody => "Todos los comandos vuelven a sus atajos predeterminados.",
+        Text::ResetAllShortcutsConfirm => "Restablecer todo",
+        Text::PressShortcut => "Pulsa el nuevo atajo",
+        Text::RecordingHelp => "Esc cancela · ⌫ lo quita",
+        Text::ShortcutNeedsModifier => "Usa ⌘, ⌃ u ⌥, o una tecla de función",
+        Text::ReplaceShortcut => "Reemplazar",
+        Text::NoShortcut => "Ninguno",
+        Text::ChangeShortcut => "Cambiar atajo",
+        Text::KeymapProblemsTitle => "Algunos atajos no se pueden usar",
+        Text::SectionLimits => "Límites",
+        Text::SectionPrivacy => "Privacidad",
+        Text::LimitsSessionsTitle => "Historial de sesiones",
+        Text::LimitsSessionsNote => "Las sesiones abiertas o fijadas nunca se borran.",
+        Text::LimitsJobsTitle => "Ejecuciones de tareas",
+        Text::LimitsJobsNote => "Una ejecución en marcha nunca se borra.",
+        Text::SessionDaysLabel => "Conservar sesiones",
+        Text::SessionDaysDescription => {
+            "Se borran las sesiones cerradas sin usar ese tiempo · 1–365 días"
+        }
+        Text::SessionCountLabel => "Máximo de sesiones",
+        Text::SessionCountDescription => "Al pasarlo, se borran primero las menos usadas · 1–5000",
+        Text::SessionSizeLabel => "Tamaño por sesión",
+        Text::SessionSizeDescription => {
+            "Las sesiones más largas pierden su salida más antigua · 1–100 MB"
+        }
+        Text::TotalSizeLabel => "Tamaño total",
+        Text::TotalSizeDescription => "Espacio para todas las sesiones guardadas · 16–8192 MB",
+        Text::JobRunsLabel => "Ejecuciones por tarea",
+        Text::JobRunsDescription => {
+            "Al pasarlo, se borran primero las más antiguas de cada tarea · 1–200"
+        }
+        Text::JobDaysLabel => "Conservar ejecuciones",
+        Text::JobDaysDescription => "Se borran las ejecuciones más antiguas · 1–365 días",
+        Text::RunSizeLabel => "Salida por ejecución",
+        Text::RunSizeDescription => "Se aplica a las ejecuciones nuevas · 1–100 MB",
+        Text::UnitMegabytes => "MB",
+        Text::LowerLimitTitle => "¿Bajar el límite?",
+        Text::LowerLimitConfirm => "Borrar ahora",
+        Text::PrivacyIntro => {
+            "Rustle oculta estos textos en las sesiones y ejecuciones que guarde desde ahora. Lo ya guardado no se reescribe."
+        }
+        Text::RedactTitle => "Textos ocultos",
+        Text::RedactHint => {
+            "Termina con * para ocultar un prefijo y el resto de su token, como sk_live_*. No escribas un secreto entero: las entradas se guardan en config.toml como texto."
+        }
+        Text::RedactPlaceholder => "Texto o prefijo*",
+        Text::RedactAdd => "Añadir",
+        Text::RedactRemove => "Quitar",
+        Text::RedactEmpty => "Aún no hay textos ocultos",
+        Text::RedactTooShort => "Usa al menos dos caracteres en una línea",
+        Text::RedactDuplicate => "Ya está en la lista",
+        Text::JobStoreUnavailable => "No se puede abrir el almacén de tareas",
+        Text::HostStoreUnavailable => "No se puede abrir el almacén de hosts",
+        Text::JobGone => "La tarea ya no existe",
+        Text::RunGone => "La ejecución ya no existe",
+        Text::HostGone => "El host ya no existe",
+        Text::MenuServices => "Servicios",
+        Text::BuiltinRulesTitle => "Siempre ocultos",
+        Text::BuiltinRulesDescription => "Incluidos; no se pueden desactivar.",
+        Text::RuleAws => "Claves de acceso de AWS",
+        Text::RuleGithub => "Tokens de GitHub",
+        Text::RuleSlack => "Tokens de Slack",
+        Text::RuleJwt => "Tokens JWT",
+        Text::RuleBearer => "Tokens Bearer",
+        Text::RuleUrlPassword => "Contraseñas en URLs",
+        Text::RulePrivateKey => "Claves privadas",
+        Text::RuleAssignment => "Valores tras password=, token=, api_key= y similares",
+        Text::CategoryApp => "App",
+        Text::CategorySessions => "Sesiones",
+        Text::CategoryPanes => "Paneles",
+        Text::CategorySidebar => "Barra lateral",
+        Text::CategoryTerminal => "Terminal",
+        Text::CategoryView => "Visualización",
+        Text::CategoryWindow => "Ventana",
+        Text::ShowSessionsTab => "Mostrar Sesiones",
+        Text::ShowJobsTab => "Mostrar Tareas",
+        Text::ShowControlTab => "Mostrar Control",
+        Text::ShowAliasTab => "Mostrar Alias",
+        Text::ScrollPageUp => "Subir una página",
+        Text::ScrollPageDown => "Bajar una página",
+        Text::ScrollToTop => "Ir al principio",
+        Text::ScrollToBottom => "Ir al final",
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
+
+    const SOURCE: &str = include_str!("i18n.rs");
+
+    const SAME_IN_BOTH: [&str; 18] = [
+        "AppName",
+        "TabControl",
+        "TabAlias",
+        "MenuApp",
+        "MenuTerminal",
+        "JobVariables",
+        "StepPlaceholder",
+        "TriggerManual",
+        "ScheduleCron",
+        "CronPlaceholder",
+        "HostAddress",
+        "IdentityPlaceholder",
+        "HostsSection",
+        "SectionGeneral",
+        "StatusError",
+        "UnitMegabytes",
+        "CategoryApp",
+        "CategoryTerminal",
+    ];
+
+    fn between<'a>(start: &str, end: &str) -> &'a str {
+        let from = SOURCE.find(start).unwrap();
+        let to = from + SOURCE[from..].find(end).unwrap();
+        &SOURCE[from..to]
+    }
+
+    fn variants() -> Vec<&'static str> {
+        between("pub enum Text {", "\n}")
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(','))
+            .collect()
+    }
+
+    fn catalog(start: &str, end: &str) -> HashMap<&'static str, &'static str> {
+        between(start, end)
+            .split("Text::")
+            .skip(1)
+            .filter_map(|arm| {
+                let (name, rest) = arm.split_once(" =>")?;
+                let literal = &rest[rest.find('"')? + 1..];
+                let close = literal
+                    .char_indices()
+                    .find(|&(at, ch)| ch == '"' && !literal[..at].ends_with('\\'))?
+                    .0;
+                Some((name, &literal[..close]))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_text_is_translated_unless_it_reads_the_same_in_both() {
+        let keys = variants();
+        let english = catalog("fn english(", "fn spanish(");
+        let spanish = catalog("fn spanish(", "mod tests {");
+        assert!(keys.len() > 400, "{}", keys.len());
+        assert_eq!(english.len(), keys.len());
+        assert_eq!(spanish.len(), keys.len());
+        assert_eq!(english["Cancel"], text(Language::En, Text::Cancel));
+        assert_eq!(spanish["Cancel"], text(Language::Es, Text::Cancel));
+        let same: Vec<&str> = keys
+            .iter()
+            .copied()
+            .filter(|key| english[key] == spanish[key])
+            .collect();
+        assert_eq!(same, SAME_IN_BOTH);
+    }
 
     #[test]
     fn picks_first_supported_language() {

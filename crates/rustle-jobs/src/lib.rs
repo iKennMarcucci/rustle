@@ -23,7 +23,7 @@ pub use record::{
     JobStoreError, NewRun, RunStatus, RunSummary, SkipReason, Skipped, StepRecord, StoredRun,
     Trigger,
 };
-pub use retention::{Budget, MAX_RUN_AGE_MS, MAX_RUN_BYTES, MAX_RUNS_PER_JOB, expired};
+pub use retention::{Budget, RunCost, RunRetention, expired, expired_cost};
 pub use run::{After, Effect, Event, Outcome, Run, Signal, State, StepResult, StepState};
 pub use schedule::{
     Civil, Every, FixedOffset, LocalTime, MAX_MISSED, Schedule, ScheduleError, Timing, Unit,

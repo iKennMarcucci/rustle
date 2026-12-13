@@ -14,8 +14,9 @@ use gpui::{
 };
 use rustle_alias::aliases_path;
 use rustle_core::i18n::Text;
-use rustle_core::metrics::{font_size, radius, spacing, terminal_font};
+use rustle_core::metrics::{font_size, radius, spacing};
 use rustle_core::ports::SystemPreferences;
+use rustle_core::settings::CursorStyle;
 use rustle_core::shell::{MarkerKind, ShellMarker};
 use rustle_core::theme::Theme;
 use rustle_editor::complete::{Commands, Kind};
@@ -53,12 +54,14 @@ use super::shell::{install_integration, nonce, read_history, state_root, write_r
 use super::wake::{self, Wake};
 use super::{
     ClearBuffer, ScrollPageDown, ScrollPageUp, ScrollToBottom, ScrollToTop, TerminalSettings,
+    cursor_shape,
 };
 
 const HISTORY_LINES: usize = 10_000;
 const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(3_333);
 const RESIZE_INTERVAL: Duration = Duration::from_millis(33);
 const STATS_REFRESH: Duration = Duration::from_secs(1);
+const CURSOR_BLINK: Duration = Duration::from_millis(530);
 const MAX_WHEEL_REPORTS: i32 = 12;
 const INITIAL_GRID: GridSize = GridSize {
     columns: 80,
@@ -165,6 +168,10 @@ pub struct TerminalPane {
     frames: FrameStats,
     sync_timer: Option<Task<()>>,
     stats_timer: Option<Task<()>>,
+    blink_timer: Option<Task<()>>,
+    caret_visible: bool,
+    has_focus: bool,
+    cursor_style: CursorStyle,
     grace_timer: Option<Task<()>>,
     index_task: Option<Task<()>>,
     history_task: Option<Task<()>>,
@@ -449,6 +456,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
+        let settings = TerminalSettings::get(cx);
         let subscriptions = vec![
             cx.observe_global::<UiState>(|this: &mut Self, cx| {
                 let palette = palette(cx.theme());
@@ -458,6 +466,7 @@ impl TerminalPane {
             cx.observe_global::<AliasBook>(|this: &mut Self, cx| this.refresh_index(cx)),
             cx.observe_global::<TerminalSettings>(|this: &mut Self, cx| {
                 this.arm_stats_refresh(cx);
+                this.settings_changed(cx);
                 cx.notify();
             }),
             cx.on_focus_in(&focus, window, |this, window, cx| {
@@ -496,6 +505,10 @@ impl TerminalPane {
             frames: FrameStats::default(),
             sync_timer: None,
             stats_timer: None,
+            blink_timer: None,
+            caret_visible: true,
+            has_focus: false,
+            cursor_style: settings.cursor.terminal,
             grace_timer: None,
             index_task: None,
             history_task: None,
@@ -513,6 +526,9 @@ impl TerminalPane {
             io: None,
             _subscriptions: subscriptions,
         };
+        pane.terminal
+            .lock()
+            .set_default_cursor(cursor_shape(settings.cursor.terminal));
         pane.arm_stats_refresh(cx);
         pane
     }
@@ -775,9 +791,12 @@ impl TerminalPane {
             if !blocks::active(&terminal) && !visible {
                 return None;
             }
+            let settings = TerminalSettings::get(cx);
+            self.view.set_compact(settings.compact_blocks);
             let editor = visible.then(|| {
                 let cwd = terminal.cwd().to_string();
-                self.command.rows(layout.columns, cx.theme(), &cwd)
+                let caret = cursor_shape(settings.cursor.editor);
+                self.command.rows(layout.columns, cx.theme(), &cwd, caret)
             });
             let labels = Labels {
                 running: cx.tr(Text::Running),
@@ -1287,6 +1306,58 @@ impl TerminalPane {
         }));
     }
 
+    /// Follows a change of the terminal settings: the default cursor shape and blinking.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    fn settings_changed(&mut self, cx: &mut Context<Self>) {
+        let cursor = TerminalSettings::get(cx).cursor;
+        if cursor.terminal != self.cursor_style {
+            self.cursor_style = cursor.terminal;
+            self.terminal
+                .lock()
+                .set_default_cursor(cursor_shape(cursor.terminal));
+        }
+        self.restart_blink(cx);
+    }
+
+    /// Shows the cursor and starts it blinking again while the pane has focus and blinking is on.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    fn restart_blink(&mut self, cx: &mut Context<Self>) {
+        if !self.caret_visible {
+            self.caret_visible = true;
+            cx.notify();
+        }
+        let blinking =
+            self.has_focus && TerminalSettings::get(cx).cursor.blink && !cx.reduce_motion();
+        if !blinking {
+            self.blink_timer = None;
+            return;
+        }
+        self.blink_timer = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CURSOR_BLINK).await;
+                let blinked = this.update(cx, |this, cx| {
+                    this.caret_visible = !this.caret_visible;
+                    cx.notify();
+                });
+                if blinked.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Tells whether the cursor is in the shown half of its blink.
+    ///
+    /// # Returns
+    /// True while it should be painted.
+    pub(super) fn caret_visible(&self) -> bool {
+        self.caret_visible
+    }
+
     /// Repaints once a second while the frame stats overlay is visible.
     ///
     /// # Arguments
@@ -1359,6 +1430,8 @@ impl TerminalPane {
     /// * `focused` - Whether the pane has keyboard focus in the active window.
     /// * `cx` - The pane's context.
     fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
+        self.has_focus = focused;
+        self.restart_blink(cx);
         let report = self.terminal.lock().set_focused(focused);
         if let Some(bytes) = report {
             self.send_report(bytes);
@@ -1375,6 +1448,7 @@ impl TerminalPane {
     /// * `event` - The key event.
     /// * `cx` - The pane's context.
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.restart_blink(cx);
         if self.editor_active() {
             if self.command.input().marked().is_some() {
                 return;
@@ -2814,7 +2888,7 @@ impl TerminalPane {
                 .border_1()
                 .border_color(theme.border.normal.hsla())
                 .shadow_lg()
-                .font_family(terminal_font::FAMILY)
+                .font_family(TerminalSettings::get(cx).family)
                 .text_size(metrics.font_size)
                 .line_height(metrics.height)
                 .text_color(theme.text.primary.hsla())
@@ -2944,7 +3018,7 @@ impl TerminalPane {
                 .border_1()
                 .border_color(theme.border.normal.hsla())
                 .shadow_lg()
-                .font_family(terminal_font::FAMILY)
+                .font_family(TerminalSettings::get(cx).family)
                 .text_size(metrics.font_size)
                 .line_height(metrics.height)
                 .text_color(theme.text.primary.hsla())

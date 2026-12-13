@@ -543,6 +543,7 @@ impl Render for ToastStack {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(px(font_size::BASE))
                             .text_color(theme.text.primary.hsla())
                             .child(toast.message.clone()),

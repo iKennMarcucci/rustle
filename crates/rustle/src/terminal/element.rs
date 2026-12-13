@@ -16,7 +16,7 @@ use super::TerminalSettings;
 use super::blocks::{Chrome, ChromeKind};
 use super::glyphs::{self, Piece};
 use super::input::TerminalInputHandler;
-use super::metrics::{CellMetrics, PaneLayout, terminal_font};
+use super::metrics::{CellMetrics, Face, PaneLayout};
 use super::pane::TerminalPane;
 
 const BEAM_WIDTH: f32 = 2.0;
@@ -99,16 +99,23 @@ impl TerminalElement {
 /// # Arguments
 /// * `run` - The run of cells.
 /// * `color` - The glyph color.
+/// * `face` - The terminal font family and ligature choice.
 /// * `metrics` - The cell size, used to snap narrow glyphs to the grid.
 /// * `window` - The window, for its text system.
 ///
 /// # Returns
 /// The shaped line.
-fn shape_run(run: &TextRun, color: Hsla, metrics: &CellMetrics, window: &Window) -> ShapedLine {
+pub(super) fn shape_run(
+    run: &TextRun,
+    color: Hsla,
+    face: &Face,
+    metrics: &CellMetrics,
+    window: &Window,
+) -> ShapedLine {
     let text = SharedString::from(run.text.clone());
     let style = GpuiTextRun {
         len: text.len(),
-        font: terminal_font(run.bold, run.italic),
+        font: face.font(run.bold, run.italic),
         color,
         background_color: None,
         underline: None,
@@ -146,6 +153,7 @@ fn draw_run(run: &TextRun, bounds: Bounds<Pixels>, scale: f32) -> Option<DrawnGl
 /// # Arguments
 /// * `snapshot` - The terminal snapshot.
 /// * `layout` - The pane layout.
+/// * `face` - The terminal font family and ligature choice.
 /// * `window` - The window, for its text system and scale factor.
 ///
 /// # Returns
@@ -153,6 +161,7 @@ fn draw_run(run: &TextRun, bounds: Bounds<Pixels>, scale: f32) -> Option<DrawnGl
 fn shape_rows(
     snapshot: &Snapshot,
     layout: &PaneLayout,
+    face: &Face,
     window: &Window,
 ) -> (Vec<PaintedText>, Vec<DrawnGlyph>, Vec<Decoration>) {
     let mut texts = Vec::new();
@@ -168,7 +177,7 @@ fn shape_rows(
             } else if run.text.chars().any(|character| character != ' ') {
                 texts.push(PaintedText {
                     origin: bounds.origin,
-                    line: shape_run(run, run.color.hsla(), &layout.metrics, window),
+                    line: shape_run(run, run.color.hsla(), face, &layout.metrics, window),
                 });
             }
             if run.underline != TermUnderline::None || run.strikethrough {
@@ -312,7 +321,8 @@ impl Element for TerminalElement {
     ) -> Self::PrepaintState {
         let started = Instant::now();
         let settings = TerminalSettings::get(cx);
-        let metrics = CellMetrics::measure(window, settings.font_size);
+        let metrics = CellMetrics::measure(window, &settings);
+        let face = Face::of(&settings);
         let layout = PaneLayout::new(bounds, metrics);
         self.pane.update(cx, |pane, cx| pane.set_layout(layout, cx));
         let composed = self
@@ -329,12 +339,12 @@ impl Element for TerminalElement {
             None => (pane.terminal().lock().snapshot(link_hover), Vec::new()),
         };
         let focused = pane.focus().is_focused(window) && window.is_window_active();
-        let (texts, drawn, decorations) = shape_rows(&snapshot, &layout, window);
+        let (texts, drawn, decorations) = shape_rows(&snapshot, &layout, &face, window);
         let ime = pane.ime().cloned();
         let cursor = snapshot
             .cursor
             .as_ref()
-            .filter(|_| ime.is_none())
+            .filter(|_| ime.is_none() && pane.caret_visible())
             .map(|cursor| {
                 let bounds = layout.cell_bounds(cursor.row, cursor.column, cursor.cells);
                 let shape = match cursor.shape {
@@ -347,7 +357,7 @@ impl Element for TerminalElement {
                     .filter(|_| shape == CursorShape::Block)
                     .map(|glyph| PaintedText {
                         origin: bounds.origin,
-                        line: shape_run(glyph, glyph.color.hsla(), &metrics, window),
+                        line: shape_run(glyph, glyph.color.hsla(), &face, &metrics, window),
                     });
                 CursorPaint {
                     bounds,
@@ -361,7 +371,7 @@ impl Element for TerminalElement {
             let text = SharedString::from(ime.text);
             let run = GpuiTextRun {
                 len: text.len(),
-                font: terminal_font(false, false),
+                font: face.font(false, false),
                 color: theme.foreground.hsla(),
                 background_color: None,
                 underline: Some(UnderlineStyle {

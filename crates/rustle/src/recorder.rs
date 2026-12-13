@@ -31,10 +31,16 @@ impl Recorder {
     ///
     /// # Arguments
     /// * `root` - The state root.
+    /// * `redactor` - Hides secrets in what is stored.
+    /// * `retention` - The storage limits.
     ///
     /// # Returns
     /// The recorder, and a reply that says whether the store opened.
-    pub fn start(root: PathBuf) -> (Self, oneshot::Receiver<Result<(), StoreError>>) {
+    pub fn start(
+        root: PathBuf,
+        redactor: Redactor,
+        retention: Retention,
+    ) -> (Self, oneshot::Receiver<Result<(), StoreError>>) {
         let (jobs, inbox) = mpsc::channel::<Message>();
         let (ready, opened) = oneshot::channel();
         let worker = move || {
@@ -45,7 +51,7 @@ impl Recorder {
                     return;
                 }
             };
-            let mut library = Library::new(store, Redactor::default(), Retention::default());
+            let mut library = Library::new(store, redactor, retention);
             let _ = ready.send(library.startup(now_ms()).map(|_| ()));
             while let Ok(message) = inbox.recv() {
                 match message {
@@ -149,7 +155,8 @@ mod tests {
     fn jobs_run_in_order_on_the_store_thread() {
         let root = std::env::temp_dir().join(format!("rustle-recorder-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (recorder, opened) = Recorder::start(root.clone());
+        let (recorder, opened) =
+            Recorder::start(root.clone(), Redactor::default(), Retention::default());
         assert_eq!(block_on(opened), Ok(Ok(())));
         let uid = new_uid().unwrap();
         assert_ne!(uid, new_uid().unwrap());
@@ -186,7 +193,8 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("rustle-recorder-stop-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (recorder, opened) = Recorder::start(root.clone());
+        let (recorder, opened) =
+            Recorder::start(root.clone(), Redactor::default(), Retention::default());
         assert_eq!(block_on(opened), Ok(Ok(())));
         let uid = new_uid().unwrap();
         recorder.write(move |library| {
@@ -213,7 +221,8 @@ mod tests {
         let file =
             std::env::temp_dir().join(format!("rustle-recorder-file-{}", std::process::id()));
         std::fs::write(&file, "not a folder").unwrap();
-        let (recorder, opened) = Recorder::start(file.join("root"));
+        let (recorder, opened) =
+            Recorder::start(file.join("root"), Redactor::default(), Retention::default());
         assert!(matches!(block_on(opened), Ok(Err(StoreError::Io(_)))));
         recorder.write(|library| library.delete_history().map(|_| ()));
         assert!(block_on(recorder.query(|_| ())).is_err());

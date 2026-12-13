@@ -3,7 +3,7 @@ use rustle_core::color::Rgba;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
 use rustle_core::sound::ClickFeedback;
-use rustle_core::theme::{Appearance, Theme, ThemeMode};
+use rustle_core::theme::{Appearance, Theme, ThemeBase, ThemeMode};
 
 pub trait ToHsla {
     /// Converts a core color into a GPUI color.
@@ -27,6 +27,8 @@ impl ToHsla for Rgba {
 
 pub struct UiConfig {
     pub theme_mode: ThemeMode,
+    pub dark_theme: ThemeBase,
+    pub light_theme: ThemeBase,
     pub language_preference: LanguagePreference,
     pub click_muted: bool,
     pub preferences: Box<dyn SystemPreferences>,
@@ -35,6 +37,9 @@ pub struct UiConfig {
 
 pub struct UiState {
     theme: Theme,
+    dark: ThemeBase,
+    light: ThemeBase,
+    preview: Option<ThemeBase>,
     theme_mode: ThemeMode,
     system_appearance: Appearance,
     language: Language,
@@ -67,22 +72,38 @@ impl UiState {
         system_languages: Vec<String>,
         system_appearance: Appearance,
     ) -> Self {
-        Self {
-            theme: Theme::builtin(config.theme_mode.resolve(system_appearance)),
+        let mut state = Self {
+            theme: Theme::builtin(Appearance::Dark),
+            dark: config.dark_theme.clone(),
+            light: config.light_theme.clone(),
+            preview: None,
             theme_mode: config.theme_mode,
             system_appearance,
             language: config.language_preference.resolve(&system_languages),
             language_preference: config.language_preference,
             system_languages,
+        };
+        state.refresh_theme();
+        state
+    }
+
+    /// Picks the theme to paint with: the one being previewed, else the one of the resolved appearance.
+    ///
+    /// # Returns
+    /// The theme's base colors.
+    fn shown_base(&self) -> &ThemeBase {
+        if let Some(preview) = &self.preview {
+            return preview;
+        }
+        match self.theme_mode.resolve(self.system_appearance) {
+            Appearance::Dark => &self.dark,
+            Appearance::Light => &self.light,
         }
     }
 
-    /// Rebuilds the theme after a mode or appearance change.
+    /// Rebuilds the theme after a mode, appearance, theme or preview change.
     fn refresh_theme(&mut self) {
-        let appearance = self.theme_mode.resolve(self.system_appearance);
-        if self.theme.appearance != appearance {
-            self.theme = Theme::builtin(appearance);
-        }
+        self.theme = Theme::derive(self.shown_base());
     }
 }
 
@@ -183,6 +204,35 @@ pub fn play_click(cx: &mut App) {
     }
 }
 
+/// Sets the themes used for dark and light and redraws every window.
+///
+/// # Arguments
+/// * `cx` - Application context.
+/// * `dark` - The theme for the dark appearance.
+/// * `light` - The theme for the light appearance.
+pub fn set_themes(cx: &mut App, dark: ThemeBase, light: ThemeBase) {
+    let state = cx.global_mut::<UiState>();
+    state.dark = dark;
+    state.light = light;
+    state.refresh_theme();
+    cx.refresh_windows();
+}
+
+/// Shows a theme on the whole app while it is edited, or goes back to the chosen ones.
+///
+/// # Arguments
+/// * `cx` - Application context.
+/// * `preview` - The theme to show, or `None` to stop previewing.
+pub fn set_theme_preview(cx: &mut App, preview: Option<ThemeBase>) {
+    let state = cx.global_mut::<UiState>();
+    if state.preview == preview {
+        return;
+    }
+    state.preview = preview;
+    state.refresh_theme();
+    cx.refresh_windows();
+}
+
 /// Changes the theme mode and redraws every window.
 ///
 /// # Arguments
@@ -241,5 +291,67 @@ pub fn appearance_of(appearance: WindowAppearance) -> Appearance {
     match appearance {
         WindowAppearance::Dark | WindowAppearance::VibrantDark => Appearance::Dark,
         WindowAppearance::Light | WindowAppearance::VibrantLight => Appearance::Light,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustle_core::color::Rgba;
+    use rustle_core::theme::{dark_base, light_base};
+
+    fn state(mode: ThemeMode, system: Appearance) -> UiState {
+        let mut nord = dark_base();
+        nord.name = "Nord".into();
+        nord.background = Rgba::from_hex(0x2E3440);
+        let mut paper = light_base();
+        paper.name = "Paper".into();
+        let mut state = UiState {
+            theme: Theme::builtin(Appearance::Dark),
+            dark: nord,
+            light: paper,
+            preview: None,
+            theme_mode: mode,
+            system_appearance: system,
+            language: Language::En,
+            language_preference: LanguagePreference::System,
+            system_languages: Vec::new(),
+        };
+        state.refresh_theme();
+        state
+    }
+
+    #[test]
+    fn the_theme_of_the_resolved_appearance_is_painted() {
+        assert_eq!(
+            state(ThemeMode::System, Appearance::Dark).theme.name,
+            "Nord"
+        );
+        assert_eq!(
+            state(ThemeMode::System, Appearance::Light).theme.name,
+            "Paper"
+        );
+        assert_eq!(
+            state(ThemeMode::Light, Appearance::Dark).theme.name,
+            "Paper"
+        );
+        assert_eq!(
+            state(ThemeMode::Dark, Appearance::Light).theme.background,
+            Rgba::from_hex(0x2E3440)
+        );
+    }
+
+    #[test]
+    fn a_preview_wins_until_it_is_cleared() {
+        let mut ui = state(ThemeMode::Dark, Appearance::Dark);
+        let mut draft = light_base();
+        draft.name = "Draft".into();
+        ui.preview = Some(draft);
+        ui.refresh_theme();
+        assert_eq!(ui.theme.name, "Draft");
+        assert_eq!(ui.theme.appearance, Appearance::Light);
+        ui.preview = None;
+        ui.refresh_theme();
+        assert_eq!(ui.theme.name, "Nord");
     }
 }

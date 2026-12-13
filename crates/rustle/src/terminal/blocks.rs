@@ -14,6 +14,7 @@ use unicode_width::UnicodeWidthChar;
 use super::command::EditorRows;
 
 const GAP_ROWS: usize = 1;
+const COMPACT_GAP_ROWS: usize = 0;
 const STICKY_MAX_ROWS: usize = 3;
 const RESTORED_FADE: f32 = 0.45;
 const WORD_SYMBOLS: &str = "_-./~:@%+#=?&";
@@ -108,12 +109,12 @@ impl Measure {
         self.prefix.last().copied().unwrap_or(0)
     }
 
-    /// Counts every row of a block, gap included.
+    /// Counts the header and output rows of a block.
     ///
     /// # Returns
-    /// Header, output and gap rows.
-    fn total(&self) -> usize {
-        self.header + self.output() + GAP_ROWS
+    /// Header and output rows, without the gap after them.
+    fn rows(&self) -> usize {
+        self.header + self.output()
     }
 
     /// Finds the line holding an output row.
@@ -173,6 +174,7 @@ struct ViewMap {
 #[derive(Default)]
 pub struct BlockView {
     columns: u16,
+    compact: bool,
     revision: Option<u64>,
     measures: HashMap<BlockId, Measure>,
     starts: Vec<usize>,
@@ -189,6 +191,29 @@ pub struct BlockView {
 }
 
 impl BlockView {
+    /// Chooses between a blank row after each block and none.
+    ///
+    /// # Arguments
+    /// * `compact` - True to leave no blank row between blocks.
+    pub fn set_compact(&mut self, compact: bool) {
+        if self.compact != compact {
+            self.compact = compact;
+            self.revision = None;
+        }
+    }
+
+    /// Counts the blank rows after each block.
+    ///
+    /// # Returns
+    /// One, or none in compact mode.
+    fn gap(&self) -> usize {
+        if self.compact {
+            COMPACT_GAP_ROWS
+        } else {
+            GAP_ROWS
+        }
+    }
+
     /// Tells whether the view follows new output.
     ///
     /// # Returns
@@ -436,6 +461,7 @@ impl BlockView {
     /// * `columns` - The pane width in cells.
     /// * `editor` - Rows of the command editor shown in place of the shell's input line.
     fn sync(&mut self, terminal: &Terminal, columns: u16, editor: Option<usize>) {
+        let gap = self.gap();
         if columns != self.columns {
             self.columns = columns;
             self.measures.clear();
@@ -465,7 +491,7 @@ impl BlockView {
                     .measures
                     .entry(block.info.id)
                     .or_insert_with(|| measure(block, columns));
-                start += measure.total();
+                start += measure.rows() + gap;
             }
             self.starts.push(start);
             if removed {
@@ -738,7 +764,7 @@ impl BlockView {
             let Some(measure) = self.measures.get(&block.info.id) else {
                 continue;
             };
-            let rows = i64::try_from(measure.total() - GAP_ROWS).unwrap_or(0);
+            let rows = i64::try_from(measure.rows()).unwrap_or(0);
             let row = viewport_row(start);
             if block.info.kind != BlockKind::Background {
                 chrome.push(Chrome {
@@ -800,7 +826,7 @@ impl BlockView {
         let (info, end) = match slot {
             Slot::Frozen(index) => {
                 let block = terminal.blocks().get(index)?;
-                let end = self.starts[index + 1] - GAP_ROWS;
+                let end = self.starts[index + 1] - self.gap();
                 (block.info.clone(), end)
             }
             Slot::Running => (terminal.running_block()?.0.clone(), usize::MAX),

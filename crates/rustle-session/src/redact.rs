@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use rustle_core::settings::redact_entry_problem;
 use rustle_term::Block;
 
 const MASK: char = '*';
@@ -35,10 +36,13 @@ const SECRET_PAIRS: [(&str, &str); 4] = [
     ("secret", "key"),
 ];
 const VALUE_STOPS: &[u8] = b"\"',;&)}";
+const PREFIX_MARK: char = '*';
+const PREFIX_TAIL: &[u8] = b"_-./+=";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Redactor {
     literals: Vec<String>,
+    prefixes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +52,7 @@ enum KeyLine {
 }
 
 impl Redactor {
-    /// Creates a redactor with the built-in matchers and the user's literal patterns.
+    /// Creates a redactor with the built-in matchers and exact texts to hide.
     ///
     /// # Arguments
     /// * `literals` - Exact texts to hide wherever they appear; empty ones are ignored.
@@ -56,12 +60,38 @@ impl Redactor {
     /// # Returns
     /// The redactor.
     pub fn new(literals: Vec<String>) -> Self {
-        Self {
-            literals: literals
-                .into_iter()
-                .filter(|literal| !literal.is_empty())
-                .collect(),
+        Self::default().with_literals(literals)
+    }
+
+    /// Creates a redactor from the user's entries, where a trailing `*` marks a prefix.
+    ///
+    /// # Arguments
+    /// * `entries` - The entries from the settings; unusable ones are skipped.
+    ///
+    /// # Returns
+    /// The redactor.
+    pub fn from_entries(entries: &[String]) -> Self {
+        let mut redactor = Self::default();
+        for entry in entries.iter().filter(|entry| !redact_entry_problem(entry)) {
+            match entry.strip_suffix(PREFIX_MARK) {
+                Some(prefix) => redactor.prefixes.push(prefix.to_string()),
+                None => redactor.literals.push(entry.clone()),
+            }
         }
+        redactor
+    }
+
+    /// Adds exact texts to hide, such as a job's secret values.
+    ///
+    /// # Arguments
+    /// * `literals` - The texts; empty ones are ignored and a `*` in them is plain text.
+    ///
+    /// # Returns
+    /// The redactor.
+    pub fn with_literals(mut self, literals: Vec<String>) -> Self {
+        self.literals
+            .extend(literals.into_iter().filter(|literal| !literal.is_empty()));
+        self
     }
 
     /// Finds the secrets on one line.
@@ -83,6 +113,16 @@ impl Redactor {
                 line.match_indices(literal.as_str())
                     .map(|(start, text)| start..start + text.len()),
             );
+        }
+        let bytes = line.as_bytes();
+        for prefix in &self.prefixes {
+            for (start, text) in line.match_indices(prefix.as_str()) {
+                let tail = start + text.len();
+                let length = run(bytes, tail, |byte| {
+                    byte.is_ascii_alphanumeric() || PREFIX_TAIL.contains(&byte)
+                });
+                found.push(start..tail + length);
+            }
         }
         merge(found)
     }

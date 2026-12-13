@@ -10,8 +10,9 @@ use rustle_core::format;
 use rustle_core::i18n::Text;
 use rustle_core::ids::SessionId;
 use rustle_core::metrics::{font_size, font_weight, size, spacing};
+use rustle_core::settings::LimitSettings;
 use rustle_session::{
-    DeleteReport, Retention, SessionState, SessionSummary, SessionUid, StoreError, Tracker, Usage,
+    DeleteReport, SessionState, SessionSummary, SessionUid, StoreError, Tracker, Usage,
 };
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
@@ -23,8 +24,10 @@ use rustle_ui::state::{ToHsla, UiExt};
 use super::runs::AfterStop;
 use super::{Session, Workspace, recording_uid};
 use crate::actions::{NewIncognitoSession, NewSession};
+use crate::limits::session_retention;
 use crate::purge;
 use crate::recorder::{Recorder, now_ms};
+use crate::settings::SettingsCenter;
 
 const RENAME_CONTEXT: &str = "SessionRename";
 const RELOAD_DELAY: Duration = Duration::from_millis(500);
@@ -65,6 +68,7 @@ pub(super) struct History {
     confirm: Option<Confirm>,
     modal_focus: FocusHandle,
     opening: Option<SessionUid>,
+    limits: Option<LimitSettings>,
 }
 
 impl History {
@@ -83,6 +87,7 @@ impl History {
             matches: None,
             reload: None,
             reload_pending: false,
+            limits: None,
             row_menu: None,
             add_menu: None,
             renaming: None,
@@ -111,15 +116,15 @@ impl History {
     }
 }
 
-/// Binds Enter and Escape for the inline rename field.
+/// Gives Enter and Escape for the inline rename field.
 ///
-/// # Arguments
-/// * `cx` - Application context.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+/// # Returns
+/// The bindings.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("enter", ConfirmRename, Some(RENAME_CONTEXT)),
         KeyBinding::new("escape", CancelRename, Some(RENAME_CONTEXT)),
-    ]);
+    ]
 }
 
 /// Tells whether a text contains a query, ignoring case.
@@ -235,6 +240,22 @@ impl Workspace {
             })
             .ok();
         }));
+    }
+
+    /// Reads the history again after the storage limits changed, once the store has applied them.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    pub(super) fn follow_limits(&mut self, cx: &mut Context<Self>) {
+        let limits = SettingsCenter::get(cx).limits;
+        if self
+            .history
+            .limits
+            .replace(limits)
+            .is_some_and(|old| old != limits)
+        {
+            self.reload_history(cx);
+        }
     }
 
     /// Reloads the history shortly, once for a burst of writes.
@@ -1195,7 +1216,7 @@ impl Workspace {
     /// The footer.
     fn render_storage(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let limit = Retention::default().max_total_bytes;
+        let limit = session_retention(SettingsCenter::get(cx)).max_total_bytes;
         let used = self.history.usage.total_bytes;
         let fraction = (used as f32 / limit as f32).clamp(0.0, 1.0);
         div()

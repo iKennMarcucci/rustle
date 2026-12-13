@@ -34,6 +34,7 @@ use crate::jobs::runner::{DEFAULT_SIZE, RunHandle, RunNotice, RunSpec, Timings};
 use crate::jobs::secrets::{
     ReadFailure, SecretChanges, needed_secrets, on_keychain, read_secrets, write_secrets,
 };
+use crate::limits::run_retention;
 use crate::recorder::{Recorder, now_ms, random_bytes};
 use crate::remote::center::SecretChange;
 use crate::terminal::{TerminalPane, palette};
@@ -712,7 +713,7 @@ impl Workspace {
             started_ms: now_ms(),
             finished_ms: None,
             secrets,
-            budget: Arc::default(),
+            budget: Arc::new(Mutex::new(Budget::new(run_retention(cx).run_bytes))),
             session: None,
             cancelled: false,
             _bridge: None,
@@ -948,16 +949,16 @@ impl Workspace {
                     if let Some(recorder) = cx.try_global::<Recorder>() {
                         recorder.write(move |library| {
                             let mut budget = budget.lock().unwrap_or_else(PoisonError::into_inner);
+                            let hidden = library.redactor().clone();
                             let frame = block.as_ref().map(|block| {
-                                fit_frame(block, &secrets, budget.allowance(), &notice)
+                                fit_frame(block, &hidden, &secrets, budget.allowance(), &notice)
                             });
                             if let Ok(stored) =
                                 library
                                     .store_mut()
                                     .record_step(&uid, &record, frame.as_deref())
                             {
-                                *budget = Budget::default();
-                                budget.spend(stored);
+                                budget.restart(stored);
                             }
                             Ok(())
                         });
