@@ -3961,6 +3961,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustle-config"
+version = "0.0.0"
+dependencies = [
+ "rustle-core",
+ "toml_edit",
+]
+
+[[package]]
 name = "rustle-core"
 version = "0.0.0"
 

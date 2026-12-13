@@ -18,7 +18,14 @@ const DOMAIN: &[(&str, &[&str])] = &[
     ("rustle-alias", &["rustle-core", "rustle-shell"]),
     ("rustle-update", &["rustle-core"]),
 ];
-const ADAPTERS: &[&str] = &["rustle-pty", "rustle-store", "rustle-macos"];
+const ADAPTERS: &[&str] = &[
+    "rustle-pty",
+    "rustle-store",
+    "rustle-macos",
+    "rustle-config",
+];
+const TOML_ADAPTER: &str = "rustle-config";
+const TOML_CRATE: &str = "toml_edit";
 const UI: &str = "rustle-ui";
 const APP: &str = "rustle";
 const PLATFORM_PREFIXES: &[&str] = &[
@@ -103,6 +110,26 @@ impl Graph {
             .collect()
     }
 
+    /// Returns every package that a member depends on directly.
+    ///
+    /// # Arguments
+    /// * `member` - Name of the workspace crate.
+    ///
+    /// # Returns
+    /// Names of its direct non-dev dependencies.
+    fn direct(&self, member: &str) -> BTreeSet<String> {
+        let Some(id) = self.members.get(member) else {
+            return BTreeSet::new();
+        };
+        self.edges
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter_map(|dep| self.names.get(dep))
+            .cloned()
+            .collect()
+    }
+
     /// Returns the names of every package transitively reachable from a member.
     ///
     /// # Arguments
@@ -150,6 +177,7 @@ pub fn check() -> XResult<()> {
         check_adapter(&graph, name, &mut violations);
     }
     check_ui(&graph, &mut violations);
+    check_toml(&graph, &mut violations);
     if violations.is_empty() {
         println!("dependency rules: ok");
         return Ok(());
@@ -212,6 +240,25 @@ fn check_ui(graph: &Graph, violations: &mut Vec<String>) {
     for dep in graph.direct_members(UI) {
         if dep != "rustle-core" {
             violations.push(format!("{UI}: UI kit must not depend on {dep}"));
+        }
+    }
+}
+
+/// Checks that only the config adapter names the TOML editing crate.
+///
+/// # Arguments
+/// * `graph` - The workspace dependency graph.
+/// * `violations` - Collector for rule violations.
+fn check_toml(graph: &Graph, violations: &mut Vec<String>) {
+    for member in graph
+        .members
+        .keys()
+        .filter(|member| *member != TOML_ADAPTER)
+    {
+        if graph.direct(member).contains(TOML_CRATE) {
+            violations.push(format!(
+                "{member}: only {TOML_ADAPTER} may depend on {TOML_CRATE}"
+            ));
         }
     }
 }
