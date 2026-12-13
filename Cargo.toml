@@ -41,6 +41,7 @@ rustle-macos = { path = "crates/rustle-macos" }
 rustle-jobs = { path = "crates/rustle-jobs" }
 rustle-config = { path = "crates/rustle-config" }
 rustle-remote = { path = "crates/rustle-remote" }
+rustle-update = { path = "crates/rustle-update" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -18,6 +18,7 @@ pub enum ConfigFile {
     Keymap,
     Theme(String),
     WindowState,
+    UpdateMemory,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -3966,6 +3966,7 @@ name = "rustle-config"
 version = "0.0.0"
 dependencies = [
  "rustle-core",
+ "rustle-update",
  "toml_edit",
 ]
 
@@ -4068,6 +4069,10 @@ dependencies = [
 [[package]]
 name = "rustle-update"
 version = "0.0.0"
+dependencies = [
+ "rustle-core",
+ "serde_json",
+]
 
 [[package]]
 name = "rustversion"

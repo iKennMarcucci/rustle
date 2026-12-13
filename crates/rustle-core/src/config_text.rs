@@ -18,6 +18,7 @@ pub fn file_name(file: &ConfigFile) -> String {
         ConfigFile::Keymap => "keymap.toml".into(),
         ConfigFile::Theme(slug) => format!("themes/{slug}.toml"),
         ConfigFile::WindowState => "state.toml".into(),
+        ConfigFile::UpdateMemory => "update.toml".into(),
     }
 }
 
