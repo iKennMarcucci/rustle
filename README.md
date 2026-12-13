@@ -34,10 +34,10 @@ curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle-macos/main/pac
 Para instalar una versión concreta, incluidas las pre-releases:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle-macos/main/packaging/install.sh | RUSTLE_VERSION=v0.1.0-rc.1 bash
+curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle-macos/main/packaging/install.sh | RUSTLE_VERSION=v0.5.0-rc.1 bash
 ```
 
-Ejecuta el mismo comando para actualizar.
+Ejecuta el mismo comando para actualizar. El instalador comprueba el checksum y que la imagen y la app estén firmadas con el certificado de Rustle; las versiones anteriores a la 0.5.0 no llevan ese certificado y no se pueden instalar con él.
 
 Las versiones publicadas se firman con un certificado propio de Rustle (autofirmado). macOS no lo reconoce como desarrollador identificado, así que la primera apertura pide la misma aprobación que una app sin notarizar. A cambio, el Llavero reconoce cada actualización como la misma app: los secretos guardados siguen disponibles sin volver a preguntar.
 
@@ -56,7 +56,7 @@ xattr -dr com.apple.quarantine /Applications/Rustle.app
 
 ## Desinstalar
 
-Desde el menú **Rustle → Restablecer y borrar todos los datos…**, o desde la terminal, borra el historial de sesiones, los ajustes y los registros:
+Desde el menú **Rustle → Restablecer y borrar todos los datos…**, o desde la terminal, borra el historial de sesiones, los ajustes, los registros y las descargas de actualizaciones:
 
 ```bash
 /Applications/Rustle.app/Contents/MacOS/rustle --purge-all-data
@@ -68,16 +68,27 @@ Después borra la app:
 rm -rf /Applications/Rustle.app
 ```
 
+## Actualizaciones
+
+Rustle busca versiones nuevas en [GitHub Releases](https://github.com/iKennMarcucci/rustle-macos/releases) al abrirse y una vez al día. Es la única conexión de red que hace por su cuenta, y solo envía su número de versión.
+
+- Cuando hay una versión nueva aparece un aviso y un botón **Actualizar** en la barra de título. Nada se descarga hasta que lo pulsas.
+- Rustle descarga la imagen, comprueba su tamaño, su checksum y que esté firmada con el certificado de Rustle, y verifica de nuevo la app de dentro. Si algo no cuadra, no instala nada y lo explica.
+- La actualización se instala al salir de Rustle, o al momento con **Reiniciar para actualizar**.
+- En **Ajustes → Actualizaciones** puedes buscar a mano, omitir una versión, desactivar la búsqueda automática y elegir el canal: estable o preliminar. Si no eliges, una versión preliminar sigue las preliminares y una estable, las estables.
+- Rustle solo se actualiza solo cuando está instalado en una carpeta donde puede escribir (por ejemplo `/Applications` o `~/Applications`). Si no puede, Ajustes muestra el motivo y el comando de instalación para hacerlo desde la terminal.
+
 ## Ajustes
 
 Abre la ventana de ajustes con `⌘,` (menú **Rustle → Ajustes…**). Cada cambio se guarda al momento en archivos de texto que también puedes editar a mano; Rustle los vuelve a leer cuando regresas a la app.
 
 | Archivo | Qué guarda |
 |---|---|
-| `~/.config/rustle/config.toml` | Idioma, sonido de clic, modo claro u oscuro y tema de cada modo, bloques compactos, fuente (familia, tamaño, interlineado y ligaduras), forma y parpadeo del cursor, límites de almacenamiento de sesiones y tareas, y los textos que se ocultan al guardar. |
+| `~/.config/rustle/config.toml` | Idioma, sonido de clic, modo claro u oscuro y tema de cada modo, bloques compactos, fuente (familia, tamaño, interlineado y ligaduras), forma y parpadeo del cursor, límites de almacenamiento de sesiones y tareas, los textos que se ocultan al guardar, y la búsqueda de actualizaciones y su canal. |
 | `~/.config/rustle/keymap.toml` | Los atajos de teclado que cambiaste. Lo que no aparece aquí usa el atajo por defecto. |
 | `~/.config/rustle/themes/` | Tus temas: los que creas o duplicas en **Temas** y los que importas de Warp. |
 | `~/Library/Application Support/io.github.ikennmarcucci.Rustle/state.toml` | Tamaño y posición de la ventana, la pantalla donde estaba y el ancho de la barra lateral. |
+| `~/Library/Application Support/io.github.ikennmarcucci.Rustle/update.toml` | Cuándo buscó actualizaciones por última vez, la versión que omitiste y la que espera para instalarse. |
 
 Si una línea no se puede usar, Rustle la ignora, conserva el resto del archivo y te avisa con la línea y el motivo.
 
