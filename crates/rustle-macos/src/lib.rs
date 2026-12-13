@@ -3,6 +3,7 @@ mod broker;
 mod click;
 mod helper;
 mod keychain;
+mod open_panel;
 mod peer;
 mod preferences;
 mod secrets;
@@ -16,6 +17,7 @@ pub use broker::{
 pub use click::MacClickPlayer;
 pub use helper::{ask, run_askpass_helper};
 pub use keychain::{KEYCHAIN_VARIABLE, MacKeychain};
+pub use open_panel::choose_file;
 pub use peer::{
     MAX_ANCESTRY, Peer, current_uid, descends_from, parent_of, peer_closed, peer_of,
     process_exists, user_temp_dir,
