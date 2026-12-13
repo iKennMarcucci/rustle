@@ -131,6 +131,14 @@ jobs:
           rm -f "${RUNNER_TEMP}/rustle-signing.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
             -k "${keychain_password}" "${keychain}" > /dev/null
+          security list-keychains -d user -s "${keychain}" $(security list-keychains -d user | tr -d '"')
+          pin=$(tr 'a-f' 'A-F' < packaging/signing-certificate.sha1)
+          if ! security find-identity -p codesigning "${keychain}" | grep -q "${pin}"; then
+            echo "the pinned identity ${pin} is not in the imported keychain; it holds:"
+            security find-identity -p codesigning "${keychain}"
+            security find-certificate -a -Z "${keychain}" | grep "SHA-1" || true
+            exit 1
+          fi
           echo "RUSTLE_SIGN_KEYCHAIN=${keychain}" >> "${GITHUB_ENV}"
           echo "RUSTLE_SIGN_IDENTITY=$(cat packaging/signing-certificate.sha1)" >> "${GITHUB_ENV}"
       - run: handoff/xtask dmg --prebuilt
