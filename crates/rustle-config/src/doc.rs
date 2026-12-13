@@ -118,6 +118,18 @@ pub fn walk(
     }
 }
 
+/// Gives a value as a person reads it in a message, without TOML's quotes around text.
+///
+/// # Arguments
+/// * `item` - The value found in the file.
+///
+/// # Returns
+/// The text of a string, else the value as written.
+pub fn shown_value(item: &Item) -> String {
+    item.as_str()
+        .map_or_else(|| item.to_string().trim().to_string(), str::to_string)
+}
+
 /// Reads a plain value out of a TOML item.
 ///
 /// # Arguments

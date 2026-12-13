@@ -50,6 +50,7 @@ pub enum Icon {
     Jump,
     Appearance,
     Font,
+    Palette,
 }
 
 impl Icon {
@@ -106,6 +107,7 @@ impl Icon {
             Icon::Jump => include_bytes!("../../../assets/icons/jump.svg"),
             Icon::Appearance => include_bytes!("../../../assets/icons/appearance.svg"),
             Icon::Font => include_bytes!("../../../assets/icons/font.svg"),
+            Icon::Palette => include_bytes!("../../../assets/icons/palette.svg"),
         }
     }
 }

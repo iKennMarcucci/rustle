@@ -7,12 +7,15 @@ use std::sync::Arc;
 use futures::channel::oneshot;
 use gpui::{App, Global};
 use rustle_config::{DiskConfig, RealFs};
-use rustle_core::config::{FileProblem, Stamp, StoreError, WindowState};
-use rustle_core::config_text::{missing_font, problems_summary, store_error};
-use rustle_core::ports::{SettingsRepo, WindowStateRepo};
-use rustle_core::settings::{SettingChange, Settings};
+use rustle_core::config::{FileProblem, Stamp, StoreError, StoredTheme, WindowState};
+use rustle_core::config_text::{missing_font, problems_summary, store_error, theme_fallback};
+use rustle_core::ports::{SettingsRepo, ThemeRepo, WindowStateRepo};
+use rustle_core::settings::{AppearanceSettings, DARK_THEME, LIGHT_THEME, SettingChange, Settings};
+use rustle_core::theme::{Appearance, ThemeBase, ThemeFallback, ThemeSet, same_name};
 use rustle_ui::overlay::ToastKind;
-use rustle_ui::state::{UiExt, set_click_muted, set_language_preference, set_theme_mode};
+use rustle_ui::state::{
+    UiExt, set_click_muted, set_language_preference, set_theme_mode, set_themes,
+};
 
 use crate::actions::rebuild_menus;
 use crate::terminal::{TerminalSettings, state_root_in};
@@ -22,6 +25,7 @@ use book::{Refresh, SettingsBook, write_change};
 use writer::Writer;
 
 pub const CONFIG_DIR: &str = ".config/rustle";
+const THEMES_DIR: &str = "themes";
 const WRITER_GONE: &str = "the settings thread stopped";
 
 pub struct SettingsCenter {
@@ -30,7 +34,43 @@ pub struct SettingsCenter {
     repo: Arc<dyn SettingsRepo>,
     windows: Arc<dyn WindowStateRepo>,
     window: WindowState,
+    theme_repo: Arc<dyn ThemeRepo>,
+    library: ThemeLibrary,
     writer: Writer,
+}
+
+struct ThemeLibrary {
+    stored: Vec<StoredTheme>,
+    set: ThemeSet,
+    problems: Vec<FileProblem>,
+    stamp: Stamp,
+}
+
+impl ThemeLibrary {
+    /// Reads every theme file.
+    ///
+    /// # Arguments
+    /// * `repo` - Where the themes live.
+    ///
+    /// # Returns
+    /// The usable themes, their set and the problems of the others.
+    fn read(repo: &dyn ThemeRepo) -> Self {
+        let stamp = repo.stamp();
+        let loaded = repo.load();
+        let set = ThemeSet::new(
+            loaded
+                .value
+                .iter()
+                .map(|stored| stored.base.clone())
+                .collect(),
+        );
+        Self {
+            stored: loaded.value,
+            set,
+            problems: loaded.problems,
+            stamp,
+        }
+    }
 }
 
 impl Global for SettingsCenter {}
@@ -45,7 +85,7 @@ impl SettingsCenter {
     /// The center, reading `~/.config/rustle` and the app's state folder.
     pub fn load(home: &Path) -> Self {
         let disk = Arc::new(disk_config(home));
-        Self::with_repos(home.join(CONFIG_DIR), disk.clone(), disk)
+        Self::with_repos(home.join(CONFIG_DIR), disk.clone(), disk.clone(), disk)
     }
 
     /// Reads the settings and the window state from the given stores.
@@ -54,6 +94,7 @@ impl SettingsCenter {
     /// * `config_dir` - The folder shown to the user, where `config.toml` lives.
     /// * `repo` - Where the settings live.
     /// * `windows` - Where the window frame and sidebar width live.
+    /// * `theme_repo` - Where the user's themes live.
     ///
     /// # Returns
     /// The center, with its writer thread started.
@@ -61,17 +102,179 @@ impl SettingsCenter {
         config_dir: PathBuf,
         repo: Arc<dyn SettingsRepo>,
         windows: Arc<dyn WindowStateRepo>,
+        theme_repo: Arc<dyn ThemeRepo>,
     ) -> Self {
         let book = SettingsBook::new(repo.load(), repo.stamp());
         let window = windows.load().clamped();
+        let library = ThemeLibrary::read(theme_repo.as_ref());
         Self {
             config_dir,
             book,
             repo,
             windows,
             window,
+            theme_repo,
+            library,
             writer: Writer::start(),
         }
+    }
+
+    /// Picks the dark and light themes the settings name, with the reason when a built-in one stands in.
+    ///
+    /// # Returns
+    /// The dark and light themes and their fallbacks.
+    pub fn chosen_themes(&self) -> [(ThemeBase, Option<ThemeFallback>); 2] {
+        let appearance = &self.book.settings().appearance;
+        [
+            self.library
+                .set
+                .resolve(Appearance::Dark, &appearance.dark_theme),
+            self.library
+                .set
+                .resolve(Appearance::Light, &appearance.light_theme),
+        ]
+    }
+
+    /// Gives the user's themes and the built-in ones.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The set.
+    pub fn themes(cx: &App) -> &ThemeSet {
+        &cx.global::<Self>().library.set
+    }
+
+    /// Gives the user's theme files that could be read.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// Each theme with its file stem.
+    pub fn stored_themes(cx: &App) -> &[StoredTheme] {
+        &cx.global::<Self>().library.stored
+    }
+
+    /// Gives what was wrong with the theme files that could not be used.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The problems.
+    pub fn theme_problems(cx: &App) -> &[FileProblem] {
+        &cx.global::<Self>().library.problems
+    }
+
+    /// Gives the folder that holds the user's theme files.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// `~/.config/rustle/themes`, which may not exist yet.
+    pub fn themes_dir(cx: &App) -> PathBuf {
+        cx.global::<Self>().config_dir.join(THEMES_DIR)
+    }
+
+    /// Sums up why a chosen theme is not shown and what is wrong with the theme files.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// One text per issue, fallbacks first.
+    pub fn theme_notices(cx: &App) -> Vec<String> {
+        let center = cx.global::<Self>();
+        let language = cx.language();
+        center
+            .chosen_themes()
+            .iter()
+            .filter_map(|(_, fallback)| fallback.as_ref())
+            .map(|fallback| theme_fallback(language, fallback))
+            .chain(problems_summary(language, &center.library.problems))
+            .collect()
+    }
+
+    /// Writes a theme file on the settings thread, then uses it and keeps the theme choice in step.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `slug` - The file stem of the theme being replaced, or `None` for a new theme.
+    /// * `previous` - The theme as it was before the edit, or `None` for a new theme.
+    /// * `theme` - The theme to write.
+    /// * `done` - Called with the written file stem, or why it could not be written.
+    pub fn save_theme(
+        cx: &mut App,
+        slug: Option<String>,
+        previous: Option<ThemeBase>,
+        theme: ThemeBase,
+        done: impl FnOnce(Result<String, StoreError>, &mut App) + 'static,
+    ) {
+        let repo = cx.global::<Self>().theme_repo.clone();
+        let written = theme.clone();
+        let reply = cx
+            .global::<Self>()
+            .writer
+            .run(move || repo.save(slug.as_deref(), &written));
+        cx.spawn(async move |cx| {
+            let outcome = reply
+                .await
+                .unwrap_or_else(|_| Err(StoreError::Io(WRITER_GONE.into())));
+            cx.update(|cx| {
+                if outcome.is_ok() {
+                    let choice = &Self::get(cx).appearance;
+                    let follow = choice_after_save(choice, previous.as_ref(), &theme);
+                    Self::themes_changed(cx, follow);
+                }
+                done(outcome, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Deletes a theme file on the settings thread; a deleted theme in use gives way to the built-in one.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `stored` - The theme and its file stem.
+    pub fn delete_theme(cx: &mut App, stored: StoredTheme) {
+        let repo = cx.global::<Self>().theme_repo.clone();
+        let slug = stored.slug.clone();
+        let reply = cx.global::<Self>().writer.run(move || repo.delete(&slug));
+        cx.spawn(async move |cx| {
+            let outcome = reply
+                .await
+                .unwrap_or_else(|_| Err(StoreError::Io(WRITER_GONE.into())));
+            cx.update(|cx| match outcome {
+                Ok(()) => {
+                    let choice = &Self::get(cx).appearance;
+                    let follow = choice_after_delete(choice, &stored.base);
+                    Self::themes_changed(cx, follow);
+                }
+                Err(error) => {
+                    let message = store_error(cx.language(), &error);
+                    notify(cx, message);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the theme files again after a write, updates the theme choice and repaints.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `follow` - Changes to the dark or light theme choice that keep it on the edited theme.
+    fn themes_changed(cx: &mut App, follow: Vec<SettingChange>) {
+        let repo = cx.global::<Self>().theme_repo.clone();
+        cx.global_mut::<Self>().library = ThemeLibrary::read(repo.as_ref());
+        for change in follow {
+            Self::change(cx, change);
+        }
+        use_chosen_themes(cx, false);
     }
 
     /// Gives the settings read at launch, before the center is installed.
@@ -226,6 +429,26 @@ impl SettingsCenter {
         if let Some(message) = problems_summary(cx.language(), &problems) {
             notify(cx, message);
         }
+        Self::reread_themes(cx, always);
+    }
+
+    /// Reads the theme files again when one changed outside the app, and repaints with them.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `always` - True to read even when the folder's stamp did not change.
+    fn reread_themes(cx: &mut App, always: bool) {
+        let repo = cx.global::<Self>().theme_repo.clone();
+        if !always && repo.stamp() == cx.global::<Self>().library.stamp {
+            return;
+        }
+        let library = ThemeLibrary::read(repo.as_ref());
+        let problems = problems_summary(cx.language(), &library.problems);
+        cx.global_mut::<Self>().library = library;
+        use_chosen_themes(cx, true);
+        if let Some(message) = problems {
+            notify(cx, message);
+        }
     }
 
     /// Saves the window frame and sidebar width on the settings thread when they changed.
@@ -277,6 +500,9 @@ fn apply(cx: &mut App, changes: &[SettingChange]) {
             SettingChange::Language(preference) => set_language_preference(cx, *preference),
             SettingChange::ClickSound(on) => set_click_muted(cx, !on),
             SettingChange::Mode(mode) => set_theme_mode(cx, *mode),
+            SettingChange::DarkTheme(_) | SettingChange::LightTheme(_) => {
+                use_chosen_themes(cx, true)
+            }
             SettingChange::FontFamily(_)
             | SettingChange::FontSize(_)
             | SettingChange::LineHeight(_)
@@ -294,6 +520,115 @@ fn apply(cx: &mut App, changes: &[SettingChange]) {
         }
     }
     rebuild_menus(cx);
+}
+
+/// Paints with the dark and light themes the settings name.
+///
+/// # Arguments
+/// * `cx` - Application context.
+/// * `explain` - True to say why a built-in theme stands in for one that cannot be used.
+fn use_chosen_themes(cx: &mut App, explain: bool) {
+    let [(dark, dark_fallback), (light, light_fallback)] =
+        cx.global::<SettingsCenter>().chosen_themes();
+    set_themes(cx, dark, light);
+    if !explain {
+        return;
+    }
+    let language = cx.language();
+    for fallback in [dark_fallback, light_fallback].into_iter().flatten() {
+        notify(cx, theme_fallback(language, &fallback));
+    }
+}
+
+/// Names the setting that chooses the theme of an appearance.
+///
+/// # Arguments
+/// * `appearance` - Dark or light.
+/// * `name` - The theme name.
+///
+/// # Returns
+/// The change choosing that theme.
+fn choose_theme(appearance: Appearance, name: &str) -> SettingChange {
+    match appearance {
+        Appearance::Dark => SettingChange::DarkTheme(name.into()),
+        Appearance::Light => SettingChange::LightTheme(name.into()),
+    }
+}
+
+/// Gives the theme chosen for an appearance.
+///
+/// # Arguments
+/// * `choice` - The appearance settings.
+/// * `appearance` - Dark or light.
+///
+/// # Returns
+/// The theme name in the settings.
+fn chosen_name(choice: &AppearanceSettings, appearance: Appearance) -> &str {
+    match appearance {
+        Appearance::Dark => &choice.dark_theme,
+        Appearance::Light => &choice.light_theme,
+    }
+}
+
+/// Gives the built-in theme of an appearance.
+///
+/// # Arguments
+/// * `appearance` - Dark or light.
+///
+/// # Returns
+/// "Rustle Dark" or "Rustle Light".
+fn builtin_name(appearance: Appearance) -> &'static str {
+    match appearance {
+        Appearance::Dark => DARK_THEME,
+        Appearance::Light => LIGHT_THEME,
+    }
+}
+
+/// Keeps the theme choice on a theme that was just saved under a new name or appearance.
+///
+/// # Arguments
+/// * `choice` - The appearance settings.
+/// * `previous` - The theme before the edit, or `None` for a new one.
+/// * `saved` - The theme written.
+///
+/// # Returns
+/// The setting changes to make; empty when the edited theme was not chosen.
+fn choice_after_save(
+    choice: &AppearanceSettings,
+    previous: Option<&ThemeBase>,
+    saved: &ThemeBase,
+) -> Vec<SettingChange> {
+    let Some(previous) = previous else {
+        return Vec::new();
+    };
+    let was = previous.appearance;
+    if !same_name(chosen_name(choice, was), &previous.name) {
+        return Vec::new();
+    }
+    if saved.appearance != was {
+        vec![choose_theme(was, builtin_name(was))]
+    } else if chosen_name(choice, was) != saved.name {
+        vec![choose_theme(was, &saved.name)]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Puts the built-in theme back for an appearance whose chosen theme was deleted.
+///
+/// # Arguments
+/// * `choice` - The appearance settings.
+/// * `deleted` - The theme removed.
+///
+/// # Returns
+/// The setting change to make, if the theme was chosen.
+fn choice_after_delete(choice: &AppearanceSettings, deleted: &ThemeBase) -> Vec<SettingChange> {
+    let appearance = deleted.appearance;
+    if same_name(chosen_name(choice, appearance), &deleted.name) {
+        vec![choose_theme(appearance, builtin_name(appearance))]
+    } else {
+        Vec::new()
+    }
 }
 
 /// Shows a settings notice in the main window once the current update ends.
@@ -343,6 +678,77 @@ mod tests {
         assert!(
             disk.path(&ConfigFile::WindowState)
                 .ends_with("io.github.ikennmarcucci.Rustle/state.toml")
+        );
+    }
+
+    fn theme(name: &str, appearance: Appearance) -> ThemeBase {
+        let mut base = match appearance {
+            Appearance::Dark => rustle_core::theme::dark_base(),
+            Appearance::Light => rustle_core::theme::light_base(),
+        };
+        base.name = name.into();
+        base
+    }
+
+    fn choice(dark: &str, light: &str) -> AppearanceSettings {
+        let mut appearance = Settings::default().appearance;
+        appearance.dark_theme = dark.into();
+        appearance.light_theme = light.into();
+        appearance
+    }
+
+    #[test]
+    fn a_renamed_theme_in_use_stays_chosen() {
+        let nord = theme("Nord", Appearance::Dark);
+        let renamed = theme("Nord Deep", Appearance::Dark);
+        let choice = choice("nord", LIGHT_THEME);
+        assert_eq!(
+            choice_after_save(&choice, Some(&nord), &renamed),
+            vec![SettingChange::DarkTheme("Nord Deep".into())]
+        );
+        assert_eq!(
+            choice_after_save(&choice, Some(&nord), &theme("NORD", Appearance::Dark)),
+            vec![SettingChange::DarkTheme("NORD".into())]
+        );
+        assert!(
+            choice_after_save(&choice, Some(&nord), &theme("nord", Appearance::Dark)).is_empty()
+        );
+        let same = choice_after_save(&self::choice("Nord", LIGHT_THEME), Some(&nord), &nord);
+        assert!(same.is_empty());
+    }
+
+    #[test]
+    fn a_theme_in_use_that_changes_appearance_gives_way_to_the_built_in_one() {
+        let paper = theme("Paper", Appearance::Light);
+        let dark_paper = theme("Paper", Appearance::Dark);
+        assert_eq!(
+            choice_after_save(&choice(DARK_THEME, "Paper"), Some(&paper), &dark_paper),
+            vec![SettingChange::LightTheme(LIGHT_THEME.into())]
+        );
+    }
+
+    #[test]
+    fn themes_not_in_use_and_new_themes_leave_the_choice_alone() {
+        let nord = theme("Nord", Appearance::Dark);
+        let choice = choice(DARK_THEME, LIGHT_THEME);
+        assert!(
+            choice_after_save(&choice, Some(&nord), &theme("Polar", Appearance::Dark)).is_empty()
+        );
+        assert!(choice_after_save(&choice, None, &nord).is_empty());
+        assert!(choice_after_delete(&choice, &nord).is_empty());
+    }
+
+    #[test]
+    fn deleting_the_theme_in_use_goes_back_to_the_built_in_one() {
+        let nord = theme("Nord", Appearance::Dark);
+        assert_eq!(
+            choice_after_delete(&choice("NORD", LIGHT_THEME), &nord),
+            vec![SettingChange::DarkTheme(DARK_THEME.into())]
+        );
+        let paper = theme("Paper", Appearance::Light);
+        assert_eq!(
+            choice_after_delete(&choice(DARK_THEME, "Paper"), &paper),
+            vec![SettingChange::LightTheme(LIGHT_THEME.into())]
         );
     }
 }

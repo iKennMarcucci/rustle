@@ -1,4 +1,6 @@
 mod font;
+mod theme_editor;
+mod themes;
 
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
@@ -10,18 +12,20 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, actions, div, prelude::*,
     px, size,
 };
-use rustle_core::config::ConfigFile;
+use rustle_core::config::{ConfigFile, StoredTheme};
 use rustle_core::config_text::{file_name, file_problem};
 use rustle_core::i18n::{Language, LanguagePreference, Text};
 use rustle_core::metrics::{font_size, font_weight, spacing};
 use rustle_core::settings::{CursorStyle, SettingChange};
-use rustle_core::theme::ThemeMode;
+use rustle_core::theme::{Appearance, ThemeMode};
 use rustle_pty::home_dir;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
 use rustle_ui::icon::Icon;
 use rustle_ui::layout::{Banner, BannerTone, ScrollArea, SettingRow};
 use rustle_ui::list::{NavRow, Segmented};
-use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appearance};
+use rustle_ui::state::{
+    ToHsla, UiExt, UiState, appearance_of, set_system_appearance, set_theme_preview,
+};
 use rustle_ui::switch::Switch;
 
 use crate::actions::{
@@ -48,14 +52,16 @@ impl Global for SettingsWindow {}
 enum Section {
     General,
     Appearance,
+    Themes,
     Font,
     Data,
 }
 
 impl Section {
-    const ALL: [Section; 4] = [
+    const ALL: [Section; 5] = [
         Section::General,
         Section::Appearance,
+        Section::Themes,
         Section::Font,
         Section::Data,
     ];
@@ -68,6 +74,7 @@ impl Section {
         match self {
             Section::General => Text::SectionGeneral,
             Section::Appearance => Text::Appearance,
+            Section::Themes => Text::SectionThemes,
             Section::Font => Text::SectionFont,
             Section::Data => Text::SectionData,
         }
@@ -81,6 +88,7 @@ impl Section {
         match self {
             Section::General => Icon::Gear,
             Section::Appearance => Icon::Appearance,
+            Section::Themes => Icon::Palette,
             Section::Font => Icon::Font,
             Section::Data => Icon::Folder,
         }
@@ -257,6 +265,10 @@ pub struct SettingsView {
     section: Section,
     scroll: ScrollHandle,
     font_menu: Option<font::FontMenu>,
+    theme_menu: Option<Appearance>,
+    editor: Option<theme_editor::ThemeEditor>,
+    deleting: Option<StoredTheme>,
+    import_problem: Option<Vec<String>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -283,6 +295,7 @@ impl SettingsView {
                 window.set_window_title(cx.tr(Text::SettingsWindowTitle));
             }),
             cx.observe_global::<SettingsCenter>(|_, cx| cx.notify()),
+            cx.on_release(|_, cx| set_theme_preview(cx, None)),
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -291,6 +304,10 @@ impl SettingsView {
             section: Section::General,
             scroll: ScrollHandle::new(),
             font_menu: None,
+            theme_menu: None,
+            editor: None,
+            deleting: None,
+            import_problem: None,
             _subscriptions: subscriptions,
         }
     }
@@ -305,6 +322,7 @@ impl SettingsView {
             self.section = section;
             self.scroll = ScrollHandle::new();
             self.font_menu = None;
+            self.theme_menu = None;
             cx.notify();
         }
     }
@@ -467,7 +485,8 @@ impl SettingsView {
         let current = settings.appearance.mode;
         let selected = modes.iter().position(|mode| *mode == current).unwrap_or(0);
         let cursor = settings.cursor;
-        vec![
+        let themes = self.render_theme_choices(cx);
+        let mode = vec![
             SettingRow::new(cx.tr(Text::AppearanceMode))
                 .description(cx.tr(Text::AppearanceModeDescription))
                 .control(
@@ -483,6 +502,8 @@ impl SettingsView {
                     .on_select(move |index, _, cx| use_mode(cx, modes[*index])),
                 )
                 .into_any_element(),
+        ];
+        let rest = vec![
             SettingRow::new(cx.tr(Text::CompactBlocks))
                 .description(cx.tr(Text::CompactBlocksDescription))
                 .control(
@@ -517,7 +538,8 @@ impl SettingsView {
                     }),
                 )
                 .into_any_element(),
-        ]
+        ];
+        mode.into_iter().chain(themes).chain(rest).collect()
     }
 
     /// Renders the Data section.
@@ -568,6 +590,7 @@ impl SettingsView {
         let rows = match self.section {
             Section::General => self.render_general(cx),
             Section::Appearance => self.render_appearance(cx),
+            Section::Themes => self.render_themes(cx),
             Section::Font => self.render_font(cx),
             Section::Data => self.render_data(cx),
         };
@@ -622,5 +645,6 @@ impl Render for SettingsView {
                     .child(self.render_nav(cx))
                     .child(self.render_page(cx)),
             )
+            .children(self.render_delete_theme(cx))
     }
 }

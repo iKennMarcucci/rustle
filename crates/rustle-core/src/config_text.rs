@@ -391,6 +391,19 @@ pub fn import_note(language: Language, line: Option<usize>, note: &ImportNote) -
         }
         (ImportNote::SkippedKey(key), Language::Es) => format!("Rustle no usa “{key}”; se omite"),
     };
+    with_line(language, line, body)
+}
+
+/// Starts a text with the line it is about, when known.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `line` - The line, when known.
+/// * `body` - The text.
+///
+/// # Returns
+/// "Line 4: …" or the text alone.
+pub fn with_line(language: Language, line: Option<usize>, body: String) -> String {
     match (line, language) {
         (Some(line), Language::En) => format!("Line {line}: {body}"),
         (Some(line), Language::Es) => format!("Línea {line}: {body}"),
@@ -408,11 +421,25 @@ pub fn import_note(language: Language, line: Option<usize>, note: &ImportNote) -
 /// The first problem and how many more there are, or `None` when there is none.
 pub fn problems_summary(language: Language, problems: &[FileProblem]) -> Option<String> {
     let first = file_problem(language, problems.first()?);
-    Some(match (problems.len() - 1, language) {
-        (0, _) => first,
-        (more, Language::En) => format!("{first} (and {more} more)"),
-        (more, Language::Es) => format!("{first} (y {more} más)"),
+    Some(match problems.len() - 1 {
+        0 => first,
+        more => format!("{first} ({})", and_more(language, more)),
     })
+}
+
+/// Says how many more items a shortened list leaves out.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `count` - How many are left out.
+///
+/// # Returns
+/// "and N more" in the display language.
+pub fn and_more(language: Language, count: usize) -> String {
+    match language {
+        Language::En => format!("and {count} more"),
+        Language::Es => format!("y {count} más"),
+    }
 }
 
 /// Explains why a setting changed in the app could not be saved.
@@ -460,6 +487,32 @@ pub fn missing_font(language: Language, family: &str) -> String {
             "La fuente «{family}» no está instalada; el terminal usa {}",
             terminal_font::FAMILY
         ),
+    }
+}
+
+const ANSI_NAMES_EN: [&str; 8] = [
+    "Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White",
+];
+const ANSI_NAMES_ES: [&str; 8] = [
+    "Negro", "Rojo", "Verde", "Amarillo", "Azul", "Magenta", "Cian", "Blanco",
+];
+
+/// Names one of the sixteen terminal colors.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `index` - The ANSI index, 0 to 15; 8 and up are the bright ones.
+///
+/// # Returns
+/// The name, such as "Bright Red" or "Rojo brillante".
+pub fn ansi_name(language: Language, index: usize) -> String {
+    let slot = index % 8;
+    let bright = index >= 8;
+    match (language, bright) {
+        (Language::En, false) => ANSI_NAMES_EN[slot].into(),
+        (Language::En, true) => format!("Bright {}", ANSI_NAMES_EN[slot]),
+        (Language::Es, false) => ANSI_NAMES_ES[slot].into(),
+        (Language::Es, true) => format!("{} brillante", ANSI_NAMES_ES[slot]),
     }
 }
 
@@ -702,5 +755,13 @@ mod tests {
         assert!(
             store_error(Language::Es, &StoreError::Io("disk full".into())).contains("disk full")
         );
+    }
+
+    #[test]
+    fn terminal_colors_have_names_in_both_languages() {
+        assert_eq!(ansi_name(Language::En, 1), "Red");
+        assert_eq!(ansi_name(Language::En, 9), "Bright Red");
+        assert_eq!(ansi_name(Language::Es, 6), "Cian");
+        assert_eq!(ansi_name(Language::Es, 15), "Blanco brillante");
     }
 }

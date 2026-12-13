@@ -473,6 +473,27 @@ pub fn unique_slug(name: &str, taken: &[String]) -> String {
     candidate
 }
 
+/// Finds a theme name close to a wanted one that no theme uses yet.
+///
+/// # Arguments
+/// * `wanted` - The name to start from, such as "Nord copy".
+/// * `taken` - The names in use, built-in ones included or not.
+///
+/// # Returns
+/// The wanted name, or it with " 2", " 3"… added, within the name length limit.
+pub fn free_name(wanted: &str, taken: &[&str]) -> String {
+    let stem: String = wanted.trim().chars().take(MAX_NAME_CHARS - 4).collect();
+    let stem = stem.trim_end().to_string();
+    let used = |name: &str| is_reserved(name) || taken.iter().any(|other| same_name(other, name));
+    let mut candidate = stem.clone();
+    let mut number = 2;
+    while candidate.is_empty() || used(&candidate) {
+        candidate = format!("{stem} {number}");
+        number += 1;
+    }
+    candidate
+}
+
 /// Tells whether a name belongs to a built-in theme.
 ///
 /// # Arguments
@@ -480,7 +501,7 @@ pub fn unique_slug(name: &str, taken: &[String]) -> String {
 ///
 /// # Returns
 /// True for the names of the built-in themes, whatever the case.
-fn is_reserved(name: &str) -> bool {
+pub fn is_reserved(name: &str) -> bool {
     same_name(name, "Rustle Dark") || same_name(name, "Rustle Light")
 }
 
@@ -492,7 +513,7 @@ fn is_reserved(name: &str) -> bool {
 ///
 /// # Returns
 /// True when they are the same name, ignoring case and surrounding spaces.
-fn same_name(left: &str, right: &str) -> bool {
+pub fn same_name(left: &str, right: &str) -> bool {
     left.trim().to_lowercase() == right.trim().to_lowercase()
 }
 
@@ -694,5 +715,20 @@ mod tests {
             ThemeMode::Light.resolve(Appearance::Dark),
             Appearance::Light
         );
+    }
+
+    #[test]
+    fn a_free_name_skips_names_in_use_and_built_in_ones() {
+        assert_eq!(free_name("Nord copy", &[]), "Nord copy");
+        assert_eq!(free_name("Nord copy", &["nord COPY"]), "Nord copy 2");
+        assert_eq!(
+            free_name("Nord copy", &["Nord copy", "Nord copy 2"]),
+            "Nord copy 3"
+        );
+        assert_eq!(free_name("Rustle Dark", &[]), "Rustle Dark 2");
+        let long = "x".repeat(80);
+        let named = free_name(&long, &[]);
+        assert!(named.chars().count() <= MAX_NAME_CHARS);
+        assert!(free_name(&long, &[named.as_str()]).ends_with(" 2"));
     }
 }

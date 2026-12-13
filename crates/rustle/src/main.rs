@@ -21,6 +21,7 @@ use rustle_core::config::{DisplayArea, Frame, WindowState};
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
 use rustle_core::settings::Settings;
 use rustle_core::sound::click_wav;
+use rustle_core::theme::ThemeBase;
 use rustle_macos::{
     KEYCHAIN_VARIABLE, MacClickPlayer, MacKeychain, MacSystemPreferences, SecretWorker,
     run_askpass_helper, socket_roots, sweep_stale,
@@ -133,14 +134,17 @@ fn restored_frame(
 ///
 /// # Arguments
 /// * `settings` - The settings read at launch.
+/// * `themes` - The dark and light themes chosen.
 ///
 /// # Returns
-/// The appearance, language and click sound chosen, with the synthesized click loaded.
-fn ui_config(settings: &Settings) -> UiConfig {
+/// The appearance, themes, language and click sound chosen, with the synthesized click loaded.
+fn ui_config(settings: &Settings, [dark, light]: [ThemeBase; 2]) -> UiConfig {
     let player =
         MacClickPlayer::new(&click_wav()).map(|player| Box::new(player) as Box<dyn UiSoundPlayer>);
     UiConfig {
         theme_mode: settings.appearance.mode,
+        dark_theme: dark,
+        light_theme: light,
         language_preference: settings.general.language,
         click_muted: !settings.general.click_sound,
         preferences: Box::new(MacSystemPreferences),
@@ -185,8 +189,9 @@ fn main() {
         let center = SettingsCenter::load(&home_dir());
         let settings = center.settings().clone();
         let saved = center.window_state().clone();
+        let themes = center.chosen_themes().map(|(theme, _)| theme);
         cx.set_global(center);
-        rustle_ui::init(cx, ui_config(&settings), appearance);
+        rustle_ui::init(cx, ui_config(&settings, themes), appearance);
         fonts::register(cx).ok();
         terminal::init(cx, &settings);
         aliases::init(cx);

@@ -3,7 +3,7 @@ use rustle_core::config::FileIssue;
 use rustle_core::theme::{ANSI_NAMES, Appearance, StatusColors, ThemeBase, default_status};
 use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 
-use crate::doc::{Located, parse, span_line, walk};
+use crate::doc::{Located, parse, shown_value, span_line, walk};
 
 const NAME: &str = "name";
 const APPEARANCE: &str = "appearance";
@@ -191,7 +191,7 @@ fn missing_or_bad_at(text: &str, table: &dyn TableLike, key: &str, path: &str) -
             span_line(text, item.span()),
             FileIssue::BadValue {
                 key: path.to_string(),
-                text: item.to_string().trim().to_string(),
+                text: shown_value(item),
             },
         ),
     }
@@ -255,7 +255,7 @@ mod tests {
                 Some(2),
                 FileIssue::BadValue {
                     key: "appearance".into(),
-                    text: "\"dim\"".into()
+                    text: "dim".into()
                 }
             )
         );
@@ -265,7 +265,7 @@ mod tests {
                 Some(3),
                 FileIssue::BadValue {
                     key: "background".into(),
-                    text: "\"#12\"".into()
+                    text: "#12".into()
                 }
             )
         );
@@ -281,7 +281,7 @@ mod tests {
                 Some(1),
                 FileIssue::BadValue {
                     key: "name".into(),
-                    text: "\"\"".into()
+                    text: String::new()
                 }
             )
         );

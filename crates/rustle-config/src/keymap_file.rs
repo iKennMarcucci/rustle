@@ -4,7 +4,7 @@ use rustle_core::config::FileIssue;
 use rustle_core::keymap::{COMMANDS, Keymap, KeymapProblem};
 use toml_edit::{Array, Item, Value};
 
-use crate::doc::{Located, parse, parse_mut, set_value, walk};
+use crate::doc::{Located, parse, parse_mut, set_value, shown_value, walk};
 
 /// Reads the shortcut overrides from the text of `keymap.toml`.
 ///
@@ -35,7 +35,7 @@ pub fn read_keymap(text: &str) -> Result<(Keymap, Vec<Located>), Located> {
                 line,
                 FileIssue::BadValue {
                     key: id,
-                    text: item.to_string().trim().to_string(),
+                    text: shown_value(item),
                 },
             )),
         },

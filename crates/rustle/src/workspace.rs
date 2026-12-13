@@ -422,7 +422,12 @@ impl Workspace {
             SettingsCenter::problems_notice(cx),
             SettingsCenter::font_notice(cx),
         ];
-        for notice in notices.into_iter().flatten() {
+        let notices: Vec<String> = notices
+            .into_iter()
+            .flatten()
+            .chain(SettingsCenter::theme_notices(cx))
+            .collect();
+        for notice in notices {
             workspace.toast(ToastKind::Error, notice, cx);
         }
         workspace.watch_store(opened, cx);

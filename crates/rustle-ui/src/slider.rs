@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ElementId, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels,
-    RenderOnce, Role, SharedString, Styled, Window, canvas, div, prelude::*, px,
+    AnyElement, App, Bounds, ElementId, Hsla, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, Pixels, RenderOnce, Role, SharedString, Styled, Window, canvas, div,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 use rustle_core::metrics::spacing;
 
@@ -15,7 +16,9 @@ pub type ChangeHandler = Rc<dyn Fn(&f32, &mut Window, &mut App) + 'static>;
 const WIDTH: f32 = 160.0;
 const HEIGHT: f32 = 20.0;
 const TRACK: f32 = 4.0;
+const GRADIENT_TRACK: f32 = 10.0;
 const KNOB: f32 = 14.0;
+const TO_RIGHT: f32 = 90.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SliderDrag {
@@ -106,6 +109,7 @@ pub struct Slider {
     range: Range,
     label: Option<SharedString>,
     shown: Option<SharedString>,
+    gradient: Vec<Hsla>,
     on_change: Option<ChangeHandler>,
 }
 
@@ -126,8 +130,21 @@ impl Slider {
             range,
             label: None,
             shown: None,
+            gradient: Vec::new(),
             on_change: None,
         }
+    }
+
+    /// Paints the track with colors spread evenly from end to end, as color sliders do.
+    ///
+    /// # Arguments
+    /// * `stops` - Two or more colors, left to right.
+    ///
+    /// # Returns
+    /// The slider.
+    pub fn gradient(mut self, stops: Vec<Hsla>) -> Self {
+        self.gradient = stops;
+        self
     }
 
     /// Names the slider for accessibility.
@@ -201,6 +218,11 @@ impl RenderOnce for Slider {
         let keys = report;
         let slider = self.id.clone();
         let drag_id = self.id.clone();
+        let painted = if self.gradient.len() >= 2 {
+            gradient_track(&self.gradient)
+        } else {
+            plain_track(track, fill, fraction)
+        };
         div()
             .flex()
             .items_center()
@@ -233,23 +255,7 @@ impl RenderOnce for Slider {
                         .absolute()
                         .size_full(),
                     )
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(KNOB / 2.0))
-                            .right(px(KNOB / 2.0))
-                            .top(px((HEIGHT - TRACK) / 2.0))
-                            .h(px(TRACK))
-                            .rounded_full()
-                            .bg(track)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .rounded_full()
-                                    .bg(fill)
-                                    .w(px((WIDTH - KNOB) * fraction)),
-                            ),
-                    )
+                    .child(painted)
                     .child(
                         div()
                             .absolute()
@@ -296,6 +302,88 @@ impl RenderOnce for Slider {
     }
 }
 
+/// Draws the plain track with the part up to the value filled.
+///
+/// # Arguments
+/// * `track` - The empty track color.
+/// * `fill` - The filled part's color.
+/// * `fraction` - Where the value sits, 0 to 1.
+///
+/// # Returns
+/// The track.
+fn plain_track(track: Hsla, fill: Hsla, fraction: f32) -> AnyElement {
+    div()
+        .absolute()
+        .left(px(KNOB / 2.0))
+        .right(px(KNOB / 2.0))
+        .top(px((HEIGHT - TRACK) / 2.0))
+        .h(px(TRACK))
+        .rounded_full()
+        .bg(track)
+        .child(
+            div()
+                .h_full()
+                .rounded_full()
+                .bg(fill)
+                .w(px((WIDTH - KNOB) * fraction)),
+        )
+        .into_any_element()
+}
+
+/// Draws a taller track painted with color stops.
+///
+/// # Arguments
+/// * `stops` - Two or more colors, left to right.
+///
+/// # Returns
+/// The track, one two-color gradient per pair of neighbouring stops.
+fn gradient_track(stops: &[Hsla]) -> AnyElement {
+    let length = WIDTH - KNOB;
+    let pieces = stops
+        .windows(2)
+        .zip(spans(stops.len()))
+        .map(|(pair, (start, width))| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(length * start))
+                .w(px((length * width).ceil() + 1.0))
+                .bg(linear_gradient(
+                    TO_RIGHT,
+                    linear_color_stop(pair[0], 0.0),
+                    linear_color_stop(pair[1], 1.0),
+                ))
+        });
+    div()
+        .absolute()
+        .left(px(KNOB / 2.0))
+        .right(px(KNOB / 2.0))
+        .top(px((HEIGHT - GRADIENT_TRACK) / 2.0))
+        .h(px(GRADIENT_TRACK))
+        .rounded_full()
+        .overflow_hidden()
+        .children(pieces)
+        .into_any_element()
+}
+
+/// Splits the track evenly between neighbouring color stops.
+///
+/// # Arguments
+/// * `stops` - How many colors there are.
+///
+/// # Returns
+/// The start and width of each piece, as fractions of the track.
+fn spans(stops: usize) -> Vec<(f32, f32)> {
+    let pieces = stops.saturating_sub(1);
+    (0..pieces)
+        .map(|index| {
+            let width = 1.0 / pieces as f32;
+            (index as f32 * width, width)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,5 +427,16 @@ mod tests {
         assert_eq!(SIZES.nudge(13.0, "home"), Some(8.0));
         assert_eq!(LINES.nudge(1.25, "up"), Some(1.3));
         assert_eq!(SIZES.nudge(13.0, "a"), None);
+    }
+
+    #[test]
+    fn color_stops_share_the_track_evenly() {
+        assert_eq!(spans(2), vec![(0.0, 1.0)]);
+        assert_eq!(spans(3), vec![(0.0, 0.5), (0.5, 0.5)]);
+        let hue = spans(7);
+        assert_eq!(hue.len(), 6);
+        let (last_start, last_width) = hue[5];
+        assert!((last_start + last_width - 1.0).abs() < 1e-6);
+        assert!(spans(1).is_empty());
     }
 }

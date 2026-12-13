@@ -31,6 +31,7 @@ use rustle_ui::overlay::{
 use rustle_ui::picker::{PathField, Picker};
 use rustle_ui::slider::{Range, Slider};
 use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appearance};
+use rustle_ui::swatch::ColorSwatch;
 use rustle_ui::switch::Switch;
 
 use crate::actions::{CloseWindow, Minimize, use_click_sound, use_language, use_mode};
@@ -92,6 +93,7 @@ pub struct Gallery {
     selected_row: usize,
     nav: usize,
     slider: f32,
+    hue: f32,
     menu_at: Option<Point<Pixels>>,
     modal_open: bool,
     modal_focus: FocusHandle,
@@ -157,6 +159,7 @@ impl Gallery {
             selected_row: 0,
             nav: 0,
             slider: terminal_font::SIZE,
+            hue: 210.0,
             menu_at: None,
             modal_open: false,
             modal_focus: cx.focus_handle(),
@@ -937,6 +940,44 @@ impl Gallery {
                             },
                         )),
                     ),
+            )
+            .child(
+                SettingRow::new(cx.tr(Text::Hue)).control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::S8))
+                        .child(ColorSwatch::new(
+                            "gallery-swatch",
+                            gpui::hsla(self.hue / 360.0, 0.6, 0.5, 1.0),
+                            cx.tr(Text::Hue),
+                        ))
+                        .child(
+                            Slider::new(
+                                "gallery-hue",
+                                self.hue,
+                                Range {
+                                    min: 0.0,
+                                    max: 360.0,
+                                    step: 1.0,
+                                },
+                            )
+                            .label(cx.tr(Text::Hue))
+                            .shown(format!("{:.0}°", self.hue))
+                            .gradient(
+                                [0.0, 60.0, 120.0, 180.0, 240.0, 300.0, 360.0]
+                                    .iter()
+                                    .map(|hue| gpui::hsla(hue / 360.0, 1.0, 0.5, 1.0))
+                                    .collect(),
+                            )
+                            .on_change(cx.listener(
+                                |this, value: &f32, _, cx| {
+                                    this.hue = *value;
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                ),
             )
             .child(
                 SettingRow::new(cx.tr(Text::SettingsFolder))
