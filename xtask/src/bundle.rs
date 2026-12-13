@@ -1,19 +1,25 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::image::{APP_ICON, BUNDLE_ICON, add_volume_icon, pack_image};
-use crate::sign::sign;
-use crate::util::{VERSION, XResult, cargo, io_context, output, run, workspace_root};
+use crate::sign::{sign, sign_image};
+use crate::util::{XResult, cargo, io_context, output, run, version, workspace_root};
 
 pub const APP_NAME: &str = "Rustle.app";
 
-/// Returns the file name of the disk image for the current version.
+const ENTITLEMENTS: &str = "packaging/Rustle.entitlements";
+const BINARY: &str = "Contents/MacOS/rustle";
+
+/// Returns the file name of the disk image for the version being packaged.
 ///
 /// # Returns
 /// The versioned arm64 disk image name.
-pub fn dmg_name() -> String {
-    format!("Rustle-{VERSION}-arm64.dmg")
+///
+/// # Errors
+/// Returns an error when the version override is not a version.
+pub fn dmg_name() -> XResult<String> {
+    Ok(format!("Rustle-{}-arm64.dmg", version()?))
 }
 
 /// Builds the release binary and assembles the signed application bundle.
@@ -25,9 +31,10 @@ pub fn dmg_name() -> String {
 /// Returns an error when building, copying, writing or signing fails.
 pub fn bundle() -> XResult<PathBuf> {
     let root = workspace_root();
+    let version = version()?;
     run(cargo()
         .current_dir(&root)
-        .args(["build", "--release", "-p", "rustle"]))?;
+        .args(["build", "--release", "--locked", "-p", "rustle"]))?;
     let app = root.join("dist").join(APP_NAME);
     if app.exists() {
         fs::remove_dir_all(&app).map_err(io_context("remove previous bundle"))?;
@@ -44,11 +51,34 @@ pub fn bundle() -> XResult<PathBuf> {
     .map_err(io_context("copy binary"))?;
     let plist = fs::read_to_string(root.join("packaging/Info.plist"))
         .map_err(io_context("read Info.plist"))?
-        .replace("__VERSION__", VERSION)
-        .replace("__BUILD__", build_number(VERSION));
+        .replace("__VERSION__", &version)
+        .replace("__BUILD__", build_number(&version));
     fs::write(contents.join("Info.plist"), plist).map_err(io_context("write Info.plist"))?;
     fs::write(contents.join("PkgInfo"), "APPL????").map_err(io_context("write PkgInfo"))?;
-    sign(&app, &root.join("packaging/Rustle.entitlements"))?;
+    sign(&app, &root.join(ENTITLEMENTS))?;
+    println!("bundle: {}", app.display());
+    Ok(app)
+}
+
+/// Signs the bundle a previous step left in `dist`, without building it again.
+///
+/// # Arguments
+/// * `root` - The workspace root.
+///
+/// # Returns
+/// The path of `dist/Rustle.app`.
+///
+/// # Errors
+/// Returns an error when the bundle is missing or signing fails.
+fn prebuilt(root: &Path) -> XResult<PathBuf> {
+    let app = root.join("dist").join(APP_NAME);
+    if !app.join(BINARY).is_file() {
+        return Err(format!(
+            "{} is missing, run `cargo xtask bundle` first",
+            app.display()
+        ));
+    }
+    sign(&app, &root.join(ENTITLEMENTS))?;
     println!("bundle: {}", app.display());
     Ok(app)
 }
@@ -64,16 +94,20 @@ fn build_number(version: &str) -> &str {
     version.split(['-', '+']).next().unwrap_or(version)
 }
 
-/// Builds the bundle and packs it into a compressed disk image with its checksum file.
+/// Packs the bundle into a signed, compressed disk image and writes the checksum of the signed file.
+///
+/// # Arguments
+/// * `reuse` - Whether to sign the bundle already in `dist` instead of building one.
 ///
 /// # Returns
 /// The path of the created disk image.
 ///
 /// # Errors
-/// Returns an error when bundling, staging, `hdiutil`, `xattr` or `shasum` fails.
-pub fn dmg() -> XResult<PathBuf> {
-    let app = bundle()?;
-    let dist = workspace_root().join("dist");
+/// Returns an error when bundling, staging, `hdiutil`, `xattr`, signing or `shasum` fails.
+pub fn dmg(reuse: bool) -> XResult<PathBuf> {
+    let root = workspace_root();
+    let app = if reuse { prebuilt(&root)? } else { bundle()? };
+    let dist = root.join("dist");
     let staging = dist.join("dmg-staging");
     if staging.exists() {
         fs::remove_dir_all(&staging).map_err(io_context("remove staging"))?;
@@ -82,11 +116,12 @@ pub fn dmg() -> XResult<PathBuf> {
     run(Command::new("ditto").arg(&app).arg(staging.join(APP_NAME)))?;
     std::os::unix::fs::symlink("/Applications", staging.join("Applications"))
         .map_err(io_context("link Applications"))?;
-    add_volume_icon(&staging, &workspace_root())?;
-    let name = dmg_name();
+    add_volume_icon(&staging, &root)?;
+    let name = dmg_name()?;
     let dmg = dist.join(&name);
     pack_image(&staging, &dmg)?;
     fs::remove_dir_all(&staging).map_err(io_context("remove staging"))?;
+    sign_image(&dmg)?;
     let checksum = output(
         Command::new("shasum")
             .args(["-a", "256"])

@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 rustle-core.workspace = true
+rustle-update.workspace = true
 toml_edit.workspace = true
 
 [lints]

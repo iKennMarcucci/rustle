@@ -8,10 +8,12 @@ use rustle_core::secret::{SecretError, Service};
 use rustle_macos::{MacKeychain, MacSystemPreferences, socket_roots, sweep_stale};
 use rustle_pty::home_dir;
 use rustle_store::{FileAliasFs, PurgeReport, purge};
+use rustle_update::{bundle_of, staging_path};
 
 use crate::aliases::user_zdotdir;
 use crate::settings::CONFIG_DIR;
 use crate::terminal::state_root_in;
+use crate::update::CACHE_DIR;
 
 pub const FLAG: &str = "--purge-all-data";
 const LOGS_DIR: &str = "Library/Logs/Rustle";
@@ -44,13 +46,23 @@ impl PurgeOutcome {
 /// * `home` - The home folder.
 ///
 /// # Returns
-/// The state root, the config folder and the logs folder.
+/// The state root, the config folder, the logs folder and the cache folder.
 pub fn paths(home: &Path) -> Vec<PathBuf> {
     vec![
         state_root_in(home),
         home.join(CONFIG_DIR),
         home.join(LOGS_DIR),
+        home.join(CACHE_DIR),
     ]
+}
+
+/// Finds an update left waiting beside the running bundle.
+///
+/// # Returns
+/// The hidden staging folder when this binary runs from a bundle and the folder exists.
+fn staged_update() -> Option<PathBuf> {
+    let bundle = bundle_of(&std::env::current_exe().ok()?)?;
+    Some(staging_path(&bundle)).filter(|staging| staging.exists())
 }
 
 /// Takes Rustle's line out of the startup files, removes every place Rustle keeps files, then its Keychain items.
@@ -68,7 +80,9 @@ pub fn purge_home_in(
     secrets: &dyn SecretStore,
 ) -> PurgeOutcome {
     let lines = remove_rc_lines(&FileAliasFs, home, zdotdir);
-    let files = purge(&paths(home));
+    let mut places = paths(home);
+    places.extend(staged_update());
+    let files = purge(&places);
     let keychain = remove_secrets(secrets);
     PurgeOutcome {
         lines,

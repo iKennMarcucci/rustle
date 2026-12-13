@@ -273,7 +273,7 @@ pub fn terminal_env(login: &LoginEnv) -> Vec<(String, String)> {
     set_var(&mut env, "TERM", "xterm-256color");
     set_var(&mut env, "COLORTERM", "truecolor");
     set_var(&mut env, "TERM_PROGRAM", "Rustle");
-    set_var(&mut env, "TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
+    set_var(&mut env, "TERM_PROGRAM_VERSION", crate::version::VERSION);
     let has_locale = LOCALE_VARIABLES.iter().any(|locale| {
         env.iter()
             .any(|(name, value)| name == locale && !value.is_empty())

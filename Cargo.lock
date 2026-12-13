@@ -3950,6 +3950,7 @@ dependencies = [
  "rustle-store",
  "rustle-term",
  "rustle-ui",
+ "rustle-update",
  "unicode-segmentation",
  "unicode-width",
 ]
@@ -3966,6 +3967,7 @@ name = "rustle-config"
 version = "0.0.0"
 dependencies = [
  "rustle-core",
+ "rustle-update",
  "toml_edit",
 ]
 
@@ -4004,6 +4006,7 @@ dependencies = [
  "rustle-core",
  "rustle-jobs",
  "rustle-remote",
+ "rustle-update",
 ]
 
 [[package]]
@@ -4068,6 +4071,10 @@ dependencies = [
 [[package]]
 name = "rustle-update"
 version = "0.0.0"
+dependencies = [
+ "rustle-core",
+ "serde_json",
+]
 
 [[package]]
 name = "rustversion"

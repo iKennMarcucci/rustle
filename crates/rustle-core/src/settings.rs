@@ -13,6 +13,46 @@ pub const LIGHT_THEME: &str = "Rustle Light";
 const MODE_CHOICES: [&str; 3] = ["system", "dark", "light"];
 const LANGUAGE_CHOICES: [&str; 3] = ["system", "en", "es"];
 const CURSOR_CHOICES: [&str; 3] = ["block", "bar", "underline"];
+const CHANNEL_CHOICES: [&str; 3] = ["auto", "stable", "prerelease"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum UpdateChannel {
+    #[default]
+    Auto,
+    Stable,
+    Prerelease,
+}
+
+impl UpdateChannel {
+    pub const ALL: [UpdateChannel; 3] = [
+        UpdateChannel::Auto,
+        UpdateChannel::Stable,
+        UpdateChannel::Prerelease,
+    ];
+
+    /// Names the channel as the settings file writes it.
+    ///
+    /// # Returns
+    /// `auto`, `stable` or `prerelease`.
+    pub fn id(self) -> &'static str {
+        match self {
+            UpdateChannel::Auto => "auto",
+            UpdateChannel::Stable => "stable",
+            UpdateChannel::Prerelease => "prerelease",
+        }
+    }
+
+    /// Reads a channel from its settings file name.
+    ///
+    /// # Arguments
+    /// * `id` - `auto`, `stable` or `prerelease`.
+    ///
+    /// # Returns
+    /// The channel, or `None` for any other text.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|channel| channel.id() == id)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CursorStyle {
@@ -105,6 +145,12 @@ pub struct PrivacySettings {
     pub redact: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpdateSettings {
+    pub check: bool,
+    pub channel: UpdateChannel,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub general: GeneralSettings,
@@ -113,6 +159,7 @@ pub struct Settings {
     pub cursor: CursorSettings,
     pub limits: LimitSettings,
     pub privacy: PrivacySettings,
+    pub updates: UpdateSettings,
 }
 
 impl Default for Settings {
@@ -153,6 +200,10 @@ impl Default for Settings {
                 },
             },
             privacy: PrivacySettings::default(),
+            updates: UpdateSettings {
+                check: true,
+                channel: UpdateChannel::Auto,
+            },
         }
     }
 }
@@ -180,10 +231,12 @@ pub enum SettingKey {
     JobDays,
     RunMegabytes,
     Redact,
+    UpdateCheck,
+    UpdateChannel,
 }
 
 impl SettingKey {
-    pub const ALL: [SettingKey; 21] = [
+    pub const ALL: [SettingKey; 23] = [
         SettingKey::Language,
         SettingKey::ClickSound,
         SettingKey::Mode,
@@ -205,6 +258,8 @@ impl SettingKey {
         SettingKey::JobDays,
         SettingKey::RunMegabytes,
         SettingKey::Redact,
+        SettingKey::UpdateCheck,
+        SettingKey::UpdateChannel,
     ];
 
     /// Names the tables that hold the key, outermost first.
@@ -233,6 +288,7 @@ impl SettingKey {
                 &["limits", "jobs"]
             }
             SettingKey::Redact => &["privacy"],
+            SettingKey::UpdateCheck | SettingKey::UpdateChannel => &["updates"],
         }
     }
 
@@ -262,6 +318,8 @@ impl SettingKey {
             SettingKey::JobRuns => "runs_per_job",
             SettingKey::RunMegabytes => "run_mb",
             SettingKey::Redact => "redact",
+            SettingKey::UpdateCheck => "check",
+            SettingKey::UpdateChannel => "channel",
         }
     }
 
@@ -375,6 +433,8 @@ pub enum SettingChange {
     JobDays(u32),
     RunMegabytes(u32),
     Redact(Vec<String>),
+    UpdateCheck(bool),
+    UpdateChannel(UpdateChannel),
 }
 
 impl SettingChange {
@@ -405,6 +465,8 @@ impl SettingChange {
             SettingChange::JobDays(_) => SettingKey::JobDays,
             SettingChange::RunMegabytes(_) => SettingKey::RunMegabytes,
             SettingChange::Redact(_) => SettingKey::Redact,
+            SettingChange::UpdateCheck(_) => SettingKey::UpdateCheck,
+            SettingChange::UpdateChannel(_) => SettingKey::UpdateChannel,
         }
     }
 
@@ -424,10 +486,12 @@ impl SettingChange {
             SettingChange::DarkTheme(text)
             | SettingChange::LightTheme(text)
             | SettingChange::FontFamily(text) => SettingValue::Text(text.clone()),
+            SettingChange::UpdateChannel(channel) => SettingValue::Text(channel.id().into()),
             SettingChange::ClickSound(on)
             | SettingChange::CompactBlocks(on)
             | SettingChange::Ligatures(on)
-            | SettingChange::CursorBlink(on) => SettingValue::Bool(*on),
+            | SettingChange::CursorBlink(on)
+            | SettingChange::UpdateCheck(on) => SettingValue::Bool(*on),
             SettingChange::FontSize(number) | SettingChange::LineHeight(number) => {
                 SettingValue::Float(round_hundredths(*number))
             }
@@ -499,6 +563,14 @@ impl SettingChange {
             SettingKey::JobDays => Self::JobDays(expect_count(key, value)?),
             SettingKey::RunMegabytes => Self::RunMegabytes(expect_count(key, value)?),
             SettingKey::Redact => Self::Redact(expect_list(value).map_err(problem)?),
+            SettingKey::UpdateCheck => Self::UpdateCheck(expect_bool(value).map_err(problem)?),
+            SettingKey::UpdateChannel => {
+                let text = expect_text(value).map_err(problem)?;
+                Self::UpdateChannel(
+                    UpdateChannel::from_id(text)
+                        .ok_or(problem(SettingIssue::UnknownChoice(&CHANNEL_CHOICES)))?,
+                )
+            }
         };
         match change.problem() {
             Some(found) => Err(found),
@@ -566,6 +638,8 @@ impl Settings {
             SettingChange::JobDays(value) => self.limits.jobs.days = value,
             SettingChange::RunMegabytes(value) => self.limits.jobs.run_mb = value,
             SettingChange::Redact(value) => self.privacy.redact = value,
+            SettingChange::UpdateCheck(value) => self.updates.check = value,
+            SettingChange::UpdateChannel(value) => self.updates.channel = value,
         }
     }
 
@@ -607,6 +681,8 @@ impl Settings {
             SettingKey::JobDays => SettingChange::JobDays(self.limits.jobs.days),
             SettingKey::RunMegabytes => SettingChange::RunMegabytes(self.limits.jobs.run_mb),
             SettingKey::Redact => SettingChange::Redact(self.privacy.redact.clone()),
+            SettingKey::UpdateCheck => SettingChange::UpdateCheck(self.updates.check),
+            SettingKey::UpdateChannel => SettingChange::UpdateChannel(self.updates.channel),
         }
     }
 
@@ -922,6 +998,7 @@ mod tests {
                 SettingKey::Language => "es".into(),
                 SettingKey::Mode => "dark".into(),
                 SettingKey::TerminalCursor | SettingKey::EditorCursor => "underline".into(),
+                SettingKey::UpdateChannel => "prerelease".into(),
                 _ => format!("{text} 2"),
             }),
             SettingValue::List(_) => SettingValue::List(vec!["abc".into()]),

@@ -8,7 +8,7 @@ mod util;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <bundle | dmg | size-report [--gate] | check-deps | check-signature | fig-import <package dir>>";
+const USAGE: &str = "usage: cargo xtask <bundle | dmg [--prebuilt] | size-report [--gate] | check-deps | check-signature | fig-import <package dir>>";
 
 /// Dispatches the xtask subcommand given on the command line.
 ///
@@ -18,7 +18,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("bundle") => bundle::bundle().map(|_| ()),
-        Some("dmg") => bundle::dmg().map(|_| ()),
+        Some("dmg") => bundle::dmg(args.iter().any(|arg| arg == "--prebuilt")).map(|_| ()),
         Some("size-report") => size::report(args.iter().any(|arg| arg == "--gate")),
         Some("check-deps") => deps::check(),
         Some("check-signature") => sign::check(),

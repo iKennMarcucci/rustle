@@ -1,6 +1,6 @@
 mod book;
 mod keys;
-mod writer;
+pub mod writer;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -804,6 +804,7 @@ mod tests {
             ConfigFile::Keymap,
             ConfigFile::Theme("nord".into()),
             ConfigFile::WindowState,
+            ConfigFile::UpdateMemory,
         ];
         for file in files {
             let path = disk.path(&file);

@@ -9,6 +9,7 @@ use rustle_core::keymap::Keymap;
 use rustle_core::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
 use rustle_core::settings::{SettingChange, Settings};
 use rustle_core::theme::{ThemeBase, ThemeProblem, unique_slug};
+use rustle_update::{MemoryRepo, UpdateMemory};
 
 use crate::doc::Located;
 use crate::fs::ConfigFs;
@@ -16,11 +17,13 @@ use crate::keymap_file::{read_keymap, write_keymap};
 use crate::settings_file::{read_settings, write_setting};
 use crate::state_file::{read_state, write_state};
 use crate::theme_file::{read_theme, write_theme};
+use crate::update_file::{read_update_memory, write_update_memory};
 
 const SETTINGS_FILE: &str = "config.toml";
 const KEYMAP_FILE: &str = "keymap.toml";
 const THEMES_DIR: &str = "themes";
 const STATE_FILE: &str = "state.toml";
+const UPDATE_FILE: &str = "update.toml";
 const TOML_EXTENSION: &str = "toml";
 
 pub struct DiskConfig {
@@ -68,6 +71,7 @@ impl DiskConfig {
             ConfigFile::Keymap => self.config_dir.join(KEYMAP_FILE),
             ConfigFile::Theme(slug) => self.themes_dir().join(slug).with_extension(TOML_EXTENSION),
             ConfigFile::WindowState => self.state_dir.join(STATE_FILE),
+            ConfigFile::UpdateMemory => self.state_dir.join(UPDATE_FILE),
         }
     }
 
@@ -414,4 +418,32 @@ fn stem(path: &Path) -> String {
 /// `StoreError::Io` with the error's text.
 fn io_error(error: io::Error) -> StoreError {
     StoreError::Io(error.to_string())
+}
+impl MemoryRepo for DiskConfig {
+    /// Reads `update.toml`.
+    ///
+    /// # Returns
+    /// What the updater remembers; empty when the file is missing or unreadable.
+    fn load(&self) -> UpdateMemory {
+        match self.fs.read(&self.path(&ConfigFile::UpdateMemory)) {
+            Ok(Some(text)) => read_update_memory(&text),
+            _ => UpdateMemory::default(),
+        }
+    }
+
+    /// Writes `update.toml`.
+    ///
+    /// # Arguments
+    /// * `memory` - What the updater remembers.
+    ///
+    /// # Errors
+    /// Returns the write error's text.
+    fn save(&self, memory: &UpdateMemory) -> Result<(), String> {
+        self.fs
+            .write(
+                &self.path(&ConfigFile::UpdateMemory),
+                &write_update_memory(memory),
+            )
+            .map_err(|error| error.to_string())
+    }
 }

@@ -23,6 +23,7 @@ use gpui::{
 };
 use rustle_alias::Alias;
 use rustle_core::config::{Frame, SavedWindow, WindowState};
+use rustle_core::format;
 use rustle_core::i18n::Text;
 use rustle_core::ids::{IdAllocator, SessionId};
 use rustle_core::metrics::{CubicBezier, Motion, font_size, font_weight, size, spacing};
@@ -41,6 +42,7 @@ use rustle_ui::layout::{ResizeDrag, ResizeHandle, clamp_panel};
 use rustle_ui::list::{EmptyState, Status, TabSpec, TabStrip};
 use rustle_ui::overlay::{ToastKind, ToastStack, toast_stack};
 use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appearance};
+use rustle_update::UpdateState;
 
 use crate::actions::{
     ClosePane, CloseSession, CloseWindow, Minimize, NewIncognitoSession, NewSession, Quit,
@@ -53,7 +55,9 @@ use crate::jobs::center::JobCenter;
 use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
+use crate::settings_window;
 use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
+use crate::update::{ToastAction, UpdateCenter};
 
 use aliases::AliasTab;
 use history::History;
@@ -368,6 +372,7 @@ impl Workspace {
                 }
             }),
             cx.observe_global::<SettingsCenter>(|this: &mut Self, cx| this.follow_limits(cx)),
+            cx.observe_global::<UpdateCenter>(|_, cx| cx.notify()),
             cx.observe_global::<UiState>(|this: &mut Self, cx| {
                 let placeholder = cx.tr(Text::Search);
                 this.search
@@ -462,6 +467,28 @@ impl Workspace {
         let message = message.into();
         self.toasts
             .update(cx, |toasts, cx| toasts.push(kind, message, cx));
+    }
+
+    /// Shows a toast, with a button when an action is given.
+    ///
+    /// # Arguments
+    /// * `kind` - Info, success or error.
+    /// * `message` - The text.
+    /// * `action` - The button text and what it does, if any.
+    /// * `cx` - The view's context.
+    pub fn toast_with(
+        &mut self,
+        kind: ToastKind,
+        message: String,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        self.toasts.update(cx, |toasts, cx| match action {
+            Some((label, run)) => {
+                toasts.push_action(kind, message, label, move |_, cx| run(cx), cx)
+            }
+            None => toasts.push(kind, message, cx),
+        });
     }
 
     /// Saves the window frame and sidebar width once they stop changing.
@@ -1478,6 +1505,54 @@ impl Workspace {
         }
     }
 
+    /// Renders the title-bar button that shows an update is on offer, arriving or ready.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The button at the bar's right edge, or `None` when there is nothing to show or this copy cannot update itself.
+    fn render_update_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if UpdateCenter::refusal(cx).is_some() {
+            return None;
+        }
+        let language = cx.language();
+        let button = match UpdateCenter::state(cx) {
+            UpdateState::Available(_) => Button::new("titlebar-update", cx.tr(Text::UpdateNow))
+                .variant(ButtonVariant::Primary)
+                .icon(Icon::Update)
+                .on_click(|_, _, cx| UpdateCenter::update(cx)),
+            UpdateState::Downloading { release, received } => Button::new(
+                "titlebar-update",
+                format::update_downloading(language, *received, release.asset.size),
+            )
+            .on_click(|_, _, cx| settings_window::open_updates(cx)),
+            UpdateState::Verifying(release) => Button::new(
+                "titlebar-update",
+                format::update_downloading(language, release.asset.size, release.asset.size),
+            )
+            .on_click(|_, _, cx| settings_window::open_updates(cx)),
+            UpdateState::Ready { .. } => {
+                Button::new("titlebar-update", cx.tr(Text::RestartToUpdate))
+                    .variant(ButtonVariant::Primary)
+                    .icon(Icon::Update)
+                    .on_click(|_, _, cx| UpdateCenter::restart(cx))
+            }
+            _ => return None,
+        };
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(px(spacing::S8))
+                .flex()
+                .items_center()
+                .child(button.size(ButtonSize::Small))
+                .into_any_element(),
+        )
+    }
+
     /// Renders the pane area placeholder with its titlebar row.
     ///
     /// # Arguments
@@ -1529,7 +1604,9 @@ impl Workspace {
                             .text_color(theme.text.tertiary.hsla())
                             .child(div().truncate().child(title)),
                     )
-                    .when(collapsed, |el| el.child(div().w(px(size::CONTROL_SM)))),
+                    .when(collapsed, |el| el.child(div().w(px(size::CONTROL_SM))))
+                    .relative()
+                    .children(self.render_update_button(cx)),
             )
             .children(self.render_run_header(cx))
             .child(match self.render_tree(cx) {

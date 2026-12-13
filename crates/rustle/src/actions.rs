@@ -9,6 +9,7 @@ use crate::gallery;
 use crate::settings::SettingsCenter;
 use crate::settings_window;
 use crate::terminal::{ClearBuffer, ResetZoom, ToggleFrameStats, ZoomIn, ZoomOut};
+use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
 
 actions!(
@@ -41,6 +42,7 @@ actions!(
         ToggleClickSound,
         OpenGallery,
         OpenSettings,
+        CheckForUpdates,
         ResetAllData,
     ]
 );
@@ -49,7 +51,7 @@ actions!(
 ///
 /// # Arguments
 /// * `cx` - Application context.
-fn quit(cx: &mut App) {
+pub(crate) fn quit(cx: &mut App) {
     let asked = cx
         .windows()
         .into_iter()
@@ -90,6 +92,10 @@ pub fn register(cx: &mut App) {
     });
     cx.on_action(|_: &OpenGallery, cx: &mut App| gallery::open(cx));
     cx.on_action(|_: &OpenSettings, cx: &mut App| settings_window::open(cx));
+    cx.on_action(|_: &CheckForUpdates, cx: &mut App| {
+        UpdateCenter::check_now(cx);
+        settings_window::open_updates(cx);
+    });
 }
 
 /// Gives the keys that always quit, whatever the keymap says.
@@ -138,6 +144,7 @@ pub fn rebuild_menus(cx: &mut App) {
     let menus = [
         Menu::new(cx.tr(Text::MenuApp)).items([
             MenuItem::action(cx.tr(Text::Settings), OpenSettings),
+            MenuItem::action(cx.tr(Text::CheckForUpdates), CheckForUpdates),
             MenuItem::separator(),
             MenuItem::os_submenu(cx.tr(Text::MenuServices), SystemMenuType::Services),
             MenuItem::separator(),

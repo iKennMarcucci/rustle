@@ -1399,7 +1399,9 @@ impl Workspace {
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn dismiss_run_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.runs.confirm = None;
+        if matches!(self.runs.confirm.take(), Some(RunConfirm::Quit)) {
+            crate::update::UpdateCenter::cancel_restart(cx);
+        }
         self.focus_active(window, cx);
         cx.notify();
     }

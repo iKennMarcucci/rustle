@@ -12,6 +12,7 @@ use rustle_core::keymap::{Keymap, Shortcut};
 use rustle_core::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
 use rustle_core::settings::{SettingChange, Settings};
 use rustle_core::theme::{ThemeProblem, dark_base, light_base};
+use rustle_update::{MemoryRepo, UpdateMemory, Version};
 
 struct Scratch(PathBuf);
 
@@ -314,6 +315,28 @@ fn window_state_round_trips_and_is_clamped() {
 }
 
 #[test]
+fn update_memory_round_trips_beside_the_window_state() {
+    let scratch = Scratch::new("update");
+    let config = scratch.config();
+    assert_eq!(MemoryRepo::load(&config), UpdateMemory::default());
+    assert!(scratch.files().is_empty());
+    let kept = UpdateMemory {
+        last_check: Some(1_800_000_000),
+        etag: Some("W/\"abc\"".into()),
+        skipped: Version::parse("0.5.1"),
+        staged: Version::parse("0.5.2-rc.1"),
+    };
+    MemoryRepo::save(&config, &kept).unwrap();
+    assert_eq!(scratch.files(), vec!["state/update.toml"]);
+    assert_eq!(MemoryRepo::load(&config), kept);
+    WindowStateRepo::save(&config, &WindowState::default()).unwrap();
+    assert_eq!(MemoryRepo::load(&config), kept);
+    let (fs, broken) = memory();
+    fs.fail_with(Some(io::ErrorKind::PermissionDenied));
+    assert!(MemoryRepo::save(&broken, &UpdateMemory::default()).is_err());
+}
+
+#[test]
 fn every_file_lives_under_the_two_folders_purge_removes() {
     let (_, config) = memory();
     for file in [
@@ -326,10 +349,8 @@ fn every_file_lives_under_the_two_folders_purge_removes() {
             "{file:?}"
         );
     }
-    assert!(
-        config
-            .path(&ConfigFile::WindowState)
-            .starts_with("/home/state")
-    );
+    for file in [ConfigFile::WindowState, ConfigFile::UpdateMemory] {
+        assert!(config.path(&file).starts_with("/home/state"), "{file:?}");
+    }
     assert_eq!(config.config_dir(), Path::new("/home/.config/rustle"));
 }

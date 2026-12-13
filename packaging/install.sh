@@ -3,6 +3,8 @@ set -euo pipefail
 
 repo="iKennMarcucci/rustle-macos"
 app="Rustle.app"
+bundle_id="io.github.ikennmarcucci.Rustle"
+pin="742fe139d693c606802212050e86d0a8fa71b382"
 version="${RUSTLE_VERSION:-}"
 download="${RUSTLE_DOWNLOAD_URL:-}"
 target="${RUSTLE_INSTALL_DIR:-}"
@@ -53,13 +55,17 @@ printf 'Downloading Rustle %s\n' "$version"
 curl -fL --progress-bar -o "$work/$dmg" "$base/$dmg" || fail "Could not download $dmg."
 curl -fsSL -o "$work/$dmg.sha256" "$base/$dmg.sha256" || fail "Could not download the checksum of $dmg."
 (cd "$work" && shasum -a 256 -c "$dmg.sha256" >/dev/null 2>&1) || fail "The download is damaged: its checksum does not match."
+codesign --verify --strict -R="certificate leaf = H\"$pin\"" "$work/$dmg" 2>/dev/null ||
+  fail "The download is not signed by Rustle's certificate. Versions before 0.5.0 are older than the certificate and cannot be installed with this script."
 
 mkdir "$mount"
 hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mount" "$work/$dmg" ||
   fail "Could not open the disk image."
 mounted=1
 [ -d "$mount/$app" ] || fail "The disk image has no $app."
-codesign --verify --deep --strict "$mount/$app" 2>/dev/null || fail "The app's signature is not valid."
+[ ! -L "$mount/$app" ] || fail "The disk image has no $app."
+codesign --verify --deep --strict -R="identifier \"$bundle_id\" and certificate leaf = H\"$pin\"" "$mount/$app" 2>/dev/null ||
+  fail "The app is not signed by Rustle's certificate."
 
 dest="$target/$app"
 staged="$target/.Rustle-installing.app"

@@ -4,6 +4,7 @@ mod limits;
 mod privacy;
 mod theme_editor;
 mod themes;
+mod updates;
 
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
@@ -36,6 +37,7 @@ use crate::actions::{
 };
 use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area, traffic_light_position};
 use crate::settings::SettingsCenter;
+use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
 
 const CONTEXT: &str = "Settings";
@@ -60,11 +62,12 @@ enum Section {
     Keyboard,
     Limits,
     Privacy,
+    Updates,
     Data,
 }
 
 impl Section {
-    const ALL: [Section; 8] = [
+    const ALL: [Section; 9] = [
         Section::General,
         Section::Appearance,
         Section::Themes,
@@ -72,6 +75,7 @@ impl Section {
         Section::Keyboard,
         Section::Limits,
         Section::Privacy,
+        Section::Updates,
         Section::Data,
     ];
 
@@ -88,6 +92,7 @@ impl Section {
             Section::Keyboard => Text::SectionKeyboard,
             Section::Limits => Text::SectionLimits,
             Section::Privacy => Text::SectionPrivacy,
+            Section::Updates => Text::UpdatesSection,
             Section::Data => Text::SectionData,
         }
     }
@@ -105,6 +110,7 @@ impl Section {
             Section::Keyboard => Icon::Keyboard,
             Section::Limits => Icon::Clock,
             Section::Privacy => Icon::Lock,
+            Section::Updates => Icon::Update,
             Section::Data => Icon::Folder,
         }
     }
@@ -126,20 +132,34 @@ pub fn bindings() -> Vec<KeyBinding> {
 /// # Arguments
 /// * `cx` - Application context.
 pub fn open(cx: &mut App) {
-    cx.defer(show);
+    cx.defer(|cx| show_at(cx, None));
+}
+
+/// Opens the Settings window on the Updates section.
+///
+/// # Arguments
+/// * `cx` - Application context.
+pub fn open_updates(cx: &mut App) {
+    cx.defer(|cx| show_at(cx, Some(Section::Updates)));
 }
 
 /// Opens the Settings window on the main window's display, or brings it forward when open.
 ///
 /// # Arguments
 /// * `cx` - Application context.
-fn show(cx: &mut App) {
+/// * `section` - The section to show, or `None` to keep the one shown.
+fn show_at(cx: &mut App, section: Option<Section>) {
     SettingsCenter::reread(cx);
     if let Some(handle) = cx
         .try_global::<SettingsWindow>()
         .and_then(|global| global.0)
         && handle
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |view, window, cx| {
+                if let Some(section) = section {
+                    view.show(section, window, cx);
+                }
+                window.activate_window()
+            })
             .is_ok()
     {
         return;
@@ -162,8 +182,14 @@ fn show(cx: &mut App) {
         inactive_frame_interval: None,
         ..Default::default()
     };
-    let opening = cx.open_window(options, |window, cx| {
-        cx.new(|cx| SettingsView::new(window, cx))
+    let opening = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| {
+            let mut view = SettingsView::new(window, cx);
+            if let Some(section) = section {
+                view.section = section;
+            }
+            view
+        })
     });
     cx.spawn(async move |cx| {
         if let Ok(handle) = opening.await {
@@ -323,6 +349,7 @@ impl SettingsView {
                 this.sync_limit_fields(cx);
                 cx.notify();
             }),
+            cx.observe_global::<UpdateCenter>(|_, cx| cx.notify()),
             cx.on_release(|_, cx| set_theme_preview(cx, None)),
         ];
         let focus = cx.focus_handle();
@@ -637,6 +664,7 @@ impl SettingsView {
             Section::Keyboard => self.render_keyboard(cx),
             Section::Limits => self.render_limits(cx),
             Section::Privacy => self.render_privacy(cx),
+            Section::Updates => self.render_updates(cx),
             Section::Data => self.render_data(cx),
         };
         let page = div()

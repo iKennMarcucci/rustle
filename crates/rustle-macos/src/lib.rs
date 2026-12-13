@@ -9,6 +9,7 @@ mod peer;
 mod preferences;
 mod secrets;
 mod time;
+mod update;
 
 pub use askpass::{AskpassListener, FALLBACK_ROOT, MAX_SOCKET_PATH, socket_roots, sweep_stale};
 pub use broker::{
@@ -27,3 +28,6 @@ pub use peer::{
 pub use preferences::MacSystemPreferences;
 pub use secrets::SecretWorker;
 pub use time::MacLocalTime;
+pub use update::{
+    BundleInstaller, CodesignVerifier, CurlDownloader, CurlFeed, MacBundleProbe, Relaunch,
+};
