@@ -1,6 +1,7 @@
 mod bundle;
 mod deps;
 mod fig;
+mod image;
 mod sign;
 mod size;
 mod util;

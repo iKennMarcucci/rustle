@@ -13,6 +13,8 @@
 	<string>Rustle</string>
 	<key>CFBundleName</key>
 	<string>Rustle</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>rustle</string>
 	<key>CFBundleIdentifier</key>
