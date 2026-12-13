@@ -27,7 +27,7 @@ pub fn report(gate: bool) -> XResult<()> {
         ))?
         .len();
     let app_bytes = dir_size(&app)?;
-    let dmg_bytes = fs::metadata(dist.join(dmg_name()))
+    let dmg_bytes = fs::metadata(dist.join(dmg_name()?))
         .ok()
         .map(|meta| meta.len());
     let specs_bytes = fs::metadata(root.join(SPECS_PATH))

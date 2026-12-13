@@ -291,7 +291,7 @@ fn session_env() -> Vec<(String, String)> {
         ("TERM_PROGRAM".to_string(), "Rustle".to_string()),
         (
             "TERM_PROGRAM_VERSION".to_string(),
-            env!("CARGO_PKG_VERSION").to_string(),
+            crate::version::VERSION.to_string(),
         ),
     ];
     if LOCALE_VARIABLES

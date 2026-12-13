@@ -3,13 +3,15 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::bundle::APP_NAME;
+use crate::bundle::{APP_NAME, dmg_name};
 use crate::util::{XResult, io_context, output, run, workspace_root};
 
 const IDENTITY_VARIABLE: &str = "RUSTLE_SIGN_IDENTITY";
 const KEYCHAIN_VARIABLE: &str = "RUSTLE_SIGN_KEYCHAIN";
 const PIN_FILE: &str = "packaging/signing-certificate.sha1";
 const BUNDLE_ID: &str = "io.github.ikennmarcucci.Rustle";
+const IMAGE_ID: &str = "io.github.ikennmarcucci.Rustle.dmg";
+const INSTALLER: &str = "packaging/install.sh";
 const PIN_LENGTH: usize = 40;
 
 /// Reads a signing variable, treating an empty value as unset.
@@ -68,6 +70,24 @@ pub fn sign(app: &Path, entitlements: &Path) -> XResult<()> {
         .arg(app))
 }
 
+/// Signs a disk image, by the identity the environment names or ad hoc, and verifies it.
+///
+/// # Arguments
+/// * `image` - Path of the disk image.
+///
+/// # Errors
+/// Returns an error when `codesign` fails to sign or verify.
+pub fn sign_image(image: &Path) -> XResult<()> {
+    let identity = identity_args(variable(IDENTITY_VARIABLE), variable(KEYCHAIN_VARIABLE));
+    run(Command::new("codesign")
+        .args(["--force", "--timestamp=none", "--identifier", IMAGE_ID])
+        .args(identity)
+        .arg(image))?;
+    run(Command::new("codesign")
+        .args(["--verify", "--strict", "--verbose=2"])
+        .arg(image))
+}
+
 /// Finds what is wrong with a pinned certificate hash.
 ///
 /// # Arguments
@@ -95,10 +115,35 @@ fn expected_requirement(pin: &str) -> String {
     format!("designated => identifier \"{BUNDLE_ID}\" and certificate leaf = H\"{pin}\"")
 }
 
-/// Checks that the built bundle is signed with the pinned certificate.
+/// Writes the requirement a disk image signed with the pinned certificate meets.
+///
+/// # Arguments
+/// * `pin` - The certificate's SHA-1 in lowercase hex.
+///
+/// # Returns
+/// The requirement text for `codesign -R`.
+fn image_requirement(pin: &str) -> String {
+    format!("=certificate leaf = H\"{pin}\"")
+}
+
+/// Reads the certificate hash the installer script checks downloads against.
+///
+/// # Arguments
+/// * `script` - The installer's text.
+///
+/// # Returns
+/// The value of its `pin=` line, if it has one.
+fn installer_pin(script: &str) -> Option<&str> {
+    script
+        .lines()
+        .find_map(|line| line.strip_prefix("pin=\""))
+        .and_then(|rest| rest.strip_suffix('"'))
+}
+
+/// Checks that the built bundle and its disk image are signed with the pinned certificate.
 ///
 /// # Errors
-/// Returns an error when the pin is missing or malformed, or the bundle's requirement differs.
+/// Returns an error when the pin is missing or malformed, the installer pins another hash, the bundle's requirement differs or the image fails the check.
 pub fn check() -> XResult<()> {
     let root = workspace_root();
     let pin = fs::read_to_string(root.join(PIN_FILE)).map_err(io_context("read the pin"))?;
@@ -106,19 +151,37 @@ pub fn check() -> XResult<()> {
     if let Some(problem) = pin_problem(pin) {
         return Err(problem);
     }
+    let script =
+        fs::read_to_string(root.join(INSTALLER)).map_err(io_context("read the installer"))?;
+    if installer_pin(&script) != Some(pin) {
+        return Err(format!(
+            "{INSTALLER} does not check downloads against {PIN_FILE}"
+        ));
+    }
     let app = root.join("dist").join(APP_NAME);
     let requirement = output(Command::new("codesign").args(["-d", "-r-"]).arg(&app))?;
     let expected = expected_requirement(pin);
-    if requirement.lines().any(|line| line.trim() == expected) {
-        println!("signature: {expected}");
-        Ok(())
-    } else {
-        Err(format!(
+    if !requirement.lines().any(|line| line.trim() == expected) {
+        return Err(format!(
             "{} is not signed with the pinned certificate: {}",
             app.display(),
             requirement.trim()
-        ))
+        ));
     }
+    println!("signature: {expected}");
+    let image = root.join("dist").join(dmg_name()?);
+    run(Command::new("codesign")
+        .args(["--verify", "--strict"])
+        .arg(format!("-R{}", image_requirement(pin)))
+        .arg(&image))
+    .map_err(|_| {
+        format!(
+            "{} is not signed with the pinned certificate",
+            image.display()
+        )
+    })?;
+    println!("image signature: certificate leaf = H\"{pin}\"");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -168,6 +231,24 @@ mod tests {
             expected_requirement(pin),
             "designated => identifier \"io.github.ikennmarcucci.Rustle\" and certificate leaf = H\"4db9561d5bacf98a5196ca05518f4ac2055dd312\""
         );
+    }
+
+    #[test]
+    fn the_image_requirement_names_the_pinned_leaf() {
+        assert_eq!(
+            image_requirement("4db9561d5bacf98a5196ca05518f4ac2055dd312"),
+            "=certificate leaf = H\"4db9561d5bacf98a5196ca05518f4ac2055dd312\""
+        );
+    }
+
+    #[test]
+    fn the_installer_checks_downloads_against_the_pinned_certificate() {
+        let root = workspace_root();
+        let pin = fs::read_to_string(root.join(PIN_FILE)).unwrap_or_default();
+        let script = fs::read_to_string(root.join(INSTALLER)).unwrap_or_default();
+        assert_eq!(pin_problem(pin.trim()), None);
+        assert_eq!(installer_pin(&script), Some(pin.trim()));
+        assert_eq!(installer_pin("pin=abc\nother=\"x\""), None);
     }
 
     #[test]

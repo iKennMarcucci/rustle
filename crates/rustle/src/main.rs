@@ -12,6 +12,7 @@ mod remote;
 mod settings;
 mod settings_window;
 mod terminal;
+mod version;
 mod workspace;
 
 use gpui::{
