@@ -548,6 +548,12 @@ pub enum Text {
     RedactEmpty,
     RedactTooShort,
     RedactDuplicate,
+    JobStoreUnavailable,
+    HostStoreUnavailable,
+    JobGone,
+    RunGone,
+    HostGone,
+    MenuServices,
     BuiltinRulesTitle,
     BuiltinRulesDescription,
     RuleAws,
@@ -1111,6 +1117,12 @@ fn english(key: Text) -> &'static str {
         Text::RedactEmpty => "No hidden texts yet",
         Text::RedactTooShort => "Use at least two characters on one line",
         Text::RedactDuplicate => "Already in the list",
+        Text::JobStoreUnavailable => "Can't open the job store",
+        Text::HostStoreUnavailable => "Can't open the host store",
+        Text::JobGone => "The job no longer exists",
+        Text::RunGone => "The run no longer exists",
+        Text::HostGone => "The host no longer exists",
+        Text::MenuServices => "Services",
         Text::BuiltinRulesTitle => "Always Hidden",
         Text::BuiltinRulesDescription => "Built in; they can’t be turned off.",
         Text::RuleAws => "AWS access keys",
@@ -1674,6 +1686,12 @@ fn spanish(key: Text) -> &'static str {
         Text::RedactEmpty => "Aún no hay textos ocultos",
         Text::RedactTooShort => "Usa al menos dos caracteres en una línea",
         Text::RedactDuplicate => "Ya está en la lista",
+        Text::JobStoreUnavailable => "No se puede abrir el almacén de tareas",
+        Text::HostStoreUnavailable => "No se puede abrir el almacén de hosts",
+        Text::JobGone => "La tarea ya no existe",
+        Text::RunGone => "La ejecución ya no existe",
+        Text::HostGone => "El host ya no existe",
+        Text::MenuServices => "Servicios",
         Text::BuiltinRulesTitle => "Siempre ocultos",
         Text::BuiltinRulesDescription => "Incluidos; no se pueden desactivar.",
         Text::RuleAws => "Claves de acceso de AWS",
@@ -1704,7 +1722,79 @@ fn spanish(key: Text) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
+
+    const SOURCE: &str = include_str!("i18n.rs");
+
+    const SAME_IN_BOTH: [&str; 18] = [
+        "AppName",
+        "TabControl",
+        "TabAlias",
+        "MenuApp",
+        "MenuTerminal",
+        "JobVariables",
+        "StepPlaceholder",
+        "TriggerManual",
+        "ScheduleCron",
+        "CronPlaceholder",
+        "HostAddress",
+        "IdentityPlaceholder",
+        "HostsSection",
+        "SectionGeneral",
+        "StatusError",
+        "UnitMegabytes",
+        "CategoryApp",
+        "CategoryTerminal",
+    ];
+
+    fn between<'a>(start: &str, end: &str) -> &'a str {
+        let from = SOURCE.find(start).unwrap();
+        let to = from + SOURCE[from..].find(end).unwrap();
+        &SOURCE[from..to]
+    }
+
+    fn variants() -> Vec<&'static str> {
+        between("pub enum Text {", "\n}")
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(','))
+            .collect()
+    }
+
+    fn catalog(start: &str, end: &str) -> HashMap<&'static str, &'static str> {
+        between(start, end)
+            .split("Text::")
+            .skip(1)
+            .filter_map(|arm| {
+                let (name, rest) = arm.split_once(" =>")?;
+                let literal = &rest[rest.find('"')? + 1..];
+                let close = literal
+                    .char_indices()
+                    .find(|&(at, ch)| ch == '"' && !literal[..at].ends_with('\\'))?
+                    .0;
+                Some((name, &literal[..close]))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_text_is_translated_unless_it_reads_the_same_in_both() {
+        let keys = variants();
+        let english = catalog("fn english(", "fn spanish(");
+        let spanish = catalog("fn spanish(", "mod tests {");
+        assert!(keys.len() > 400, "{}", keys.len());
+        assert_eq!(english.len(), keys.len());
+        assert_eq!(spanish.len(), keys.len());
+        assert_eq!(english["Cancel"], text(Language::En, Text::Cancel));
+        assert_eq!(spanish["Cancel"], text(Language::Es, Text::Cancel));
+        let same: Vec<&str> = keys
+            .iter()
+            .copied()
+            .filter(|key| english[key] == spanish[key])
+            .collect();
+        assert_eq!(same, SAME_IN_BOTH);
+    }
 
     #[test]
     fn picks_first_supported_language() {

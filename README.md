@@ -31,6 +31,23 @@ Rustle no está notarizado por Apple. Las instrucciones de instalación se publi
 
 Las versiones publicadas se firman con un certificado propio de Rustle (autofirmado). macOS no lo reconoce como desarrollador identificado, así que la primera apertura pide la misma aprobación que una app sin notarizar. A cambio, el Llavero reconoce cada actualización como la misma app: los secretos guardados siguen disponibles sin volver a preguntar.
 
+## Ajustes
+
+Abre la ventana de ajustes con `⌘,` (menú **Rustle → Ajustes…**). Cada cambio se guarda al momento en archivos de texto que también puedes editar a mano; Rustle los vuelve a leer cuando regresas a la app.
+
+| Archivo | Qué guarda |
+|---|---|
+| `~/.config/rustle/config.toml` | Idioma, sonido de clic, modo claro u oscuro y tema de cada modo, bloques compactos, fuente (familia, tamaño, interlineado y ligaduras), forma y parpadeo del cursor, límites de almacenamiento de sesiones y tareas, y los textos que se ocultan al guardar. |
+| `~/.config/rustle/keymap.toml` | Los atajos de teclado que cambiaste. Lo que no aparece aquí usa el atajo por defecto. |
+| `~/.config/rustle/themes/` | Tus temas: los que creas o duplicas en **Temas** y los que importas de Warp. |
+| `~/Library/Application Support/io.github.ikennmarcucci.Rustle/state.toml` | Tamaño y posición de la ventana, la pantalla donde estaba y el ancho de la barra lateral. |
+
+Si una línea no se puede usar, Rustle la ignora, conserva el resto del archivo y te avisa con la línea y el motivo.
+
+**Límites:** cuando bajas un límite y eso borra sesiones o ejecuciones guardadas, Rustle te dice cuántas y cuánto espacio libera antes de hacerlo. Las sesiones abiertas o fijadas y las ejecuciones en marcha nunca se borran.
+
+**Privacidad:** además de las claves y tokens que Rustle oculta siempre, puedes añadir textos o prefijos (terminados en `*`, como `sk_live_*`). Se ocultan en lo que se guarde desde ese momento; lo ya guardado no se reescribe. Las entradas se guardan como texto en `config.toml`, así que no escribas un secreto completo.
+
 ## Compilar desde el código fuente
 
 Necesitas Rust estable 1.100 o superior y Xcode con el componente Metal Toolchain:

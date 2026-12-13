@@ -4,6 +4,7 @@ use std::sync::Arc;
 use futures::channel::oneshot;
 use gpui::{App, Global, Task};
 use rustle_core::format::keychain_label;
+use rustle_core::i18n::{Text, text};
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{Secret, SecretError, SecretId};
 use rustle_macos::SecretWorker;
@@ -12,12 +13,11 @@ use rustle_remote::{
 };
 use rustle_session::Library;
 use rustle_store::SqliteStore;
+use rustle_ui::state::UiExt;
 
 use crate::jobs::center::Load;
 use crate::recorder::{Recorder, random_bytes};
 use crate::remote::ssh_config::read_ssh_config;
-
-const UNAVAILABLE: &str = "the host store is not available";
 
 type Reply<T> = oneshot::Receiver<Result<(Vec<Host>, T), HostStoreError>>;
 
@@ -337,17 +337,21 @@ impl HostCenter {
         work: impl FnOnce(&mut SqliteStore) -> Result<T, HostStoreError> + Send + 'static,
     ) -> Task<Result<T, String>> {
         let reply = Self::query(cx, work);
+        let language = cx.language();
         cx.spawn(async move |cx| {
             let Some(reply) = reply else {
-                return Err(UNAVAILABLE.to_string());
+                return Err(text(language, Text::HostStoreUnavailable).to_string());
             };
             match reply.await {
                 Ok(Ok((hosts, value))) => {
                     cx.update(|cx| Self::set_hosts(cx, hosts));
                     Ok(value)
                 }
+                Ok(Err(HostStoreError::UnknownHost)) => {
+                    Err(text(language, Text::HostGone).to_string())
+                }
                 Ok(Err(error)) => Err(error.to_string()),
-                Err(_) => Err(UNAVAILABLE.to_string()),
+                Err(_) => Err(text(language, Text::HostStoreUnavailable).to_string()),
             }
         })
     }

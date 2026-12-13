@@ -139,7 +139,7 @@ pub fn rebuild_menus(cx: &mut App) {
         Menu::new(cx.tr(Text::MenuApp)).items([
             MenuItem::action(cx.tr(Text::Settings), OpenSettings),
             MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::os_submenu(cx.tr(Text::MenuServices), SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action(cx.tr(Text::ResetAllData), ResetAllData),
             MenuItem::separator(),

@@ -3,18 +3,18 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 use gpui::{App, Global, Task};
+use rustle_core::i18n::{Language, Text, text};
 use rustle_jobs::{Job, JobStore, JobStoreError, JobUid, RunSummary, RunUid, Skipped, list_order};
 use rustle_macos::MacLocalTime;
 use rustle_session::Library;
 use rustle_store::SqliteStore;
 use rustle_term::Block;
+use rustle_ui::state::UiExt;
 
 use super::live::{LogTexts, log_blocks};
 use super::scheduler::{SEEN_KEY, closed_gap, skipped_entry};
 use crate::limits::run_retention;
 use crate::recorder::{Recorder, now_ms, random_bytes};
-
-const UNAVAILABLE: &str = "the job store is not available";
 
 type RunMap = HashMap<JobUid, Arc<[RunSummary]>>;
 type Stored = (Vec<Job>, RunMap);
@@ -47,18 +47,30 @@ impl Global for JobCenter {}
 ///
 /// # Arguments
 /// * `error` - The failure.
+/// * `language` - The display language; the system's own messages stay as they came.
 ///
 /// # Returns
 /// The detail line.
-pub fn failure_text(error: &JobStoreError) -> String {
+pub fn failure_text(error: &JobStoreError, language: Language) -> String {
     match error {
         JobStoreError::Io(message)
         | JobStoreError::Database(message)
         | JobStoreError::Corrupt(message)
         | JobStoreError::Residue(message) => message.clone(),
-        JobStoreError::UnknownJob => "the job no longer exists".to_string(),
-        JobStoreError::UnknownRun => "the run no longer exists".to_string(),
+        JobStoreError::UnknownJob => text(language, Text::JobGone).to_string(),
+        JobStoreError::UnknownRun => text(language, Text::RunGone).to_string(),
     }
+}
+
+/// Says the job store can't be reached.
+///
+/// # Arguments
+/// * `language` - The display language.
+///
+/// # Returns
+/// The detail line.
+fn unavailable(language: Language) -> String {
+    text(language, Text::JobStoreUnavailable).to_string()
 }
 
 /// Sorts jobs as the list shows them.
@@ -219,17 +231,18 @@ impl JobCenter {
         work: impl FnOnce(&mut SqliteStore) -> Result<T, JobStoreError> + Send + 'static,
     ) -> Task<Result<T, String>> {
         let reply = Self::query(cx, work);
+        let language = cx.language();
         cx.spawn(async move |cx| {
             let Some(reply) = reply else {
-                return Err(UNAVAILABLE.to_string());
+                return Err(unavailable(language));
             };
             match reply.await {
                 Ok(Ok((stored, value))) => {
                     cx.update(|cx| Self::set(cx, stored));
                     Ok(value)
                 }
-                Ok(Err(error)) => Err(failure_text(&error)),
-                Err(_) => Err(UNAVAILABLE.to_string()),
+                Ok(Err(error)) => Err(failure_text(&error, language)),
+                Err(_) => Err(unavailable(language)),
             }
         })
     }
@@ -465,13 +478,14 @@ impl JobCenter {
                 })
             })
         });
+        let language = cx.language();
         cx.background_executor().spawn(async move {
             let Some(reply) = reply else {
-                return Err(UNAVAILABLE.to_string());
+                return Err(unavailable(language));
             };
             match reply.await {
-                Ok(result) => result.map_err(|error| failure_text(&error)),
-                Err(_) => Err(UNAVAILABLE.to_string()),
+                Ok(result) => result.map_err(|error| failure_text(&error, language)),
+                Err(_) => Err(unavailable(language)),
             }
         })
     }
@@ -518,12 +532,23 @@ mod tests {
     fn new_ids_differ_and_failures_read_as_text() {
         assert_ne!(new_job_uid(), new_job_uid());
         assert_eq!(
-            failure_text(&JobStoreError::Database("disk I/O error".to_string())),
+            failure_text(
+                &JobStoreError::Database("disk I/O error".to_string()),
+                Language::Es
+            ),
             "disk I/O error"
         );
         assert_eq!(
-            failure_text(&JobStoreError::UnknownJob),
-            "the job no longer exists"
+            failure_text(&JobStoreError::UnknownJob, Language::En),
+            "The job no longer exists"
+        );
+        assert_eq!(
+            failure_text(&JobStoreError::UnknownRun, Language::Es),
+            "La ejecución ya no existe"
+        );
+        assert_eq!(
+            unavailable(Language::Es),
+            "No se puede abrir el almacén de tareas"
         );
     }
 }
