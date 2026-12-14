@@ -182,7 +182,15 @@ pub fn complete(request: &Request<'_>, sources: &dyn Sources) -> Option<Completi
                 query = value;
                 if let Some(arg) = option.args.first() {
                     let root = context.node.root();
-                    found = value_candidates(arg, root, &query, request, sources, &mut generators);
+                    found = value_candidates(
+                        arg,
+                        root,
+                        false,
+                        &query,
+                        request,
+                        sources,
+                        &mut generators,
+                    );
                 }
             } else {
                 found = spec_candidates(&context, &query, request, sources, &mut generators);
@@ -284,6 +292,7 @@ fn spec_candidates(
         return value_candidates(
             arg,
             context.node.root(),
+            false,
             query,
             request,
             sources,
@@ -321,6 +330,7 @@ fn spec_candidates(
         found.extend(value_candidates(
             arg,
             context.node.root(),
+            true,
             query,
             request,
             sources,
@@ -393,6 +403,7 @@ fn suggestion_candidate(suggestion: &Suggestion) -> Option<Candidate> {
 /// # Arguments
 /// * `arg` - The argument.
 /// * `root` - The command's spec, for the generators Rustle provides itself.
+/// * `positional` - Whether the argument is a positional one rather than an option's value.
 /// * `query` - The typed value.
 /// * `request` - The request, for paths.
 /// * `sources` - Commands, files and generator output.
@@ -403,6 +414,7 @@ fn suggestion_candidate(suggestion: &Suggestion) -> Option<Candidate> {
 fn value_candidates(
     arg: &Arg,
     root: &Spec,
+    positional: bool,
     query: &str,
     request: &Request<'_>,
     sources: &dyn Sources,
@@ -417,7 +429,15 @@ fn value_candidates(
         found.extend(command_candidates(query, request, sources));
     }
     let mut templates = arg.templates;
+    let known = generate::builtin_templates(root, arg);
+    templates.files |= known.files;
+    templates.folders |= known.folders;
     let builtin = generate::builtin(root, arg);
+    let computed = arg
+        .generators
+        .iter()
+        .chain(&builtin)
+        .any(generate::runnable);
     for generator in arg.generators.iter().chain(&builtin) {
         templates.files |= generator.templates.files;
         templates.folders |= generator.templates.folders;
@@ -438,8 +458,32 @@ fn value_candidates(
     }
     if templates.files || templates.folders {
         found.extend(path_candidates(query, request, sources, !templates.files));
+    } else if looks_like_path(query) || (positional && !computed && has_no_values(arg)) {
+        found.extend(path_candidates(query, request, sources, false));
     }
     found
+}
+
+/// Tells whether a typed word is plainly a path.
+///
+/// # Arguments
+/// * `query` - The typed word.
+///
+/// # Returns
+/// True when it holds a `/`, as a path from the root, the home folder or a relative folder does.
+fn looks_like_path(query: &str) -> bool {
+    query.contains('/')
+}
+
+/// Tells whether an argument names no values of its own, as when its spec lists them in code Rustle cannot run.
+///
+/// # Arguments
+/// * `arg` - The argument.
+///
+/// # Returns
+/// True when it is not a command and has no visible suggestion; files and folders are offered then, as shells do.
+fn has_no_values(arg: &Arg) -> bool {
+    !arg.command && arg.suggestions.iter().all(|suggestion| suggestion.hidden)
 }
 
 /// Lists the files and folders that complete a path.

@@ -174,6 +174,63 @@ mod tests {
         assert_eq!(completion.items[0].insert, "main.rs ");
         fs::remove_dir_all(&folder).unwrap();
     }
+    #[test]
+    fn real_specs_offer_folders_for_cd_and_files_for_scripts() {
+        let folder = std::env::temp_dir().join(format!("rustle-paths-{}", std::process::id()));
+        fs::create_dir_all(folder.join("Applications")).unwrap();
+        fs::write(folder.join("notes.txt"), "x").unwrap();
+        let cache = FileCache::default();
+        let commands = Commands::default();
+        let outputs = Outputs::default();
+        let sources = AppSources {
+            commands: &commands,
+            files: &cache,
+            outputs: &outputs,
+            cwd: &folder,
+        };
+        let first = |text: &str| {
+            let request = Request {
+                text,
+                cursor: text.len(),
+                cwd: &folder,
+                home: &folder,
+                comments: true,
+            };
+            complete(&request, &sources)
+                .unwrap()
+                .items
+                .first()
+                .map(|item| (item.kind, item.insert.clone()))
+        };
+        assert_eq!(
+            first("cd Ap"),
+            Some((Kind::Folder, "Applications/".to_string()))
+        );
+        assert_eq!(first("cd no"), None);
+        assert_eq!(
+            first("cd ~/Ap"),
+            Some((Kind::Folder, "~/Applications/".to_string()))
+        );
+        assert_eq!(
+            first("pushd Ap"),
+            Some((Kind::Folder, "Applications/".to_string()))
+        );
+        assert_eq!(
+            first("python3 no"),
+            Some((Kind::File, "notes.txt ".to_string()))
+        );
+        assert_eq!(
+            first("node no"),
+            Some((Kind::File, "notes.txt ".to_string()))
+        );
+        assert_eq!(
+            first("ls Ap"),
+            Some((Kind::Folder, "Applications/".to_string()))
+        );
+        assert_eq!(first("git commit -m no"), None);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
     struct Listed(Vec<String>);
 
     impl PathScanner for Listed {

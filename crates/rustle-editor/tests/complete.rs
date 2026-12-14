@@ -167,6 +167,25 @@ fn fake() -> Fake {
     dotnet.subcommands = vec![build];
     let mut loaded = sub(&["build"]);
     loaded.options = vec![option(&["--configuration", "-c"], vec![Arg::default()])];
+    let mut cd = sub(&["cd"]);
+    cd.args = vec![Arg {
+        suggestions: vec![
+            Suggestion {
+                hidden: true,
+                ..values(&["-"]).remove(0)
+            },
+            Suggestion {
+                hidden: true,
+                ..values(&["~"]).remove(0)
+            },
+        ],
+        ..Arg::default()
+    }];
+    let mut python = sub(&["python"]);
+    python.args = vec![Arg {
+        name: Some(s("file")),
+        ..Arg::default()
+    }];
     let mut sudo = sub(&["sudo"]);
     sudo.args = vec![Arg {
         command: true,
@@ -177,6 +196,8 @@ fn fake() -> Fake {
         ("dotnet", dotnet),
         ("dotnet/dotnet-build", loaded),
         ("sudo", sudo),
+        ("cd", cd),
+        ("python", python),
     ]
     .into_iter()
     .map(|(key, spec)| (s(key), Arc::new(spec)))
@@ -330,6 +351,20 @@ fn paths_complete_with_folders_hidden_files_home_and_quoting() {
     assert_eq!(labels("echo hi > R"), ["README.md"]);
     assert_eq!(labels("echo hi 2>R"), ["README.md"]);
     assert_eq!(inserts("./s"), ["./src/"]);
+}
+
+#[test]
+fn paths_are_offered_where_a_spec_names_no_values_or_a_path_is_typed() {
+    assert_eq!(labels("cd "), ["src/"]);
+    assert_eq!(inserts("cd s"), ["src/"]);
+    assert_eq!(inserts("cd ~/Do"), ["~/Documents/"]);
+    assert_eq!(labels("cd src/"), Vec::<String>::new());
+    assert_eq!(inserts("python R"), ["README.md "]);
+    assert_eq!(labels("python src/"), ["lib.rs", "main.rs"]);
+    assert!(!labels("git checkout ").contains(&s("README.md")));
+    assert!(labels("git checkout ./").contains(&s("src/")));
+    assert_eq!(inserts("git checkout ./s"), ["./src/"]);
+    assert!(!labels("sudo ").contains(&s("README.md")));
 }
 
 #[test]
