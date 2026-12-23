@@ -1,9 +1,13 @@
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/probe.rs"]
+#[allow(unsafe_code)]
+mod probe;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -130,36 +134,36 @@ fn terminal(size: PtySize) -> Terminal {
     Terminal::new(grid, palette, 10_000)
 }
 
-fn build_folder() -> &'static Path {
-    static FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
+fn bring_console_host() {
+    static HOST: Once = Once::new();
+    HOST.call_once(|| {
         let tests = std::env::current_exe().unwrap();
-        let folder = tests
+        let host = tests
             .ancestors()
-            .find(|folder| folder.join("conpty").is_dir() && folder.join("examples").is_dir())
-            .expect("run `cargo xtask fetch-conpty` and build the examples first");
-        bring_console_host(&folder.join("conpty"), &tests.with_file_name("conpty"));
-        folder.to_path_buf()
-    });
-    &FOLDER
-}
-
-fn bring_console_host(from: &Path, to: &Path) {
-    for version in std::fs::read_dir(from).unwrap().flatten() {
-        let place = to.join(version.file_name());
-        std::fs::create_dir_all(&place).unwrap();
-        for file in std::fs::read_dir(version.path()).unwrap().flatten() {
-            let copy = place.join(file.file_name());
-            if !copy.is_file() {
-                std::fs::copy(file.path(), copy).unwrap();
+            .skip(2)
+            .map(|folder| folder.join("conpty"))
+            .find(|folder| folder.is_dir())
+            .expect("run `cargo xtask fetch-conpty` first");
+        for version in std::fs::read_dir(host).unwrap().flatten() {
+            let place = tests.with_file_name("conpty").join(version.file_name());
+            std::fs::create_dir_all(&place).unwrap();
+            for file in std::fs::read_dir(version.path()).unwrap().flatten() {
+                let copy = place.join(file.file_name());
+                if !copy.is_file() {
+                    std::fs::copy(file.path(), copy).unwrap();
+                }
             }
         }
-    }
+    });
 }
 
-fn probe() -> PathBuf {
-    let program = build_folder().join("examples").join("console_probe.exe");
-    assert!(program.is_file(), "{}", program.display());
-    program
+fn probe_spec(words: &str) -> SpawnSpec {
+    let (program, args, variable) = probe::command(words);
+    SpawnSpec {
+        args,
+        env: vec![variable],
+        ..spec(&program, &[])
+    }
 }
 
 fn spec(program: &Path, args: &[&str]) -> SpawnSpec {
@@ -176,7 +180,7 @@ fn spec(program: &Path, args: &[&str]) -> SpawnSpec {
 }
 
 fn start(spec: SpawnSpec) -> Session {
-    build_folder();
+    bring_console_host();
     let raw = Arc::new(Mutex::new(Vec::new()));
     let screen = Arc::new(Mutex::new(terminal(spec.size)));
     let (raw_sink, screen_sink) = (Arc::clone(&raw), Arc::clone(&screen));
@@ -206,8 +210,8 @@ fn start(spec: SpawnSpec) -> Session {
     }
 }
 
-fn run(args: &[&str]) -> Session {
-    start(spec(&probe(), args))
+fn run(words: &str) -> Session {
+    start(probe_spec(words))
 }
 
 fn gone(pids: &[u32]) {
@@ -218,15 +222,20 @@ fn gone(pids: &[u32]) {
 }
 
 #[test]
+fn probe_entry() {
+    probe::run();
+}
+
+#[test]
 fn the_bundled_console_host_runs() {
-    let session = run(&["sleep"]);
+    let session = run("sleep");
     assert_eq!(session.handle.console_host(), ConsoleHost::Bundled);
     session.wait_for("ready");
 }
 
 #[test]
 fn five_megabytes_arrive_whole_before_the_exit_code() {
-    let session = run(&["flood", &FLOOD_LINES.to_string(), "7"]);
+    let session = run(&format!("flood {FLOOD_LINES} 7"));
     assert_eq!(session.exit_code(), 7);
     let at_exit = session.raw.lock().unwrap().len();
     session.wait_closed();
@@ -257,7 +266,7 @@ fn exit_codes_keep_all_32_bits() {
         ("4294967295", -1),
         ("3221225786", INTERRUPTED),
     ] {
-        let session = run(&["exit", code]);
+        let session = run(&format!("exit {code}"));
         assert_eq!(session.exit_code(), expected, "{code}");
         session.wait_closed();
     }
@@ -277,7 +286,7 @@ fn a_missing_program_is_an_error() {
 
 #[test]
 fn the_program_sees_its_size_and_every_change() {
-    let session = run(&["size"]);
+    let session = run("size");
     session.wait_for("size 100x30");
     for (cols, rows) in [(132, 40), (60, 12), (100, 30)] {
         let grid = GridSize {
@@ -300,15 +309,15 @@ fn environment_and_folder_reach_the_program() {
         .unwrap()
         .join(format!("rustle ñ pty {}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    let mut wanted = spec(&probe(), &["show", "Rustle_Prueba"]);
+    let mut wanted = probe_spec("show Rustle_Prueba");
     wanted.cwd = folder.clone();
-    wanted.env = vec![
+    wanted.env.extend([
         ("RUSTLE_PRUEBA".to_string(), "acentos áé y 🚀".to_string()),
         (
             "SystemRoot".to_string(),
             std::env::var("SystemRoot").unwrap(),
         ),
-    ];
+    ]);
     wanted.clear_env = true;
     let session = start(wanted);
     assert_eq!(session.exit_code(), 0);
@@ -318,13 +327,13 @@ fn environment_and_folder_reach_the_program() {
     let name = folder.file_name().unwrap().to_str().unwrap();
     assert!(screen.contains(&format!("{name}]")), "{screen}");
     assert!(!screen.contains(r"\\?\"), "{screen}");
-    assert!(screen.contains("[2]"), "{screen}");
+    assert!(screen.contains("[3]"), "{screen}");
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]
 fn ctrl_c_interrupts_the_program() {
-    let session = run(&["sleep"]);
+    let session = run("sleep");
     session.wait_for("ready");
     assert!(session.handle.write(vec![0x03]));
     assert_eq!(session.exit_code(), INTERRUPTED);
@@ -332,7 +341,7 @@ fn ctrl_c_interrupts_the_program() {
 
 #[test]
 fn typed_text_arrives_in_utf8() {
-    let session = run(&["lines"]);
+    let session = run("lines");
     session.wait_for("ready");
     assert!(session.handle.write("áéíóú ñ ¿ € 🚀\r".as_bytes().to_vec()));
     let bytes = "áéíóú ñ ¿ € 🚀".len();
@@ -341,7 +350,7 @@ fn typed_text_arrives_in_utf8() {
 
 #[test]
 fn killing_ends_a_tree_of_three_processes() {
-    let session = run(&["tree", "2"]);
+    let session = run("tree 2");
     let pids = ["pid2", "pid1", "pid0"].map(|name| session.pid(name));
     let tree = session.handle.tree().clone();
     assert_eq!(pids[0], session.handle.pid());
@@ -361,7 +370,7 @@ fn killing_ends_a_tree_of_three_processes() {
 
 #[test]
 fn stopping_closes_every_program_that_listens() {
-    let session = run(&["tree", "2"]);
+    let session = run("tree 2");
     let pids = ["pid2", "pid1", "pid0"].map(|name| session.pid(name));
     let started = Instant::now();
     session.handle.tree().terminate().unwrap();
@@ -374,7 +383,7 @@ fn stopping_closes_every_program_that_listens() {
 
 #[test]
 fn five_programs_that_ignore_the_close_are_killed_after_the_grace() {
-    let session = run(&["stubborn", "4"]);
+    let session = run("stubborn 4");
     let first = session.pid("pid4");
     wait_until(
         || session.text().matches("pid0=").count() == 4,
@@ -397,7 +406,7 @@ fn five_programs_that_ignore_the_close_are_killed_after_the_grace() {
 
 #[test]
 fn a_paused_tree_prints_nothing_and_goes_on_when_resumed() {
-    let session = run(&["tree", "2"]);
+    let session = run("tree 2");
     session.pid("pid0");
     session.wait_for("tick0");
     let ticks = |level: usize| session.text().matches(&format!("tick{level}")).count();
@@ -422,7 +431,7 @@ fn a_paused_tree_prints_nothing_and_goes_on_when_resumed() {
 #[test]
 fn closing_while_the_program_prints_never_hangs() {
     for _ in 0..5 {
-        let session = run(&["forever"]);
+        let session = run("forever");
         session.wait_for("yyyy");
         let Session {
             handle,
@@ -442,7 +451,7 @@ fn closing_while_the_program_prints_never_hangs() {
 
 #[test]
 fn closing_ends_a_first_program_that_ignores_it() {
-    let session = run(&["stubborn", "0"]);
+    let session = run("stubborn 0");
     let pid = session.pid("pid0");
     let Session {
         handle,
@@ -458,17 +467,15 @@ fn closing_ends_a_first_program_that_ignores_it() {
 
 #[test]
 fn closing_leaves_programs_with_their_own_window_open() {
-    let session = start(spec(
-        &system32("cmd.exe"),
-        &[
-            "/d",
-            "/c",
-            &format!(
-                "start \"\" /min \"{}\" sleep& ping -n 60 127.0.0.1",
-                probe().display()
-            ),
-        ],
-    ));
+    let mut wanted = probe_spec("sleep");
+    let window = format!(
+        "start \"\" /min \"{}\" {}& ping -n 60 127.0.0.1",
+        wanted.program.display(),
+        wanted.args.join(" ")
+    );
+    wanted.program = system32("cmd.exe");
+    wanted.args = ["/d", "/c", &window].map(str::to_string).into();
+    let session = start(wanted);
     session.wait_for("127.0.0.1");
     let tree = session.handle.tree().clone();
     let first = session.handle.pid();
@@ -551,12 +558,31 @@ fn git_bash_speaks_utf8_both_ways() {
 
 fn captured(argv: &[&str], timeout: Duration, limit: usize) -> (Option<Vec<u8>>, Duration) {
     let argv: Vec<String> = argv.iter().map(|word| word.to_string()).collect();
-    let env = vec![("RUSTLE_CAPTURE".to_string(), "sí".to_string())];
+    captured_with(&argv, &[], timeout, limit)
+}
+
+fn probed(words: &str, timeout: Duration, limit: usize) -> (Option<Vec<u8>>, Duration) {
+    let (program, args, variable) = probe::command(words);
+    let mut argv = vec![program.to_str().unwrap().to_string()];
+    argv.extend(args);
+    let env = [
+        variable,
+        ("RUSTLE_CAPTURE".to_string(), "sí 🚀".to_string()),
+    ];
+    captured_with(&argv, &env, timeout, limit)
+}
+
+fn captured_with(
+    argv: &[String],
+    env: &[(String, String)],
+    timeout: Duration,
+    limit: usize,
+) -> (Option<Vec<u8>>, Duration) {
     let started = Instant::now();
     let output = capture(&Capture {
-        argv: &argv,
+        argv,
         cwd: &std::env::temp_dir(),
-        env: &env,
+        env,
         timeout,
         limit,
     });
@@ -565,14 +591,12 @@ fn captured(argv: &[&str], timeout: Duration, limit: usize) -> (Option<Vec<u8>>,
 
 #[test]
 fn hidden_programs_give_their_output_and_have_no_input() {
-    let probe = probe();
-    let probe = probe.to_str().unwrap();
-    let (output, _) = captured(&[probe, "show", "RUSTLE_CAPTURE"], TIMEOUT, 4096);
+    let (output, _) = probed("show RUSTLE_CAPTURE", TIMEOUT, 4096);
     let output = String::from_utf8(output.unwrap()).unwrap();
-    assert!(output.starts_with("[sí]\n["), "{output}");
-    let (output, _) = captured(&[probe, "stdin"], TIMEOUT, 4096);
-    assert_eq!(output.unwrap(), b"true 0\n");
-    let (failed, _) = captured(&[probe, "exit", "3"], TIMEOUT, 4096);
+    assert!(output.contains("[sí 🚀]\n["), "{output}");
+    let (output, _) = probed("stdin", TIMEOUT, 4096);
+    assert!(output.unwrap().ends_with(b"true 0\n"));
+    let (failed, _) = probed("exit 3", TIMEOUT, 4096);
     assert!(failed.is_none());
     let (missing, _) = captured(&["no-such-tool-42"], TIMEOUT, 4096);
     assert!(missing.is_none());
@@ -582,12 +606,10 @@ fn hidden_programs_give_their_output_and_have_no_input() {
 
 #[test]
 fn hidden_programs_are_killed_with_their_tree_at_the_deadline() {
-    let probe = probe();
-    let probe = probe.to_str().unwrap();
-    let (output, elapsed) = captured(&[probe, "tree", "2"], Duration::from_millis(500), 1 << 20);
+    let (output, elapsed) = probed("tree 2", Duration::from_millis(500), 1 << 20);
     assert!(output.is_none());
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
-    let (output, elapsed) = captured(&[probe, "forever"], TIMEOUT, 4096);
+    let (output, elapsed) = probed("forever", TIMEOUT, 4096);
     assert_eq!(output.unwrap().len(), 4096);
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
