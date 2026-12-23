@@ -51,6 +51,7 @@ use super::element::TerminalElement;
 use super::generators;
 use super::keys::{EditKey, editor_key, modifiers, pressed_key};
 use super::metrics::{FrameStats, PaneLayout};
+use super::open::open_link;
 use super::shell::{install_integration, nonce, read_history, write_run_file};
 use super::wake::{self, Wake};
 use super::{
@@ -2157,7 +2158,7 @@ impl TerminalPane {
         if button == TermButton::Left && event.modifiers.platform {
             let link = self.terminal.lock().link_at(cell);
             if let Some(link) = link {
-                cx.open_url(&link.target);
+                open_link(&link.target, cx);
                 return;
             }
         }
@@ -2202,7 +2203,7 @@ impl TerminalPane {
             && event.modifiers.platform
             && let Some(link) = &link
         {
-            cx.open_url(link.target());
+            open_link(link.target(), cx);
             return;
         }
         let screen = self.view.screen_row(&self.terminal.lock(), cell.row);
@@ -3119,7 +3120,7 @@ impl TerminalPane {
                 let copy_target = target.clone();
                 vec![
                     MenuEntry::Action(
-                        MenuAction::new(cx.tr(Text::OpenLink), move |_, cx| cx.open_url(&target))
+                        MenuAction::new(cx.tr(Text::OpenLink), move |_, cx| open_link(&target, cx))
                             .icon(Icon::ChevronRight),
                     ),
                     MenuEntry::Action(

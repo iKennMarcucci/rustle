@@ -2,6 +2,7 @@
 
 mod blocks;
 mod codec;
+mod file_link;
 mod frozen;
 mod input;
 mod links;
@@ -15,6 +16,7 @@ mod wrap;
 
 pub use blocks::{Block, BlockId, BlockInfo, BlockKind, Phase};
 pub use codec::{CodecError, decode_block, encode_block};
+pub use file_link::{LinkTarget, is_local, link_target, starts_program};
 pub use frozen::{FrozenLine, FrozenLink};
 pub use input::{
     Key, Modifiers, MouseAction, MouseButton, MouseEvent, MouseModes, NamedKey,

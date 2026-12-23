@@ -7,6 +7,7 @@ mod glyphs;
 mod input;
 mod keys;
 mod metrics;
+mod open;
 mod pane;
 mod paths;
 mod sample;
