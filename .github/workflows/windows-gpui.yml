@@ -35,15 +35,24 @@ jobs:
       - run: cargo build --release --locked --manifest-path plain/Cargo.toml
       - run: cargo build --release --locked
       - name: Plain GPUI
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
-          target/release/gpui-bench-plain.exe | Tee-Object plain.log
-          "exit code $LASTEXITCODE"
-          exit 0
+          target/release/gpui-bench-plain.exe | Tee-Object plain-1.log
+          exit $LASTEXITCODE
       - name: Patched GPUI
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
-          target/release/gpui-bench-patched.exe | Tee-Object patched.log
+          target/release/gpui-bench-patched.exe | Tee-Object patched-1.log
+          exit $LASTEXITCODE
+      - name: Plain GPUI again
+        timeout-minutes: 8
+        run: |
+          target/release/gpui-bench-plain.exe | Tee-Object plain-2.log
+          exit $LASTEXITCODE
+      - name: Patched GPUI again
+        timeout-minutes: 8
+        run: |
+          target/release/gpui-bench-patched.exe | Tee-Object patched-2.log
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
@@ -52,8 +61,7 @@ jobs:
           path: |
             spikes-gpui/target/release/gpui-bench-plain.exe
             spikes-gpui/target/release/gpui-bench-patched.exe
-            spikes-gpui/plain.log
-            spikes-gpui/patched.log
+            spikes-gpui/*.log
           retention-days: 14
 
   check:

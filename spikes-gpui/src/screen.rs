@@ -25,10 +25,16 @@ pub struct Screen {
     rows: VecDeque<SharedString>,
     revision: u64,
     keys: usize,
-    touches: usize,
+    scrolls: Scrolls,
     spinning: bool,
     effort: Duration,
     task: Option<Task<()>>,
+}
+
+#[derive(Default)]
+pub struct Scrolls {
+    pub wheel: usize,
+    pub touchpad: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,7 +70,7 @@ impl Screen {
             rows: (0..ROWS as u64).map(line).collect(),
             revision: 0,
             keys: 0,
-            touches: 0,
+            scrolls: Scrolls::default(),
             spinning: false,
             effort: Duration::ZERO,
             task: None,
@@ -91,9 +97,9 @@ impl Screen {
         std::mem::take(&mut self.keys)
     }
 
-    /// Returns how many touchpad movements arrived since the last call.
-    pub fn take_touches(&mut self) -> usize {
-        std::mem::take(&mut self.touches)
+    /// Returns how many scrolls arrived since the last call.
+    pub fn take_scrolls(&mut self) -> Scrolls {
+        std::mem::take(&mut self.scrolls)
     }
 
     /// Asks for a frame after every frame, as a spinner does, or stops.
@@ -245,7 +251,10 @@ impl Render for Screen {
                 this.change(cx);
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                this.touches += usize::from(matches!(event.delta, ScrollDelta::Pixels(_)));
+                match event.delta {
+                    ScrollDelta::Pixels(_) => this.scrolls.touchpad += 1,
+                    ScrollDelta::Lines(_) => this.scrolls.wheel += 1,
+                }
                 this.change(cx);
             }))
             .size_full()

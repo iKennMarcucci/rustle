@@ -8,13 +8,14 @@ use gpui::{
     px, size,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_A, VK_B};
 use windows::Win32::UI::WindowsAndMessaging::{
     SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE,
 };
 
 use crate::hooks::{self, Frame};
 use crate::screen::{BACKGROUND, Load, Screen};
-use crate::system::{Background, Handle, Usage, refresh_rate};
+use crate::system::{Background, Handle, Usage, measured_rate, refresh_rate};
 
 const FIRST: u32 = 1;
 const SECOND: u32 = 2;
@@ -61,7 +62,9 @@ pub async fn run(options: Options, cx: AsyncApp) -> Result<usize> {
     };
     let first = bench.frame(LIMIT, |_| true).await;
     let first = first.context("the window never drew")?;
-    let rate = refresh_rate().unwrap_or(60.0);
+    let nominal = refresh_rate().unwrap_or(60.0);
+    let measuring = async { measured_rate() };
+    let rate = bench.cx.background_executor().spawn(measuring).await?;
     let gpu = screen
         .update(&mut bench.cx, |_, window, _| {
             window.activate_window();
@@ -69,7 +72,10 @@ pub async fn run(options: Options, cx: AsyncApp) -> Result<usize> {
         })?
         .unwrap_or_default();
     say("graphics", &gpu);
-    say("refresh", &format!("{rate:.1} Hz"));
+    say(
+        "refresh",
+        &format!("{nominal:.1} Hz said, {rate:.1} measured"),
+    );
     say("dots per inch", &handle.dpi().to_string());
     say("first frame", &millis(first.at - opened));
     bench.rest(2 * MOMENT).await;
@@ -92,19 +98,28 @@ pub async fn run(options: Options, cx: AsyncApp) -> Result<usize> {
         bench.key(rate).await?;
     }
     if wanted("held") {
-        bench.held("held key", Load::LikeRustle, rate).await?;
+        let rustle = Load::LikeRustle;
+        bench.held("held key", rustle, &[VK_A], rate).await?;
+        bench
+            .held("held key, no rest", Load::Unpaced, &[VK_A], rate)
+            .await?;
         bench.with(|screen, _| screen.slow_down(SLOW_DRAW))?;
         bench
-            .held("held key, slow draws", Load::LikeRustle, rate)
+            .held("held key, slow draws", rustle, &[VK_A], rate)
+            .await?;
+        bench
+            .held("typing, slow draws", rustle, &[VK_A, VK_B], rate)
             .await?;
         bench.with(|screen, _| screen.slow_down(Duration::ZERO))?;
-        bench.held("held key, no rest", Load::Unpaced, rate).await?;
     }
     if wanted("flood") {
         bench.flood().await?;
     }
     if wanted("wheel") {
-        bench.wheel().await?;
+        bench.wheel("mouse wheel").await?;
+        bench.with(|screen, _| screen.slow_down(SLOW_DRAW))?;
+        bench.wheel("mouse wheel, slow draws").await?;
+        bench.with(|screen, _| screen.slow_down(Duration::ZERO))?;
     }
     if wanted("resize") {
         bench.resize().await?;
@@ -189,6 +204,7 @@ impl Bench {
         self.rest(MOMENT).await;
         self.with(|screen, cx| {
             screen.take_keys();
+            screen.take_scrolls();
             screen.change(cx)
         })?;
         self.rest(MOMENT).await;
@@ -323,8 +339,8 @@ impl Bench {
             let mut sent = Vec::new();
             let mut pause = 7;
             while !stop.load(Ordering::Acquire) && sent.len() < 100 {
-                sent.extend(handle.press());
-                handle.release();
+                sent.extend(handle.press(VK_A));
+                handle.release(VK_A);
                 pause = (pause * 73 + 41) % 97;
                 thread::sleep(Duration::from_millis(90 + pause));
             }
@@ -364,11 +380,16 @@ impl Bench {
                 .copied()
                 .unwrap_or_default()
         };
+        if received < sent.len() {
+            let text = format!("Windows merged {} into {received} repeats", sent.len());
+            say(name, &text);
+            return Ok(());
+        }
         let limit = Duration::from_secs_f64(2.0 / rate);
         say(
             name,
             &format!(
-                "median {}, 95 % {}, worst {}; {} sent, {received} received, {} shown",
+                "median {}, 95 % {}, worst {}; {} keys, {} shown",
                 millis(at(0.5)),
                 millis(at(0.95)),
                 millis(at(1.0)),
@@ -384,7 +405,13 @@ impl Bench {
     }
 
     /// Measures a key that repeats for 15 s while text pours in.
-    async fn held(&mut self, name: &str, load: Load, rate: f64) -> Result<()> {
+    async fn held(
+        &mut self,
+        name: &str,
+        load: Load,
+        keys: &'static [VIRTUAL_KEY],
+        rate: f64,
+    ) -> Result<()> {
         self.settle().await?;
         self.with(|screen, cx| screen.print(load, cx))?;
         self.rest(MOMENT).await;
@@ -393,11 +420,16 @@ impl Bench {
         let start = Instant::now();
         let hold = Background::start(move |stop| {
             let mut sent = Vec::new();
-            while !stop.load(Ordering::Acquire) {
-                sent.extend(handle.press());
+            for key in keys.iter().cycle() {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                sent.extend(handle.press(*key));
                 thread::sleep(KEY_REPEAT);
             }
-            handle.release();
+            for key in keys {
+                handle.release(*key);
+            }
             sent
         });
         self.rest(Duration::from_secs(15)).await;
@@ -449,7 +481,7 @@ impl Bench {
     }
 
     /// Measures a wheel that turns 250 times a second while text pours in.
-    async fn wheel(&mut self) -> Result<()> {
+    async fn wheel(&mut self, name: &str) -> Result<()> {
         self.settle().await?;
         self.handle.point_at()?;
         self.with(|screen, cx| screen.print(Load::LikeRustle, cx))?;
@@ -458,19 +490,22 @@ impl Bench {
         let handle = self.handle;
         let start = Instant::now();
         let turning = Background::start(move |stop| {
+            let mut sent = 0;
             while !stop.load(Ordering::Acquire) {
-                handle.wheel();
+                sent += usize::from(handle.wheel());
                 thread::sleep(Duration::from_millis(4));
             }
+            sent
         });
         self.rest(Duration::from_secs(5)).await;
         let end = Instant::now();
         let frames = hooks::take().frames;
-        turning.finish()?;
+        let received = self.with(|screen, _| screen.take_scrolls())?.wheel;
+        let sent = turning.finish()?;
         say(
-            "mouse wheel",
+            name,
             &format!(
-                "{} frames in {}, longest gap {}",
+                "{} frames in {}, longest gap {}; {sent} steps sent, {received} received by then",
                 frames.len(),
                 millis(end - start),
                 millis(longest_gap(start, end, &frames))
@@ -486,9 +521,9 @@ impl Bench {
         println!("scroll with two fingers over the window, then let it glide (15 s)");
         self.rest(Duration::from_secs(15)).await;
         let frames = hooks::take().frames.len();
-        let touches = self.with(|screen, _| screen.take_touches())?;
-        let detail = format!("{touches} movements, {frames} frames");
-        self.situation("touchpad", touches > 0 && frames > 0, detail)
+        let moves = self.with(|screen, _| screen.take_scrolls())?.touchpad;
+        let detail = format!("{moves} movements, {frames} frames");
+        self.situation("touchpad", moves > 0 && frames > 0, detail)
             .await
     }
 

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, ensure};
 use windows::Win32::Foundation::{COLORREF, FILETIME, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWM_TIMING_INFO, DWMWA_CLOAK, DwmGetCompositionTimingInfo, DwmSetWindowAttribute,
+    DWM_TIMING_INFO, DWMWA_CLOAK, DwmFlush, DwmGetCompositionTimingInfo, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{ClientToScreen, GetDC, GetPixel, ReleaseDC};
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
@@ -17,7 +17,7 @@ use windows::Win32::System::WindowsProgramming::QueryProcessCycleTime;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_A, VK_ESCAPE,
+    MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowRect, PostMessageW, SC_MOVE, SHOW_WINDOW_CMD, SWP_NOACTIVATE,
@@ -267,20 +267,26 @@ impl Handle {
 
     /// Presses a key once, only while the window has the keyboard.
     ///
+    /// # Arguments
+    /// * `code` - The key.
+    ///
     /// # Returns
     /// When it was pressed, or `None` when the keyboard was elsewhere.
-    pub fn press(self) -> Option<Instant> {
+    pub fn press(self, code: VIRTUAL_KEY) -> Option<Instant> {
         if !self.has_keyboard() {
             return None;
         }
         let at = Instant::now();
-        send(key(VK_A, KEYBD_EVENT_FLAGS::default()));
+        send(key(code, KEYBD_EVENT_FLAGS::default()));
         Some(at)
     }
 
-    /// Lets the key go.
-    pub fn release(self) {
-        send(key(VK_A, KEYEVENTF_KEYUP));
+    /// Lets a key go.
+    ///
+    /// # Arguments
+    /// * `code` - The key.
+    pub fn release(self, code: VIRTUAL_KEY) {
+        send(key(code, KEYEVENTF_KEYUP));
     }
 
     /// Presses and lets go Escape, only while the window has the keyboard.
@@ -292,8 +298,12 @@ impl Handle {
     }
 
     /// Turns the mouse wheel one step, only while the window has the keyboard.
-    pub fn wheel(self) {
-        if self.has_keyboard() {
+    ///
+    /// # Returns
+    /// Whether it was turned.
+    pub fn wheel(self) -> bool {
+        let ready = self.has_keyboard();
+        if ready {
             send(INPUT {
                 r#type: INPUT_MOUSE,
                 Anonymous: INPUT_0 {
@@ -305,6 +315,7 @@ impl Handle {
                 },
             });
         }
+        ready
     }
 }
 
@@ -349,7 +360,21 @@ fn duration(time: FILETIME) -> Duration {
     Duration::from_nanos(steps * 100)
 }
 
-/// Reads how often the desktop refreshes.
+/// Measures how often the desktop refreshes, which takes about a second.
+///
+/// # Errors
+/// Returns an error when the desktop does not compose.
+pub fn measured_rate() -> Result<f64> {
+    const REFRESHES: u32 = 60;
+    unsafe { DwmFlush()? };
+    let start = Instant::now();
+    for _ in 0..REFRESHES {
+        unsafe { DwmFlush()? };
+    }
+    Ok(f64::from(REFRESHES) / start.elapsed().as_secs_f64())
+}
+
+/// Reads how often the desktop says that it refreshes.
 ///
 /// # Errors
 /// Returns an error when the desktop does not say.
