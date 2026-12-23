@@ -6,6 +6,7 @@ use crate::specs::{Arg, Generator, Spec, Templates};
 
 pub const SSH_HOSTS: &str = "rustle:ssh-hosts";
 pub const MAKE_TARGETS: &str = "rustle:make-targets";
+const FOLDER_COMMANDS: [&str; 3] = ["cd", "pushd", "rmdir"];
 const MAX_GENERATED: usize = 2_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +45,26 @@ enum Parser {
 /// True for split-only generators and the hand-ported ones.
 pub fn runnable(generator: &Generator) -> bool {
     parser(generator).is_some()
+}
+
+/// Gives the path sources Rustle knows an argument takes when its spec lists them in code.
+///
+/// # Arguments
+/// * `root` - The command's spec.
+/// * `arg` - The argument being completed.
+///
+/// # Returns
+/// Folders for `cd`, `pushd` and `rmdir`; nothing for any other argument.
+pub fn builtin_templates(root: &Spec, arg: &Arg) -> Templates {
+    let folders = !arg.command
+        && root
+            .names
+            .iter()
+            .any(|name| FOLDER_COMMANDS.contains(&name.as_str()));
+    Templates {
+        folders,
+        ..Templates::default()
+    }
 }
 
 /// Adds the generators Rustle provides itself for commands whose spec computes values in code.

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-repo="iKennMarcucci/rustle-macos"
+repo="iKennMarcucci/rustle"
 app="Rustle.app"
 bundle_id="io.github.ikennmarcucci.Rustle"
 pin="742fe139d693c606802212050e86d0a8fa71b382"
@@ -34,7 +34,7 @@ major="$(sw_vers -productVersion | cut -d. -f1)"
 
 if [ -z "$version" ]; then
   version="$(curl -fsL "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null | plutil -extract tag_name raw -o - - 2>/dev/null)" ||
-    fail "Could not find the latest release. To install a pre-release, set RUSTLE_VERSION (for example v0.1.0-rc.1)."
+    fail "Could not find the latest release. To install a pre-release, set RUSTLE_VERSION (for example v0.5.0-rc.1)."
 fi
 case "$version" in v*) ;; *) version="v$version" ;; esac
 [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "Unknown version: $version"

@@ -7,10 +7,9 @@ use crate::version::Version;
 pub const MAX_ASSET_BYTES: u64 = 200 * 1024 * 1024;
 pub const MAX_FEED_BYTES: u64 = 1024 * 1024;
 
-const GITHUB_FEED: &str =
-    "https://api.github.com/repos/iKennMarcucci/rustle-macos/releases?per_page=20";
-const GITHUB_DOWNLOADS: &str = "https://github.com/iKennMarcucci/rustle-macos/releases/download/";
-const GITHUB_PAGES: &str = "https://github.com/iKennMarcucci/rustle-macos/releases/tag/";
+const GITHUB_FEED: &str = "https://api.github.com/repos/iKennMarcucci/rustle/releases?per_page=20";
+const GITHUB_DOWNLOADS: &str = "https://github.com/iKennMarcucci/rustle/releases/download/";
+const GITHUB_PAGES: &str = "https://github.com/iKennMarcucci/rustle/releases/tag/";
 const CUSTOM_SCHEMES: [&str; 4] = [
     "https://",
     "http://127.0.0.1:",
@@ -248,10 +247,10 @@ mod tests {
             releases,
             vec![Release {
                 version: version("0.5.1"),
-                page_url: "https://github.com/iKennMarcucci/rustle-macos/releases/tag/v0.5.1".into(),
+                page_url: "https://github.com/iKennMarcucci/rustle/releases/tag/v0.5.1".into(),
                 asset: Asset {
                     name: "Rustle-0.5.1-arm64.dmg".into(),
-                    url: "https://github.com/iKennMarcucci/rustle-macos/releases/download/v0.5.1/Rustle-0.5.1-arm64.dmg".into(),
+                    url: "https://github.com/iKennMarcucci/rustle/releases/download/v0.5.1/Rustle-0.5.1-arm64.dmg".into(),
                     size: 5_236_631,
                     sha256: Some(HASH.into()),
                 },

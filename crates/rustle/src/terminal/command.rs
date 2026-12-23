@@ -1404,6 +1404,26 @@ mod tests {
     }
 
     #[test]
+    fn cd_lists_folders_while_typing_and_tab_completes_them() {
+        let folder = std::env::temp_dir().join(format!("rustle-cd-menu-{}", std::process::id()));
+        fs::create_dir_all(folder.join("Applications")).unwrap();
+        fs::create_dir_all(folder.join("Archive")).unwrap();
+        fs::write(folder.join("Apple notes.txt"), "x").unwrap();
+        let mut command = with_commands(&["git"]);
+        command.insert("cd Ap");
+        command.suggest(&folder, &folder, false);
+        assert!(command.menu_open(), "folders show while typing");
+        assert_eq!(labels(&command), vec!["Applications/"]);
+        assert!(command.accept_completion(None));
+        assert_eq!(command.buffer().text(), "cd Applications/");
+        let mut tab = with_commands(&["git"]);
+        tab.insert("cd Ar");
+        tab.suggest(&folder, &folder, true);
+        assert_eq!(tab.buffer().text(), "cd Archive/");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
     fn tab_takes_a_lone_suggestion_and_files_wait_for_typing() {
         let folder = std::env::temp_dir().join(format!("rustle-menu-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
