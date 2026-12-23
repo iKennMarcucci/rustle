@@ -10,9 +10,12 @@ use rustle_jobs::BaseEnvironment;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
+use windows_sys::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use crate::text::from_wide;
+
+const MAX_HOST_NAME: usize = 256;
 
 #[derive(Debug, Clone, Copy)]
 pub struct UserEnvironment;
@@ -63,6 +66,19 @@ pub fn fresh_environment() -> io::Result<Vec<(String, String)>> {
     }
     let block = Block(block);
     Ok(unsafe { read_block(block.0.cast()) })
+}
+
+/// Returns this computer's network name.
+///
+/// # Returns
+/// The name, `None` when Windows does not report one.
+pub fn host_name() -> Option<String> {
+    let mut name = [0u16; MAX_HOST_NAME];
+    let mut length = u32::try_from(name.len()).ok()?;
+    let read =
+        unsafe { GetComputerNameExW(ComputerNameDnsHostname, name.as_mut_ptr(), &mut length) };
+    let name = name.get(..usize::try_from(length).ok()?)?;
+    (read != 0 && !name.is_empty()).then(|| String::from_utf16_lossy(name))
 }
 
 /// Splits an environment block into names and values.
@@ -132,5 +148,12 @@ mod tests {
             unsafe { read_block(block.as_ptr()) },
             [entry("A", "1=2"), entry("ñ", "🚀"), entry("Empty", "")]
         );
+    }
+
+    #[test]
+    fn the_computer_has_a_name() {
+        let name = host_name().unwrap();
+        let known = std::env::var("COMPUTERNAME").unwrap();
+        assert!(name.to_uppercase().starts_with(&known), "{name} {known}");
     }
 }

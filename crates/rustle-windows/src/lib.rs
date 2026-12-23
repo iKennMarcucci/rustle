@@ -11,6 +11,7 @@ mod instance;
 mod pipe;
 mod preferences;
 mod random;
+mod registry;
 mod secrets;
 mod shells;
 mod text;
@@ -22,7 +23,7 @@ use rustle_core::metrics::TitleInsets;
 pub use click::ClickPlayer;
 pub use console::{attach_parent_console, enable_vt_output};
 pub use dirs::app_dirs;
-pub use environment::{UserEnvironment, base_environment};
+pub use environment::{UserEnvironment, base_environment, host_name};
 pub use file_dialog::choose_file;
 pub use files::{
     askpass_helper, command_name, create_private_file, create_private_folder, run_as_helper,
@@ -32,6 +33,7 @@ pub use instance::{Instance, Launch, RUNNING_MUTEX, claim};
 pub use pipe::{AskpassEndpoint, connect};
 pub use preferences::Preferences;
 pub use random::random_bytes;
+pub use registry::system_name;
 pub use secrets::SecretVault;
 pub use shells::shells;
 pub use time::{LocalClock, process_started};

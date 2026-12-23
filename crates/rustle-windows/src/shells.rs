@@ -1,24 +1,18 @@
-#![allow(unsafe_code)]
-
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::ptr;
 
 use rustle_shell::{ShellKind, ShellProfile};
-use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
-};
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
 use crate::dirs::{Folder, known_folder};
 use crate::environment::fresh_environment;
-use crate::text::{from_wide, wide};
+use crate::registry;
 
 const PATH_VARIABLE: &str = "Path";
 const STORE_APPS: &str = r"Microsoft\WindowsApps";
 const STORE_POWERSHELL: &str = r"Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe";
 const GIT_KEY: &str = r"Software\GitForWindows";
 const GIT_VALUE: &str = "InstallPath";
-const MAX_REGISTRY_TEXT: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Known {
@@ -104,7 +98,7 @@ impl Places {
                 .collect(),
             registered_git: [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
                 .into_iter()
-                .filter_map(|hive| registry_text(hive, GIT_KEY, GIT_VALUE))
+                .filter_map(|hive| registry::text(hive, GIT_KEY, GIT_VALUE))
                 .map(PathBuf::from)
                 .collect(),
         }
@@ -186,33 +180,6 @@ impl Places {
 /// True for a file or an alias.
 fn is_program(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_dir())
-}
-
-/// Reads a text value of the registry.
-///
-/// # Arguments
-/// * `hive` - The root key.
-/// * `key` - The key's path.
-/// * `value` - The value's name.
-///
-/// # Returns
-/// The text, or `None` when it is missing or is not text.
-fn registry_text(hive: HKEY, key: &str, value: &str) -> Option<String> {
-    let mut text = [0u16; MAX_REGISTRY_TEXT];
-    let mut size = u32::try_from(size_of_val(&text)).ok()?;
-    let status = unsafe {
-        RegGetValueW(
-            hive,
-            wide(key).as_ptr(),
-            wide(value).as_ptr(),
-            RRF_RT_REG_SZ,
-            ptr::null_mut(),
-            text.as_mut_ptr().cast(),
-            &mut size,
-        )
-    };
-    let found = unsafe { from_wide(text.as_ptr()) };
-    (status == 0 && !found.is_empty()).then(|| found.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]
@@ -319,19 +286,5 @@ mod tests {
             let ids: Vec<&str> = found.iter().map(|shell| shell.id.as_str()).collect();
             assert_eq!(ids, ["pwsh", "powershell", "cmd", "git-bash"]);
         }
-    }
-
-    #[test]
-    fn registry_values_that_are_missing_give_nothing() {
-        assert_eq!(
-            registry_text(HKEY_LOCAL_MACHINE, r"Software\NoSuchKey-Rustle", "x"),
-            None
-        );
-        let build = registry_text(
-            HKEY_LOCAL_MACHINE,
-            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
-            "CurrentBuild",
-        );
-        assert!(build.unwrap().parse::<u32>().unwrap() >= 26_100);
     }
 }
