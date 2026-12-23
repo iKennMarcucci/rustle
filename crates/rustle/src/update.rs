@@ -15,6 +15,7 @@ use rustle_update::{
     UpdateMemory, UpdateState, Verifier, Version, check, decide, due, step,
 };
 
+use crate::logs;
 use crate::platform::{self, Relaunch, app_dirs};
 use crate::settings::writer::Writer;
 use crate::settings::{SettingsCenter, disk_config};
@@ -256,6 +257,15 @@ impl UpdateCenter {
     /// * `cx` - Application context.
     /// * `event` - What happened.
     fn handle(cx: &mut App, event: Event) {
+        match &event {
+            Event::CheckFailed(problem) => {
+                logs::note(format_args!("update check failed: {problem:?}"));
+            }
+            Event::Failed { stage, problem } => {
+                logs::note(format_args!("update failed at {stage:?}: {problem:?}"));
+            }
+            _ => {}
+        }
         let center = cx.global_mut::<Self>();
         let state = std::mem::replace(&mut center.state, UpdateState::Idle);
         let (next, effects) = step(state, event);

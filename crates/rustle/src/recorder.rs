@@ -9,6 +9,7 @@ use gpui::Global;
 use rustle_session::{Library, Redactor, Retention, SessionUid, StoreError, millis};
 use rustle_store::SqliteStore;
 
+use crate::logs;
 use crate::platform::random_bytes;
 
 const THREAD_NAME: &str = "rustle-store";
@@ -47,6 +48,7 @@ impl Recorder {
             let store = match SqliteStore::open(&root) {
                 Ok(store) => store,
                 Err(error) => {
+                    logs::note(format_args!("the session store did not open: {error:?}"));
                     let _ = ready.send(Err(error));
                     return;
                 }

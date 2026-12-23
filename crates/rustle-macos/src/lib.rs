@@ -9,6 +9,7 @@ mod open_panel;
 mod peer;
 mod preferences;
 mod random;
+mod system;
 mod time;
 mod update;
 
@@ -20,9 +21,10 @@ pub use files::{command_name, create_private_file, create_private_folder};
 pub use fonts::{family_installed, monospaced_families};
 pub use keychain::MacKeychain;
 pub use open_panel::choose_file;
-pub use peer::{descends_from, host_name, parent_of, process_started};
+pub use peer::{descends_from, parent_of, process_started};
 pub use preferences::MacSystemPreferences;
 pub use random::random_bytes;
+pub use system::{host_name, system_name};
 pub use time::MacLocalTime;
 pub use update::{
     BundleInstaller, CodesignVerifier, CurlDownloader, CurlFeed, INSTALL_COMMAND, MacBundleProbe,

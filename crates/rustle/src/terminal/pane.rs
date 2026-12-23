@@ -42,8 +42,10 @@ use rustle_ui::state::{ToHsla, UiExt, UiState};
 use crate::HOOK_VARIABLES;
 use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
+use crate::logs;
 use crate::platform::{PLATFORM, Preferences, app_dirs, home_dir, login_shell};
 use crate::remote::connection::ConnectionHandle;
+use crate::trace;
 
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
@@ -918,6 +920,7 @@ impl TerminalPane {
         let size = layout.grid_size();
         if self.status == PaneStatus::Starting && self.channel.is_none() {
             self.terminal.lock().resize(size);
+            trace::frame(format_args!("resize {}x{}", size.columns, size.rows));
             self.resize.applied = Some(size);
             self.resize.applied_at = Some(Instant::now());
             self.spawn(size, cx);
@@ -1045,7 +1048,10 @@ impl TerminalPane {
                 self.command.shell_started();
                 self.arm_grace(CommandLine::startup_grace(), cx);
             }
-            Err(_) => self.status = PaneStatus::Failed,
+            Err(error) => {
+                logs::note(format_args!("a shell could not start: {error}"));
+                self.status = PaneStatus::Failed;
+            }
         }
         cx.emit(PaneEvent::StatusChanged);
         self.io = Some(cx.spawn(async move |this, cx| {
@@ -1184,6 +1190,7 @@ impl TerminalPane {
                 }
                 MarkerKind::CommandStart | MarkerKind::LateStart => self.command.command_started(),
                 MarkerKind::EditorReady => {
+                    trace::start("prompt");
                     self.command.editor_ready();
                     ready = true;
                     rescan = true;
@@ -1447,6 +1454,7 @@ impl TerminalPane {
     /// * `event` - The key event.
     /// * `cx` - The pane's context.
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        trace::frame("key");
         self.restart_blink(cx);
         if self.editor_active() {
             if self.command.input().marked().is_some() {
