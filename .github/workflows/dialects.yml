@@ -32,19 +32,14 @@ jobs:
       - name: PowerShell 7
         run: |
           $PSVersionTable.PSVersion.ToString()
-          ./powershell.ps1 -Lines "$PWD/powershell.txt" -Out "$env:RUNNER_TEMP/out/powershell-7.txt"
+          $script = [scriptblock]::Create([IO.File]::ReadAllText("$PWD/../../crates/rustle-shell/tests/fixtures/powershell.ps1"))
+          [IO.File]::WriteAllLines("$env:RUNNER_TEMP/out/powershell-7.txt", [string[]](& $script "$PWD/powershell.txt"))
       - name: Windows PowerShell
         shell: powershell
         run: |
           $PSVersionTable.PSVersion.ToString()
-          ./powershell.ps1 -Lines "$PWD/powershell.txt" -Out "$env:RUNNER_TEMP/out/powershell-5.txt"
-      - name: PSReadLine history
-        continue-on-error: true
-        run: ./history.ps1 -Out "$env:RUNNER_TEMP/out/history-7.txt"
-      - name: PSReadLine history, Windows PowerShell
-        continue-on-error: true
-        shell: powershell
-        run: ./history.ps1 -Out "$env:RUNNER_TEMP/out/history-5.txt"
+          $script = [scriptblock]::Create([IO.File]::ReadAllText("$PWD/../../crates/rustle-shell/tests/fixtures/powershell.ps1"))
+          [IO.File]::WriteAllLines("$env:RUNNER_TEMP/out/powershell-5.txt", [string[]](& $script "$PWD/powershell.txt"))
       - name: Command Prompt
         run: |
           cmd /c ver

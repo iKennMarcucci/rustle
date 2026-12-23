@@ -595,7 +595,6 @@ T call(foo
 T call.foo
 T call/foo
 T call"foo"
-T start(foo
 T if/i a==A foo
 T for/l %i in (1,1,1) do foo
 T goto:eof
@@ -717,3 +716,431 @@ T for %i in (a) do (␤)
 T if 1==1 (foo) else (␤)
 T foo␤& bar
 T foo␤)
+T (foo &)
+T (foo & )
+T (foo && )
+T rem&foo
+T rem&&foo
+T (rem) & foo
+T if 1==2 (foo)else (bar)
+T if 1==2 (foo) else(bar)
+T if 1==1(foo)
+T foo "a"^&b
+T foo ^"a&bar
+T for /f %i in ('foo a^|bar b') do baz %i
+T for /f "usebackq delims=" %i in (`foo "a b"`) do bar
+T for /f %i in ('foo ^& bar') do baz %i
+T for /f %i in ('foo "a & b"') do baz %i
+T for /f %i in ('foo ^&^& bar') do baz %i
+T for /f %i in ('"foo a"') do baz %i
+T for /f %i in ( 'foo' ) do baz %i
+T for /f %i in ('foo (a^)') do baz %i
+T for /f %i in ('(foo a^)') do baz %i
+T for /f %i in ('foo') do (bar & baz)
+T for %i in ('foo') do bar %i
+T for %i in (a) do @(foo & bar)
+T for %i in (a) do >out.txt foo
+T for %i in (a) do (foo) & bar
+T >"my out.txt" echo hi
+T if "a" == "b" (foo) else bar
+T echo a>b.txt>c.txt
+T foo>nul 2>&1
+T foo >nul 2>&1 && bar
+T 2>&1 foo
+T foo 2>&1a
+T foo 2>&1 a
+T foo 2>& 1
+T foo 2>&1>out.txt
+T foo >out.txt 2>&1 a
+T foo >"out.txt"a
+T foo >out.txt"a" b
+T foo >out^ put.txt a
+T call "my tool" a
+T call foo & bar
+T call call foo
+T call foo a^^b
+T call set A=1
+T @if 1==1 foo
+T @for %i in (a) do @foo
+T if not exist missing.txt (foo)
+T foo^&bar
+T foo ^^& bar
+T "my tool"& bar
+T "my tool"a
+T foo a^ b
+T foo ^(a)
+T (foo ^(a^))
+T (echo a^)b)
+T echo a)b
+T (echo a)b
+T (foo)2>nul
+T (foo)2>nul & bar
+T (foo) 2>nul & bar
+T (foo) >nul 2>&1
+T foo /?
+T if /?
+T for /?
+T rem /?
+T if 1==1 (foo) else @bar
+T if 1==2 (foo) else @bar
+T if 1==2 (foo) else >out.txt bar
+T if exist a.txt (foo) else if exist b.txt (bar) else (baz)
+T if exist b.txt (foo) else if exist a.txt (bar) else (baz)
+T if exist b.txt (foo) else if exist c.txt (bar) else (baz)
+T for /f "skip=1 tokens=1,3 delims=:" %a in ('foo') do bar %a %b
+T for %~i in (a) do foo
+T for %i in ("a") do foo %~i
+T for %i in (a) do foo %i%
+T for %i in (a) do foo %i%i
+T for %i in (a) do foo %%i
+T for %i in (a) do foo x%iy
+T for %i in (a) do foo %i%X%
+T for %i in (a) do foo %~xni.%~xi
+T for %n in (a.txt) do foo %~nn
+T for %i in (a.txt) do foo %~$PATH:i
+T for %i in (a) do foo %j
+T for %i in (a b
+T for %i in (a b)do foo
+T for %i in (a b)do(foo)
+T for %i in (a "b c" 'd') do foo %i
+T for %i in (a>b) do foo
+T for %i in (a^)b) do foo %i
+T for %i in ("a)b") do foo %i
+T for %i IN (a) DO (foo) else bar
+T for /f delims^=^" %i in (a.txt) do foo %i
+T for /f tokens=1 %i in (a.txt) do foo %i
+T for /l %i in (1,1,2) do @foo %i & @bar
+T for /r . %i in (*.txt) do foo
+T for /r %X% %i in (*.txt) do foo
+T for /d /r %i in (*) do foo
+T for /r /d %i in (*) do foo
+T foo & rem
+T foo && rem a
+T foo | rem a
+T foo & (rem a
+T foo & (bar) & baz
+T (foo) & (bar)
+T (foo) | (bar)
+T (foo & (bar & baz))
+T (foo & (bar) baz)
+T (foo) &
+T (foo) &&
+T (foo) |
+T foo & (
+T foo | (
+T foo | (bar
+T foo && (bar
+T (foo) else bar
+T if 1==1 foo ) else bar
+T if 1==1 ((foo)) else bar
+T if 1==2 ((foo)) else bar
+T if 1==2 ((foo) & bar) else baz
+T (if 1==2 (foo) else bar) & baz
+T if 1==1 (if 1==2 (foo) else bar) else baz
+T if 1==2 (if 1==2 (foo) else bar) else baz
+T if 1==1 foo & if 1==2 bar
+T if "%A%"=="" foo
+T if "%X%" neq "" (foo) else (bar)
+T if x%A%==x foo
+T if a==b (foo) else ( bar )
+T if not defined A (set A=1) else foo
+T if %X% equ val foo
+T if "a b" equ "a b" foo
+T if a==a>out.txt foo
+T if exist a.txt&foo
+T if exist "a.txt" foo
+T if exist a.txt (foo
+T if errorlevel 1 (foo) else (bar)
+T if errorlevel==1 foo
+T if errorlevel foo
+T if ERRORLEVEL 0 foo
+T if NOT DEFINED A foo
+T if a==a else foo
+T if a==a do foo
+T if a==a in foo
+T if a==a in (a) do foo
+T do
+T in (a)
+T else (foo)
+T ) else (
+T ) & foo
+T ))
+T (foo))
+T (foo)) & bar
+T foo & )
+T foo & ) bar
+T @)
+T @rem a & foo
+T @:: a
+T @@
+T @ & foo
+T @(foo & bar)
+T @>out.txt foo
+T ,;foo
+T foo,,a
+T foo␉
+T foo;
+T foo=
+T echo;
+T echo,
+T echo=
+T echo a,b;c=d
+T echo a & rem b
+T echo "a & b" & foo
+T echo "a ^" & foo
+T echo a^"b & foo
+T echo %X:a=b&c% & foo
+T echo %X:"=% & foo
+T echo %UNDEF:a=b% & foo
+T echo %UNDEF% & foo
+T echo %UNDEF & foo%
+T echo "%UNDEF" & foo
+T echo 100% & foo %X%
+T echo %X %X%
+T echo %=C:%
+T echo %X:~-2%
+T echo %DATE% %TIME%
+T %X:~0,0%foo a
+T %CMDVAR%& bar
+T "%CMDVAR%" a
+T foo%UNDEF% a
+T f%UNDEF:~0,1%oo
+T cd/d sub & foo
+T cd /d "%CD%" && foo
+T cd ..\ & foo
+T cd..\.. & foo
+T cd\ & foo
+T cd.&foo
+T cd "my dir" & foo
+T cd%UNDEF%
+T dir a.txt|foo
+T dir&foo
+T dir;a.txt
+T dir=a.txt
+T dir[a
+T dir]a
+T dir+a
+T dir(a
+T dir:a
+T dir-a
+T dir_a
+T dir'a
+T dir!a
+T dir~a
+T dir{a
+T dir@a
+T dir#a
+T dir$a
+T dir%a
+T dir`a
+T set A=(1
+T (set A=1)
+T (set A=(1^))
+T set A=1&foo
+T set A=1&&foo
+T set A="1 & 2" & foo
+T set "A=1" "B & foo
+T set A=^& & foo
+T set /p A=<a.txt & foo
+T set /p "A=x"<a.txt
+T type a.txt>out.txt&foo
+T type a.txt | findstr a | foo
+T type a.txt | (foo)
+T type a.txt | (foo & bar)
+T type nul > new.txt
+T type nul>new.txt && foo
+T copy /y a.txt b.txt >nul && foo
+T copy nul b.txt
+T del a.txt 2>nul & foo
+T title foo & bar
+T title a "b & c" & foo
+T mklink /d a sub
+T prompt $P$G
+T goto
+T popd & foo
+T pushd "my dir" && (foo & popd)
+T exit
+T exit 0
+T exit & foo
+T exit /b
+T (exit /b) & foo
+T cmd /c exit 1 || foo
+T cmd /k foo
+T cmd
+T cmd < nul
+T start
+T start /wait foo
+T start "a" /b foo a
+T start "a & b" /b foo & bar
+T .\foo&bar
+T .\sub\bar
+T .\"my tool"
+T ..\work\foo a
+T \foo
+T "%CD%\foo.exe" "a b"
+T "%CD%\foo" & bar
+T "foo" "bar"
+T foo "" a
+T foo """a"
+T foo "a""b" c
+T foo "a\" b" c
+T foo a\"b & bar
+T foo a'b & bar
+T foo a`b & bar
+T foo {a} [b]
+T foo a!b!
+T foo ~a
+T foo a>b.txt c>d.txt e
+T foo 1>a.txt 2>b.txt 3>c.txt
+T foo 0<a.txt
+T foo 9>a.txt
+T foo a 2>b.txt c
+T foo a2>b.txt c
+T foo <a.txt >b.txt | bar
+T foo <<a.txt
+T foo >>>a.txt
+T foo >& bar
+T foo >&
+T foo >&x
+T foo <&0
+T foo >nul&bar
+T foo >nul|bar
+T foo^
+T a
+T foo -- a
+T foo -a --b=c /d:e /f
+T foo * a?b
+T foo C:\x\y
+T foo C:\x\ y
+T foo \\srv\share
+T foo @a
+T foo a@b.c
+T foo #a
+T foo $a$
+T foo a=b c=d
+T foo a;b;c
+T foo a,b,c
+T foo a|bar|baz
+T foo a|bar b&baz c
+T FOO & BAR
+T Foo.Exe a
+T foo.exe&bar
+T git log --format="%h %s"
+T git log --format=%h
+T git log --format=%h%s
+T git log --pretty=format:"%h - %an, %ar : %s"
+T git commit -m "a (b) & c"
+T git commit -m "100% sure"
+T git commit -m a^&b
+T git show HEAD^
+T git show HEAD^^
+T git show "HEAD^"
+T git show HEAD^~1
+T git show HEAD~1
+T git diff @{u}
+T npm run a -- --b
+T npm i & npm run a
+T date & foo
+T time & foo
+T verify on & foo
+T break & foo
+T color & foo
+T vol & foo
+T assoc & foo
+T cls & foo
+T md x & foo
+T mkdir "a b" "c d"
+T rd /s /q sub
+T move /y a.txt "my dir"
+T ren "a.txt" "b c.txt"
+T del /f /q *.txt
+T erase *.txt
+T foo ^␤ a
+T foo "a" ^␤b
+T foo a ^␤ | bar
+T foo a | ^␤bar
+T foo a |^␤ bar
+T foo ^␤^␤^␤a
+T if 1==1 ^␤foo
+T if 1==1 (^␤foo)
+T if 1==1 (foo) ^␤else bar
+T if 1==2 (foo) ^␤else bar
+T for %i in (a) do ^␤foo %i
+T for %i in (a) ^␤do foo %i
+T for %i ^␤in (a) do foo
+T for %i in (a ^␤b) do foo %i
+T (foo␤bar) & baz
+T (foo) & (␤bar␤)
+T (foo␤) & (␤bar␤) & baz
+T (foo &&␤
+T (foo |␤
+T (foo) bar (␤baz␤)
+T (foo) bar␤baz
+T if 1==1 (␤foo␤) else if 1==2 (␤bar␤) else (␤baz␤)
+T if 1==2 (␤foo␤) else if 1==1 (␤bar␤) else (␤baz␤)
+T if 1==1 (␤␤foo␤␤bar␤)
+T (␤rem a (␤foo␤)
+T (␤foo & rem a␤bar␤)
+T (␤echo a (b)␤foo␤)
+T (␤echo a ^(b^)␤foo␤)
+T (␤foo "a)"␤)
+T (␤foo "a␤)
+T (foo "a)␤)
+T (␤if exist a.txt foo␤bar␤)
+T (␤for %i in (a) do foo %i␤bar␤)
+T (␤foo > out.txt␤)
+T (␤> out.txt foo␤)
+T (␤set /a A=1␤if %A%==1 foo␤)
+T (␤@foo␤@bar␤)
+T (␤foo | bar␤baz␤)
+T (␤(foo)␤(bar)␤)
+T (␤(foo␤bar)␤)
+T (␤foo)␤)
+T foo (␤bar␤)
+T foo "a␤b"
+T foo 'a␤b'
+T echo a␤echo b␤foo
+T cd sub␤foo␤cd ..
+T ␤␤foo
+T foo␤
+T foo␤␤
+T rem a (␤foo
+T rem ^␤a␤foo
+T :: (␤foo
+T :a␤foo␤:b␤bar
+T rem a ^␤foo
+T rem ^a^␤foo
+T rem␤foo
+T rem a^
+T rem ^a
+T rem a^b^
+T rem a b^
+T ::^
+T ::a b^
+T :a^
+T if exist a.txt ^␤  foo a ^␤  b
+T (foo ^
+T (foo a^
+T "foo" ^
+T "foo ^
+T foo "a ^
+T foo "a" ^
+T foo "a^
+T foo & bar ^
+T foo > ^
+T foo > out.txt ^
+T for %i in (a^
+T for %i in (a) do foo ^
+T for %i in (a) ^
+T if 1==1 ^
+T (foo) ^
+T (foo) bar ^
+T foo && ^
+T ^^
+T ^^^
+T foo^^
+T &
+T &&
+T |
+T >
+T <
