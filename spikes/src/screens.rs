@@ -1,5 +1,6 @@
 use std::io::Result;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::console::HostView;
@@ -23,6 +24,7 @@ const RESIZE_LINES: usize = 300;
 struct Bench {
     exe: String,
     folder: PathBuf,
+    python: bool,
     next: u32,
 }
 
@@ -48,6 +50,7 @@ impl Bench {
         Ok(Self {
             exe: std::env::current_exe()?.display().to_string(),
             folder: fixture(folder)?,
+            python: python_works(),
             next: 0,
         })
     }
@@ -91,6 +94,17 @@ impl Bench {
         }
         compare_file(pane, &file, id)
     }
+}
+
+/// Tells whether a real Python answers, not the Store's placeholder.
+///
+/// # Returns
+/// True when `python --version` works.
+pub fn python_works() -> bool {
+    Command::new("python")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
 }
 
 /// Compares a saved host view with the picture taken at the same place of the stream.
@@ -238,8 +252,13 @@ fn command(bench: &Bench, shell: Family, number: usize) -> Expected {
             0,
         ),
         (7, Family::Cmd) => keeps(format!("echo red {number}"), vec![format!("red {number}")]),
-        _ => exact(
+        _ if bench.python => exact(
             format!("python -c \"print({number})\""),
+            vec![number.to_string()],
+            0,
+        ),
+        _ => exact(
+            format!("cmd /d /c echo {number}"),
             vec![number.to_string()],
             0,
         ),
@@ -426,6 +445,10 @@ fn kill_full_screen(bench: &Bench, pane: &mut Pane) -> std::result::Result<(), S
 /// * `bench` - The bench.
 /// * `pane` - The pane.
 fn python(report: &mut Report, bench: &mut Bench, pane: &mut Pane) {
+    if !bench.python {
+        report.note("Python prompt", "not run, Python is missing");
+        return;
+    }
     let before = pane.screen.blocks.len();
     pane.submit("python -q");
     let shows = |text: &'static str| {

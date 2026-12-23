@@ -7,7 +7,7 @@ use crate::order::name;
 use crate::pane::{LIMIT, Pane, Start, fixture};
 use crate::report::Report;
 use crate::screen::{Block, Phase};
-use crate::screens::{sample, spread};
+use crate::screens::{python_works, sample, spread};
 use crate::shells::Program;
 
 const VI: &str = "Set-PSReadLineOption -EditMode Vi; ";
@@ -103,6 +103,9 @@ pub fn run(host: Option<&Path>, program: Program, count: usize) -> Result<i32> {
     policies(&mut report, &lab)?;
     replaced_prompts(&mut report, &lab)?;
     python_environment(&mut report, &lab)?;
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        real_profile(&mut report, &lab)?;
+    }
     surroundings(&mut report, &lab)?;
     access_denied(&mut report, &lab, "", "no transcript")?;
     let transcript = lab.folder.join("transcript.txt");
@@ -418,9 +421,10 @@ fn exit_codes(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
         ));
     }
     let next = pane.run("'alive'");
+    let stopped = interrupted.iter().all(|text| text.contains("-1073741510"));
     report.check(
         "Ctrl+C ends the command and the next one is whole",
-        gave(&next, &["alive"], Some(0)),
+        stopped && gave(&next, &["alive"], Some(0)),
         &interrupted.join(", "),
     );
     Ok(())
@@ -508,7 +512,7 @@ fn policies(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
         match answer_publisher(start.launch()?) {
             Ok((mut pane, questions)) => {
                 let ran = pane.run(
-                    "\"$(Get-ExecutionPolicy) PSReadLine $((Get-Module PSReadLine).Version)\"",
+                    "\"$env:PSExecutionPolicyPreference PSReadLine $((Get-Module PSReadLine).Version)\"",
                 );
                 let second = pane.run("cmd /c exit 6");
                 report.check(
@@ -630,11 +634,13 @@ fn replaced_prompts(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
 /// # Errors
 /// Returns the system error.
 fn python_environment(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
-    let made = Command::new("python")
-        .args(["-m", "venv", "--without-pip", "env"])
-        .current_dir(&lab.folder)
-        .status();
-    if !made.is_ok_and(|status| status.success()) {
+    let made = python_works()
+        && Command::new("python")
+            .args(["-m", "venv", "--without-pip", "env"])
+            .current_dir(&lab.folder)
+            .status()
+            .is_ok_and(|status| status.success());
+    if !made {
         report.note("Python environment", "not run, Python is missing");
         return Ok(());
     }
@@ -652,7 +658,10 @@ fn python_environment(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
         (". .\\env\\Scripts\\Activate.ps1", 0),
         ("cmd /c exit 5", 5),
         ("deactivate", 0),
-        ("$Error.Count", 0),
+        (
+            "$Error | ForEach-Object { \"$($_.CategoryInfo.Activity)\" }",
+            0,
+        ),
     ];
     let mut without = 0;
     let mut wrong = Vec::new();
@@ -679,6 +688,46 @@ fn python_environment(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
             sample(&wrong),
             shown.join(" ")
         ),
+    );
+    Ok(())
+}
+
+/// Starts with a real profile file; only on a machine that is thrown away afterwards.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `lab` - The lab.
+///
+/// # Errors
+/// Returns the system error.
+fn real_profile(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
+    let path = PathBuf::from(text_of(&lab.open("")?.run("$PROFILE")).replace(" / ", ""));
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(
+        &path,
+        "function prompt { 'mine> ' }\nSet-PSReadLineOption -EditMode Emacs\n'from the profile'\n",
+    )?;
+    let mut start = Start::new(lab.host, lab.program, &lab.folder);
+    start.profile = true;
+    let env = [(
+        "PSExecutionPolicyPreference".to_string(),
+        "RemoteSigned".to_string(),
+    )];
+    start.env = &env;
+    let opened = start.open();
+    std::fs::remove_file(&path)?;
+    let mut pane = opened?;
+    let first = pane.screen.blocks.clone();
+    let ran = pane.run("cmd /c exit 3");
+    report.check(
+        "a real profile file with its own prompt and Emacs keys",
+        gave(&ran, &[], Some(3))
+            && first
+                .iter()
+                .any(|block| block.lines == ["from the profile"]),
+        &format!("{} gave {first:?}, then {ran:?}", path.display()),
     );
     Ok(())
 }

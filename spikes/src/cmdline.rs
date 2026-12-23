@@ -88,10 +88,9 @@ pub fn run(host: Option<&Path>, part: &str, count: usize) -> Result<i32> {
         }
         "prompts" => {
             let processors = std::thread::available_parallelism().map_or(4, usize::from);
-            for trust in [true, false] {
-                prompts(&mut report, &lab, count, 0, trust)?;
-                prompts(&mut report, &lab, count / 4, processors, trust)?;
-            }
+            prompts(&mut report, &lab, count, 0, true)?;
+            prompts(&mut report, &lab, count / 2, processors, true)?;
+            prompts(&mut report, &lab, count, 0, false)?;
             waiting_batches(&mut report, &lab)?;
         }
         _ => {

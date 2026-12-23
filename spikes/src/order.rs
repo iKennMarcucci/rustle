@@ -29,6 +29,9 @@ pub fn run(host: Option<&Path>, count: usize) -> Result<i32> {
     for (code_page, newlines) in [(65001, "cooked"), (65001, "raw"), (850, "cooked")] {
         one(&mut report, host, &folder, count, code_page, newlines)?;
     }
+    if let Some(host) = host {
+        fallback(&mut report, host, &folder)?;
+    }
     Ok(report.finish())
 }
 
@@ -44,6 +47,48 @@ pub fn name(host: Option<&Path>) -> String {
         .map_or("inbox".to_string(), |name| {
             name.to_string_lossy().into_owned()
         })
+}
+
+/// Takes the console host away from the library, as an antivirus could, and checks that it shows.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `host` - The bundled host's folder.
+/// * `folder` - A working folder.
+///
+/// # Errors
+/// Returns the system error.
+fn fallback(report: &mut Report, host: &Path, folder: &Path) -> Result<()> {
+    let alone = folder.join("alone");
+    std::fs::create_dir_all(&alone)?;
+    std::fs::copy(host.join("conpty.dll"), alone.join("conpty.dll"))?;
+    let serving = |folder: &Path| -> Result<String> {
+        let pty = Pty::start(
+            Some(folder),
+            &Spec {
+                command_line: "cmd.exe /d /k",
+                folder,
+                env: &[],
+                size: (80, 24),
+                job: false,
+            },
+        )?;
+        Ok(pty.host().map_or("not told".to_string(), |(image, _)| {
+            image.display().to_string()
+        }))
+    };
+    let (whole, broken) = (serving(host)?, serving(&alone)?);
+    let what = "a missing OpenConsole.exe can be noticed";
+    if whole == "not told" {
+        report.note(what, "no, this version cannot name its host");
+        return Ok(());
+    }
+    report.check(
+        what,
+        whole.ends_with("OpenConsole.exe") && broken.ends_with("conhost.exe"),
+        &format!("with it {whole}, without it {broken}"),
+    );
+    Ok(())
 }
 
 /// Runs the planned stream once and compares it group by group.

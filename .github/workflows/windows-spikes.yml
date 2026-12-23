@@ -132,6 +132,10 @@ jobs:
         with:
           name: terminal-check
           path: check
+      - name: The system under test
+        run: |
+          "image $env:ImageOS $env:ImageVersion, $(cmd /c ver)"
+          Get-ChildItem 'C:\Program Files\WindowsPowerShell\Modules\PSReadLine' | ForEach-Object { "PSReadLine for 5.1: $_" }
       - name: Console host 1.25.261221001
         run: |
           ./check/rustle-check.exe ${{ matrix.check }} --host "$pwd\check\conpty\1.25.261221001"

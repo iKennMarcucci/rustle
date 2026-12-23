@@ -104,7 +104,7 @@ pub fn launch(request: &Request<'_>) -> std::io::Result<Launch> {
             let script = request.scripts.join("rustle.ps1");
             std::fs::write(&script, POWERSHELL_SCRIPT)?;
             env.push(pair("RUSTLE_RUN", &request.run_file.display().to_string()));
-            env.push(pair("PSModulePath", &module_path(request)?));
+            env.push(pair("PSModulePath", ""));
             let history = request.scripts.join("history.txt");
             let history = format!(
                 "if (Get-Module PSReadLine) {{ Set-PSReadLineOption -HistorySavePath '{}' }}; ",
@@ -131,36 +131,6 @@ pub fn launch(request: &Request<'_>) -> std::io::Result<Launch> {
         }
     };
     Ok(Launch { command_line, env })
-}
-
-/// Chooses where PowerShell looks for modules, so 5.1 loads the PSReadLine Windows ships.
-///
-/// # Arguments
-/// * `request` - The launch.
-///
-/// # Returns
-/// The value for `PSModulePath`, empty to let PowerShell build its own.
-///
-/// # Errors
-/// Returns the error of copying the module.
-fn module_path(request: &Request<'_>) -> std::io::Result<String> {
-    let folder = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_default());
-    let shared = folder("ProgramFiles").join("WindowsPowerShell\\Modules");
-    let shipped = shared.join("PSReadLine\\2.0.0");
-    if request.program != Program::WindowsPowerShell || !shipped.exists() {
-        return Ok(String::new());
-    }
-    let modules = request.scripts.join("modules");
-    let copy = modules.join("PSReadLine\\2.0.0");
-    std::fs::create_dir_all(&copy)?;
-    let files = std::fs::read_dir(shipped)?.flatten();
-    for file in files.filter(|file| file.path().is_file()) {
-        std::fs::copy(file.path(), copy.join(file.file_name()))?;
-    }
-    let system = folder("SystemRoot").join("System32\\WindowsPowerShell\\v1.0\\Modules");
-    Ok([modules, shared, system]
-        .map(|path| path.display().to_string())
-        .join(";"))
 }
 
 /// Fills in the variables cmd starts with.
