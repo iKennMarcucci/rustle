@@ -432,6 +432,9 @@ fn quote(arg: &str, line: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NO_WINDOW, GetExitCodeProcess, INFINITE, WaitForSingleObject,
+    };
 
     fn pair(name: &str, value: &str) -> (String, String) {
         (name.to_string(), value.to_string())
@@ -515,6 +518,40 @@ mod tests {
             io::ErrorKind::NotFound
         );
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_program_that_refuses_the_job_at_creation_is_put_there_before_it_runs() {
+        let job = Job::create(true).unwrap();
+        let environment = environment_block(&own_environment(), &[], &[]).unwrap();
+        let system = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32");
+        let args = ["/d", "/c", "exit 4"].map(str::to_string);
+        let started = Launch {
+            program: &system.join("cmd.exe"),
+            args: &args,
+            folder: &system,
+            environment: &environment,
+            streams: None,
+            flags: CREATE_NO_WINDOW,
+        }
+        .create(
+            &Attributes {
+                console: None,
+                job: &job,
+                handles: &[],
+            },
+            false,
+        )
+        .unwrap();
+        assert!(job.contains(started.pid));
+        let mut code = 0;
+        unsafe {
+            WaitForSingleObject(started.process.as_raw_handle(), INFINITE);
+            GetExitCodeProcess(started.process.as_raw_handle(), &mut code);
+        }
+        assert_eq!(code, 4);
+        assert!(refuses_job(&io::Error::from_raw_os_error(5)));
+        assert!(!refuses_job(&io::Error::from_raw_os_error(2)));
     }
 
     #[test]
