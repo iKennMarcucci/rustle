@@ -1,3 +1,4 @@
+use std::fs::File;
 use std::io;
 use std::path::Path;
 
@@ -38,6 +39,17 @@ impl AskpassListener for AskpassEndpoint {
     fn wake(&self) {}
 }
 
+/// Would open the app's askpass pipe for a helper, which this version does not have.
+///
+/// # Arguments
+/// * `_address` - The pipe's name.
+///
+/// # Errors
+/// Always returns `Unsupported`.
+pub fn connect(_address: &Path) -> io::Result<File> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,5 +61,7 @@ mod tests {
         assert_eq!(AskpassEndpoint::sweep(), 0);
         let accepted = AskpassEndpoint.accept().err().unwrap();
         assert_eq!(accepted.kind(), io::ErrorKind::Unsupported);
+        let connected = connect(Path::new(r"\\.\pipe\x")).err().unwrap();
+        assert_eq!(connected.kind(), io::ErrorKind::Unsupported);
     }
 }

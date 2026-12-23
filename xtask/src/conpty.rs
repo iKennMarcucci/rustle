@@ -8,7 +8,7 @@ const PIN_FILE: &str = "packaging/windows/conpty.toml";
 const FOLDER: &str = "conpty";
 const LIBRARY: &str = "conpty.dll";
 const HOST: &str = "OpenConsole.exe";
-const PROGRAM_FOLDERS: [&str; 2] = ["debug", "debug/deps"];
+const DEBUG_BUILD: &str = "debug";
 const HASH_LENGTH: usize = 64;
 
 struct Pin {
@@ -22,7 +22,7 @@ struct Pin {
 /// Downloads the pinned console host, checks its hash and puts it beside the programs of some folders.
 ///
 /// # Arguments
-/// * `folders` - Folders that hold a program; the debug build and its tests when empty.
+/// * `folders` - Folders that hold a program; the debug build when empty.
 ///
 /// # Errors
 /// Returns an error when the pin cannot be read, the download fails or its hash differs.
@@ -51,7 +51,7 @@ pub fn fetch(folders: &[String]) -> XResult<()> {
         .arg(&work)
         .args([&pin.library, &pin.host]))?;
     let programs: Vec<PathBuf> = if folders.is_empty() {
-        PROGRAM_FOLDERS.map(|folder| target.join(folder)).into()
+        vec![target.join(DEBUG_BUILD)]
     } else {
         folders.iter().map(PathBuf::from).collect()
     };

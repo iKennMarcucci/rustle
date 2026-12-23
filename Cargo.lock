@@ -3987,6 +3987,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustle-helper"
+version = "0.0.0"
+dependencies = [
+ "rustle-core",
+ "rustle-remote",
+ "rustle-windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rustle-jobs"
 version = "0.0.0"
 dependencies = [

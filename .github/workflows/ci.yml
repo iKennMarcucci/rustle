@@ -38,6 +38,7 @@ jobs:
   windows:
     name: Windows fmt, clippy, test, dependency rules
     runs-on: windows-2025
+    timeout-minutes: 40
     env:
       CRATES: --workspace --exclude rustle --exclude rustle-ui --exclude rustle-macos
     defaults:

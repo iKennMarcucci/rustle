@@ -20,7 +20,7 @@ mod update;
 use rustle_core::metrics::TitleInsets;
 
 pub use click::ClickPlayer;
-pub use console::attach_parent_console;
+pub use console::{attach_parent_console, enable_vt_output};
 pub use dirs::app_dirs;
 pub use environment::{UserEnvironment, base_environment};
 pub use file_dialog::choose_file;
@@ -29,7 +29,7 @@ pub use files::{
 };
 pub use fonts::{family_installed, monospaced_families};
 pub use instance::{Instance, Launch, RUNNING_MUTEX, claim};
-pub use pipe::AskpassEndpoint;
+pub use pipe::{AskpassEndpoint, connect};
 pub use preferences::Preferences;
 pub use random::random_bytes;
 pub use secrets::SecretVault;

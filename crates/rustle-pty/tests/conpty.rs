@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -130,14 +130,34 @@ fn terminal(size: PtySize) -> Terminal {
     Terminal::new(grid, palette, 10_000)
 }
 
+fn build_folder() -> &'static Path {
+    static FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
+        let tests = std::env::current_exe().unwrap();
+        let folder = tests
+            .ancestors()
+            .find(|folder| folder.join("conpty").is_dir() && folder.join("examples").is_dir())
+            .expect("run `cargo xtask fetch-conpty` and build the examples first");
+        bring_console_host(&folder.join("conpty"), &tests.with_file_name("conpty"));
+        folder.to_path_buf()
+    });
+    &FOLDER
+}
+
+fn bring_console_host(from: &Path, to: &Path) {
+    for version in std::fs::read_dir(from).unwrap().flatten() {
+        let place = to.join(version.file_name());
+        std::fs::create_dir_all(&place).unwrap();
+        for file in std::fs::read_dir(version.path()).unwrap().flatten() {
+            let copy = place.join(file.file_name());
+            if !copy.is_file() {
+                std::fs::copy(file.path(), copy).unwrap();
+            }
+        }
+    }
+}
+
 fn probe() -> PathBuf {
-    let tests = std::env::current_exe().unwrap();
-    let program = tests
-        .parent()
-        .and_then(Path::parent)
-        .unwrap()
-        .join("examples")
-        .join("console_probe.exe");
+    let program = build_folder().join("examples").join("console_probe.exe");
     assert!(program.is_file(), "{}", program.display());
     program
 }
@@ -156,6 +176,7 @@ fn spec(program: &Path, args: &[&str]) -> SpawnSpec {
 }
 
 fn start(spec: SpawnSpec) -> Session {
+    build_folder();
     let raw = Arc::new(Mutex::new(Vec::new()));
     let screen = Arc::new(Mutex::new(terminal(spec.size)));
     let (raw_sink, screen_sink) = (Arc::clone(&raw), Arc::clone(&screen));
@@ -479,6 +500,7 @@ fn plain_shell(program: PathBuf, args: &[&str], line: &str, code: i32, leave: &s
     assert!(session.handle.write(format!("{line}\r").into_bytes()));
     session.wait_screen("=áéñ¿€🚀áéñ¿€=");
     assert!(session.handle.write(format!("{leave}\r").into_bytes()));
+    assert_eq!(session.handle.console_host(), ConsoleHost::Bundled);
     assert_eq!(session.exit_code(), code, "{}", session.screen());
     session.wait_closed();
 }

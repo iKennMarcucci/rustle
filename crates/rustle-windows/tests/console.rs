@@ -15,14 +15,11 @@ const LINE: &str = "windowed says true";
 
 fn windowed() -> PathBuf {
     let tests = std::env::current_exe().unwrap();
-    let program = tests
-        .parent()
-        .and_then(|deps| deps.parent())
-        .unwrap()
-        .join("examples")
-        .join("windowed.exe");
-    assert!(program.is_file(), "{}", program.display());
-    program
+    tests
+        .ancestors()
+        .map(|folder| folder.join("examples").join("windowed.exe"))
+        .find(|program| program.is_file())
+        .expect("build the examples first")
 }
 
 fn screen() -> String {
