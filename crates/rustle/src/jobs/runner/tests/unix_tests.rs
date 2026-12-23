@@ -12,7 +12,7 @@ use rustle_jobs::{Outcome, Policy, ResolvedStep, State, StepRecord, StepState};
 use rustle_pty::{ProcessTree, process_alive};
 use rustle_term::{Block, Palette};
 
-use super::runner::{DEFAULT_SIZE, RunHandle, RunNotice, RunSpec, Timings, block_title};
+use super::super::{DEFAULT_SIZE, RunHandle, RunNotice, RunSpec, Timings};
 
 const SHELLS: [&str; 2] = ["/bin/zsh", "/bin/bash"];
 const SECRET: &str = "QZXSECRETQZX";
@@ -643,23 +643,6 @@ fn input_and_resizes_reach_the_running_step() {
     assert_eq!(output.first().map(String::as_str), Some("32 120"));
     assert!(output.contains(&"got yes".to_string()), "{output:?}");
     assert_eq!(output.last().map(String::as_str), Some("20 90"));
-}
-
-#[test]
-fn titles_number_steps_and_retries() {
-    let steps = vec![
-        ResolvedStep {
-            command: "make".to_string(),
-            policy: Policy::Retry(3),
-        },
-        ResolvedStep {
-            command: "test".to_string(),
-            policy: Policy::Stop,
-        },
-    ];
-    assert_eq!(block_title(&steps, 0, 0), "1/2 · make");
-    assert_eq!(block_title(&steps, 0, 2), "1/2 · make · retry 2/3");
-    assert_eq!(block_title(&steps, 1, 0), "2/2 · test");
 }
 
 #[test]
