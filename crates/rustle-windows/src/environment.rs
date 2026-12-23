@@ -4,7 +4,9 @@ use std::ffi::c_void;
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr;
+use std::time::SystemTime;
 
+use rustle_jobs::BaseEnvironment;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
@@ -12,12 +14,33 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 use crate::text::from_wide;
 
+#[derive(Debug, Clone, Copy)]
+pub struct UserEnvironment;
+
 struct Block(*mut c_void);
+
+impl BaseEnvironment for UserEnvironment {
+    fn stamps(&self) -> Vec<Option<SystemTime>> {
+        vec![Some(SystemTime::now())]
+    }
+
+    fn read(&self) -> Option<Vec<(String, String)>> {
+        fresh_environment().ok()
+    }
+}
 
 impl Drop for Block {
     fn drop(&mut self) {
         unsafe { DestroyEnvironmentBlock(self.0) };
     }
+}
+
+/// Returns where jobs and connections take their variables from.
+///
+/// # Returns
+/// The user's variables, read again each time because that is cheap here.
+pub fn base_environment() -> UserEnvironment {
+    UserEnvironment
 }
 
 /// Builds the environment a new program of this user would get now, not the one Rustle started with.
@@ -27,7 +50,7 @@ impl Drop for Block {
 ///
 /// # Errors
 /// Returns the Windows error.
-pub fn base_environment() -> io::Result<Vec<(String, String)>> {
+pub fn fresh_environment() -> io::Result<Vec<(String, String)>> {
     let mut token: HANDLE = ptr::null_mut();
     let access = TOKEN_QUERY | TOKEN_DUPLICATE;
     if unsafe { OpenProcessToken(GetCurrentProcess(), access, &mut token) } == 0 {
@@ -74,7 +97,8 @@ mod tests {
 
     #[test]
     fn a_fresh_environment_holds_the_users_variables_and_none_of_ours() {
-        let fresh = base_environment().unwrap();
+        let fresh = base_environment().read().unwrap();
+        assert_ne!(base_environment().stamps(), [None]);
         let value = |name: &str| {
             fresh
                 .iter()

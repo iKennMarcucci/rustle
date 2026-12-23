@@ -1,24 +1,56 @@
 #![allow(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
+use rustle_core::dirs::{AppDirs, CONFIG_DIR};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramFiles,
-    FOLDERID_RoamingAppData, FOLDERID_System, SHGetKnownFolderPath,
+    FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramFiles, FOLDERID_System,
+    SHGetKnownFolderPath,
 };
 
 use crate::text::from_wide;
+
+const STATE: &str = "Rustle";
+const LOCAL_DATA: &str = r"AppData\Local";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Folder {
     Profile,
     LocalData,
-    RoamingData,
-    Documents,
     Programs,
     System,
+}
+
+/// Places Rustle's folders where programs of this user keep them.
+///
+/// # Returns
+/// The settings in the profile, everything else in this PC's own application data.
+pub fn app_dirs() -> AppDirs {
+    let home = known_folder(Folder::Profile).unwrap_or_default();
+    let local = known_folder(Folder::LocalData).unwrap_or_else(|| home.join(LOCAL_DATA));
+    placed(&home, &local)
+}
+
+/// Places Rustle's folders in a profile.
+///
+/// # Arguments
+/// * `home` - The profile folder.
+/// * `local` - Its application data that never leaves this PC.
+///
+/// # Returns
+/// The folders.
+fn placed(home: &Path, local: &Path) -> AppDirs {
+    let state = local.join(STATE);
+    AppDirs {
+        home: home.to_path_buf(),
+        settings_home: home.to_path_buf(),
+        config: home.join(CONFIG_DIR),
+        cache: state.join("cache"),
+        logs: state.join("logs"),
+        state,
+    }
 }
 
 /// Asks Windows where one of the user's or the system's folders is, wherever it was moved to.
@@ -32,8 +64,6 @@ pub fn known_folder(folder: Folder) -> Option<PathBuf> {
     let id = match folder {
         Folder::Profile => &FOLDERID_Profile,
         Folder::LocalData => &FOLDERID_LocalAppData,
-        Folder::RoamingData => &FOLDERID_RoamingAppData,
-        Folder::Documents => &FOLDERID_Documents,
         Folder::Programs => &FOLDERID_ProgramFiles,
         Folder::System => &FOLDERID_System,
     };
@@ -53,7 +83,6 @@ mod tests {
         for (folder, variable) in [
             (Folder::Profile, "USERPROFILE"),
             (Folder::LocalData, "LOCALAPPDATA"),
-            (Folder::RoamingData, "APPDATA"),
             (Folder::Programs, "ProgramFiles"),
         ] {
             let found = known_folder(folder).unwrap();
@@ -64,12 +93,30 @@ mod tests {
                 "{folder:?}"
             );
         }
-        assert!(known_folder(Folder::Documents).is_some());
         assert!(
             known_folder(Folder::System)
                 .unwrap()
                 .join("cmd.exe")
                 .is_file()
+        );
+    }
+
+    #[test]
+    fn settings_live_in_the_profile_and_the_rest_in_local_data() {
+        let dirs = app_dirs();
+        let home = known_folder(Folder::Profile).unwrap();
+        let local = known_folder(Folder::LocalData).unwrap();
+        assert_eq!(dirs, placed(&home, &local));
+        assert_eq!(dirs.config, home.join(".config").join("rustle"));
+        assert_eq!(dirs.state, local.join("Rustle"));
+        assert!(dirs.cache.starts_with(&dirs.state) && dirs.logs.starts_with(&dirs.state));
+        assert!(dirs.is_default());
+        let moved = dirs.moved_to(Path::new(r"D:\isolated"));
+        assert!(
+            moved
+                .written()
+                .iter()
+                .all(|place| place.starts_with(r"D:\isolated"))
         );
     }
 }

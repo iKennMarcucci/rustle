@@ -11,6 +11,8 @@ publish.workspace = true
 [target.'cfg(windows)'.dependencies]
 rustle-core.workspace = true
 rustle-jobs.workspace = true
+rustle-remote.workspace = true
+rustle-shell.workspace = true
 rustle-update.workspace = true
 windows = { workspace = true, features = [
     "Win32_Graphics_DirectWrite",

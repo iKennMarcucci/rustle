@@ -4,12 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
+use rustle_shell::{ShellKind, ShellProfile};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
 };
 
 use crate::dirs::{Folder, known_folder};
-use crate::environment::base_environment;
+use crate::environment::fresh_environment;
 use crate::text::{from_wide, wide};
 
 const PATH_VARIABLE: &str = "Path";
@@ -20,18 +21,11 @@ const GIT_VALUE: &str = "InstallPath";
 const MAX_REGISTRY_TEXT: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShellId {
+enum Known {
     PowerShell,
     WindowsPowerShell,
     CommandPrompt,
     GitBash,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FoundShell {
-    pub id: ShellId,
-    pub program: PathBuf,
-    pub args: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -44,25 +38,35 @@ struct Places {
     registered_git: Vec<PathBuf>,
 }
 
-impl ShellId {
-    pub const ALL: [ShellId; 4] = [
-        ShellId::PowerShell,
-        ShellId::WindowsPowerShell,
-        ShellId::CommandPrompt,
-        ShellId::GitBash,
+impl Known {
+    const ALL: [Known; 4] = [
+        Known::PowerShell,
+        Known::WindowsPowerShell,
+        Known::CommandPrompt,
+        Known::GitBash,
     ];
 
-    /// Returns the arguments that start the shell as a person would.
+    /// Describes the shell once its program is known.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
     ///
     /// # Returns
-    /// The arguments.
-    fn args(self) -> Vec<String> {
-        let args: &[&str] = match self {
-            ShellId::PowerShell | ShellId::WindowsPowerShell => &["-NoLogo"],
-            ShellId::CommandPrompt => &[],
-            ShellId::GitBash => &["--login", "-i"],
+    /// The shell, started as a person would and without block support.
+    fn profile(self, program: PathBuf) -> ShellProfile {
+        let (id, name, args): (&str, &str, &[&str]) = match self {
+            Known::PowerShell => ("pwsh", "PowerShell", &["-NoLogo"]),
+            Known::WindowsPowerShell => ("powershell", "Windows PowerShell", &["-NoLogo"]),
+            Known::CommandPrompt => ("cmd", "Command Prompt", &[]),
+            Known::GitBash => ("git-bash", "Git Bash", &["--login", "-i"]),
         };
-        args.iter().map(|arg| (*arg).to_string()).collect()
+        ShellProfile {
+            id: id.to_string(),
+            kind: ShellKind::Other,
+            program,
+            args: args.iter().map(|arg| (*arg).to_string()).collect(),
+            name: name.to_string(),
+        }
     }
 }
 
@@ -70,17 +74,11 @@ impl ShellId {
 ///
 /// # Returns
 /// PowerShell 7, Windows PowerShell, Command Prompt and Git Bash, each only when it is installed.
-pub fn shells() -> Vec<FoundShell> {
+pub fn shells() -> Vec<ShellProfile> {
     let places = Places::current();
-    ShellId::ALL
+    Known::ALL
         .into_iter()
-        .filter_map(|id| {
-            Some(FoundShell {
-                id,
-                program: places.locate(id)?,
-                args: id.args(),
-            })
-        })
+        .filter_map(|shell| Some(shell.profile(places.locate(shell)?)))
         .collect()
 }
 
@@ -90,7 +88,7 @@ impl Places {
     /// # Returns
     /// The places.
     fn current() -> Self {
-        let search = base_environment().ok().and_then(|variables| {
+        let search = fresh_environment().ok().and_then(|variables| {
             variables
                 .into_iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(PATH_VARIABLE))
@@ -115,16 +113,16 @@ impl Places {
     /// Finds one shell in its fixed places, then on the search path.
     ///
     /// # Arguments
-    /// * `id` - The shell.
+    /// * `shell` - The shell.
     ///
     /// # Returns
     /// Its program, or `None` when it is not installed.
-    fn locate(&self, id: ShellId) -> Option<PathBuf> {
+    fn locate(&self, shell: Known) -> Option<PathBuf> {
         let under = |folder: &Option<PathBuf>, rest: &str| {
             folder.as_deref().map(|folder| folder.join(rest))
         };
-        let candidates: Vec<Option<PathBuf>> = match id {
-            ShellId::PowerShell => [
+        let candidates: Vec<Option<PathBuf>> = match shell {
+            Known::PowerShell => [
                 under(&self.programs, r"PowerShell\7"),
                 under(&self.local, STORE_POWERSHELL),
                 under(&self.local, STORE_APPS),
@@ -133,14 +131,14 @@ impl Places {
             .chain(self.path.iter().cloned().map(Some))
             .map(|folder| folder.map(|folder| folder.join("pwsh.exe")))
             .collect(),
-            ShellId::WindowsPowerShell => {
+            Known::WindowsPowerShell => {
                 vec![under(
                     &self.system,
                     r"WindowsPowerShell\v1.0\powershell.exe",
                 )]
             }
-            ShellId::CommandPrompt => vec![under(&self.system, "cmd.exe")],
-            ShellId::GitBash => self
+            Known::CommandPrompt => vec![under(&self.system, "cmd.exe")],
+            Known::GitBash => self
                 .git_folders()
                 .into_iter()
                 .map(|folder| Some(folder.join(r"bin\bash.exe")))
@@ -262,10 +260,10 @@ mod tests {
     fn only_installed_shells_are_found() {
         let scratch = Scratch::new("none");
         let places = scratch.places();
-        for id in ShellId::ALL {
-            assert_eq!(places.locate(id), None, "{id:?}");
+        for shell in Known::ALL {
+            assert_eq!(places.locate(shell), None, "{shell:?}");
         }
-        assert_eq!(Places::default().locate(ShellId::CommandPrompt), None);
+        assert_eq!(Places::default().locate(Known::CommandPrompt), None);
     }
 
     #[test]
@@ -273,11 +271,11 @@ mod tests {
         let scratch = Scratch::new("pwsh");
         let places = scratch.places();
         let on_path = scratch.program(r"tools\pwsh.exe");
-        assert_eq!(places.locate(ShellId::PowerShell), Some(on_path));
+        assert_eq!(places.locate(Known::PowerShell), Some(on_path));
         let alias = scratch.program(r"local\Microsoft\WindowsApps\pwsh.exe");
-        assert_eq!(places.locate(ShellId::PowerShell), Some(alias));
+        assert_eq!(places.locate(Known::PowerShell), Some(alias));
         let installed = scratch.program(r"programs\PowerShell\7\pwsh.exe");
-        assert_eq!(places.locate(ShellId::PowerShell), Some(installed));
+        assert_eq!(places.locate(Known::PowerShell), Some(installed));
     }
 
     #[test]
@@ -287,30 +285,30 @@ mod tests {
         scratch.program(r"system\bash.exe");
         scratch.program(r"tools\bash.exe");
         scratch.program(r"tools\git.exe");
-        assert_eq!(places.locate(ShellId::GitBash), None);
+        assert_eq!(places.locate(Known::GitBash), None);
         let portable = scratch.program(r"portable\bin\bash.exe");
         scratch.program(r"portable\cmd\git.exe");
         places.path.push(scratch.0.join(r"portable\cmd"));
-        assert_eq!(places.locate(ShellId::GitBash), Some(portable));
+        assert_eq!(places.locate(Known::GitBash), Some(portable));
         let installed = scratch.program(r"programs\Git\bin\bash.exe");
-        assert_eq!(places.locate(ShellId::GitBash), Some(installed));
+        assert_eq!(places.locate(Known::GitBash), Some(installed));
         let registered = scratch.program(r"elsewhere\bin\bash.exe");
         places.registered_git = vec![scratch.0.join("elsewhere")];
-        assert_eq!(places.locate(ShellId::GitBash), Some(registered));
+        assert_eq!(places.locate(Known::GitBash), Some(registered));
     }
 
     #[test]
     fn the_shells_of_this_pc_start() {
         let found = shells();
-        let of = |id: ShellId| found.iter().find(|shell| shell.id == id);
-        assert!(of(ShellId::WindowsPowerShell).is_some());
-        let cmd = of(ShellId::CommandPrompt).unwrap();
+        let of = |id: &str| found.iter().find(|shell| shell.id == id);
+        assert!(of("powershell").is_some());
+        let cmd = of("cmd").unwrap();
         let output = Command::new(&cmd.program)
             .args(["/d", "/c", "echo hello"])
             .output()
             .unwrap();
         assert_eq!(output.stdout, b"hello\r\n");
-        if let Some(bash) = of(ShellId::GitBash) {
+        if let Some(bash) = of("git-bash") {
             let output = Command::new(&bash.program)
                 .args(["-c", "uname -o"])
                 .output()
@@ -318,7 +316,8 @@ mod tests {
             assert_eq!(output.stdout, b"Msys\n");
         }
         if std::env::var_os("GITHUB_ACTIONS").is_some() {
-            assert_eq!(found.len(), ShellId::ALL.len(), "{found:?}");
+            let ids: Vec<&str> = found.iter().map(|shell| shell.id.as_str()).collect();
+            assert_eq!(ids, ["pwsh", "powershell", "cmd", "git-bash"]);
         }
     }
 

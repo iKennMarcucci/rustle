@@ -1,14 +1,17 @@
 #![allow(unsafe_code)]
 
 use std::ptr;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustle_jobs::{Civil, LocalTime, civil_utc};
 use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 use windows_sys::Win32::System::Time::{
     DYNAMIC_TIME_ZONE_INFORMATION, FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx,
 };
 
 const TICKS_PER_SECOND: i64 = 10_000_000;
+const NANOS_PER_TICK: u64 = 100;
 const SECONDS_FROM_1601: i64 = 11_644_473_600;
 const EMPTY: SYSTEMTIME = SYSTEMTIME {
     wYear: 0,
@@ -35,6 +38,31 @@ impl LocalTime for LocalClock {
     fn civil(&self, unix: i64) -> Civil {
         civil_in(ptr::null(), unix).unwrap_or_else(|| civil_utc(unix))
     }
+}
+
+/// Tells when Windows created this process.
+///
+/// # Returns
+/// The moment, or `None` when Windows cannot tell.
+pub fn process_started() -> Option<SystemTime> {
+    let empty = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut created, mut ended, mut kernel, mut user) = (empty, empty, empty, empty);
+    let read = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut ended,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    let ticks = u64::from(created.dwHighDateTime) << u32::BITS | u64::from(created.dwLowDateTime);
+    let since_1970 =
+        ticks.checked_sub(u64::try_from(SECONDS_FROM_1601 * TICKS_PER_SECOND).ok()?)?;
+    (read != 0).then(|| UNIX_EPOCH + Duration::from_nanos(since_1970 * NANOS_PER_TICK))
 }
 
 /// Converts a moment to the wall-clock time of a zone.
@@ -160,5 +188,11 @@ mod tests {
     fn moments_out_of_range_fall_back_to_utc() {
         assert_eq!(civil_in(ptr::null(), i64::MAX), None);
         assert_eq!(civil_in(ptr::null(), -SECONDS_FROM_1601 - 1), None);
+    }
+
+    #[test]
+    fn this_process_started_a_moment_ago() {
+        let age = process_started().unwrap().elapsed().unwrap();
+        assert!(age < Duration::from_secs(600), "{age:?}");
     }
 }

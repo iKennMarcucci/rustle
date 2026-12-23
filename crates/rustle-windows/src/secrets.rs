@@ -4,7 +4,7 @@ use std::io;
 use std::ptr;
 
 use rustle_core::ports::SecretStore;
-use rustle_core::secret::{Secret, SecretError, SecretId, Service};
+use rustle_core::secret::{KEYCHAIN_VARIABLE, Secret, SecretError, SecretId, Service};
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_NO_SUCH_LOGON_SESSION, ERROR_NOT_FOUND,
     FILETIME,
@@ -16,8 +16,6 @@ use windows_sys::Win32::Security::Credentials::{
 };
 
 use crate::text::{from_wide, wide};
-
-pub const KEYCHAIN_VARIABLE: &str = "RUSTLE_KEYCHAIN";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretVault {

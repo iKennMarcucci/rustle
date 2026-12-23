@@ -3951,6 +3951,7 @@ dependencies = [
  "rustle-term",
  "rustle-ui",
  "rustle-update",
+ "rustle-windows",
  "unicode-segmentation",
  "unicode-width",
 ]
@@ -4087,6 +4088,8 @@ version = "0.0.0"
 dependencies = [
  "rustle-core",
  "rustle-jobs",
+ "rustle-remote",
+ "rustle-shell",
  "rustle-update",
  "windows 0.62.2",
  "windows-sys 0.61.2",
