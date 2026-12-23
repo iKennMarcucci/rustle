@@ -2,8 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rustle_editor::specs::{Arg, Generator, Opt, Spec, Suggestion, Templates, encode};
-use rustle_store::lzfse_encode;
+use rustle_editor::specs::{Arg, Generator, Opt, Spec, Suggestion, Templates, deflate, encode};
 use serde_json::Value;
 
 use crate::util::{XResult, io_context, workspace_root};
@@ -42,7 +41,7 @@ pub fn import(package: &Path) -> XResult<()> {
     let skipped = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8(output.stdout).map_err(|_| "the export is not UTF-8")?;
     let entries = parse(&stdout)?;
-    let pack = encode(&entries, lzfse_encode);
+    let pack = encode(&entries, deflate);
     let target: PathBuf = root.join(SPECS_PATH);
     if let Some(folder) = target.parent() {
         fs::create_dir_all(folder).map_err(io_context("create assets/specs"))?;
@@ -317,8 +316,7 @@ mod tests {
     use rustle_editor::complete::{
         CommandEntry, Commands, FileEntry, Kind, Request, Sources, complete,
     };
-    use rustle_editor::specs::SpecPack;
-    use rustle_store::lzfse_decode;
+    use rustle_editor::specs::{SpecPack, inflate};
 
     use super::*;
 
@@ -362,7 +360,7 @@ mod tests {
 
     fn sources() -> PackSources {
         let bytes = fs::read(workspace_root().join(SPECS_PATH)).unwrap();
-        let pack = SpecPack::open(bytes, lzfse_decode).expect("the pack opens");
+        let pack = SpecPack::open(bytes, inflate).expect("the pack opens");
         let commands = Commands::from_entries(
             pack.names()
                 .filter(|name| !name.contains('/'))
@@ -460,7 +458,7 @@ mod tests {
     #[test]
     fn the_committed_pack_holds_the_common_commands() {
         let bytes = fs::read(workspace_root().join(SPECS_PATH)).unwrap();
-        let pack = SpecPack::open(bytes, lzfse_decode).expect("the pack opens");
+        let pack = SpecPack::open(bytes, inflate).expect("the pack opens");
         for name in [
             "git", "docker", "npm", "cargo", "brew", "kubectl", "ls", "ssh",
         ] {

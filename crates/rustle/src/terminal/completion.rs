@@ -5,8 +5,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use rustle_editor::complete::{Commands, FileEntry, Sources};
-use rustle_editor::specs::{Spec, SpecPack};
-use rustle_store::lzfse_decode;
+use rustle_editor::specs::{Spec, SpecPack, inflate};
 
 use super::generators::Outputs;
 
@@ -14,7 +13,7 @@ const PACK: &[u8] = include_bytes!("../../../../assets/specs/specs.bin");
 const MAX_ENTRIES: usize = 10_000;
 const MAX_FOLDERS: usize = 64;
 
-static SPECS: LazyLock<Option<SpecPack>> = LazyLock::new(|| SpecPack::open(PACK, lzfse_decode));
+static SPECS: LazyLock<Option<SpecPack>> = LazyLock::new(|| SpecPack::open(PACK, inflate));
 
 struct Listing {
     modified: SystemTime,
@@ -222,7 +221,7 @@ mod tests {
 
     #[test]
     fn every_spec_in_the_pack_decodes_within_a_frame() {
-        let fresh = SpecPack::open(PACK, lzfse_decode).unwrap();
+        let fresh = SpecPack::open(PACK, inflate).unwrap();
         let names: Vec<String> = fresh.names().map(str::to_string).collect();
         assert!(names.len() > 500, "{}", names.len());
         let (slowest, name) = names
