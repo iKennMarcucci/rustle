@@ -142,12 +142,17 @@ mod tests {
     fn dotnet(zone: &str) -> Vec<String> {
         let list = MOMENTS.map(|moment| moment.to_string()).join(",");
         let script = format!(
-            "$zone = {zone}; foreach ($s in {list}) {{ $t = [TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::new(1970,1,1,0,0,0,'Utc').AddSeconds($s), $zone); $t.ToString('yyyy MM dd HH mm ') + [int]$t.DayOfWeek }}"
+            "$zone = {zone}; $start = [DateTimeOffset]::FromUnixTimeSeconds(0); foreach ($s in {list}) {{ $t = [TimeZoneInfo]::ConvertTime($start.AddSeconds($s), $zone); $t.ToString('yyyy MM dd HH mm ') + [int]$t.DayOfWeek }}"
         );
         let output = Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .output()
             .unwrap();
+        assert!(
+            output.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         String::from_utf8(output.stdout)
             .unwrap()
             .lines()

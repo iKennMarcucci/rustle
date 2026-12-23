@@ -115,7 +115,7 @@ fn sizes() {
 /// # Arguments
 /// * `below` - How many more processes to start under this one.
 fn tree(below: usize) {
-    println!("pid{below}={} ", std::process::id());
+    println!("pid{below}={};", std::process::id());
     if below > 0 {
         start_another(&format!("tree {}", below - 1));
     }
@@ -139,7 +139,7 @@ fn stubborn(more: usize) {
     for _ in 0..more {
         start_another("stubborn 0");
     }
-    println!("pid{more}={} ", std::process::id());
+    println!("pid{more}={};", std::process::id());
     thread::sleep(Duration::from_secs(120));
 }
 

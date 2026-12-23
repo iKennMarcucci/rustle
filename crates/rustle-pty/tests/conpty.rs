@@ -73,7 +73,7 @@ impl Session {
                 self.text()
                     .split(&needle)
                     .nth(1)
-                    .is_some_and(|rest| rest.contains(' '))
+                    .is_some_and(|rest| rest.contains(';'))
             },
             || self.text(),
         );
@@ -274,6 +274,7 @@ fn exit_codes_keep_all_32_bits() {
 
 #[test]
 fn a_missing_program_is_an_error() {
+    bring_console_host();
     let missing = spec(Path::new(r"C:\no\such\program.exe"), &[]);
     let callbacks = PtyCallbacks {
         output: Box::new(|_, _| {}),
