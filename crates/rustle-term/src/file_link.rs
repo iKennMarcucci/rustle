@@ -5,7 +5,7 @@ const FILE_SCHEME: &str = "file";
 const LOCAL_HOST: &str = "localhost";
 const VERBATIM: &str = "\\\\?\\";
 const MIN_SCHEME: usize = 2;
-const MAC_PROGRAMS: [&str; 30] = [
+const MAC_PROGRAMS: [&str; 35] = [
     "action",
     "afploc",
     "app",
@@ -13,15 +13,18 @@ const MAC_PROGRAMS: [&str; 30] = [
     "bundle",
     "command",
     "component",
+    "dylib",
     "fileloc",
     "ftploc",
     "inetloc",
     "jar",
     "jnlp",
     "kext",
+    "mailloc",
     "mdimporter",
     "mobileconfig",
     "mpkg",
+    "newsloc",
     "osax",
     "pkg",
     "plugin",
@@ -31,9 +34,11 @@ const MAC_PROGRAMS: [&str; 30] = [
     "scptd",
     "service",
     "shortcut",
+    "term",
     "terminal",
     "tool",
     "url",
+    "vncloc",
     "webloc",
     "workflow",
 ];
@@ -335,9 +340,14 @@ mod tests {
             "/Applications/Calculator.app",
             "/Applications/Calculator.APP/",
             "/x/run.command",
+            "/x/a.term",
             "/x/a.terminal",
             "/x/a.pkg",
+            "/x/a.dylib",
             "/x/a.webloc",
+            "/x/a.vncloc",
+            "/x/a.mailloc",
+            "/x/a.newsloc",
         ] {
             assert!(starts_program(MacOs, path), "{path}");
         }

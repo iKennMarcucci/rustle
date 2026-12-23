@@ -28,7 +28,7 @@ mod system {
         MacClickPlayer as ClickPlayer, MacKeychain as SecretVault, MacLocalTime as LocalClock,
         MacSystemPreferences as Preferences, Relaunch, TITLE_INSETS, choose_file, command_name,
         create_private_file, create_private_folder, family_installed, host_name,
-        monospaced_families, process_started, random_bytes, system_name,
+        monospaced_families, process_started, random_bytes, runs_when_opened, system_name,
     };
 
     pub const PLATFORM: Platform = Platform::MacOs;
@@ -99,6 +99,7 @@ mod system {
 
 #[cfg(windows)]
 mod system {
+    use std::path::Path;
     use std::sync::Arc;
 
     use rustle_core::platform::Platform;
@@ -125,6 +126,17 @@ mod system {
     pub fn members_of(ssh: &PtyHandle) -> Members {
         let tree = ssh.tree().clone();
         Arc::new(move |pid| tree.contains(pid))
+    }
+
+    /// Tells whether opening a file runs it instead of showing it.
+    ///
+    /// # Arguments
+    /// * `path` - The file.
+    ///
+    /// # Returns
+    /// True for what a command line would run by its name.
+    pub fn runs_when_opened(path: &Path) -> bool {
+        command_name(path).is_some()
     }
 }
 

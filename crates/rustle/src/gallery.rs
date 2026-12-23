@@ -958,7 +958,9 @@ impl Gallery {
             )
             .child(
                 SettingRow::new(cx.tr(Text::FontSizeLabel))
-                    .description(cx.tr(Text::FontSizeDescription))
+                    .when_some(SettingsCenter::font_size_shortcuts(cx), |row, text| {
+                        row.description(text)
+                    })
                     .control(
                         Slider::new(
                             "gallery-slider",

@@ -5,7 +5,7 @@ use gpui::App;
 use rustle_core::path_style::join;
 use rustle_term::{LinkTarget, is_local, link_target, starts_program};
 
-use crate::platform::{PLATFORM, command_name, host_name};
+use crate::platform::{PLATFORM, host_name, runs_when_opened};
 
 /// Opens a link a program printed; a file opens only when it is a local folder or document.
 ///
@@ -50,7 +50,7 @@ fn shown_file(path: &str) -> Option<PathBuf> {
     if real.is_dir() {
         return Some(PathBuf::from(join(PLATFORM, path, "")));
     }
-    (real.is_file() && command_name(&real).is_none()).then(|| Path::new(path).to_path_buf())
+    (real.is_file() && !runs_when_opened(&real)).then(|| Path::new(path).to_path_buf())
 }
 
 #[cfg(test)]
