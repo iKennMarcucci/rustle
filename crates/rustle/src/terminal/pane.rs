@@ -21,8 +21,7 @@ use rustle_core::shell::{MarkerKind, ShellMarker};
 use rustle_core::theme::Theme;
 use rustle_editor::complete::{Commands, Kind};
 use rustle_editor::{Motion, byte_to_utf16, utf16_to_byte, width};
-use rustle_macos::MacSystemPreferences;
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec, home_dir, login_argv0, user_shell};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec, login_argv0};
 use rustle_session::recordable;
 use rustle_shell::{
     CommandIndex, Delivery, LaunchRequest, ShellKind, ShellMetadata, deliver, launch, run_file,
@@ -42,6 +41,7 @@ use rustle_ui::state::{ToHsla, UiExt, UiState};
 use crate::HOOK_VARIABLES;
 use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
+use crate::platform::{Preferences, app_dirs, home_dir, login_shell};
 use crate::remote::connection::ConnectionHandle;
 
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
@@ -50,7 +50,7 @@ use super::element::TerminalElement;
 use super::generators;
 use super::keys::{EditKey, editor_key, modifiers, terminal_key};
 use super::metrics::{FrameStats, PaneLayout};
-use super::shell::{install_integration, nonce, read_history, state_root, write_run_file};
+use super::shell::{install_integration, nonce, read_history, write_run_file};
 use super::wake::{self, Wake};
 use super::{
     ClearBuffer, ScrollPageDown, ScrollPageUp, ScrollToBottom, ScrollToTop, TerminalSettings,
@@ -273,7 +273,7 @@ pub fn palette(theme: &Theme) -> Palette {
 /// # Returns
 /// `<region locale>.UTF-8` when the system has it, else `en_US.UTF-8`.
 pub(crate) fn default_locale() -> String {
-    MacSystemPreferences
+    Preferences
         .locale_identifier()
         .map(|identifier| format!("{identifier}.UTF-8"))
         .filter(|locale| Path::new("/usr/share/locale").join(locale).exists())
@@ -481,10 +481,7 @@ impl TerminalPane {
                 this.focus_changed(focused, cx);
             }),
         ];
-        let shell = user_shell()
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "sh".to_string());
+        let shell = login_shell().name;
         let mut pane = Self {
             terminal,
             channel: None,
@@ -995,7 +992,7 @@ impl TerminalPane {
     /// * `size` - The initial grid size.
     /// * `cx` - The pane's context.
     fn spawn(&mut self, size: GridSize, cx: &mut Context<Self>) {
-        let shell = user_shell();
+        let shell = login_shell();
         let cwd = self
             .start_cwd
             .clone()
@@ -1004,9 +1001,9 @@ impl TerminalPane {
         let mut env = session_env();
         env.push(("PWD".to_string(), cwd.to_string_lossy().into_owned()));
         let mut spec = SpawnSpec {
-            argv0: Some(login_argv0(&shell)),
-            program: shell,
-            args: Vec::new(),
+            argv0: Some(login_argv0(&shell.program)),
+            program: shell.program,
+            args: shell.args,
             cwd,
             env,
             env_remove: REMOVED_ENV
@@ -1075,13 +1072,13 @@ impl TerminalPane {
     /// # Arguments
     /// * `spec` - The spawn spec, changed in place.
     fn integrate(&mut self, spec: &mut SpawnSpec) {
-        let (Ok(folder), Ok(nonce)) = (install_integration(&state_root()), nonce()) else {
+        let (Ok(folder), Ok(nonce)) = (install_integration(&app_dirs().state), nonce()) else {
             return;
         };
         let zdotdir = std::env::var("ZDOTDIR")
             .ok()
             .filter(|value| !value.is_empty());
-        let aliases = aliases_path(&home_dir());
+        let aliases = aliases_path(&app_dirs().settings_home);
         let launch = launch(LaunchRequest {
             program: &spec.program,
             integration_dir: &folder,
@@ -1714,7 +1711,7 @@ impl TerminalPane {
         }
         let (bytes, file) = match deliver(text, self.command.kind()) {
             Delivery::Keys(bytes) => (bytes, None),
-            Delivery::File(body) => match write_run_file(&state_root(), &body) {
+            Delivery::File(body) => match write_run_file(&app_dirs().state, &body) {
                 Ok(path) => (run_file(&path.to_string_lossy()), Some(path)),
                 Err(_) => return false,
             },

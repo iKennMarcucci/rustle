@@ -11,7 +11,6 @@ use rustle_jobs::{
     EnvVar, Every, Field, Job, JobUid, MAX_ENV, MAX_STEPS, Mode, Policy, Problem, Schedule, Step,
     Unit, Variable, next_fire,
 };
-use rustle_macos::MacLocalTime;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field as LabeledField, FieldMessage};
 use rustle_ui::icon::Icon;
@@ -27,6 +26,7 @@ use super::jobs::{JobChange, JobConfirm};
 use super::schedule::next_run_line;
 use crate::jobs::center::{JobCenter, new_job_uid};
 use crate::jobs::secrets::{SecretChanges, secret_changes};
+use crate::platform::LocalClock;
 use crate::recorder::now_ms;
 
 const FORM_CONTEXT: &str = "JobForm";
@@ -494,7 +494,7 @@ impl JobForm {
     fn next_run(&self, language: Language, cx: &App) -> Option<String> {
         let now = now_ms();
         let timing = self.schedule_at(cx, now).timing().ok().flatten()?;
-        let at = next_fire(&timing, now, &MacLocalTime)?;
+        let at = next_fire(&timing, now, &LocalClock)?;
         Some(next_run_line(language, now, at))
     }
 

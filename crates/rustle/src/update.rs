@@ -5,13 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Global, Task};
-use rustle_config::{DiskConfig, RealFs};
 use rustle_core::format;
 use rustle_core::i18n::Text;
-use rustle_macos::{
-    BundleInstaller, CodesignVerifier, CurlDownloader, CurlFeed, MacBundleProbe, Relaunch,
-};
-use rustle_pty::home_dir;
 use rustle_ui::overlay::ToastKind;
 use rustle_ui::state::UiExt;
 use rustle_update::{
@@ -20,14 +15,13 @@ use rustle_update::{
     UpdateMemory, UpdateState, Verifier, Version, check, decide, due, step,
 };
 
-use crate::settings::SettingsCenter;
+use crate::platform::{self, Relaunch, app_dirs};
 use crate::settings::writer::Writer;
+use crate::settings::{SettingsCenter, disk_config};
 use crate::version::VERSION;
 use crate::workspace::Workspace;
 
 pub const FEED_VARIABLE: &str = "RUSTLE_UPDATE_FEED";
-pub const CACHE_DIR: &str = "Library/Caches/io.github.ikennmarcucci.Rustle";
-pub const INSTALL_COMMAND: &str = "curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/install.sh | bash";
 const PIN: &str = match option_env!("RUSTLE_UPDATE_PIN") {
     Some(pin) if !pin.is_empty() => pin,
     _ => include_str!("../../../packaging/signing-certificate.sha1").trim_ascii(),
@@ -132,8 +126,8 @@ impl UpdateCenter {
     /// # Arguments
     /// * `cx` - Application context.
     pub fn start(cx: &mut App) {
-        let home = home_dir();
-        let updates_dir = home.join(CACHE_DIR).join(UPDATES_DIR);
+        let dirs = app_dirs();
+        let updates_dir = dirs.cache.join(UPDATES_DIR);
         let running = Version::parse(VERSION).unwrap_or_default();
         let origin = origin_from(std::env::var(FEED_VARIABLE).ok());
         let relaunch = if crate::starts_in_background() {
@@ -141,19 +135,14 @@ impl UpdateCenter {
         } else {
             Relaunch::Open
         };
-        let memory_repo = DiskConfig::new(
-            Arc::new(RealFs),
-            home.join(crate::settings::CONFIG_DIR),
-            crate::terminal::state_root_in(&home),
-        );
         let ports = Arc::new(Ports {
-            feed: Box::new(CurlFeed::new(&origin.feed_url, VERSION, &updates_dir)),
-            downloader: Box::new(CurlDownloader),
-            verifier: CodesignVerifier::new(PIN, &updates_dir.join(MOUNTS_DIR))
+            feed: Box::new(platform::Feed::new(&origin.feed_url, VERSION, &updates_dir)),
+            downloader: Box::new(platform::Download),
+            verifier: platform::Verify::new(PIN, &updates_dir.join(MOUNTS_DIR))
                 .map(|verifier| Box::new(verifier) as Box<dyn Verifier>),
-            installer: Box::new(BundleInstaller::new(relaunch)),
-            memory: Box::new(memory_repo),
-            probe: Box::new(MacBundleProbe::current(PIN)),
+            installer: Box::new(platform::Install::new(relaunch)),
+            memory: Box::new(disk_config(&dirs)),
+            probe: Box::new(platform::Probe::current(PIN)),
         });
         let memory = ports.memory.load();
         cx.set_global(Self {

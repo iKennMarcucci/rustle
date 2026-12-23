@@ -11,8 +11,6 @@ use rustle_core::config_text::{and_more, file_issue, file_problem, import_note, 
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, font_weight, radius, spacing};
 use rustle_core::theme::{Appearance, ThemeBase, dark_base, free_name, light_base, same_name};
-use rustle_macos::choose_file;
-use rustle_pty::home_dir;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
 use rustle_ui::layout::{Banner, BannerTone, SettingRow};
@@ -21,6 +19,7 @@ use rustle_ui::picker::Picker;
 use rustle_ui::state::{ToHsla, UiExt, play_click};
 
 use super::SettingsView;
+use crate::platform::{choose_file, home_dir};
 use crate::settings::SettingsCenter;
 
 const WARP_THEMES: &str = ".warp/themes";

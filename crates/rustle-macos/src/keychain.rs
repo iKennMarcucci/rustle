@@ -18,9 +18,7 @@ use objc2_security::{
     kSecUseKeychain, kSecValueData,
 };
 use rustle_core::ports::SecretStore;
-use rustle_core::secret::{Secret, SecretError, SecretId, Service};
-
-pub const KEYCHAIN_VARIABLE: &str = "RUSTLE_KEYCHAIN";
+use rustle_core::secret::{KEYCHAIN_VARIABLE, Secret, SecretError, SecretId, Service};
 
 const THROWAWAY_PASSWORD: &[u8] = b"rustle-throwaway-keychain";
 const DUPLICATE_KEYCHAIN: i32 = -25296;

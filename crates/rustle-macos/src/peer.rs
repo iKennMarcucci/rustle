@@ -6,8 +6,9 @@ use std::mem;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const MAX_ANCESTRY: usize = 16;
+const MAX_ANCESTRY: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Peer {
@@ -96,11 +97,33 @@ pub fn peer_closed(stream: &UnixStream) -> bool {
 /// # Returns
 /// The parent pid, `None` when the process is gone or not readable.
 pub fn parent_of(pid: i32) -> Option<i32> {
+    process_info(pid).map(|info| info.pbi_ppid as i32)
+}
+
+/// Tells when this process was created.
+///
+/// # Returns
+/// The moment, `None` when the system does not say.
+pub fn process_started() -> Option<SystemTime> {
+    let info = process_info(i32::try_from(std::process::id()).ok()?)?;
+    let start =
+        Duration::from_secs(info.pbi_start_tvsec) + Duration::from_micros(info.pbi_start_tvusec);
+    UNIX_EPOCH.checked_add(start)
+}
+
+/// Reads what the system knows about a process.
+///
+/// # Arguments
+/// * `pid` - The process.
+///
+/// # Returns
+/// Its record, `None` when the process is gone or not readable.
+fn process_info(pid: i32) -> Option<libc::proc_bsdinfo> {
     let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
     let size = mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
     let written =
         unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    (written == size).then_some(info.pbi_ppid as i32)
+    (written == size).then_some(info)
 }
 
 /// Tells whether a process is a strict descendant of another within `MAX_ANCESTRY` steps.
@@ -239,6 +262,12 @@ mod tests {
         assert!(!process_exists(pid));
         assert!(process_exists(1));
         assert!(!process_exists(0));
+    }
+
+    #[test]
+    fn this_process_started_a_moment_ago() {
+        let age = process_started().unwrap().elapsed().unwrap();
+        assert!(age < Duration::from_secs(600), "{age:?}");
     }
 
     #[test]

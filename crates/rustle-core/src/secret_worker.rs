@@ -2,7 +2,7 @@ use std::io;
 use std::sync::mpsc;
 use std::thread;
 
-use rustle_core::ports::SecretStore;
+use crate::ports::SecretStore;
 
 type Job = Box<dyn FnOnce(&dyn SecretStore) + Send>;
 
@@ -71,7 +71,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use rustle_core::secret::{MemorySecrets, Secret, SecretError, SecretId};
+    use crate::secret::{MemorySecrets, Secret, SecretError, SecretId};
     use std::sync::Arc;
 
     #[test]

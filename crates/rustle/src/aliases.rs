@@ -7,9 +7,10 @@ use rustle_alias::{
     Alias, AliasFs, FsError, RcState, RcStatus, RcTarget, load, rc_status, rc_targets,
 };
 use rustle_editor::complete::{CommandEntry, Commands, Kind};
-use rustle_pty::{home_dir, user_shell};
-use rustle_shell::ShellMetadata;
+use rustle_shell::{ShellKind, ShellMetadata};
 use rustle_store::FileAliasFs;
+
+use crate::platform::{app_dirs, login_shell};
 
 #[derive(Debug, Clone, Default)]
 pub struct AliasBook {
@@ -80,7 +81,7 @@ impl AliasBook {
     /// # Arguments
     /// * `cx` - Application context.
     pub fn reload(cx: &mut App) {
-        let home = home_dir();
+        let home = app_dirs().settings_home;
         cx.spawn(async move |cx| {
             let loaded = cx
                 .background_executor()
@@ -126,7 +127,7 @@ pub fn user_zdotdir() -> Option<PathBuf> {
 /// # Returns
 /// True when the passwd entry names a shell called `bash`.
 pub fn bash_login() -> bool {
-    user_shell().file_name().is_some_and(|name| name == "bash")
+    login_shell().kind == ShellKind::Bash
 }
 
 /// Reads the startup files to offer and how each one loads the alias file.

@@ -5,7 +5,6 @@ use futures::channel::oneshot;
 use gpui::{App, Global, Task};
 use rustle_core::i18n::{Language, Text, text};
 use rustle_jobs::{Job, JobStore, JobStoreError, JobUid, RunSummary, RunUid, Skipped, list_order};
-use rustle_macos::MacLocalTime;
 use rustle_session::Library;
 use rustle_store::SqliteStore;
 use rustle_term::Block;
@@ -14,7 +13,8 @@ use rustle_ui::state::UiExt;
 use super::live::{LogTexts, log_blocks};
 use super::scheduler::{SEEN_KEY, closed_gap, skipped_entry};
 use crate::limits::run_retention;
-use crate::recorder::{Recorder, now_ms, random_bytes};
+use crate::platform::{LocalClock, random_bytes};
+use crate::recorder::{Recorder, now_ms};
 
 type RunMap = HashMap<JobUid, Arc<[RunSummary]>>;
 type Stored = (Vec<Job>, RunMap);
@@ -300,8 +300,7 @@ impl JobCenter {
             let seen = store
                 .meta(SEEN_KEY)?
                 .and_then(|text| text.parse::<i64>().ok());
-            for fire in
-                seen.map_or_else(Vec::new, |seen| closed_gap(&jobs, seen, now, &MacLocalTime))
+            for fire in seen.map_or_else(Vec::new, |seen| closed_gap(&jobs, seen, now, &LocalClock))
             {
                 let entry = random_bytes()
                     .ok()

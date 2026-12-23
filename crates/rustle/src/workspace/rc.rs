@@ -7,7 +7,6 @@ use gpui::{
 use rustle_alias::{AliasFs, RC_LINE, RcShell, RcState, RcStatus, offer_rc, set_rc};
 use rustle_core::i18n::Text;
 use rustle_core::metrics::{font_size, radius, spacing, terminal_font};
-use rustle_pty::home_dir;
 use rustle_store::FileAliasFs;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
 use rustle_ui::icon::Icon;
@@ -17,6 +16,7 @@ use rustle_ui::switch::Switch;
 
 use super::Workspace;
 use crate::aliases::{RcEntry, bash_login, read_rc, user_zdotdir};
+use crate::platform::home_dir;
 use crate::terminal::display_path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

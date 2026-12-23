@@ -7,6 +7,7 @@ use crate::i18n::Language;
 use crate::ports::SecretStore;
 
 pub const MAX_SECRET_BYTES: usize = 4096;
+pub const KEYCHAIN_VARIABLE: &str = "RUSTLE_KEYCHAIN";
 const SERVICE_SSH: &str = "io.github.ikennmarcucci.Rustle.ssh";
 const SERVICE_JOBS: &str = "io.github.ikennmarcucci.Rustle.jobs";
 

@@ -12,8 +12,9 @@ use rustle_ui::switch::Switch;
 use rustle_update::{Stage, UpdateState};
 
 use super::SettingsView;
+use crate::platform::INSTALL_COMMAND;
 use crate::settings::SettingsCenter;
-use crate::update::{INSTALL_COMMAND, UpdateCenter, now};
+use crate::update::{UpdateCenter, now};
 
 const MS_PER_SECOND: i64 = 1000;
 

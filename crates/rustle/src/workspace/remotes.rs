@@ -13,12 +13,11 @@ use rustle_core::i18n::{Language, Text, text};
 use rustle_core::ids::SessionId;
 use rustle_core::metrics::spacing;
 use rustle_core::secret::SecretError;
-use rustle_macos::{
-    Broker, BrokerConfig, BrokerEvent, ConnectionId, DialogAnswer, Registration, fresh_nonce,
-    fresh_token, socket_roots,
+use rustle_core::shell::encode_hex;
+use rustle_remote::{
+    Broker, BrokerConfig, BrokerEvent, ConfigHost, ConnectionId, DialogAnswer, Host, HostUid,
+    Phase, Problem, Registration, Token, chain,
 };
-use rustle_pty::home_dir;
-use rustle_remote::{ConfigHost, Host, HostUid, Phase, Problem, chain};
 use rustle_session::{
     PaneTree, RESTORED_LINES, RestoredSession, SessionState, Tracker, pane_blocks,
 };
@@ -33,9 +32,12 @@ use super::runs::{FRAME, RunConfirm};
 use super::{Session, Workspace, recording_uid};
 use crate::SSH_CONFIG_VARIABLE;
 use crate::jobs::center::Load;
-use crate::jobs::environment::{EnvSource, set_var};
+use crate::jobs::environment::set_var;
 use crate::jobs::live::{NoticeReceiver, notices};
 use crate::jobs::runner::DEFAULT_SIZE;
+use crate::platform::{
+    AskpassEndpoint, askpass_helper, base_environment, home_dir, members_of, random_bytes,
+};
 use crate::recorder::{Recorder, now_ms};
 use crate::remote::center::{HostCenter, Keychain};
 use crate::remote::connection::{Attempt, ConnectionHandle, ConnectionNotice, FAILED_TO_START};
@@ -801,7 +803,7 @@ impl Workspace {
                     let login = env
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .get(&EnvSource::current(), Instant::now());
+                        .get(&base_environment(), Instant::now());
                     let inputs = Inputs {
                         host: &host,
                         all: &all,
@@ -851,7 +853,7 @@ impl Workspace {
                     let login = env
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .get(&EnvSource::current(), Instant::now());
+                        .get(&base_environment(), Instant::now());
                     plan_config(&ConfigInputs {
                         entry: &entry,
                         home: &home,
@@ -975,7 +977,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<ConnectionId, String> {
         let broker = self.ensure_broker(window, cx)?;
-        let token = fresh_token().map_err(|error| error.to_string())?;
+        let token = random_bytes()
+            .map(Token::from_bytes)
+            .map_err(|error| error.to_string())?;
         let mut env = plan.env;
         for (name, value) in broker.askpass_env(&token) {
             set_var(&mut env, &name, &value);
@@ -992,9 +996,9 @@ impl Workspace {
             env,
             cwd: plan.cwd,
             title: plan.title,
-            spawned: Box::new(move |pty| {
-                if let (Some(broker), Ok(pid)) = (attach.upgrade(), i32::try_from(pty.pid())) {
-                    broker.attach(id, pid);
+            spawned: Box::new(move |ssh| {
+                if let Some(broker) = attach.upgrade() {
+                    broker.attach(id, members_of(ssh));
                 }
             }),
             ended: Box::new(move |code| {
@@ -1031,19 +1035,21 @@ impl Workspace {
         let language = cx.language();
         let worker =
             Keychain::worker(cx).ok_or_else(|| SecretError::Unavailable.message(language))?;
-        let helper = std::env::current_exe().map_err(|error| error.to_string())?;
-        let nonce = fresh_nonce().map_err(|error| error.to_string())?;
+        let helper = askpass_helper().map_err(|error| error.to_string())?;
+        let endpoint = random_bytes::<8>()
+            .and_then(|bytes| AskpassEndpoint::bind(&encode_hex(&bytes)))
+            .map_err(|error| error.to_string())?;
         let (sender, mut receiver) = mpsc::unbounded();
         let config = BrokerConfig {
             helper,
-            nonce,
-            roots: socket_roots(),
             clock: Arc::new(now_ms),
             on_event: Arc::new(move |event| {
                 sender.unbounded_send(event).ok();
             }),
         };
-        let broker = Arc::new(Broker::start(config, worker).map_err(|error| error.to_string())?);
+        let broker = Broker::start(config, Box::new(endpoint), worker)
+            .map(Arc::new)
+            .map_err(|error| error.to_string())?;
         self.links._events = Some(cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = receiver.next().await {
                 if this

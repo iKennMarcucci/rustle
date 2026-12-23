@@ -36,7 +36,8 @@ use rustle_ui::swatch::ColorSwatch;
 use rustle_ui::switch::Switch;
 
 use crate::actions::{CloseWindow, Minimize, use_click_sound, use_language, use_mode};
-use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area, traffic_light_position};
+use crate::chrome::{TITLEBAR_HEIGHT, drag_area, traffic_light_position};
+use crate::platform::TITLE_INSETS;
 
 const SPLIT_DRAG: &str = "gallery-split";
 
@@ -282,8 +283,8 @@ impl Gallery {
             .items_center()
             .gap(px(spacing::S12))
             .h(px(TITLEBAR_HEIGHT))
-            .pl(px(TRAFFIC_LIGHTS_WIDTH))
-            .pr(px(spacing::S16))
+            .pl(px(TITLE_INSETS.left))
+            .pr(px(spacing::S16 + TITLE_INSETS.right))
             .border_b_1()
             .border_color(theme.border.subtle.hsla())
             .child(

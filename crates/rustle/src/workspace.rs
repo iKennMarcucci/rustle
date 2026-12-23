@@ -50,8 +50,9 @@ use crate::actions::{
     ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleSidebar,
 };
 use crate::aliases::AliasBook;
-use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area};
+use crate::chrome::{TITLEBAR_HEIGHT, drag_area};
 use crate::jobs::center::JobCenter;
+use crate::platform::TITLE_INSETS;
 use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
@@ -1332,7 +1333,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .h(px(TITLEBAR_HEIGHT))
-                    .pl(px(TRAFFIC_LIGHTS_WIDTH))
+                    .pl(px(TITLE_INSETS.left))
                     .pr(px(spacing::S8))
                     .child(drag_area("sidebar-titlebar"))
                     .child(
@@ -1580,11 +1581,12 @@ impl Workspace {
                     .flex_none()
                     .items_center()
                     .h(px(TITLEBAR_HEIGHT))
-                    .px(px(spacing::S8))
+                    .pl(px(spacing::S8))
+                    .pr(px(spacing::S8 + TITLE_INSETS.right))
                     .border_b_1()
                     .border_color(theme.border.subtle.hsla())
                     .when(collapsed, |el| {
-                        el.pl(px(TRAFFIC_LIGHTS_WIDTH)).child(
+                        el.pl(px(TITLE_INSETS.left)).child(
                             IconButton::new(
                                 "show-sidebar",
                                 Icon::Sidebar,

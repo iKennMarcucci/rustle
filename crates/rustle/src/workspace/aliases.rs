@@ -11,7 +11,6 @@ use rustle_alias::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing};
-use rustle_pty::home_dir;
 use rustle_store::FileAliasFs;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field, FieldMessage};
@@ -25,6 +24,7 @@ use super::Workspace;
 use super::history::{fold_header, folded_contains, section};
 use super::rc::{RcPanel, read_user_rc, should_offer};
 use crate::aliases::{AliasBook, RcEntry};
+use crate::platform::app_dirs;
 
 const FORM_CONTEXT: &str = "AliasForm";
 const FOLD_AT: usize = 20;
@@ -669,7 +669,7 @@ impl Workspace {
     /// * `cx` - The view's context.
     fn apply_alias_change(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
         self.aliases.saving = true;
-        let home = home_dir();
+        let home = app_dirs().settings_home;
         let job = change.clone();
         cx.spawn_in(window, async move |this, cx| {
             let (result, rc) = cx
