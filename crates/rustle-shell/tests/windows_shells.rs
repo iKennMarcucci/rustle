@@ -17,6 +17,7 @@ use rustle_shell::{
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 const NOT_FOUND: &str = "is not recognized as an internal or external command";
+const GLUE: [char; 8] = ['.', '\\', ':', '+', '[', ']', '/', '('];
 const BANNER_END: &str = "All rights reserved.";
 
 fn powershell_answers(program: &str) -> Vec<[String; 3]> {
@@ -100,7 +101,8 @@ impl Bench {
         for index in 0..10 {
             let mark = format!("@type nul>\"%RUSTLE_RAN%\\{index}\"\r\n");
             fs::write(tools.join(format!("p{index}.cmd")), &mark).unwrap();
-            fs::write(tools.join(format!("f{index}.cmd")), mark + "@exit /b 1\r\n").unwrap();
+            let failure = "@\"%ComSpec%\" /d /c exit 1\r\n";
+            fs::write(tools.join(format!("f{index}.cmd")), mark + failure).unwrap();
         }
         Self { root, count: 0 }
     }
@@ -118,6 +120,7 @@ impl Bench {
             .current_dir(&work)
             .env("PATH", self.root.join("tools"))
             .env("RUSTLE_RAN", &ran)
+            .env("PROMPT", "$S")
             .env("X", "val")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -176,10 +179,6 @@ fn with_probes(entry: &Entry) -> (String, BTreeSet<String>) {
     (text, reached)
 }
 
-fn dense(text: &str) -> String {
-    text.replace("More?", "").split_whitespace().collect()
-}
-
 #[test]
 fn cmd_runs_what_the_corpus_says() {
     let mut bench = Bench::new("cmd-corpus");
@@ -187,7 +186,7 @@ fn cmd_runs_what_the_corpus_says() {
     for entry in entries(CMD) {
         let (text, reached) = with_probes(&entry);
         let run = bench.run(&text);
-        let quiet = dense(&run.printed) == dense(&text);
+        let quiet = run.printed.replace("More?", "").trim().is_empty();
         if run.waits != (entry.mark == '-') || run.ran != reached || run.missing || !quiet {
             wrong.push(format!(
                 "{}\n  as {} waits {} ran {:?} expected {reached:?} missing {} printed {:?}",
@@ -215,12 +214,12 @@ fn cmd_finds_its_own_commands_with_text_glued_to_them() {
     for entry in entries(CMD) {
         let commands = analyze(&entry.text, Language::Cmd).commands;
         let attached = commands.iter().any(|command| {
-            command
-                .name
-                .as_deref()
-                .is_some_and(|name| CMD_BUILTINS.contains(&name.to_ascii_lowercase().as_str()))
-                && entry.text[command.range.end..]
-                    .starts_with(['.', '\\', ':', '+', '[', ']', '/', '('])
+            let name = command.name.as_deref().unwrap_or_default();
+            let name = name.to_ascii_lowercase();
+            CMD_BUILTINS.contains(&name.as_str())
+                && name != "if"
+                && name != "for"
+                && entry.text[command.range.end..].starts_with(GLUE)
         });
         if attached && commands.len() == 1 {
             glued += 1;
@@ -277,6 +276,7 @@ fn both_shells_find_the_files_the_index_knows() {
         "beta",
         "beta.BAT",
         "gamma",
+        "gamma.txt",
         "delta",
         "delta.ps1",
         "epsilon",
@@ -291,7 +291,7 @@ fn both_shells_find_the_files_the_index_knows() {
                 .output()
                 .unwrap()
         };
-        if !name.contains(".ps1") {
+        if !name.ends_with(".ps1") && !name.ends_with(".txt") {
             let output = run(&format!("{system}\\System32\\cmd.exe"), &["/d", "/c", name]);
             let missing = String::from_utf8_lossy(&output.stderr).contains(NOT_FOUND);
             assert_eq!(cmd.knows(name), !missing, "cmd {name}");

@@ -60,8 +60,11 @@ fn files_are_known_with_and_without_their_ending_in_any_case() {
     ] {
         assert!(powershell.knows(name) && cmd.knows(name), "{name}");
     }
-    for name in ["readme", "readme.txt", "gradle", "gti", "my"] {
+    for name in ["readme", "gti", "my"] {
         assert!(!powershell.knows(name) && !cmd.knows(name), "{name}");
+    }
+    for name in ["readme.txt", "Gradle"] {
+        assert!(powershell.knows(name) && !cmd.knows(name), "{name}");
     }
     assert!(powershell.knows("setup") && powershell.knows("npm.ps1"));
     assert!(!cmd.knows("setup") && !cmd.knows("npm.ps1"));

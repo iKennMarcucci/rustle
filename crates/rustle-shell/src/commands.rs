@@ -82,7 +82,7 @@ impl CommandIndex {
     /// * `scanner` - Lists every file of the `PATH` directories.
     ///
     /// # Returns
-    /// The index, where a file is known with and without its ending.
+    /// The index, where a command file is known with and without its ending, and PowerShell also finds other files by their whole name.
     pub fn windows(
         kind: ShellKind,
         metadata: &ShellMetadata,
@@ -114,9 +114,10 @@ impl CommandIndex {
             .map(|directory| directory.trim().trim_matches('"'))
             .filter(|directory| rooted(directory) && seen.insert(directory.to_lowercase()))
             .flat_map(|directory| scanner.executables(Path::new(directory)))
-            .filter_map(|file| {
-                let command = endings.command(&file)?.to_lowercase();
-                Some([file.to_lowercase(), command])
+            .flat_map(|file| {
+                let command = endings.command(&file).map(str::to_lowercase);
+                let whole = command.is_some() || kind == ShellKind::PowerShell;
+                [whole.then(|| file.to_lowercase()), command]
             })
             .flatten()
             .collect();
