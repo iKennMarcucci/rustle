@@ -20,6 +20,7 @@ const FIRST: u32 = 1;
 const SECOND: u32 = 2;
 const LATE: u32 = 3;
 const KEY_REPEAT: Duration = Duration::from_millis(33);
+const SLOW_DRAW: Duration = Duration::from_millis(25);
 const MOMENT: Duration = Duration::from_millis(500);
 const STEP: Duration = Duration::from_millis(50);
 const LIMIT: Duration = Duration::from_secs(3);
@@ -92,6 +93,11 @@ pub async fn run(options: Options, cx: AsyncApp) -> Result<usize> {
     }
     if wanted("held") {
         bench.held("held key", Load::LikeRustle, rate).await?;
+        bench.with(|screen, _| screen.slow_down(SLOW_DRAW))?;
+        bench
+            .held("held key, slow draws", Load::LikeRustle, rate)
+            .await?;
+        bench.with(|screen, _| screen.slow_down(Duration::ZERO))?;
         bench.held("held key, no rest", Load::Unpaced, rate).await?;
     }
     if wanted("flood") {
@@ -300,7 +306,7 @@ impl Bench {
             "spinner",
             &format!(
                 "{per_second:.1} frames/s of {rate:.1}, longest gap {}",
-                millis(longest_gap(start, end, &frames))
+                millis(longest(start, end, frames.iter().map(|frame| frame.at)))
             ),
         );
         Ok(())
@@ -559,16 +565,24 @@ impl Bench {
     /// Waits until a window that was hidden shows its last content.
     async fn comes_back(&self, revision: u64, hidden: &hooks::Record) -> (bool, String) {
         let start = Instant::now();
+        let ready = hidden
+            .frames
+            .iter()
+            .any(|frame| frame.drawn.revision == revision);
         let shown = self
             .frame(LIMIT, move |frame| frame.drawn.revision == revision)
             .await;
-        let wait = shown.map_or("never".into(), |frame| millis(frame.at - start));
+        let wait = match shown {
+            Some(frame) => format!("after {}", millis(frame.at - start)),
+            None if ready => "presented before".into(),
+            None => "never".into(),
+        };
         let detail = format!(
-            "{} frames and {} turns while hidden, last content after {wait}",
+            "{} frames and {} turns while hidden, last content {wait}",
             hidden.frames.len(),
             hidden.turns
         );
-        (shown.is_some(), detail)
+        (ready || shown.is_some(), detail)
     }
 
     /// Checks a window that fills the screen and goes back.
@@ -739,9 +753,21 @@ fn handle_of(window: WindowHandle<Screen>, cx: &mut AsyncApp) -> Result<Handle> 
 /// # Returns
 /// The gap, which may touch either end.
 fn longest_gap(start: Instant, end: Instant, frames: &[Frame]) -> Duration {
+    longest(start, end, fresh(frames).into_iter())
+}
+
+/// Finds the longest time between two moments.
+///
+/// # Arguments
+/// * `start`, `end` - The time measured.
+/// * `moments` - The moments in order.
+///
+/// # Returns
+/// The gap, which may touch either end.
+fn longest(start: Instant, end: Instant, moments: impl Iterator<Item = Instant>) -> Duration {
     let mut last = start;
     let mut longest = Duration::ZERO;
-    for at in fresh(frames).into_iter().chain([end]) {
+    for at in moments.chain([end]) {
         longest = longest.max(at.saturating_duration_since(last));
         last = at;
     }

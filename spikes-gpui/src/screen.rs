@@ -26,6 +26,7 @@ pub struct Screen {
     revision: u64,
     keys: usize,
     spinning: bool,
+    effort: Duration,
     task: Option<Task<()>>,
 }
 
@@ -63,6 +64,7 @@ impl Screen {
             revision: 0,
             keys: 0,
             spinning: false,
+            effort: Duration::ZERO,
             task: None,
         }
     }
@@ -95,6 +97,14 @@ impl Screen {
     pub fn spin(&mut self, on: bool, cx: &mut Context<Self>) {
         self.spinning = on;
         cx.notify();
+    }
+
+    /// Makes every draw take longer, as a slower processor or a larger window would.
+    ///
+    /// # Arguments
+    /// * `effort` - The processor time added to each one.
+    pub fn slow_down(&mut self, effort: Duration) {
+        self.effort = effort;
     }
 
     /// Changes the content at a fixed interval, as a blinking cursor does.
@@ -215,6 +225,10 @@ impl Render for Screen {
         });
         if self.spinning {
             window.request_animation_frame();
+        }
+        let start = Instant::now();
+        while start.elapsed() < self.effort {
+            std::hint::spin_loop();
         }
         let rows = self.rows.clone();
         div()
