@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    Context, FocusHandle, SharedString, Task, TextAlign, TextRun, Window, canvas, div, font, point,
-    prelude::*, px, rgb,
+    Context, FocusHandle, ScrollDelta, ScrollEvent, SharedString, Task, TextAlign, TextRun, Window,
+    canvas, div, font, point, prelude::*, px, rgb,
 };
 
 use crate::hooks::{self, Drawn};
@@ -25,6 +25,7 @@ pub struct Screen {
     rows: VecDeque<SharedString>,
     revision: u64,
     keys: usize,
+    touches: usize,
     spinning: bool,
     effort: Duration,
     task: Option<Task<()>>,
@@ -63,6 +64,7 @@ impl Screen {
             rows: (0..ROWS as u64).map(line).collect(),
             revision: 0,
             keys: 0,
+            touches: 0,
             spinning: false,
             effort: Duration::ZERO,
             task: None,
@@ -87,6 +89,11 @@ impl Screen {
     /// Returns how many keys arrived since the last call.
     pub fn take_keys(&mut self) -> usize {
         std::mem::take(&mut self.keys)
+    }
+
+    /// Returns how many touchpad movements arrived since the last call.
+    pub fn take_touches(&mut self) -> usize {
+        std::mem::take(&mut self.touches)
     }
 
     /// Asks for a frame after every frame, as a spinner does, or stops.
@@ -237,7 +244,8 @@ impl Render for Screen {
                 this.keys += 1;
                 this.change(cx);
             }))
-            .on_scroll(cx.listener(|this, _, _, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                this.touches += usize::from(matches!(event.delta, ScrollDelta::Pixels(_)));
                 this.change(cx);
             }))
             .size_full()

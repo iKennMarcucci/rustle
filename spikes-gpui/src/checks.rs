@@ -119,6 +119,9 @@ pub async fn run(options: Options, cx: AsyncApp) -> Result<usize> {
         bench.late_window().await?;
         bench.two_windows().await?;
     }
+    if options.only.iter().any(|it| it == "touchpad") {
+        bench.touchpad().await?;
+    }
     Ok(bench.failures)
 }
 
@@ -474,6 +477,19 @@ impl Bench {
             ),
         );
         Ok(())
+    }
+
+    /// Checks a two-finger scroll made by a person, which nothing can imitate.
+    async fn touchpad(&mut self) -> Result<()> {
+        self.settle().await?;
+        self.handle.point_at()?;
+        println!("scroll with two fingers over the window, then let it glide (15 s)");
+        self.rest(Duration::from_secs(15)).await;
+        let frames = hooks::take().frames.len();
+        let touches = self.with(|screen, _| screen.take_touches())?;
+        let detail = format!("{touches} movements, {frames} frames");
+        self.situation("touchpad", touches > 0 && frames > 0, detail)
+            .await
     }
 
     /// Measures a window that changes size for 5 s.
