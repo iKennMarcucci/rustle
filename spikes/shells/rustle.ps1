@@ -9,6 +9,8 @@ if ($env:RUSTLE_NONCE) {
     Read     = $null
     Cls      = ${function:Clear-Host}
     Text     = $null
+    Line     = $null
+    Broken   = $false
     Failure  = $null
     Running  = $false
     Ready    = $false
@@ -109,7 +111,7 @@ if ($env:RUSTLE_NONCE) {
     try {
       if ($state.Running) {
         $ours = "$function:prompt" -match '^__Rustle-Prompt '
-        __Rustle-End $(if ($ours) { __Rustle-Status $Ok $code })
+        __Rustle-End $(if ($ours) { __Rustle-Status ($Ok -and -not $state.Broken) $code })
       }
       __Rustle-Place
       __Rustle-Names
@@ -149,11 +151,23 @@ if ($env:RUSTLE_NONCE) {
     }
   }
 
+  function Global:__Rustle-Unfinished {
+    $state = $Global:__Rustle
+    $state.Broken = $true
+    $tokens = $null
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($state.Line, [ref]$tokens, [ref]$errors)
+    if ($errors) { $Host.UI.WriteErrorLine($errors[0].Message) }
+  }
+
   function Global:__Rustle-Read {
     Set-StrictMode -Off
     $state = $Global:__Rustle
     $ours = "$function:prompt" -match '^__Rustle-Prompt '
-    if ($state.Running -and $ours) { return '' }
+    if ($state.Running -and $ours) {
+      __Rustle-Unfinished
+      return $null
+    }
     __Rustle-WrapPrompt
     if (-not $state.Ready) {
       if ($state.Running) { __Rustle-End '' }
@@ -170,6 +184,8 @@ if ($env:RUSTLE_NONCE) {
     $state.Ready = $false
     if ("$line".Trim()) {
       $state.Running = $true
+      $state.Broken = $false
+      $state.Line = $line
       $state.Failure = $Error[0]
       __Rustle-Send ((__Rustle-Mark 'C' $line) + $state.Clear)
     }

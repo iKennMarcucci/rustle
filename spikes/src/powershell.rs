@@ -389,6 +389,15 @@ fn exit_codes(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
             sample(&wrong)
         ),
     );
+    let ran = pane.run("if (");
+    let next = pane.run("'alive'");
+    report.check(
+        "an unfinished text fails at once instead of asking for more",
+        ran.as_ref().is_ok_and(|blocks| {
+            matches!(blocks.as_slice(), [block] if block.exit == Some(1) && !block.lines.is_empty())
+        }) && gave(&next, &["alive"], Some(0)),
+        &text_of(&ran),
+    );
     let mut interrupted = Vec::new();
     for text in ["Start-Sleep 30", "ping -n 30 127.0.0.1"] {
         let before = pane.screen.blocks.len();
