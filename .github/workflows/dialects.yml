@@ -1,0 +1,58 @@
+name: Shell dialects
+
+on:
+  push:
+    branches: [feature/shell-dialects]
+
+concurrency:
+  group: dialects-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  shells:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: .github/dialects
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\out" | Out-Null
+      - name: PowerShell 7
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          ./powershell.ps1 -Lines "$PWD/powershell.txt" -Out "$env:RUNNER_TEMP/out/powershell-7.txt"
+      - name: Windows PowerShell
+        shell: powershell
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          ./powershell.ps1 -Lines "$PWD/powershell.txt" -Out "$env:RUNNER_TEMP/out/powershell-5.txt"
+      - name: PSReadLine history
+        continue-on-error: true
+        run: ./history.ps1 -Out "$env:RUNNER_TEMP/out/history-7.txt"
+      - name: PSReadLine history, Windows PowerShell
+        continue-on-error: true
+        shell: powershell
+        run: ./history.ps1 -Out "$env:RUNNER_TEMP/out/history-5.txt"
+      - name: Command Prompt
+        run: |
+          cmd /c ver
+          rustc -O -o "$env:RUNNER_TEMP/probe.exe" probe.rs
+          ./cmd.ps1 -Lines "$PWD/cmd.txt" -Probe "$env:RUNNER_TEMP/probe.exe" -Out "$env:RUNNER_TEMP/out/cmd.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: shells
+          path: ${{ runner.temp }}/out
+          retention-days: 7

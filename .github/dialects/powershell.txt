@@ -1,0 +1,1059 @@
+T git status
+T git commit -m "fix $x" --amend
+T git log --pretty=format:'%h %s' -n 5
+T git checkout -- src/main.rs
+T Get-ChildItem -Path C:\Users -Recurse -Filter *.rs
+T get-childitem C:\Windows\System32 | select-object -First 5
+T ls -la
+T cd ..
+T cd C:\
+T cd 'C:\Program Files'
+T cd "C:\Program Files\Git"
+T .\build.ps1 -Release
+T .\run
+T ..\tools\x.exe --help
+T C:\Windows\System32\ssh.exe prod
+T ~/bin/tool.ps1
+T \\server\share\tool.exe a
+T ./script.ps1; ls
+T 7z a out.7z src
+T & 'C:\Program Files\Git\bin\git.exe' status
+T & "C:\Program Files\Git\bin\git.exe" status
+T & $exe --version
+T & git status
+T & { git status; ls }
+T &git status
+T . .\profile.ps1
+T . $PROFILE
+T .\a.ps1 | .\b.ps1
+T 'C:\Program Files\Git\bin\git.exe' status
+T "text"
+T 'it''s here'
+T "say ""hi"" now"
+T "tick `"quoted`" end"
+T "a $x b ${y} c $($z.Length) d"
+T "$env:USERPROFILE\Documents"
+T "$x.Name and $($x.Name)"
+T "cost: $5 and 50% $ alone"
+T "nested $(git log -n 1 "--format=%h") end"
+T "${env:ProgramFiles(x86)}\x"
+T echo 'single' "double" plain
+T echo a"b"c
+T echo pre'mid'post
+T echo $x$y
+T echo $env:PATH\bin
+T echo $x.Name
+T echo $x[0]
+T echo $x.Method(1)
+T echo $(date)
+T echo $(date)x
+T echo @(1,2,3)
+T echo (1+2)
+T echo -5
+T echo 5
+T echo 1kb 0x1F 1.5
+T echo a,b,c
+T echo a, b , c
+T echo a b;echo c
+T echo a#b
+T echo a #b
+T echo {a b}
+T echo a{b}c
+T echo a(b)c
+T echo a@b.com
+T echo @x
+T echo %PATH%
+T echo 100%
+T echo a=b
+T echo --name=value
+T echo --path='C:\my files'
+T echo --path="C:\$x files"
+T echo -Name:value
+T echo -Name: value
+T echo -a:$x
+T echo /flag:x
+T echo [a]
+T echo [int]
+T echo *.txt a?b
+T echo !x
+T echo ^x
+T echo `$x
+T echo a` b
+T echo a`nb
+T echo "a`tb"
+T echo a:b
+T echo C:/x/y
+T echo https://x.test/a?b=c&d=e
+T echo "https://x.test/a?b=c&d=e"
+T echo -- -x
+T echo --% a | b & c %PATH%
+T git --% log --format=%h
+T $x
+T $x = 1
+T $x = git rev-parse HEAD
+T $x = Get-Date -Format yyyy
+T $x += 2
+T $x++
+T $x.Name
+T $x.Name = 'new'
+T $x.Items[0].Name
+T $x['key']
+T $x[1..3]
+T $x.Trim().Length
+T $x | Out-File a.txt
+T $x -eq 1
+T $x -and $y -or -not $z
+T $x -match '^a.*b$'
+T $x -replace 'a','b'
+T $x -split ','
+T $x -join ','
+T -join $x
+T -split 'a b'
+T $x -in 1,2,3
+T $x -is [string]
+T $x -as [int]
+T $x -f 1,2
+T "{0:N2}" -f 3.14159
+T $env:PATH
+T $env:PATH = "$env:PATH;C:\bin"
+T $env:TOKEN='abc'; npm publish
+T ${my var} = 3
+T $global:x = 1
+T $script:cache.Clear()
+T $a, $b = 1, 2
+T $a = $b = 3
+T $?
+T $$
+T $_
+T $^
+T !$x
+T !(Test-Path a)
+T -not $x
+T ++$x
+T 1
+T 1+2
+T 1 + 2
+T (1+2)*3
+T 2 * 3 + 4
+T 10 % 3
+T 1..10
+T 1..10 | foreach { $_ * 2 }
+T 1..10 | % { $_ }
+T 1kb
+T 0xFF
+T -5
+T +5
+T 1,2,3
+T ,1
+T 1 -eq 1
+T [int]
+T [int]5
+T [int]'5' + 1
+T [string]$x
+T [Math]::PI
+T [Math]::Pow(2, 3)
+T [System.IO.File]::ReadAllText('a.txt')
+T [IO.Path]::Combine('a', 'b')
+T [System.Collections.Generic.List[string]]::new()
+T [int[]]$list = 1,2
+T [datetime]::Now.AddDays(-1).ToString('yyyy')
+T [pscustomobject]@{ a = 1 }
+T [Environment]::GetEnvironmentVariable('PATH', 'User')
+T @(1, 2, 3)
+T @()
+T @{}
+T @{ a = 1; b = 'two' }
+T @{ a = Get-Date; 'b c' = $x }
+T @{a=1}.a
+T @{ Name = 'x'; Expression = { $_.Length } }
+T Get-ChildItem | Sort-Object Length -Descending | Select-Object -First 3
+T Get-Process | Where-Object { $_.CPU -gt 10 } | Format-Table Name, CPU
+T gps | ? CPU -gt 10
+T gci | % Name
+T gci -r | sls 'TODO' | group Path
+T ls | % { git add $_ }
+T Get-ChildItem @params
+T Invoke-Command -ComputerName srv -ScriptBlock { hostname }
+T Start-Process notepad -ArgumentList 'a.txt' -Verb RunAs
+T ForEach-Object -Process { $_ } -InputObject 1
+T Get-Content a.txt -Raw > b.txt
+T git log >> log.txt
+T git push 2>&1 | tee out.txt
+T git push 2>$null
+T git push *> all.txt
+T git push 2> err.txt > out.txt
+T cmd > "my file.txt"
+T $x > out.txt
+T if ($x) { ls }
+T if ($x -eq 1) { ls } else { pwd }
+T if ($a) { ls } elseif ($b) { pwd } else { git status }
+T IF ($x) { ls } ELSE { pwd }
+T if(Test-Path a){rm a}
+T if (git diff --quiet) { 'clean' }
+T foreach ($f in Get-ChildItem) { $f.Name }
+T foreach ($i in 1..3) { echo $i }
+T foreach($i in $list){$i}
+T for ($i = 0; $i -lt 3; $i++) { echo $i }
+T for (;;) { break }
+T while ($true) { sleep 1 }
+T while (!(Test-Path x)) { sleep 1 }
+T do { sleep 1 } while ($x)
+T do { ls } until ($done)
+T switch ($x) { 1 { 'one' } default { 'other' } }
+T switch -Regex ($x) { '^a' { ls } }
+T switch ($x) { a { ls } b { pwd } { $_ -gt 1 } { git status } }
+T try { git push } catch { echo failed }
+T try { ls } catch [System.IO.IOException] { pwd } finally { cd .. }
+T throw 'bad'
+T throw
+T return
+T return 5
+T exit
+T exit 1
+T break
+T trap { continue } ls
+T function hello { echo hi }
+T function Get-Thing($a, $b = 2) { $a + $b }
+T function f { param($x, [int]$y = 3) $x * $y }
+T function global:gs { git status @args }
+T filter up { $_.ToUpper() }
+T function f { [CmdletBinding()] param([Parameter(Mandatory)][string]$Name) process { $Name } }
+T class Point { [int]$X; [int]$Y; Point([int]$x) { $this.X = $x } }
+T enum Color { Red; Green = 5 }
+T using namespace System.IO
+T using module .\m.psm1
+T { ls }
+T { param($x) $x }
+T $sb = { param($n) Get-Item $n }
+T { begin { ls } process { pwd } end { cd } }
+T .{ ls }
+T # only a comment
+T ls # trailing
+T <# block #> ls
+T ls <# in #> -la
+T ls -la <# end #>
+T #Requires -Version 5
+T else { ls }
+T elseif
+T catch
+T until
+T in
+T end { ls }
+T process
+T begin
+T data
+T param($x) ls
+T param
+T Get-Item (Join-Path $x 'a') -Force
+T Write-Host "a" -ForegroundColor Red
+T Write-Output ($x | Measure-Object).Count
+T (Get-Item a).Length
+T (Get-Date).AddDays(1) | Out-Null
+T (ls)[0]
+T ((1))
+T $(ls; pwd)
+T $x = if ($a) { 1 } else { 2 }
+T $x = foreach ($i in 1..3) { $i }
+T $x = $(git log)
+T $x = @(git branch)
+T $x = @{ a = git log }
+T $h.a.b = 5
+T $x.'odd name'
+T $x."$y"
+T $x.$y
+T $x::Y
+T [void](ls)
+T [void]$x.Add(1)
+T [ValidateNotNull()][string]$x = 'a'
+T docker run -it --rm -v "${PWD}:/work" img
+T docker ps --format '{{ json . }}'
+T kubectl get pods -o jsonpath='{.items[*].metadata.name}'
+T npm run build -- --watch
+T cargo test -p rustle-shell -- --nocapture
+T curl.exe -s https://x.test | ConvertFrom-Json
+T ssh user@host 'ls -la'
+T ssh user@host "echo `$HOME"
+T code .
+T pwd;ls;date
+T ls;
+T ;ls
+T ;;ls
+T npm install; if ($?) { npm test }
+T git stash@{0}
+T git show stash@{0}
+T git show HEAD~1
+T git show HEAD^
+T git diff a..b
+T echo a..b
+T echo ...
+T echo .5
+T echo 1..3
+T echo 1.2.3
+T echo 'a'b
+T echo 'a' b
+T echo "a"'b'
+T echo $
+T echo $ a
+T echo a$
+T echo "$"
+T echo $()
+T echo -
+T echo --
+T echo -$x
+T echo -"a"
+T echo -a.b
+T echo -a-b
+T echo -1a
+T echo -_x
+T echo ,a
+T echo a,
+T echo +
+T echo a+b
+T echo :x
+T echo =
+T echo <a
+T echo a > b c
+T echo a>b
+T echo a2>b
+T echo a 2>b
+T echo 1 3> x
+T echo a;;
+T echo é ñ 日本
+T Écho x
+T echo “smart” ‘quotes’
+T Get-ChildItem –Path x
+T sort < in.txt
+T git status &
+T foo -bar { baz } -qux
+T foo { bar { baz } }
+T foo (bar (baz))
+T foo (bar | baz) | qux
+T foo $(bar) "$(baz)"
+T foo @{ a = bar }
+T foo ${x}
+T foo $x:y
+T foo $x-y
+T foo $x/y
+T foo $x\y
+T foo $x,$y
+T foo $x+1
+T foo ($x+1)
+T foo $env:X
+T foo $($x)
+T foo @args
+T foo -x @args
+T foo.exe a
+T foo.bar.exe a
+T foo-bar a
+T foo_bar a
+T foo+bar a
+T foo,bar a
+T foo=bar a
+T foo:bar a
+T foo%bar a
+T foo!bar a
+T foo@bar a
+T foo[0] a
+T foo'x' a
+T foo"x" a
+T foo$x a
+T foo(1)
+T %
+T ?
+T % { $_ }
+T ?{ $_ }
+T @
+T ^
+T ^x
+T %x%
+T *
+T *x
+T /usr/bin/ls
+T /
+T \
+T ~
+T ..
+T ...
+T .
+T -
+T --
+T --x
+T -x
+T -foo bar
+T =
+T =x
+T +
+T +x
+T !
+T !x
+T ,
+T :
+T :x
+T :outer foreach ($i in 1..3) { continue outer }
+T ]
+T )
+T }
+T ls )
+T ls }
+T ( ls
+T (
+T {
+T $(
+T @(
+T @{
+T @{ a
+T @{ a =
+T @{ a = 1
+T @{ a = 1;
+T @{ a = }
+T @{ a }
+T [
+T [int
+T [int]::
+T [int]$
+T [Math]::Pow(
+T [Math]::Pow(1,
+T $x[
+T $x[0
+T $x.
+T $x.Foo(
+T $x =
+T $x +
+T $x -eq
+T $x,
+T $x -and
+T $x |
+T ls |
+T ls | 
+T ls | # comment
+T ls ||
+T ls &&
+T ls && pwd
+T ls || pwd
+T ls && pwd || git status
+T ls | sort | 
+T ls | | sort
+T | ls
+T && ls
+T 'open
+T "open
+T "open $x
+T "open $(
+T "open $(ls
+T "open $(ls)
+T "open ${
+T "open ${x
+T 'a' + 'b
+T echo 'open
+T echo "open
+T echo a"b
+T echo a'b
+T echo ${
+T echo $(
+T echo $(ls
+T echo (
+T echo (ls
+T echo {
+T echo { ls
+T echo @(
+T echo @{
+T echo `
+T echo a `
+T ls `
+T `
+T <# open
+T ls <# open
+T #
+T @'
+T @"
+T @'a
+T @' a
+T echo @'
+T echo @"
+T if
+T if (
+T if ($x
+T if ($x)
+T if ($x) {
+T if ($x) { ls
+T if ($x) { ls } else
+T if ($x) { ls } else {
+T if ($x) { ls } elseif
+T if ($x) { ls } elseif ($y)
+T if $x
+T if $x { ls }
+T if ($x) ls
+T foreach
+T foreach (
+T foreach ($x
+T foreach ($x in
+T foreach ($x in $y
+T foreach ($x in $y)
+T foreach ($x in $y) {
+T foreach { ls }
+T foreach-object { ls }
+T ls | foreach { $_ }
+T for
+T for (
+T for ($i = 0;
+T for ($i = 0; $i -lt 3
+T for ($i = 0; $i -lt 3; $i++
+T for (;;)
+T for (;;) {
+T while
+T while (
+T while ($x)
+T while ($x) {
+T do
+T do {
+T do { ls }
+T do { ls } while
+T do { ls } while (
+T do { ls } while ($x)
+T switch
+T switch (
+T switch ($x)
+T switch ($x) {
+T switch ($x) { 1
+T switch ($x) { 1 {
+T switch ($x) { }
+T try
+T try {
+T try { ls }
+T try { ls } catch
+T try { ls } catch {
+T try { ls } finally
+T trap
+T trap {
+T function
+T function f
+T function f(
+T function f()
+T function f {
+T function f() { ls
+T filter f
+T class
+T class A
+T class A {
+T class A { }
+T enum E
+T enum E {
+T using
+T using namespace
+T throw 
+T return (
+T exit (
+T data { }
+T [int]$x =
+T [Parameter()]
+T [Parameter(
+T [string]
+T ls -Path
+T ls -Path:
+T ls >
+T ls 2>
+T ls 2>&1
+T ls 2>&
+T &
+T & 
+T . 
+T & (
+T -not
+T -not 
+T ++
+T 1 +
+T 1 -
+T 1,
+T 1..
+T 1 -eq
+T 5 + 5 )
+T 5 5
+T 'a' 'b'
+T $x $y
+T $x foo
+T $x -foo
+T (ls) foo
+T [int] foo
+T "a" foo
+T @(1) foo
+T { ls } foo
+T $x.y z
+T ls { a } b
+T git add . && git commit -m "x" && git push
+T $x ? 1 : 2
+T $x ? 'a' : 'b'
+T $a ?? 'default'
+T $a ??= 'default'
+T $x?.Name
+T $x?[0]
+T ${x}?.Name
+T 1 -lt 2 ? 'y' : 'n'
+T $x -ceq 'A'
+T $x -notlike '*a'
+T $x -band 1
+T $x -shl 2
+T $x -xor $y
+T $x--
+T $x -= 1
+T $x *= 2
+T $x /= 2
+T $x %= 2
+T $x-1
+T $x - 1
+T $x -1
+T $x-$y
+T $x*$y
+T $x/$y
+T $x.Count-1
+T $x;$y
+T $x{0}
+T $x(1)
+T $x::y
+T $x.y.z()
+T $x.y().z
+T $x.y{ ls }
+T $x.ForEach({ $_ })
+T $x.ForEach{ $_ }
+T $x.Where({ $_ -gt 1 }, 'First')
+T $x.a[0].b(1,2).c
+T $x . y
+T $x .y
+T $x [0]
+T "$x[0] $x.y"
+T "$($x[0]) $($x.y)"
+T "$x`:y $x:y"
+T "$env:X:$env:Y"
+T "${x}y"
+T "`$x `` `n"
+T "$(if ($a) { 'b' } else { "c" })"
+T "$(@{a=1}.a)"
+T "a'b"
+T 'a"b'
+T "a␤b"
+T 'a␤b'
+T @'␤hello 'x' $y␤'@
+T @"␤hello "x" $y $(ls -la)␤"@
+T @'␤hello
+T @"␤hello $x␤ "@
+T @'␤a␤'@ | Out-File x.txt
+T $x = @'␤a␤'@␤ls
+T echo @'␤a b␤'@ -Raw
+T git commit `␤  -m 'x' `␤  --amend
+T git commit `␤
+T ls |␤ sort
+T ls␤| sort
+T ls␤sort
+T ls &&␤ pwd
+T ls␤&& pwd
+T if ($x) {␤  ls␤}␤else {␤  pwd␤}
+T if ($x)␤{␤  ls␤}
+T if ($x) {␤  ls␤
+T function f␤{␤  ls␤}
+T function f {␤  param(␤    $a,␤    $b␤  )␤  $a␤}
+T try {␤ ls␤}␤catch {␤ pwd␤}␤finally {␤ cd ..␤}
+T try { ls }␤
+T do {␤ ls␤}␤while ($x)
+T $x = @{␤  a = 1␤  b = 2␤}␤$x.a
+T $x = @(␤  1␤  2␤)
+T $x = 1,␤2
+T $x =␤1
+T $x -eq␤1
+T $x␤-eq 1
+T foo (␤ bar␤)
+T foo a,␤b
+T foo -x␤-y
+T $x.␤Name
+T $x␤.Name
+T $x.Foo(␤1,␤2␤)
+T ls # comment |␤sort
+T <# a␤b #> ls
+T switch ($x) {␤  'a' { ls }␤  default { pwd }␤}
+T $x = if ($a) {␤ 1␤}␤else {␤ 2␤}
+T foreach ($i in␤ 1..3) { $i }
+T for ($i = 0␤ $i -lt 3␤ $i++) { ls }
+T class A {␤  [int]$X␤  [string] Name() { return 'a' }␤  static [int] $Y = 5␤  A() { }␤  hidden [void] Do([int]$z, $w) { ls }␤}
+T enum E {␤  A␤  B = 2␤}
+T ␤␤ls␤␤
+T ls␉-la␉b
+T ␉ls
+T   ls  
+T ls;␤pwd
+T {␤ ls␤}
+T ls |␤
+T ls |␤␤ sort
+T [CmdletBinding()]␤param($x)␤ls
+T begin { ls }␤process { pwd }
+T begin { ls } end { pwd }␤ls
+T $x = "a␤b $y␤c"
+T foo "a␤b" c
+T git commit -m @"␤fix: $x␤"@
+T foo @{␤ a = 1␤ b = bar␤}
+T $x.Where{␤ $_␤}
+T [int]␤$x = 1
+T ls `␤␤
+T ls ` ␤x
+T else␤ls
+T if ($a) { ls }␤␤else { pwd }
+T if ($a) { ls }; else { pwd }
+T try { ls }; catch { pwd }
+T param(␤[string]$a = 'x',␤[switch]$b␤)␤ls $a
+T function f([int]$a,␤$b) { ls }
+T ls -a <# x␤ y #> b
+T 'a' |␤foo
+T $h = @{ 'a b' = 1; $k = 2; 3 = 4; if = 5 }
+T @{ a = 1, 2; b = @{ c = foo -x 1 } }
+T @{ a = 1 b = 2 }
+T @{ 'x'␤= 1 }
+T foo -a:'b c' -d:$e
+T foo -a: b
+T foo -Path C:\x\*.txt,D:\y
+T foo 'a','b' "c"
+T foo $x.y.z($a, 'b')[0]
+T foo $x.y(foo)
+T foo $x..5
+T foo $x...
+T foo $x.
+T foo $x[
+T foo $x[$i].y
+T foo $x[$i]y
+T foo $x.y'z'
+T foo $x::y
+T foo $(a).b
+T foo $(a).b c
+T foo (a).b c
+T foo (a) b
+T foo (a)b
+T foo @(a).b
+T foo @{a=1}.a
+T foo {a}.b
+T foo 'a'.Length
+T foo "a".Length
+T foo 'a'x
+T foo "a"x
+T foo 1.Length
+T foo [int]::MaxValue
+T foo [int] x
+T foo ,@(1)
+T foo a ,b
+T foo a,(b),c
+T foo -x (b),c
+T foo -x a,b -y
+T foo -x $y,$z
+T foo a|bar
+T foo a||bar
+T foo a&&bar
+T foo a&bar
+T foo a & bar
+T foo & bar
+T foo a&
+T foo a;bar
+T foo {a;b} c
+T foo a}b
+T foo a)b
+T foo a{b
+T foo a(b
+T foo a<b
+T foo a@{b=1}
+T foo a@(1)
+T foo a$(b)c
+T foo a$x
+T foo a$x.y
+T foo a$x[0]
+T foo $x{a}
+T foo $x'y'
+T foo $x"y"
+T -foo
+T -eq 1
+T -5 + 3
+T - 5
+T -(5)
+T -$x
+T +$x
+T !!$x
+T --$x
+T -not(ls)
+T -split $x -join ','
+T $x -replace 'a'
+T $x -f
+T $x -foobar 1
+T 1 -foo
+T $x -eq 1 -and 2 -gt 1
+T $x -EQ 1
+T ($x) -eq 1
+T $x-eq 1
+T $x-foo
+T 1-1
+T 1 -1
+T 1.5
+T 1.
+T 1.e
+T 1.foo
+T 1e3
+T 1foo
+T 1.5kb
+T 0b101
+T 1d
+T 100l
+T 1..$x
+T 1 ..3
+T 1 .. 3
+T $x..3
+T [a
+T [a]
+T [a]b
+T [a].b
+T [a]::b.c()
+T [a]::b c
+T [a b]
+T [a,b]
+T [a[b]]
+T [a[b,c]]
+T [a[]]$x
+T [ int ]$x
+T [int]$x = 5
+T [int] $x
+T [int]'5'
+T [int](5)
+T [int][char]'a'
+T [int]-5
+T [int]5.5
+T [a+b]
+T [a.b.c]::d
+T [a]$b::c
+T [-1]
+T $x = 1; $y = 2
+T $x=1
+T $x = $y = git log
+T $x = foo | bar
+T $x = foo; bar
+T $x = foo && bar
+T $x, $y = foo
+T $x.y += 5
+T $x[0] = 5
+T $x = -5
+T $x = !$y
+T $x = {ls}
+T $x = 'a' + 'b'
+T $x = foo + bar
+T $x = @'␤
+T $env:X = foo
+T [string]$x = foo
+T $x = return
+T $x = 1 2
+T $(ls
+T $()
+T $( )
+T @( )
+T ()
+T ( )
+T (1
+T (1,
+T (1 +
+T (1 + 
+T (foo
+T (foo)
+T (foo) | bar
+T (foo | bar)
+T (foo; bar)
+T (foo;)
+T ($x)
+T ($x = 1)
+T ($x = foo)
+T ((foo) + 1)
+T (1).foo
+T (foo).bar()
+T (foo)[0].bar
+T return foo
+T return $x
+T return 1 + 2
+T return foo | bar
+T throw "a $x"
+T throw foo
+T exit $x
+T break foo
+T continue
+T continue foo
+T return; ls
+T return }
+T workflow w { ls }
+T configuration C { }
+T parallel { ls }
+T sequence { ls }
+T inlinescript { ls }
+T define
+T from
+T var
+T hidden
+T static
+T clean { ls }
+T dynamicparam { ls }
+T private:x
+T default
+T function f { } ls
+T function f { }; ls
+T function f { } | ls
+T if ($x) { ls } pwd
+T if ($x) { ls } | pwd
+T while (1) { ls } pwd
+T foreach ($i in 1) { ls } | pwd
+T function if { ls }
+T function 'a b' { ls }
+T function a.b { ls }
+T function $x { ls }
+T function f:g { ls }
+T function F($a){ls}
+T function f ($a) { ls }
+T function f() { ls }
+T function f { ls
+T switch ($x) { 'a' { ls } }
+T switch (1,2) { 1 { ls }; 2 { pwd } }
+T switch -Wildcard -CaseSensitive ($x) { a* { ls } }
+T switch -File a.txt { 'a' { ls } }
+T switch $x { 1 { ls } }
+T switch ($x) { default { ls } }
+T switch ($x) { {$_ -eq 1} { ls } }
+T switch ($x) { a* { ls } }
+T switch ($x) { (1+1) { ls } }
+T switch ($x) { $y { ls } }
+T switch ($x) { 1 }
+T switch ($x) { ls }
+T switch -
+T foreach -parallel ($i in 1..3) { ls }
+T foreach ($i in ls | sort) { $i }
+T foreach ($i in ls -r) { $i }
+T foreach $i in 1 { ls }
+T foreach (a in 1) { ls }
+T for ($i = 0; ; ) { ls }
+T for (foo; bar; baz) { ls }
+T while (foo) { bar }
+T while (foo -x) { bar }
+T do { foo } while (bar)
+T do { foo } until (bar | baz)
+T do { foo } until bar
+T do { foo } bar
+T do foo
+T while foo
+T if (foo) { bar } else { baz } qux
+T if (foo; bar) { baz }
+T if () { ls }
+T if (foo) { bar } else if (baz) { qux }
+T if (foo) { bar } elseif { qux }
+T try foo
+T try { foo } bar
+T try { foo } finally { bar }
+T try { foo } catch { bar } catch { baz }
+T try { foo } catch [a] { bar }
+T try { foo } catch [a], [b] { bar }
+T trap { foo }
+T trap [a] { foo }
+T $x | foo
+T $x | foo | bar
+T 1 | foo
+T 'a' | foo
+T 'a','b' | foo
+T (1..3) | foo
+T foo | $x
+T foo | 'a'
+T foo | (bar)
+T foo | & bar
+T foo | & $x
+T foo | . bar
+T foo | { bar }
+T @{} | foo
+T { foo } | bar
+T [int] | foo
+T $x.y | foo
+T $x > a
+T $x >> a
+T 1 > a
+T 'a' > b
+T 'a' 2> b
+T foo > $x
+T foo > (bar)
+T foo > a > b
+T foo 1>&2
+T foo 2>&1 >a
+T foo 3>&1
+T foo *>&1
+T foo >&2
+T foo > a.txt b
+T foo 2 > a
+T foo 5> a
+T foo 7> a
+T foo -x> a
+T foo -x>a
+T foo 2>a
+T foo a2>b
+T foo < a
+T > a
+T > a foo
+T foo >a >b
+T foo ``
+T foo `
+T foo a`
+T foo `'a
+T foo "`
+T foo 'a`'
+T foo a`␤b
+T foo `# a
+T foo a`#b
+T foo `-x
+T foo `$x`$y
+T foo "`$x"
+T foo `u{1f600}
+T foo "`u{1f600}"
+T foo "`u{"
+T foo "`e[0m"
+T foo # a
+T foo #a
+T foo a#
+T foo a # b
+T foo -x#y
+T foo $x#y
+T foo $x #y
+T foo (a)#b
+T foo "a"#b
+T foo;#a
+T foo |#a
+T #a␤foo
+T foo # a `␤bar
+T <#a#>
+T <# a
+T foo<#a#>
+T foo a<#b#>c
+T foo <#a#> b
+T # <# a␤foo
+T foo --% a
+T foo --% %x% | bar
+T foo --% a && bar
+T foo --% a␤bar
+T foo --%
+T foo --%a
+T foo x --% y
+T foo; bar --% ; baz
+T foo --% "a b" 'c
+T foo -and
+T foo -eq 1
+T foo and bar
+T foo -f a
+T foo -join x
+T foo -Verbose:$false
+T foo -?
+T foo -é
+T foo -a_b
+T foo -a/b
+T foo -a\b
+T foo -a=b
+T foo --a-b=c
+T foo ---a
+T foo -a'b'
+T foo -a"b"
+T foo -a$x
+T foo -a(b)
+T foo -a{b}
+T foo -a,b
+T foo -a[0]
+T foo -a+
+T foo -a:b
+T foo -a::b
+T foo -a: 'b'
