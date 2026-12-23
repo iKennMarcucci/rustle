@@ -1,0 +1,52 @@
+name: Windows spikes
+
+on:
+  push:
+    branches: [feature/windows-spikes]
+    paths: ["spikes/**", ".github/workflows/windows-spikes.yml"]
+
+concurrency:
+  group: spikes-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: spikes
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: spikes
+      - run: cargo build --release --locked
+      - name: Size and hash
+        run: |
+          $exe = Get-Item target/release/rustle-check.exe
+          "$($exe.Length) bytes  sha256 $((Get-FileHash $exe).Hash.ToLower())"
+      - name: Open the window on the runner
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process target/release/rustle-check.exe -ArgumentList 'window','--seconds','8' -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); 'did not end by itself' }
+          "exit code $($p.ExitCode)"
+          Get-Content target/release/rustle-check.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: rustle-check
+          path: |
+            spikes/target/release/rustle-check.exe
+            spikes/target/release/rustle-check.log
+          retention-days: 7
