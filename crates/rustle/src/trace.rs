@@ -1,0 +1,123 @@
+use std::fmt::Display;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::platform::process_started;
+
+pub const START_VARIABLE: &str = "RUSTLE_TRACE_START";
+pub const FRAMES_VARIABLE: &str = "RUSTLE_TRACE_FRAMES";
+
+static START: LazyLock<Option<Trace>> = LazyLock::new(|| Trace::from_variable(START_VARIABLE));
+static FRAMES: LazyLock<Option<Trace>> = LazyLock::new(|| Trace::from_variable(FRAMES_VARIABLE));
+
+struct Trace {
+    file: Mutex<File>,
+    opened: Instant,
+    age: Duration,
+}
+
+/// Records a step of the start, such as the first window or a prompt, when `RUSTLE_TRACE_START` names a file.
+///
+/// # Arguments
+/// * `event` - The step.
+pub fn start(event: impl Display) {
+    record(START.as_ref(), event);
+}
+
+/// Records a drawn frame, or what one should answer to, when `RUSTLE_TRACE_FRAMES` names a file.
+///
+/// # Arguments
+/// * `event` - `frame`, or the event.
+pub fn frame(event: impl Display) {
+    record(FRAMES.as_ref(), event);
+}
+
+/// Adds an event to a trace that is on.
+///
+/// # Arguments
+/// * `trace` - The trace.
+/// * `event` - The event.
+fn record(trace: Option<&Trace>, event: impl Display) {
+    if let Some(trace) = trace {
+        trace.write(event).ok();
+    }
+}
+
+impl Trace {
+    /// Opens the trace a variable asks for.
+    ///
+    /// # Arguments
+    /// * `variable` - The variable that names the file.
+    ///
+    /// # Returns
+    /// The trace, or `None` when the variable is not set or the file cannot be created.
+    fn from_variable(variable: &str) -> Option<Self> {
+        let path = std::env::var_os(variable).filter(|path| !path.is_empty())?;
+        let age = process_started()
+            .and_then(|started| SystemTime::now().duration_since(started).ok())
+            .unwrap_or_default();
+        Self::open(Path::new(&path), age).ok()
+    }
+
+    /// Opens a trace.
+    ///
+    /// # Arguments
+    /// * `path` - The file, which later runs add to.
+    /// * `age` - How long ago the process was created.
+    ///
+    /// # Returns
+    /// The trace.
+    ///
+    /// # Errors
+    /// Returns the I/O error.
+    fn open(path: &Path, age: Duration) -> io::Result<Self> {
+        Ok(Self {
+            file: Mutex::new(OpenOptions::new().append(true).create(true).open(path)?),
+            opened: Instant::now(),
+            age,
+        })
+    }
+
+    /// Writes an event with the milliseconds since the process was created.
+    ///
+    /// # Arguments
+    /// * `event` - The event.
+    ///
+    /// # Errors
+    /// Returns the I/O error.
+    fn write(&self, event: impl Display) -> io::Result<()> {
+        let elapsed = (self.age + self.opened.elapsed()).as_secs_f64() * 1000.0;
+        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        file.write_all(format!("{elapsed:.3} {event}\n").as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_count_from_the_start_of_the_process() {
+        let path = std::env::temp_dir().join(format!("rustle-trace-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let trace = Trace::open(&path, Duration::from_millis(250)).unwrap();
+        record(Some(&trace), "window");
+        record(Some(&trace), format_args!("resize {}x{}", 80, 24));
+        record(None, "nothing");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let events: Vec<(f64, &str)> = text
+            .lines()
+            .map(|line| {
+                let (time, event) = line.split_once(' ').unwrap();
+                (time.parse().unwrap(), event)
+            })
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!((events[0].1, events[1].1), ("window", "resize 80x24"));
+        assert!(events[0].0 >= 250.0 && events[0].0 <= events[1].0);
+        std::fs::remove_file(&path).unwrap();
+    }
+}

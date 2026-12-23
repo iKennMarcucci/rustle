@@ -169,20 +169,6 @@ pub fn process_exists(pid: i32) -> bool {
     status == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
-/// Returns this computer's network name.
-///
-/// # Returns
-/// The name, `None` when the system does not report one.
-pub fn host_name() -> Option<String> {
-    let mut buffer = [0 as c_char; 256];
-    let status = unsafe { libc::gethostname(buffer.as_mut_ptr(), buffer.len() - 1) };
-    if status != 0 {
-        return None;
-    }
-    let name = unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_str().ok()?;
-    (!name.is_empty()).then(|| name.to_string())
-}
-
 /// Returns the per-user temporary folder the system assigns, ignoring `TMPDIR`.
 ///
 /// # Returns
