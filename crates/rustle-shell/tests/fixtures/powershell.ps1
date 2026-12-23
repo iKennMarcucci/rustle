@@ -10,7 +10,8 @@ function Show([string]$text) { $text.Replace("`r", '').Replace("`n", $newline).R
 function Kind($token, $previous) {
     $kind = "$($token.Kind)"
     $flags = "$($token.TokenFlags)" -split ', '
-    if ($flags -contains 'CommandName') { return 'C' }
+    if ($previous -eq 'Verbatim') { return 'A' }
+    if ($flags -contains 'CommandName' -and $names.Contains($token.Extent.StartOffset)) { return 'C' }
     if ($kind -eq 'Comment') { return '#' }
     if ($kind -match 'String') { return 'S' }
     if ($kind -match 'Variable$') { return 'E' }
@@ -19,7 +20,7 @@ function Kind($token, $previous) {
     if ($previous -match '^(Function|Filter|Workflow)$') { return 'F' }
     if ($flags -contains 'Keyword') { return 'K' }
     if ($kind -eq 'Generic' -and $token.Text -match '^[-\u2013\u2014\u2015]') { return 'O' }
-    if ($kind -match '^(Number|Generic|Identifier|Label)$' -or $flags -contains 'MemberName') { return 'A' }
+    if ($kind -match '^(Number|Generic|Identifier|Label)$' -or $token.Text -match '^\w+$') { return 'A' }
     'P'
 }
 
@@ -34,7 +35,7 @@ function Pieces($tokens) {
         $kind = "$($token.Kind)"
         if ($kind -match '^(NewLine|LineContinuation|EndOfInput)$') { continue }
         $tag = Kind $token $previous
-        $previous = if ("$($token.TokenFlags)" -match 'Keyword') { $kind } else { '' }
+        $previous = if ($token.Text -eq '--%') { 'Verbatim' } elseif ("$($token.TokenFlags)" -match 'Keyword') { $kind } else { '' }
         if ($kind -match '^(LParen|AtParen|DollarParen)$') { $open.Push($kind) }
         if ($kind -eq 'DollarParen') { $tag = 'E' }
         if ($kind -eq 'RParen' -and $open.Count -and $open.Pop() -eq 'DollarParen') { $tag = 'E' }
@@ -57,6 +58,7 @@ function Pieces($tokens) {
 function Name($command) {
     $raw = $command.CommandElements[0].Extent.Text
     $name = $command.GetCommandName()
+    if ("$($command.CommandElements[0].GetType().Name)" -eq 'ExpandableStringExpressionAst') { $name = '' }
     if ($raw -ceq $name) { return Show $raw }
     (Show $raw) + '=>' + (Show $name)
 }
@@ -70,6 +72,8 @@ foreach ($line in [IO.File]::ReadAllLines($Corpus)) {
     $mark = if ($errors.Count -eq 0) { '+' } elseif ($errors[0].IncompleteInput) { '-' } else { '!' }
     $commands = $ast.FindAll({ param($node) $commandAst.IsInstanceOfType($node) }, $true) |
         Sort-Object { $_.CommandElements[0].Extent.StartOffset }
+    $names = New-Object 'Collections.Generic.HashSet[int]'
+    foreach ($command in $commands) { [void]$names.Add($command.CommandElements[0].Extent.StartOffset) }
     $line
     "$mark " + (@(Pieces $tokens | Sort-Object At | ForEach-Object Text) -join ' ')
     '= ' + (@($commands | ForEach-Object { Name $_ }) -join ' | ')

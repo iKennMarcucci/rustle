@@ -1,0 +1,141 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[allow(dead_code)]
+mod corpus;
+
+use corpus::{CMD, POWERSHELL, entries, read};
+use rustle_shell::{Language, ShellKind, analyze, typed_words};
+
+fn check(source: &str, language: Language) {
+    let entries = entries(source);
+    assert!(entries.len() >= 150);
+    let wrong: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| {
+            let (complete, spans, names) = read(&entry.text, language);
+            let expected = entry.names.replace('?', "");
+            let names_match = names.replace('?', "") == expected;
+            (complete != (entry.mark != '-') || spans != entry.spans || !names_match)
+                .then(|| format!("{entry:?}\n  got {complete} {spans}\n  = {names}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn powershell_lines_read_as_powershell_reads_them() {
+    check(POWERSHELL, Language::PowerShell);
+}
+
+#[test]
+fn cmd_lines_read_as_cmd_reads_them() {
+    check(CMD, Language::Cmd);
+}
+
+#[test]
+fn any_input_gives_ordered_spans_on_character_boundaries() {
+    let pieces = [
+        "\"",
+        "'",
+        "$(",
+        ")",
+        "(",
+        "`",
+        "é",
+        "🦀",
+        "@'",
+        "@\"",
+        "\n",
+        "{",
+        "}",
+        "@{",
+        "[",
+        "]",
+        "if ",
+        "for ",
+        " in ",
+        ";",
+        "else",
+        "#",
+        " ",
+        "%",
+        "${",
+        "|",
+        "&&",
+        "=",
+        "%i",
+        " do ",
+        "-eq",
+        "<#",
+        "#>",
+        "\t",
+        ">",
+        "^",
+        "&",
+        "rem ",
+        "::",
+        "--%",
+        "$x",
+        ".",
+        "‘",
+        "–",
+        "/f",
+        "function ",
+        "switch ",
+        "try",
+        "catch",
+        "\\",
+        ",",
+        "1",
+        "echo",
+        "2>",
+        "\r",
+        "call ",
+        "class A",
+        "%~nxi",
+        "%A:b=",
+        "?",
+        ":",
+        "*",
+    ];
+    let mut seed = 0x2545_f491_u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize
+    };
+    for _ in 0..20_000 {
+        let length = next() % 24;
+        let text: String = (0..length).map(|_| pieces[next() % pieces.len()]).collect();
+        for (language, kind) in [
+            (Language::PowerShell, ShellKind::PowerShell),
+            (Language::Cmd, ShellKind::Cmd),
+        ] {
+            let analysis = analyze(&text, language);
+            let mut end = 0;
+            for span in &analysis.spans {
+                assert!(span.range.start >= end, "overlap in {text:?}: {analysis:?}");
+                assert!(text.get(span.range.clone()).is_some(), "{text:?}");
+                end = span.range.end;
+            }
+            for word in &analysis.commands {
+                assert!(text.get(word.range.clone()).is_some(), "{text:?}");
+            }
+            for word in typed_words(&text, kind).unwrap_or_default() {
+                assert!(text.get(word.range.clone()).is_some(), "{text:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn deep_and_long_input_ends() {
+    for piece in [
+        "(", "{", "$(", "\"$(", "@{a=", "$x=", "[", "$x[", "if(", "&", "^", "-not ", "a,",
+    ] {
+        let text = piece.repeat(20_000);
+        analyze(&text, Language::PowerShell);
+        analyze(&text, Language::Cmd);
+    }
+}

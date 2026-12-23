@@ -18,12 +18,39 @@ pub fn parse_history(kind: ShellKind, bytes: &[u8]) -> Vec<String> {
     let entries = match kind {
         ShellKind::Zsh => zsh_entries(&String::from_utf8_lossy(&unmetafy(bytes))),
         ShellKind::Bash => bash_entries(&String::from_utf8_lossy(bytes)),
-        ShellKind::Other => Vec::new(),
+        ShellKind::PowerShell => powershell_entries(&String::from_utf8_lossy(bytes)),
+        ShellKind::Cmd | ShellKind::Other => Vec::new(),
     };
     entries
         .into_iter()
         .filter(|entry| !entry.trim().is_empty())
         .collect()
+}
+
+/// Skips to the first entry that starts inside the cut-off tail of a history file.
+///
+/// # Arguments
+/// * `kind` - The shell that wrote the file.
+/// * `bytes` - The tail, which may start in the middle of an entry.
+///
+/// # Returns
+/// The bytes after the first line break that does not continue a line.
+pub fn history_tail(kind: ShellKind, bytes: &[u8]) -> &[u8] {
+    let joint = if kind == ShellKind::PowerShell {
+        b'`'
+    } else {
+        b'\\'
+    };
+    let mut before = joint;
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'\n' && before != joint {
+            return &bytes[index + 1..];
+        }
+        if *byte != b'\r' {
+            before = *byte;
+        }
+    }
+    &[]
 }
 
 /// Undoes zsh's escaping of special bytes, which it writes as `0x83` followed by the byte XOR `0x20`.
@@ -124,6 +151,28 @@ fn bash_entries(text: &str) -> Vec<String> {
         let joined: Vec<&str> = lines[index..end].iter().map(|(line, _)| *line).collect();
         entries.push(bash_command(&joined.join("\n")));
         index = end;
+    }
+    entries
+}
+
+/// Splits a PSReadLine history file into entries, joining lines that end in a backtick.
+///
+/// # Arguments
+/// * `text` - The file.
+///
+/// # Returns
+/// The entries; one that the file leaves unfinished is dropped, as PSReadLine does.
+fn powershell_entries(text: &str) -> Vec<String> {
+    let mut entries = Vec::new();
+    let mut entry = String::new();
+    for line in text.lines() {
+        match line.strip_suffix('`') {
+            Some(head) => {
+                entry.push_str(head);
+                entry.push('\n');
+            }
+            None => entries.push(std::mem::take(&mut entry) + line),
+        }
     }
     entries
 }
@@ -265,6 +314,49 @@ mod tests {
                 "echo \"three\nlines\"",
             ]
         );
+    }
+
+    #[test]
+    fn powershell_joins_lines_that_end_in_a_backtick() {
+        let file = "one\r\n\
+                    two `\nlines\r\n\
+                    end` \r\n\
+                    \r\n\
+                    four`\r\nfive\r\n\
+                    six`\nseven`\n`\nnine\r\n\
+                    git commit ``\n  -m 'ñ'\r\n\
+                    open`\r\n";
+        assert_eq!(
+            parse_history(ShellKind::PowerShell, file.as_bytes()),
+            vec![
+                "one",
+                "two \nlines",
+                "end` ",
+                "four\nfive",
+                "six\nseven\n\nnine",
+                "git commit `\n  -m 'ñ'",
+            ]
+        );
+        assert!(parse_history(ShellKind::Cmd, b"dir\n").is_empty());
+    }
+
+    #[test]
+    fn a_cut_off_tail_starts_at_the_next_whole_entry() {
+        for (kind, tail, rest) in [
+            (ShellKind::Zsh, "art of one\\\nstill one\nnext\n", "next\n"),
+            (ShellKind::Bash, "art\nnext\n", "next\n"),
+            (ShellKind::PowerShell, "art`\nstill\\\nnext\n", "next\n"),
+            (ShellKind::PowerShell, "art`\nstill\r\nnext\n", "next\n"),
+            (ShellKind::PowerShell, "art`\r\nstill\nnext\n", "next\n"),
+            (ShellKind::PowerShell, "no break", ""),
+            (ShellKind::Zsh, "\nmaybe joined\nnext\n", "next\n"),
+        ] {
+            assert_eq!(
+                history_tail(kind, tail.as_bytes()),
+                rest.as_bytes(),
+                "{tail:?}"
+            );
+        }
     }
 
     #[test]
