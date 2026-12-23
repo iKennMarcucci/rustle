@@ -48,7 +48,7 @@ use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels
 use super::command::{CommandLine, SearchView, clean};
 use super::element::TerminalElement;
 use super::generators;
-use super::keys::{EditKey, editor_key, modifiers, terminal_key};
+use super::keys::{EditKey, editor_key, modifiers, pressed_key};
 use super::metrics::{FrameStats, PaneLayout};
 use super::shell::{install_integration, nonce, read_history, write_run_file};
 use super::wake::{self, Wake};
@@ -1460,7 +1460,7 @@ impl TerminalPane {
         if self.ime.is_some() {
             return;
         }
-        let Some((key, held)) = terminal_key(&event.keystroke) else {
+        let Some((key, held)) = pressed_key(event) else {
             return;
         };
         let bytes = self.terminal.lock().encode_key(key, held);
