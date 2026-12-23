@@ -1,5 +1,8 @@
 use std::{
-    sync::LazyLock,
+    sync::{
+        LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -32,6 +35,7 @@ const IDLE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 pub(crate) struct FrameWaker {
     woken: Mutex<bool>,
     changed: Condvar,
+    paint_due: AtomicBool,
 }
 
 impl FrameWaker {
@@ -48,6 +52,16 @@ impl FrameWaker {
             self.changed.wait_for(&mut woken, IDLE_CHECK_INTERVAL);
         }
         *woken = false;
+    }
+
+    /// Records that a window was invalidated and has to paint.
+    pub(crate) fn set_paint_due(&self) {
+        self.paint_due.store(true, Ordering::Release);
+    }
+
+    /// Returns whether a window was invalidated since the last call.
+    pub(crate) fn take_paint_due(&self) -> bool {
+        self.paint_due.swap(false, Ordering::AcqRel)
     }
 }
 

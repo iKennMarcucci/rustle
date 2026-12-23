@@ -37,7 +37,7 @@ use windows::{
 use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
 use crate::*;
 use gpui::*;
-use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
+use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow, UpdateWindow};
 
 struct TrackedWindow {
     handle: SafeHwnd,
@@ -530,6 +530,7 @@ impl WindowsPlatform {
                                 .ok()
                                 .log_err();
                         }
+                        frame_waker.set_paint_due();
                     }
                 }
             })
@@ -636,6 +637,7 @@ impl Platform for WindowsPlatform {
                     _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
+                self.inner.paint_due_windows();
             }
         }
 
@@ -1346,6 +1348,20 @@ impl WindowsPlatformInner {
         }
     }
 
+    /// Paints the windows invalidated at the last vsync, which Windows leaves for an empty queue.
+    fn paint_due_windows(&self) {
+        if !self.state.frame_waker.take_paint_due() {
+            return;
+        }
+        let Some(windows) = self.raw_window_handles.upgrade() else {
+            return;
+        };
+        let windows: SmallVec<[HWND; 4]> = windows.read().iter().map(|it| it.as_raw()).collect();
+        for hwnd in windows {
+            unsafe { UpdateWindow(hwnd) }.ok().log_err();
+        }
+    }
+
     #[inline]
     fn run_foreground_task(&self) -> Option<isize> {
         const MAIN_TASK_TIMEOUT: u128 = 10;
@@ -1375,6 +1391,7 @@ impl WindowsPlatformInner {
                     }
                     while peek_msg(&mut msg, PM_QS_INPUT) {
                         process_message(&msg);
+                        self.paint_due_windows();
                     }
                     // Allow the main loop to process other gpui events before going back into `run_foreground_task`
                     unsafe {
