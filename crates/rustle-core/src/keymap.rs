@@ -672,6 +672,17 @@ impl Keymap {
             .unwrap_or_default()
     }
 
+    /// Writes the shortcut to show beside a command.
+    ///
+    /// # Arguments
+    /// * `id` - The command id.
+    ///
+    /// # Returns
+    /// The command's first shortcut as menus show it, or `None` when it has none.
+    pub fn label(&self, id: &str) -> Option<String> {
+        self.shortcuts_of(id).first().map(Shortcut::symbols)
+    }
+
     /// Tells whether a command still uses its default shortcuts.
     ///
     /// # Arguments
@@ -984,6 +995,19 @@ mod tests {
         assert_eq!(fixed_or_reserved(&parse("cmd-q")), Some(Taken::Reserved));
         assert_eq!(fixed_or_reserved(&parse("cmd-c")), Some(Taken::Fixed));
         assert_eq!(fixed_or_reserved(&parse("ctrl-c")), Some(Taken::Fixed));
+    }
+
+    #[test]
+    fn labels_follow_the_users_keymap() {
+        let mut keymap = Keymap::default();
+        assert_eq!(keymap.label("session.new").as_deref(), Some("⌘T"));
+        assert_eq!(keymap.label("view.zoom_in").as_deref(), Some("⌘="));
+        assert_eq!(keymap.label("session.close"), None);
+        assert_eq!(keymap.label("nope"), None);
+        keymap.set("session.new", vec![parse("shift-cmd-y"), parse("cmd-t")]);
+        assert_eq!(keymap.label("session.new").as_deref(), Some("⇧⌘Y"));
+        keymap.set("session.new", Vec::new());
+        assert_eq!(keymap.label("session.new"), None);
     }
 
     #[test]

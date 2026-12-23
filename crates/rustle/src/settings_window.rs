@@ -19,6 +19,7 @@ use rustle_core::config::{ConfigFile, StoredTheme};
 use rustle_core::config_text::{file_name, file_problem};
 use rustle_core::i18n::{Language, LanguagePreference, Text};
 use rustle_core::metrics::{font_size, font_weight, spacing};
+use rustle_core::path_style;
 use rustle_core::settings::{CursorStyle, SettingChange};
 use rustle_core::theme::{Appearance, ThemeMode};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
@@ -34,7 +35,7 @@ use crate::actions::{
     ClosePane, CloseWindow, Minimize, ResetAllData, use_click_sound, use_language, use_mode,
 };
 use crate::chrome::{TITLEBAR_HEIGHT, drag_area, traffic_light_position};
-use crate::platform::{TITLE_INSETS, home_dir};
+use crate::platform::{PLATFORM, TITLE_INSETS, home_dir};
 use crate::settings::SettingsCenter;
 use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
@@ -288,10 +289,11 @@ fn cursor_choice(
 /// # Returns
 /// The path for display.
 fn tilde(path: &Path) -> String {
-    match path.strip_prefix(home_dir()) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
-    }
+    path_style::shorten_home(
+        PLATFORM,
+        &path.to_string_lossy(),
+        &home_dir().to_string_lossy(),
+    )
 }
 
 pub struct SettingsView {

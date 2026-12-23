@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::channel::oneshot;
-use gpui::{App, Global};
+use gpui::{App, Global, SharedString};
 use rustle_config::{DiskConfig, RealFs};
 use rustle_core::config::{FileProblem, Stamp, StoreError, StoredTheme, WindowState};
 use rustle_core::config_text::{missing_font, problems_summary, store_error, theme_fallback};
@@ -146,6 +146,18 @@ impl SettingsCenter {
     /// The keymap.
     pub fn keymap(cx: &App) -> &Keymap {
         cx.global::<Self>().keys.keymap()
+    }
+
+    /// Writes the shortcut to show beside a command, as the user has it now.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `id` - The command id.
+    ///
+    /// # Returns
+    /// The label, or `None` when the command has no shortcut.
+    pub fn shortcut_label(cx: &App, id: &str) -> Option<SharedString> {
+        Self::keymap(cx).label(id).map(SharedString::from)
     }
 
     /// Gives the entries of `keymap.toml` that were skipped.

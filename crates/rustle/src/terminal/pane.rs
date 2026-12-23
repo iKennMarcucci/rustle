@@ -15,6 +15,7 @@ use gpui::{
 use rustle_alias::aliases_path;
 use rustle_core::i18n::Text;
 use rustle_core::metrics::{font_size, radius, spacing};
+use rustle_core::path_style;
 use rustle_core::ports::SystemPreferences;
 use rustle_core::settings::CursorStyle;
 use rustle_core::shell::{MarkerKind, ShellMarker};
@@ -41,14 +42,14 @@ use rustle_ui::state::{ToHsla, UiExt, UiState};
 use crate::HOOK_VARIABLES;
 use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
-use crate::platform::{Preferences, app_dirs, home_dir, login_shell};
+use crate::platform::{PLATFORM, Preferences, app_dirs, home_dir, login_shell};
 use crate::remote::connection::ConnectionHandle;
 
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
 use super::element::TerminalElement;
 use super::generators;
-use super::keys::{EditKey, editor_key, modifiers, terminal_key};
+use super::keys::{EditKey, editor_key, modifiers, pressed_key};
 use super::metrics::{FrameStats, PaneLayout};
 use super::shell::{install_integration, nonce, read_history, write_run_file};
 use super::wake::{self, Wake};
@@ -234,12 +235,12 @@ fn kind_icon(kind: Kind) -> Icon {
 ///
 /// # Arguments
 /// * `label` - The shown label.
-/// * `query` - The typed word; for paths only the part after the last `/` matches file names.
+/// * `query` - The typed word; for paths only the part after the last separator matches file names.
 ///
 /// # Returns
 /// The matched byte length, or `None`.
 fn matched(label: &str, query: &str) -> Option<usize> {
-    let name = query.rsplit('/').next().unwrap_or(query);
+    let (_, name) = path_style::split(PLATFORM, query);
     [query, name]
         .into_iter()
         .find(|part| {
@@ -539,7 +540,7 @@ impl TerminalPane {
         if reported.is_empty() {
             self.start_cwd.clone()
         } else {
-            Some(PathBuf::from(reported))
+            Some(PathBuf::from(path_style::native(PLATFORM, &reported)))
         }
     }
 
@@ -1460,7 +1461,7 @@ impl TerminalPane {
         if self.ime.is_some() {
             return;
         }
-        let Some((key, held)) = terminal_key(&event.keystroke) else {
+        let Some((key, held)) = pressed_key(event) else {
             return;
         };
         let bytes = self.terminal.lock().encode_key(key, held);

@@ -127,7 +127,7 @@ fn command_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
         .collect()
 }
 
-/// Binds the fixed keys and the keymap's shortcuts again, then rebuilds the menus.
+/// Binds the fixed keys and the keymap's shortcuts again, then rebuilds the menus and redraws the labels.
 ///
 /// # Arguments
 /// * `cx` - Application context.
@@ -141,6 +141,7 @@ pub fn rebind(cx: &mut App) {
     cx.bind_keys(workspace::bindings());
     cx.bind_keys(settings_window::bindings());
     rebuild_menus(cx);
+    cx.refresh_windows();
 }
 
 #[cfg(test)]

@@ -64,12 +64,12 @@ impl MenuAction {
     /// Sets the shortcut hint shown on the right.
     ///
     /// # Arguments
-    /// * `keys` - The rendered key combination.
+    /// * `keys` - The rendered key combination, or `None` when the action has none.
     ///
     /// # Returns
     /// The action.
-    pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
-        self.shortcut = Some(keys.into());
+    pub fn shortcut(mut self, keys: Option<SharedString>) -> Self {
+        self.shortcut = keys;
         self
     }
 

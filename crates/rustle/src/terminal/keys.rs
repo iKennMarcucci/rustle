@@ -1,4 +1,4 @@
-use gpui::Keystroke;
+use gpui::{KeyDownEvent, Keystroke};
 use rustle_editor::Motion;
 use rustle_term::{Key, Modifiers, NamedKey};
 
@@ -68,6 +68,20 @@ fn named_key(key: &str) -> Option<NamedKey> {
     Some(named)
 }
 
+/// Picks the key presses the terminal encodes itself; a press that types a character, as AltGr does, is left to text input.
+///
+/// # Arguments
+/// * `event` - The key that went down.
+///
+/// # Returns
+/// The terminal key and modifiers, or `None` when the text input path should handle it.
+pub fn pressed_key(event: &KeyDownEvent) -> Option<(Key, Modifiers)> {
+    if event.prefer_character_input {
+        return None;
+    }
+    terminal_key(&event.keystroke)
+}
+
 /// Picks the keystrokes the terminal encodes itself instead of leaving them to the IME.
 ///
 /// # Arguments
@@ -75,7 +89,7 @@ fn named_key(key: &str) -> Option<NamedKey> {
 ///
 /// # Returns
 /// The terminal key and modifiers, or `None` when the text input path should handle it.
-pub fn terminal_key(keystroke: &Keystroke) -> Option<(Key, Modifiers)> {
+fn terminal_key(keystroke: &Keystroke) -> Option<(Key, Modifiers)> {
     let held = modifiers(&keystroke.modifiers);
     if let Some(named) = named_key(&keystroke.key) {
         return Some((Key::Named(named), held));
@@ -205,6 +219,20 @@ mod tests {
         let (_, held) =
             terminal_key(&keystroke("alt-left")).unwrap_or((Key::Char('x'), Modifiers::default()));
         assert!(held.alt);
+    }
+
+    #[test]
+    fn a_press_that_types_a_character_is_left_to_text_input() {
+        let press = |prefer_character_input| KeyDownEvent {
+            keystroke: keystroke("ctrl-alt-q"),
+            is_held: false,
+            prefer_character_input,
+        };
+        assert_eq!(pressed_key(&press(true)), None);
+        assert_eq!(
+            pressed_key(&press(false)).map(|(key, _)| key),
+            Some(Key::Char('q'))
+        );
     }
 
     #[test]

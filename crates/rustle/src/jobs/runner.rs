@@ -633,3 +633,28 @@ impl Runner {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    mod unix_tests;
+
+    use super::*;
+
+    #[test]
+    fn titles_number_steps_and_retries() {
+        let steps = vec![
+            ResolvedStep {
+                command: "make".to_string(),
+                policy: Policy::Retry(3),
+            },
+            ResolvedStep {
+                command: "test".to_string(),
+                policy: Policy::Stop,
+            },
+        ];
+        assert_eq!(block_title(&steps, 0, 0), "1/2 · make");
+        assert_eq!(block_title(&steps, 0, 2), "1/2 · make · retry 2/3");
+        assert_eq!(block_title(&steps, 1, 0), "2/2 · test");
+    }
+}
