@@ -16,6 +16,9 @@ fn folders_and_documents_open_and_programs_never_do() {
     fs::create_dir_all(&bundle).unwrap();
     let document = root.join("a b.txt");
     fs::write(&document, "x").unwrap();
+    let from_usb = root.join("report.txt");
+    fs::write(&from_usb, "x").unwrap();
+    fs::set_permissions(&from_usb, fs::Permissions::from_mode(0o755)).unwrap();
     let program = root.join("tool");
     fs::write(&program, "#!/bin/sh\n").unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -30,6 +33,7 @@ fn folders_and_documents_open_and_programs_never_do() {
         symlink(target, root.join(link)).unwrap();
     }
     assert_eq!(shown(&document), Some(document.clone()));
+    assert_eq!(shown(&from_usb), Some(from_usb.clone()));
     assert_eq!(shown(&folder), Some(folder.clone()));
     assert_eq!(
         shown(&root.join("to-document")),
