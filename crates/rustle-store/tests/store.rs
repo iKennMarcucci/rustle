@@ -13,10 +13,14 @@ use rustle_session::{
     Tracker, pane_blocks,
 };
 use rustle_store::{
-    FILE_HEADER, INDEX_FILE, ROTATE_AT, SqliteStore, crc32, decode_frame, deflate_decode,
-    deflate_encode, encode_frame, purge,
+    FILE_HEADER, INDEX_FILE, ROTATE_AT, SqliteStore, crc32, decode_frame, encode_frame, purge,
 };
 use rustle_term::encode_block;
+
+const DEFLATED: [u8; 20] = [
+    0x4b, 0x4c, 0x4a, 0x56, 0x48, 0x1c, 0xc5, 0xa3, 0x78, 0x14, 0x8f, 0xe2, 0x51, 0x3c, 0x8a, 0x47,
+    0xf1, 0x90, 0xc6, 0x00,
+];
 
 fn noisy_output(seed: u64, lines: usize) -> String {
     let mut state = seed;
@@ -472,14 +476,11 @@ fn a_continued_session_records_into_the_same_row_and_deletes_without_residue() {
 #[test]
 fn deflate_frames_are_read_on_every_system() {
     let raw = "abc ".repeat(500).into_bytes();
-    let packed = deflate_encode(&raw).unwrap();
-    assert!(packed.len() < raw.len() / 10);
-    assert_eq!(decode_frame(&framed(2, &packed, 2000)), Some(raw));
-    assert_eq!(decode_frame(&framed(2, &packed, 1999)), None);
-    assert_eq!(decode_frame(&framed(2, &packed, 2001)), None);
-    assert_eq!(decode_frame(&framed(9, &packed, 2000)), None);
-    assert_eq!(deflate_encode(b"short"), None);
-    assert_eq!(deflate_decode(&[0xFF; 80], 80), None);
+    assert_eq!(decode_frame(&framed(2, &DEFLATED, 2000)), Some(raw));
+    for (codec, length) in [(2, 1999), (2, 2001), (9, 2000)] {
+        assert_eq!(decode_frame(&framed(codec, &DEFLATED, length)), None);
+    }
+    assert_eq!(decode_frame(&framed(2, &[0xFF; 80], 80)), None);
 }
 
 #[test]

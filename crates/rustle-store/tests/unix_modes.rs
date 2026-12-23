@@ -13,9 +13,14 @@ use rustle_jobs::{
     Job, JobStore, JobUid, Mode, NewRun, RunUid, Schedule, Step, StepRecord, StepResult, StepState,
     Trigger,
 };
-use rustle_store::{
-    INDEX_FILE, SqliteStore, decode_frame, encode_frame, lzfse_decode, lzfse_encode,
-};
+use rustle_store::{INDEX_FILE, SqliteStore, decode_frame, encode_frame};
+
+const FRAME_FROM_0_5: [u8; 64] = [
+    0x33, 0x00, 0x00, 0x00, 0x8e, 0xd2, 0x9a, 0x06, 0x01, 0xd0, 0x07, 0x00, 0x00, 0x62, 0x76, 0x78,
+    0x6e, 0xd0, 0x07, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00, 0xe4, 0x61, 0x62, 0x63, 0x20, 0x38, 0x04,
+    0xf0, 0xff, 0xf0, 0xff, 0xf0, 0xff, 0xf0, 0xff, 0xf0, 0xff, 0xf0, 0xff, 0xf0, 0xff, 0xf0, 0x46,
+    0xe3, 0x62, 0x63, 0x20, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x62, 0x76, 0x78, 0x24,
+];
 
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
@@ -94,6 +99,5 @@ fn new_segments_stay_lzfse_so_an_older_rustle_reads_them() {
     let frame = encode_frame(&large);
     assert_eq!(frame[8], 1);
     assert_eq!(decode_frame(&frame).as_deref(), Some(large.as_slice()));
-    let packed = lzfse_encode(&large).unwrap();
-    assert_eq!(lzfse_decode(&packed, large.len()), Some(large));
+    assert_eq!(decode_frame(&FRAME_FROM_0_5), Some(large));
 }

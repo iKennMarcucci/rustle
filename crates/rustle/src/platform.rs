@@ -27,8 +27,8 @@ mod system {
         CurlDownloader as Download, CurlFeed as Feed, INSTALL_COMMAND, MacBundleProbe as Probe,
         MacClickPlayer as ClickPlayer, MacKeychain as SecretVault, MacLocalTime as LocalClock,
         MacSystemPreferences as Preferences, Relaunch, TITLE_INSETS, choose_file, command_name,
-        create_private_file, create_private_folder, family_installed, monospaced_families,
-        random_bytes,
+        create_private_file, create_private_folder, family_installed, host_name,
+        monospaced_families, random_bytes,
     };
 
     pub const PLATFORM: Platform = Platform::MacOs;
@@ -109,8 +109,8 @@ mod system {
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
         Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, app_dirs as system_dirs,
         askpass_helper, base_environment, choose_file, command_name, create_private_file,
-        create_private_folder, family_installed, monospaced_families, random_bytes, run_as_helper,
-        shells,
+        create_private_folder, family_installed, host_name, monospaced_families, random_bytes,
+        run_as_helper, shells,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;

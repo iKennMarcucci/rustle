@@ -73,7 +73,7 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 ///
 /// # Returns
 /// The compressed bytes, or `None` when they would not be smaller.
-pub fn deflate_encode(raw: &[u8]) -> Option<Vec<u8>> {
+fn deflate_encode(raw: &[u8]) -> Option<Vec<u8>> {
     if raw.len() < MIN_COMPRESSED {
         return None;
     }
@@ -89,7 +89,7 @@ pub fn deflate_encode(raw: &[u8]) -> Option<Vec<u8>> {
 ///
 /// # Returns
 /// The original bytes, or `None` when the data does not decode to exactly that size.
-pub fn deflate_decode(data: &[u8], raw_len: usize) -> Option<Vec<u8>> {
+fn deflate_decode(data: &[u8], raw_len: usize) -> Option<Vec<u8>> {
     decompress_to_vec_with_limit(data, raw_len)
         .ok()
         .filter(|out| out.len() == raw_len)

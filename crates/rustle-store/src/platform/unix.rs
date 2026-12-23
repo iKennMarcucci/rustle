@@ -52,7 +52,7 @@ unsafe extern "C" {
 ///
 /// # Returns
 /// The compressed bytes, or `None` when they would not be smaller.
-pub fn lzfse_encode(raw: &[u8]) -> Option<Vec<u8>> {
+fn lzfse_encode(raw: &[u8]) -> Option<Vec<u8>> {
     if raw.len() < MIN_COMPRESSED {
         return None;
     }
@@ -82,7 +82,7 @@ pub fn lzfse_encode(raw: &[u8]) -> Option<Vec<u8>> {
 ///
 /// # Returns
 /// The original bytes, or `None` when the data does not decode to exactly that size.
-pub fn lzfse_decode(data: &[u8], raw_len: usize) -> Option<Vec<u8>> {
+fn lzfse_decode(data: &[u8], raw_len: usize) -> Option<Vec<u8>> {
     let mut out = vec![0u8; raw_len.checked_add(1)?];
     let written = unsafe {
         compression_decode_buffer(

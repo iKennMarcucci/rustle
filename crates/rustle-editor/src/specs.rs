@@ -1,7 +1,7 @@
 mod codec;
 mod pack;
 
-pub use pack::{Decompress, SpecPack, encode};
+pub use pack::{Decompress, SpecPack, deflate, encode, inflate};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Templates {
