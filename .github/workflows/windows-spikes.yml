@@ -50,3 +50,104 @@ jobs:
             spikes/target/release/rustle-check.exe
             spikes/target/release/rustle-check.log
           retention-days: 7
+
+  terminal:
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: spikes
+        shell: pwsh
+    env:
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: spikes
+      - run: cargo test --no-default-features --locked
+      - run: cargo build --release --no-default-features --locked
+      - name: Download the console hosts and check their hashes
+        run: |
+          $packages = @(
+            @{ version = '1.25.261221001'
+               sha256 = '96fed34fb8bc8b48eca8b092ca5a11ea39235938ad92827490a108877dcff237'
+               url = 'https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.Windows.Console.ConPTY.1.25.261221001.nupkg' }
+            @{ version = '1.25.261109001'
+               sha512 = 'wA6Fbai2mUlsF2J+pmtWEoRTHiAisIGobFxJ9u4r9XFEug9JnOn0zucPLIb/ez93Jm4JUXr8pj+XAswWZpzLXg=='
+               url = 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.261109001/microsoft.windows.console.conpty.1.25.261109001.nupkg' }
+          )
+          foreach ($package in $packages) {
+            $file = "$env:RUNNER_TEMP\$($package.version).zip"
+            Invoke-WebRequest $package.url -OutFile $file
+            $sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            "$($package.version)  $((Get-Item $file).Length) bytes  sha256 $sha256"
+            if ($package.sha256 -and $sha256 -ne $package.sha256) { throw 'wrong hash' }
+            if ($package.sha512) {
+              $hex = (Get-FileHash $file -Algorithm SHA512).Hash
+              if ([Convert]::ToBase64String([Convert]::FromHexString($hex)) -cne $package.sha512) { throw 'wrong hash' }
+            }
+            $all = "$env:RUNNER_TEMP\$($package.version)"
+            Expand-Archive $file $all
+            $folder = New-Item -ItemType Directory "target/release/conpty/$($package.version)"
+            Get-ChildItem $all -Recurse -Include conpty.dll, OpenConsole.exe |
+              Where-Object FullName -Match '[\\-]x64\\' |
+              ForEach-Object { Copy-Item $_ $folder }
+            Get-ChildItem $folder | ForEach-Object {
+              $signature = Get-AuthenticodeSignature $_
+              "  $($_.Name)  $($_.Length) bytes  version $($_.VersionInfo.FileVersion)  sha256 $((Get-FileHash $_).Hash.ToLower())"
+              "    signature $($signature.Status)  $($signature.SignerCertificate.Subject)"
+            }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: terminal-check
+          path: |
+            spikes/target/release/rustle-check.exe
+            spikes/target/release/conpty
+          retention-days: 14
+
+  checks:
+    needs: terminal
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - order
+          - screens --shell pwsh
+          - screens --shell powershell
+          - screens --shell cmd
+          - screens --shell bash
+          - powershell --shell pwsh
+          - powershell --shell powershell
+          - cmd --part shapes
+          - cmd --part prompts
+          - cmd --part cases
+          - sqlite
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: terminal-check
+          path: check
+      - name: Console host 1.25.261221001
+        run: |
+          ./check/rustle-check.exe ${{ matrix.check }} --host "$pwd\check\conpty\1.25.261221001"
+          exit $LASTEXITCODE
+      - name: Console host 1.25.261109001
+        if: always() && matrix.check != 'sqlite'
+        run: |
+          ./check/rustle-check.exe ${{ matrix.check }} --host "$pwd\check\conpty\1.25.261109001"
+          exit $LASTEXITCODE
+      - name: Console host inside Windows, as control
+        if: always() && matrix.check == 'order'
+        run: |
+          ./check/rustle-check.exe ${{ matrix.check }} --host inbox
+          "the control ended with $LASTEXITCODE"
+          exit 0
