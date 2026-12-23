@@ -17,6 +17,7 @@ pub const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1
 const HISTORY: usize = 1_000_000;
 const QUIET: Duration = Duration::from_millis(40);
 const QUIET_BATCH: Duration = Duration::from_millis(150);
+const QUIET_ASKED: Duration = Duration::from_millis(20);
 const CODE_WAIT: Duration = Duration::from_millis(500);
 const QUIET_WITHOUT_CODE: Duration = Duration::from_secs(1);
 
@@ -62,6 +63,17 @@ struct Candidate {
     row: usize,
     alternate: bool,
     at: Instant,
+    question: Option<Instant>,
+    text: bool,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Prompts {
+    pub ends: usize,
+    pub ends_asked: usize,
+    pub lines: usize,
+    pub lines_asked: usize,
+    pub waits: Vec<Duration>,
 }
 
 struct Running {
@@ -113,6 +125,8 @@ pub struct Screen {
     pub markers: Vec<(u8, Instant)>,
     pub cleared: usize,
     pub late_codes: usize,
+    pub trust_question: bool,
+    pub prompts: Prompts,
     term: Term<Listener>,
     parser: Processor<StdSyncHandler>,
     scanner: Scanner,
@@ -122,6 +136,7 @@ pub struct Screen {
     base: usize,
     prompt_row: usize,
     prompt_begins: usize,
+    prompt_text: String,
     candidate: Option<Candidate>,
     unanswered: Option<Candidate>,
     asked: Option<Instant>,
@@ -156,6 +171,8 @@ impl Screen {
             markers: Vec::new(),
             cleared: 0,
             late_codes: 0,
+            trust_question: true,
+            prompts: Prompts::default(),
             term: Term::new(config, &sized(size), Listener(sender)),
             parser: Processor::new(),
             scanner: Scanner::new(nonce, shell == Family::Cmd),
@@ -165,6 +182,7 @@ impl Screen {
             base: 0,
             prompt_row: 0,
             prompt_begins: 0,
+            prompt_text: String::new(),
             candidate: None,
             unanswered: None,
             asked: None,
@@ -185,8 +203,17 @@ impl Screen {
             let (read, stop) = self.scanner.next(bytes);
             let (piece, rest) = bytes.split_at(read);
             bytes = rest;
+            if self.scanner.take_question()
+                && let Some(candidate) = self.candidate.as_mut()
+                && !candidate.text
+            {
+                candidate.question.get_or_insert_with(Instant::now);
+            }
             if self.scanner.take_text() {
                 self.last_text = Instant::now();
+                if let Some(candidate) = self.candidate.as_mut() {
+                    candidate.text = true;
+                }
             }
             match stop {
                 Some(Stop::Alternate) => {
@@ -378,7 +405,16 @@ impl Screen {
     pub fn submit(&mut self, text: &str) {
         let row = self.cursor_row();
         let above = match self.shell {
-            Family::Cmd => self.rows_between(self.after_line(self.prompt_row), row + 1),
+            Family::Cmd => {
+                let mut rows = self.rows_between(self.prompt_row, row + 1);
+                if let Some(first) = rows.first_mut() {
+                    *first = first
+                        .strip_prefix(&self.prompt_text)
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                rows
+            }
             Family::PowerShell | Family::Bash => self.rows_between(self.base, row),
         };
         self.push_background(above);
@@ -391,12 +427,15 @@ impl Screen {
     fn prompt_seen(&mut self) {
         let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
         let row = self.prompt_begins;
+        self.prompt_text = self.rows_between(row, self.cursor_row() + 1).concat();
         match self.phase {
             Phase::Submitted | Phase::Running => {
                 self.candidate = Some(Candidate {
                     row,
                     alternate,
                     at: Instant::now(),
+                    question: None,
+                    text: false,
                 });
             }
             Phase::Starting | Phase::Idle | Phase::Editing => {
@@ -406,7 +445,7 @@ impl Screen {
         }
     }
 
-    /// Drops the candidate once the cursor has left the prompt's own line.
+    /// Drops the candidate once the cursor has left the prompt's own line, as a batch line does.
     fn check_candidate(&mut self) {
         let Some(candidate) = self.candidate else {
             return;
@@ -418,6 +457,8 @@ impl Screen {
             && row < self.after_line(candidate.row).max(candidate.row + 1);
         if !same && self.asked.is_none() {
             self.candidate = None;
+            self.prompts.lines += 1;
+            self.prompts.lines_asked += usize::from(candidate.question.is_some());
         }
     }
 
@@ -437,10 +478,24 @@ impl Screen {
             self.unanswered = self.candidate.take();
         }
         let candidate = self.candidate?;
-        let quiet = now.duration_since(self.last_text.max(candidate.at));
-        if self.asked.is_some() || quiet < self.patience() {
+        let since = self
+            .last_text
+            .max(candidate.question.unwrap_or(candidate.at));
+        let patience = match candidate.question {
+            _ if !self.trust_question || self.without_code => self.patience(),
+            Some(_) => QUIET_ASKED,
+            None => QUIET_WITHOUT_CODE,
+        };
+        if self.asked.is_some() || now.duration_since(since) < patience {
             return None;
         }
+        self.prompts.ends += 1;
+        self.prompts.ends_asked += usize::from(candidate.question.is_some());
+        self.prompts.waits.push(
+            candidate
+                .question
+                .map_or(Duration::ZERO, |question| question - candidate.at),
+        );
         if self.hidden_line && !self.without_code {
             self.asked = Some(now);
             return Some(Action::AskCode);
@@ -875,7 +930,11 @@ mod tests {
     }
 
     fn prompt(folder: &str) -> String {
-        format!("{}{folder}>{}", mark('p', folder), mark('b', ""))
+        format!("{}{folder}>{}\x1b[6n", mark('p', folder), mark('b', ""))
+    }
+
+    fn batch_line(folder: &str, text: &str) -> String {
+        prompt(folder).replace("\x1b[6n", text)
     }
 
     fn screen(shell: Family) -> Screen {
@@ -966,13 +1025,25 @@ mod tests {
     fn a_batch_line_is_not_the_end() {
         let mut screen = screen(Family::Cmd);
         start(&mut screen, "loud.bat");
-        screen.feed(format!("{}echo one\r\none\r\n", prompt("C:\\")).as_bytes());
+        screen.feed(batch_line("C:\\", "").as_bytes());
         assert_eq!(screen.tick(later(500)), None);
+        screen.feed(b"echo one\r\none\r\n");
+        assert_eq!(screen.tick(later(5_000)), None);
         screen.feed(format!("\r\n{}typed", prompt("C:\\")).as_bytes());
-        assert_eq!(screen.tick(later(100)), None);
-        assert_eq!(screen.tick(later(200)), Some(Action::AskCode));
+        assert_eq!(screen.tick(later(5)), None);
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
         answer(&mut screen, 0);
         assert_eq!(screen.blocks[0].lines, ["C:\\>echo one", "one"]);
+    }
+
+    #[test]
+    fn background_text_at_the_prompt_is_kept_without_the_prompt() {
+        let mut screen = screen(Family::Cmd);
+        screen.feed(b"late\r\nand more\r\n");
+        screen.submit("echo hi");
+        assert_eq!(screen.blocks.len(), 1);
+        assert_eq!(screen.blocks[0].command, None);
+        assert_eq!(screen.blocks[0].lines, ["late", "and more"]);
     }
 
     #[test]

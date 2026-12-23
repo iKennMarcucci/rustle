@@ -32,6 +32,7 @@ struct Matcher {
     raw: bool,
     found: Option<Stop>,
     text: bool,
+    question: bool,
 }
 
 impl Perform for Matcher {
@@ -48,6 +49,8 @@ impl Perform for Matcher {
         if intermediates == b"?" && action == 'h' && alternate {
             self.found = Some(Stop::Alternate);
         }
+        let cursor = params.iter().flatten().eq(&[6]);
+        self.question |= intermediates.is_empty() && action == 'n' && cursor && !self.text;
     }
 
     fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
@@ -109,6 +112,7 @@ impl Scanner {
                 raw,
                 found: None,
                 text: false,
+                question: false,
             },
         }
     }
@@ -126,6 +130,14 @@ impl Scanner {
             .advance_until_terminated(&mut self.matcher, bytes)
             .clamp(1, bytes.len());
         (read, self.matcher.found.take())
+    }
+
+    /// Tells whether the host asked for the cursor since the last call, before any text.
+    ///
+    /// # Returns
+    /// True for `CSI 6n`; ask before `take_text`.
+    pub fn take_question(&mut self) -> bool {
+        std::mem::take(&mut self.matcher.question)
     }
 
     /// Tells whether text or a line break went by since the last call.

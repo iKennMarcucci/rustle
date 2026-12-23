@@ -87,9 +87,11 @@ pub fn run(host: Option<&Path>, part: &str, count: usize) -> Result<i32> {
             syntax_errors(&mut report, &lab)?;
         }
         "prompts" => {
-            prompts(&mut report, &lab, count, 0)?;
             let processors = std::thread::available_parallelism().map_or(4, usize::from);
-            prompts(&mut report, &lab, count / 4, processors)?;
+            for trust in [true, false] {
+                prompts(&mut report, &lab, count, 0, trust)?;
+                prompts(&mut report, &lab, count / 4, processors, trust)?;
+            }
             waiting_batches(&mut report, &lab)?;
         }
         _ => {
@@ -156,7 +158,14 @@ fn shapes(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let mut count = 0;
     for text in SHAPES.lines().filter(|line| !line.is_empty()) {
         count += 1;
+        let start = with.record.len();
         let first = summary(&with.run(text), &with_folder);
+        with.idle(Duration::from_millis(15));
+        without.idle(Duration::from_millis(15));
+        if ["echo hello", "loud.bat"].contains(&text) {
+            let raw = String::from_utf8_lossy(&with.record[start..]).into_owned();
+            report.note(&format!("the bytes of {text}"), &format!("{raw:?}"));
+        }
         let mark = without.record.len();
         let second = summary(&without.run(text), &without_folder);
         if first != second {
@@ -265,10 +274,17 @@ fn syntax_errors(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
 /// * `lab` - The lab.
 /// * `count` - How many prompts at least.
 /// * `load` - How many threads keep the processor busy meanwhile.
+/// * `trust` - Whether the host's cursor question tells that cmd is waiting, or only silence.
 ///
 /// # Errors
 /// Returns the system error.
-fn prompts(report: &mut Report, lab: &Lab<'_>, count: usize, load: usize) -> Result<()> {
+fn prompts(
+    report: &mut Report,
+    lab: &Lab<'_>,
+    count: usize,
+    load: usize,
+    trust: bool,
+) -> Result<()> {
     let busy = std::sync::atomic::AtomicBool::new(true);
     std::thread::scope(|scope| {
         for _ in 0..load {
@@ -278,7 +294,7 @@ fn prompts(report: &mut Report, lab: &Lab<'_>, count: usize, load: usize) -> Res
                 }
             });
         }
-        let result = prompts_now(report, lab, count, load);
+        let result = prompts_now(report, lab, count, load, trust);
         busy.store(false, std::sync::atomic::Ordering::Relaxed);
         result
     })
@@ -291,11 +307,19 @@ fn prompts(report: &mut Report, lab: &Lab<'_>, count: usize, load: usize) -> Res
 /// * `lab` - The lab.
 /// * `count` - How many prompts at least.
 /// * `load` - The number of busy threads, for the report.
+/// * `trust` - Whether the host's cursor question tells that cmd is waiting, or only silence.
 ///
 /// # Errors
 /// Returns the system error.
-fn prompts_now(report: &mut Report, lab: &Lab<'_>, count: usize, load: usize) -> Result<()> {
+fn prompts_now(
+    report: &mut Report,
+    lab: &Lab<'_>,
+    count: usize,
+    load: usize,
+    trust: bool,
+) -> Result<()> {
     let (mut pane, _) = lab.open("prompts")?;
+    pane.screen.trust_question = trust;
     let mut wrong = Vec::new();
     let mut ends = Vec::new();
     let seen = |pane: &Pane| {
@@ -338,8 +362,13 @@ fn prompts_now(report: &mut Report, lab: &Lab<'_>, count: usize, load: usize) ->
         round += 1;
     }
     let late = pane.screen.late_codes;
+    let rule = if trust {
+        "ending on the cursor question"
+    } else {
+        "ending on silence"
+    };
     report.check(
-        &format!("{count} prompts, {load} busy threads"),
+        &format!("{count} prompts, {load} busy threads, {rule}"),
         wrong.is_empty() && late == 0,
         &format!(
             "{} prompts, {} blocks not whole, {late} late codes {}",
@@ -349,8 +378,20 @@ fn prompts_now(report: &mut Report, lab: &Lab<'_>, count: usize, load: usize) ->
         ),
     );
     report.note(
-        &format!("from the prompt to the end of the block, {load} busy threads"),
+        &format!("from the prompt to the end of the block, {load} busy threads, {rule}"),
         &spread(&mut ends),
+    );
+    let prompts = &mut pane.screen.prompts;
+    report.note(
+        &format!("cursor questions after a prompt, {load} busy threads"),
+        &format!(
+            "{} of {} batch lines, {} of {} ends, {}",
+            prompts.lines_asked,
+            prompts.lines,
+            prompts.ends_asked,
+            prompts.ends,
+            spread(&mut prompts.waits)
+        ),
     );
     Ok(())
 }
@@ -775,7 +816,11 @@ fn function_key(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let (mut pane, _) = lab.open("f3")?;
     for (label, bytes, modifiers) in [
         ("F3 sent as SS3 R", b"\x1bOR".as_slice(), 0),
-        ("Shift+F3 sent as CSI 1;2R", b"\x1b[1;2R", 16),
+        (
+            "Shift+F3 sent as a win32 key",
+            b"\x1b[114;61;0;1;16;1_\x1b[114;61;0;0;16;1_",
+            16,
+        ),
     ] {
         let before = pane.screen.blocks.len();
         pane.press(ESCAPE_KEY);

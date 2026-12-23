@@ -135,6 +135,7 @@ pub fn git_command() -> Command {
         "color.ui=always",
         "log",
         "--oneline",
+        "--no-decorate",
         "-n",
         "3",
     ]);

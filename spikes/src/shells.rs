@@ -153,7 +153,8 @@ fn module_path(request: &Request<'_>) -> std::io::Result<String> {
     let modules = request.scripts.join("modules");
     let copy = modules.join("PSReadLine\\2.0.0");
     std::fs::create_dir_all(&copy)?;
-    for file in std::fs::read_dir(shipped)?.flatten() {
+    let files = std::fs::read_dir(shipped)?.flatten();
+    for file in files.filter(|file| file.path().is_file()) {
         std::fs::copy(file.path(), copy.join(file.file_name()))?;
     }
     let system = folder("SystemRoot").join("System32\\WindowsPowerShell\\v1.0\\Modules");
