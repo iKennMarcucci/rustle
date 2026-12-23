@@ -2,7 +2,7 @@ mod book;
 mod keys;
 pub mod writer;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::channel::oneshot;
@@ -10,6 +10,7 @@ use gpui::{App, Global};
 use rustle_config::{DiskConfig, RealFs};
 use rustle_core::config::{FileProblem, Stamp, StoreError, StoredTheme, WindowState};
 use rustle_core::config_text::{missing_font, problems_summary, store_error, theme_fallback};
+use rustle_core::dirs::AppDirs;
 use rustle_core::keymap::Keymap;
 use rustle_core::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
 use rustle_core::settings::{AppearanceSettings, DARK_THEME, LIGHT_THEME, SettingChange, Settings};
@@ -22,14 +23,13 @@ use rustle_ui::state::{
 use crate::actions::rebuild_menus;
 use crate::keymap::rebind;
 use crate::limits;
-use crate::terminal::{TerminalSettings, state_root_in};
+use crate::terminal::TerminalSettings;
 use crate::workspace::Workspace;
 
 use book::{Refresh, SettingsBook, write_change};
 use keys::KeyBook;
 use writer::Writer;
 
-pub const CONFIG_DIR: &str = ".config/rustle";
 const THEMES_DIR: &str = "themes";
 const WRITER_GONE: &str = "the settings thread stopped";
 
@@ -83,17 +83,17 @@ impl ThemeLibrary {
 impl Global for SettingsCenter {}
 
 impl SettingsCenter {
-    /// Reads the settings and the window state from a home folder's files.
+    /// Reads the settings and the window state from Rustle's folders.
     ///
     /// # Arguments
-    /// * `home` - The home folder.
+    /// * `dirs` - Rustle's folders.
     ///
     /// # Returns
-    /// The center, reading `~/.config/rustle` and the app's state folder.
-    pub fn load(home: &Path) -> Self {
-        let disk = Arc::new(disk_config(home));
+    /// The center, reading the settings and the state folder.
+    pub fn load(dirs: &AppDirs) -> Self {
+        let disk = Arc::new(disk_config(dirs));
         Self::with_repos(
-            home.join(CONFIG_DIR),
+            dirs.config.clone(),
             disk.clone(),
             disk.clone(),
             disk.clone(),
@@ -612,15 +612,15 @@ impl SettingsCenter {
     }
 }
 
-/// Points the settings files at a home folder.
+/// Points the settings files at Rustle's folders.
 ///
 /// # Arguments
-/// * `home` - The home folder.
+/// * `dirs` - Rustle's folders.
 ///
 /// # Returns
-/// The files under `~/.config/rustle`, and `state.toml` in the app's state folder.
-fn disk_config(home: &Path) -> DiskConfig {
-    DiskConfig::new(Arc::new(RealFs), home.join(CONFIG_DIR), state_root_in(home))
+/// The files of the settings folder, and `state.toml` in the state folder.
+pub fn disk_config(dirs: &AppDirs) -> DiskConfig {
+    DiskConfig::new(Arc::new(RealFs), dirs.config.clone(), dirs.state.clone())
 }
 
 /// Puts setting values into use across the app.
@@ -791,14 +791,16 @@ fn notify(cx: &mut App, message: String) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use rustle_core::config::ConfigFile;
 
     #[test]
     fn every_settings_file_is_inside_a_folder_the_purge_removes() {
-        let home = Path::new("/Users/someone");
-        let disk = disk_config(home);
-        let roots = crate::purge::paths(home);
+        let dirs = AppDirs::macos(Path::new("/Users/someone"));
+        let disk = disk_config(&dirs);
+        let roots = dirs.written();
         let files = [
             ConfigFile::Settings,
             ConfigFile::Keymap,

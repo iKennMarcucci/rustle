@@ -8,7 +8,6 @@ use gpui::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
 use rustle_core::metrics::{font_size, font_weight, spacing};
-use rustle_pty::home_dir;
 use rustle_remote::{Auth, ConfigHost, Host, HostUid, ReadProblem, jump_choices};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
@@ -21,6 +20,7 @@ use super::aliases::section_open;
 use super::history::{fold_header, folded_contains, section};
 use super::host_form::{HostForm, HostSeed};
 use crate::jobs::center::Load;
+use crate::platform::home_dir;
 use crate::remote::center::{HostCenter, SecretChange};
 use crate::remote::ssh_config::{config_line, tilde_path};
 

@@ -2,6 +2,7 @@
 
 mod calendar;
 mod cron;
+mod environment;
 mod ids;
 mod messages;
 mod model;
@@ -13,6 +14,7 @@ mod store;
 mod template;
 
 pub use cron::{CronError, CronExpr, CronField};
+pub use environment::BaseEnvironment;
 pub use ids::{JobUid, RunUid};
 pub use model::{
     EnvVar, Field, Job, MAX_COMMAND_BYTES, MAX_CWD_BYTES, MAX_DESCRIPTION_CHARS, MAX_ENV,

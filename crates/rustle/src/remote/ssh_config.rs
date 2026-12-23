@@ -3,10 +3,10 @@ use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-use rustle_pty::home_dir;
 use rustle_remote::{ConfigFs, ConfigHost, ConfigHosts, ConfigRead, read_config};
 
 use crate::SSH_CONFIG_VARIABLE;
+use crate::platform::home_dir;
 
 pub struct DiskConfig;
 

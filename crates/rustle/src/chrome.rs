@@ -1,7 +1,6 @@
 use gpui::{Div, MouseButton, Pixels, Point, Stateful, div, point, prelude::*, px};
 
 pub const TITLEBAR_HEIGHT: f32 = 38.0;
-pub const TRAFFIC_LIGHTS_WIDTH: f32 = 84.0;
 
 /// Places the traffic lights so they share the custom titlebar's vertical center.
 ///

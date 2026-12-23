@@ -1,3 +1,4 @@
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fs;
@@ -13,14 +14,14 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{MemorySecrets, Secret, SecretError, SecretId, Service};
-use rustle_macos::{
-    Broker, BrokerConfig, BrokerEvent, ConnectionId, Dialog, DialogAnswer, MacKeychain, Refusal,
-    Registration, ReleaseFailure, SecretWorker, fresh_nonce, fresh_token, socket_roots,
-};
+use rustle_core::secret_worker::SecretWorker;
+use rustle_core::shell::encode_hex;
+use rustle_macos::{AskpassEndpoint, MacKeychain, descends_from, random_bytes};
 use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
 use rustle_remote::{
-    Action, AskNote, Auth, CommandOptions, Expected, Host, HostUid, Phase, QUIET_MS, SecretKind,
-    Token, Wanted, effective_command, expected_for, parse_effective, ssh_command,
+    Action, AskNote, Auth, Broker, BrokerConfig, BrokerEvent, CommandOptions, ConnectionId, Dialog,
+    DialogAnswer, Expected, Host, HostUid, Phase, QUIET_MS, Refusal, Registration, ReleaseFailure,
+    SecretKind, Token, Wanted, effective_command, expected_for, parse_effective, ssh_command,
 };
 
 const HELPER: &str = env!("CARGO_BIN_EXE_rustle");
@@ -409,6 +410,14 @@ impl Drop for Container {
     }
 }
 
+fn fresh_nonce() -> std::io::Result<String> {
+    random_bytes::<8>().map(|bytes| encode_hex(&bytes))
+}
+
+fn fresh_token() -> std::io::Result<Token> {
+    random_bytes().map(Token::from_bytes)
+}
+
 impl Harness {
     fn new(store: Arc<dyn SecretStore + Send + Sync>) -> Self {
         let worker = SecretWorker::start(Box::new(Shared(store.clone()))).unwrap();
@@ -419,13 +428,12 @@ impl Harness {
         let broker = Broker::start(
             BrokerConfig {
                 helper: PathBuf::from(HELPER),
-                nonce: fresh_nonce().unwrap(),
-                roots: socket_roots(),
                 clock: Arc::new(move || clock.load(Ordering::SeqCst)),
                 on_event: Arc::new(move |event| {
                     let _ = sender.lock().unwrap().send(event);
                 }),
             },
+            Box::new(AskpassEndpoint::bind(&fresh_nonce().unwrap()).unwrap()),
             worker,
         )
         .unwrap();
@@ -540,7 +548,11 @@ impl Harness {
             },
         )
         .unwrap();
-        self.broker.attach(id, i32::try_from(pty.pid()).unwrap());
+        let ssh = i32::try_from(pty.pid()).unwrap();
+        self.broker.attach(
+            id,
+            Arc::new(move |pid| descends_from(i32::try_from(pid).unwrap(), ssh)),
+        );
         Session {
             id,
             token,

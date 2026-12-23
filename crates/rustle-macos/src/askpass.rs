@@ -1,24 +1,32 @@
 use std::fs::{self, DirBuilder};
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use crate::peer::{Peer, current_uid, peer_of, process_exists, user_temp_dir};
+use rustle_remote::{AskpassListener, AskpassStream, run_helper};
 
-pub const MAX_SOCKET_PATH: usize = 103;
-pub const FALLBACK_ROOT: &str = "/tmp";
+use crate::peer::{Peer, current_uid, peer_closed, peer_of, process_exists, user_temp_dir};
+
+const MAX_SOCKET_PATH: usize = 103;
+const FALLBACK_ROOT: &str = "/tmp";
 const SOCKET_NAME: &str = "s";
 const PREFIX: &str = "rustle-";
 
 #[derive(Debug)]
-pub struct AskpassListener {
+pub struct AskpassEndpoint {
     dir: PathBuf,
     socket: PathBuf,
     listener: UnixListener,
 }
 
-impl AskpassListener {
+struct Client {
+    stream: UnixStream,
+    peer: Option<Peer>,
+}
+
+impl AskpassEndpoint {
     /// Binds the socket in a fresh private folder under the user's temp folder, or `/tmp`.
     ///
     /// # Arguments
@@ -44,7 +52,7 @@ impl AskpassListener {
     ///
     /// # Errors
     /// The I/O error, or `InvalidInput` when no folder gives a short enough path.
-    pub fn bind_in(roots: Vec<PathBuf>, nonce: &str) -> io::Result<Self> {
+    fn bind_in(roots: Vec<PathBuf>, nonce: &str) -> io::Result<Self> {
         let name = folder_name(current_uid(), std::process::id(), nonce);
         let Some(dir) = roots
             .into_iter()
@@ -68,11 +76,19 @@ impl AskpassListener {
         }
     }
 
+    /// Removes what exited Rustle processes of this user left behind.
+    ///
+    /// # Returns
+    /// How many folders were removed.
+    pub fn sweep() -> usize {
+        sweep_stale(&socket_roots())
+    }
+
     /// Returns the socket's path, given to the helper.
     ///
     /// # Returns
     /// The path.
-    pub fn socket_path(&self) -> &Path {
+    fn socket_path(&self) -> &Path {
         &self.socket
     }
 
@@ -83,19 +99,71 @@ impl AskpassListener {
     ///
     /// # Errors
     /// The accept error, which means the listener is unusable.
-    pub fn accept(&self) -> io::Result<(UnixStream, io::Result<Peer>)> {
+    fn accept(&self) -> io::Result<(UnixStream, io::Result<Peer>)> {
         let (stream, _) = self.listener.accept()?;
         let peer = peer_of(&stream);
         Ok((stream, peer))
     }
 
     /// Connects to the socket once so a thread blocked in `accept` returns.
-    pub fn wake(&self) {
+    fn wake(&self) {
         let _ = UnixStream::connect(&self.socket);
     }
 }
 
-impl Drop for AskpassListener {
+impl AskpassListener for AskpassEndpoint {
+    fn address(&self) -> &Path {
+        self.socket_path()
+    }
+
+    fn accept(&self) -> io::Result<Box<dyn AskpassStream>> {
+        let (stream, peer) = AskpassEndpoint::accept(self)?;
+        Ok(Box::new(Client {
+            stream,
+            peer: peer.ok(),
+        }))
+    }
+
+    fn wake(&self) {
+        AskpassEndpoint::wake(self);
+    }
+}
+
+impl Read for Client {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Client {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+impl AskpassStream for Client {
+    fn peer(&self) -> Option<rustle_remote::Peer> {
+        let peer = self.peer?;
+        Some(rustle_remote::Peer {
+            pid: u32::try_from(peer.pid).ok()?,
+            same_user: peer.uid == current_uid(),
+        })
+    }
+
+    fn set_read_limit(&mut self, limit: Option<Duration>) -> io::Result<()> {
+        self.stream.set_read_timeout(limit)
+    }
+
+    fn peer_left(&self) -> bool {
+        peer_closed(&self.stream)
+    }
+}
+
+impl Drop for AskpassEndpoint {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.socket);
         let _ = fs::remove_dir(&self.dir);
@@ -106,11 +174,19 @@ impl Drop for AskpassListener {
 ///
 /// # Returns
 /// The roots, in order.
-pub fn socket_roots() -> Vec<PathBuf> {
+fn socket_roots() -> Vec<PathBuf> {
     user_temp_dir()
         .into_iter()
         .chain([PathBuf::from(FALLBACK_ROOT)])
         .collect()
+}
+
+/// Answers ssh's askpass call through the running app when this process was started as its helper.
+///
+/// # Returns
+/// The exit status to end with, `None` when this process is not a helper.
+pub fn run_askpass_helper() -> Option<i32> {
+    run_helper(|socket| UnixStream::connect(socket))
 }
 
 /// Removes the socket folders that exited Rustle processes of this user left behind.
@@ -120,7 +196,7 @@ pub fn socket_roots() -> Vec<PathBuf> {
 ///
 /// # Returns
 /// How many folders were removed.
-pub fn sweep_stale(roots: &[PathBuf]) -> usize {
+fn sweep_stale(roots: &[PathBuf]) -> usize {
     let uid = current_uid();
     let own = format!("{PREFIX}{uid}-");
     roots
@@ -181,7 +257,6 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
 
     fn scratch(name: &str) -> PathBuf {
@@ -194,7 +269,7 @@ mod tests {
     #[test]
     fn the_socket_lives_in_a_private_folder_removed_on_drop() {
         let root = scratch("bind");
-        let listener = AskpassListener::bind_in(vec![root.clone()], "abc").unwrap();
+        let listener = AskpassEndpoint::bind_in(vec![root.clone()], "abc").unwrap();
         let socket = listener.socket_path().to_path_buf();
         let dir = socket.parent().unwrap().to_path_buf();
         assert!(
@@ -228,11 +303,11 @@ mod tests {
         let root = scratch("deep");
         let deep = root.join("x".repeat(90));
         fs::create_dir_all(&deep).unwrap();
-        let listener = AskpassListener::bind_in(vec![deep.clone(), root.clone()], "n").unwrap();
+        let listener = AskpassEndpoint::bind_in(vec![deep.clone(), root.clone()], "n").unwrap();
         assert!(listener.socket_path().starts_with(&root));
         assert!(!listener.socket_path().starts_with(&deep));
         assert!(listener.socket_path().as_os_str().len() <= MAX_SOCKET_PATH);
-        assert!(AskpassListener::bind_in(vec![deep], "m").is_err());
+        assert!(AskpassEndpoint::bind_in(vec![deep], "m").is_err());
         drop(listener);
         let _ = fs::remove_dir_all(&root);
     }
@@ -242,7 +317,7 @@ mod tests {
         let root = scratch("exists");
         let name = folder_name(current_uid(), std::process::id(), "dup");
         fs::create_dir_all(root.join(&name)).unwrap();
-        let error = AskpassListener::bind_in(vec![root.clone()], "dup").unwrap_err();
+        let error = AskpassEndpoint::bind_in(vec![root.clone()], "dup").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert!(root.join(&name).exists());
         let _ = fs::remove_dir_all(&root);
@@ -250,7 +325,7 @@ mod tests {
 
     #[test]
     fn the_real_roots_fit_and_wake_unblocks_accept() {
-        let listener = AskpassListener::bind("w").unwrap();
+        let listener = AskpassEndpoint::bind("w").unwrap();
         assert!(listener.socket_path().as_os_str().len() <= MAX_SOCKET_PATH);
         listener.wake();
         let (_, peer) = listener.accept().unwrap();

@@ -4,12 +4,12 @@ use std::time::Duration;
 use gpui::{Context, Task, Window};
 use rustle_core::i18n::{Language, Text, text};
 use rustle_jobs::{JobUid, LocalTime, RunUid, Trigger, when};
-use rustle_macos::MacLocalTime;
 
 use super::Workspace;
 use crate::jobs::center::{JobCenter, Load};
 use crate::jobs::scheduler::{Fire, SEEN_EVERY_MS, Scheduler, default_values, skipped_entry};
-use crate::recorder::{now_ms, random_bytes};
+use crate::platform::{LocalClock, random_bytes};
+use crate::recorder::now_ms;
 
 #[derive(Default)]
 pub(super) struct Schedules {
@@ -29,7 +29,7 @@ pub(super) struct Schedules {
 /// # Returns
 /// Text such as `Next run: today 14:30`.
 pub(super) fn next_run_line(language: Language, now_ms: i64, at_ms: i64) -> String {
-    let zone = MacLocalTime;
+    let zone = LocalClock;
     let moment = when(
         language,
         &zone.civil(now_ms.div_euclid(1000)),
@@ -57,7 +57,7 @@ impl Workspace {
         let was_active = self.schedules.scheduler.is_active();
         self.schedules
             .scheduler
-            .sync(&JobCenter::jobs(cx), now, &MacLocalTime);
+            .sync(&JobCenter::jobs(cx), now, &LocalClock);
         if !was_active && self.schedules.scheduler.is_active() {
             self.note_seen(now, cx);
         }
@@ -125,7 +125,7 @@ impl Workspace {
         let fires = self
             .schedules
             .scheduler
-            .due(now, &MacLocalTime, |uid| busy.contains(uid));
+            .due(now, &LocalClock, |uid| busy.contains(uid));
         let mut skipped = Vec::new();
         for fire in &fires {
             match fire {

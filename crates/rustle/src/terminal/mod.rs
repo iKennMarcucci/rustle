@@ -21,13 +21,13 @@ use rustle_core::settings::{
 use rustle_term::CursorShape;
 use rustle_ui::input as text_input;
 
+use crate::platform;
 use crate::settings::SettingsCenter;
 
 pub(crate) use blocks::{display_path, format_duration};
 pub(crate) use pane::{LOCALE_VARIABLES, REMOVED_ENV, default_locale, palette};
 pub use pane::{PaneEvent, PaneStatus, TerminalPane};
 pub(crate) use sample::{FontSample, SampleSpan};
-pub use shell::{state_root, state_root_in};
 
 const FONT_STEP: f32 = 1.0;
 
@@ -159,7 +159,7 @@ impl TerminalSettings {
 /// # Returns
 /// The family to draw with, and the missing family when it had to fall back.
 fn usable_family(family: &str) -> (SharedString, Option<SharedString>) {
-    if family == terminal_font::FAMILY || rustle_macos::family_installed(family) {
+    if family == terminal_font::FAMILY || platform::family_installed(family) {
         (SharedString::from(family.to_string()), None)
     } else {
         (
