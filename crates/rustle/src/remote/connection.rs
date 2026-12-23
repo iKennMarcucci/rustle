@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustle_pty::{GroupSignal, PtyCallbacks, PtyHandle, PtySize, SpawnSpec, hangup_group};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
 use rustle_term::{GridSize, Palette, SharedTerminal, Terminal};
 
 use crate::jobs::live::Notice;
@@ -14,7 +14,7 @@ const DRAIN: Duration = Duration::from_millis(300);
 pub const FAILED_TO_START: i32 = -1;
 
 pub type ExitHook = Box<dyn FnOnce(i32) + Send>;
-pub type SpawnHook = Box<dyn FnOnce(i32) + Send>;
+pub type SpawnHook = Box<dyn FnOnce(&PtyHandle) + Send>;
 
 pub struct Attempt {
     pub program: PathBuf,
@@ -296,13 +296,15 @@ impl Link {
         }
     }
 
-    /// Hangs up ssh's process group and arms the kill; the attempt then ends as a clean disconnect.
+    /// Hangs up ssh and what it started and arms the kill; the attempt then ends as a clean disconnect.
     fn hang_up(&mut self) {
         if let Some(pty) = &self.pty
             && self.code.is_none()
         {
             self.hung_up = true;
-            pty.signal(GroupSignal::Hangup).ok();
+            if !pty.has_exited() {
+                pty.tree().hang_up().ok();
+            }
             self.grace.get_or_insert(Instant::now() + GRACE);
         }
     }
@@ -316,8 +318,8 @@ impl Link {
         }
         if self.grace.is_some_and(|deadline| deadline <= now) {
             self.grace = None;
-            if let Some(pty) = &self.pty {
-                pty.signal(GroupSignal::Kill).ok();
+            if let Some(pty) = self.pty.as_ref().filter(|pty| !pty.has_exited()) {
+                pty.tree().kill().ok();
             }
         }
     }
@@ -339,7 +341,7 @@ impl Link {
         self.generation += 1;
         self.grace = None;
         if let Some(pty) = self.pty.take() {
-            hangup_group(pty.pid());
+            pty.tree().hang_up().ok();
         }
         {
             let mut terminal = self.terminal.lock();
@@ -376,7 +378,7 @@ impl Link {
         };
         match PtyHandle::spawn(spec, self.callbacks()) {
             Ok(pty) => {
-                (attempt.spawned)(pty.pid());
+                (attempt.spawned)(&pty);
                 self.ended = Some(attempt.ended);
                 self.pty = Some(pty);
                 (self.observer)(ConnectionNotice::Started);
@@ -467,8 +469,8 @@ mod tests {
             env: vec![("PATH".to_string(), "/usr/bin:/bin".to_string())],
             cwd: PathBuf::from("/"),
             title: "test".to_string(),
-            spawned: Box::new(move |pid| {
-                assert!(pid > 0);
+            spawned: Box::new(move |pty| {
+                assert!(pty.pid() > 0);
                 spawned.lock().unwrap().push("spawned".to_string());
             }),
             ended: Box::new(move |code| ended.lock().unwrap().push(format!("ended {code}"))),

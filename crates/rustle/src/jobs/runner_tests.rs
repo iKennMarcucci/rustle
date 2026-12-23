@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rustle_core::color::Rgba;
 use rustle_jobs::{Outcome, Policy, ResolvedStep, State, StepRecord, StepState};
-use rustle_pty::{group_alive, process_alive};
+use rustle_pty::{ProcessTree, process_alive};
 use rustle_term::{Block, Palette};
 
 use super::runner::{DEFAULT_SIZE, RunHandle, RunNotice, RunSpec, Timings, block_title};
@@ -41,7 +41,7 @@ impl Lab {
         fs::read_to_string(self.file(name)).unwrap_or_default()
     }
 
-    fn pid(&self, name: &str) -> i32 {
+    fn pid(&self, name: &str) -> u32 {
         let deadline = Instant::now() + PATIENCE;
         loop {
             if let Ok(pid) = self.read(name).trim().parse() {
@@ -382,8 +382,8 @@ fn stopping_leaves_no_process_in_the_step_group() {
                 ("echo never", Policy::Stop),
             ],
         ));
-        let group = lab.pid("group");
-        assert!(group_alive(group));
+        let group = ProcessTree::of_leader(lab.pid("group")).unwrap();
+        assert!(group.alive());
         watch.handle.stop();
         assert_eq!(watch.outcome(), Outcome::Stopped { step: 0 }, "{shell}");
         assert!(
@@ -393,7 +393,7 @@ fn stopping_leaves_no_process_in_the_step_group() {
                 .any(|state| matches!(state, State::Stopping { forced: true, .. })),
             "{shell}"
         );
-        wait_until("group still alive after stop", || !group_alive(group));
+        wait_until("group still alive after stop", || !group.alive());
         assert_eq!(
             summary(&watch),
             vec![
@@ -413,7 +413,7 @@ fn a_step_that_ignores_sigterm_is_killed_after_the_grace() {
         "/bin/zsh",
         &[("trap '' TERM; echo $$ > group; sleep 30", Policy::Stop)],
     ));
-    let group = lab.pid("group");
+    let group = ProcessTree::of_leader(lab.pid("group")).unwrap();
     watch.wait_state(running(0));
     let started = Instant::now();
     watch.handle.stop();
@@ -427,7 +427,7 @@ fn a_step_that_ignores_sigterm_is_killed_after_the_grace() {
             .any(|state| matches!(state, State::Stopping { forced: true, .. }))
     );
     assert_eq!(summary(&watch), vec![(0, 0, Some(137), StepState::Stopped)]);
-    wait_until("group still alive after kill", || !group_alive(group));
+    wait_until("group still alive after kill", || !group.alive());
 }
 
 #[test]
@@ -435,14 +435,14 @@ fn stopping_a_paused_run_ends_it() {
     let lab = Lab::new();
     let mut watch =
         Watch::start(lab.spec("/bin/bash", &[("echo $$ > group; sleep 30", Policy::Stop)]));
-    let group = lab.pid("group");
+    let group = ProcessTree::of_leader(lab.pid("group")).unwrap();
     watch.wait_state(running(0));
     watch.handle.pause();
     watch.wait_state(|state| matches!(state, State::Paused { .. }));
     watch.handle.stop();
     assert_eq!(watch.outcome(), Outcome::Stopped { step: 0 });
     assert_eq!(summary(&watch), vec![(0, 0, Some(143), StepState::Stopped)]);
-    wait_until("group still alive after stop", || !group_alive(group));
+    wait_until("group still alive after stop", || !group.alive());
 }
 
 #[test]

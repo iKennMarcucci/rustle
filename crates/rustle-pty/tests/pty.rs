@@ -1,3 +1,4 @@
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::PathBuf;
@@ -7,12 +8,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustle_pty::{
-    Capture, GroupSignal, PtyCallbacks, PtyHandle, PtySize, SpawnSpec, capture, group_alive,
-    home_dir, login_argv0, process_alive, user_shell,
+    Capture, PtyCallbacks, PtyHandle, PtySize, SpawnSpec, capture, home_dir, login_argv0,
+    process_alive, user_shell,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const SIGTERM: i32 = 15;
+const SIGHUP: i32 = 1;
 
 struct Session {
     handle: PtyHandle,
@@ -187,7 +189,7 @@ fn dropping_the_handle_hangs_up_the_process_group() {
     let script = "sleep 60 & echo bg=$!; echo fg=$$; wait";
     let session = spawn("/bin/sh", &["-c", script], size(80, 24));
     let text = session.wait_for("fg=");
-    let pid_of = |key: &str| -> i32 {
+    let pid_of = |key: &str| -> u32 {
         text.lines()
             .find_map(|line| line.trim().strip_prefix(key))
             .and_then(|value| value.trim().parse().ok())
@@ -294,13 +296,13 @@ fn group_signals_pause_resume_and_stop_every_member() {
     let session = spawn("/bin/sh", &["-c", script], size(80, 24));
     session.wait_for("tick\r\ntick");
     let text = session.text();
-    let child: i32 = text
+    let child: u32 = text
         .split("child=")
         .nth(1)
         .and_then(|rest| rest.split_whitespace().next())
         .and_then(|pid| pid.parse().ok())
         .expect("no child pid");
-    session.handle.signal(GroupSignal::Suspend).unwrap();
+    session.handle.tree().suspend().unwrap();
     thread::sleep(Duration::from_millis(150));
     let paused = ticks(&session.text());
     thread::sleep(Duration::from_millis(500));
@@ -318,14 +320,37 @@ fn group_signals_pause_resume_and_stop_every_member() {
             .trim_start()
             .starts_with('T')
     );
-    session.handle.signal(GroupSignal::Continue).unwrap();
+    session.handle.tree().resume().unwrap();
     wait_until(|| ticks(&session.text()) > paused + 2, "ticks after resume");
-    session.handle.signal(GroupSignal::Terminate).unwrap();
-    session.handle.signal(GroupSignal::Continue).unwrap();
+    session.handle.tree().terminate().unwrap();
+    session.handle.tree().resume().unwrap();
     assert_eq!(session.exit_code(), 128 + SIGTERM);
     wait_until(|| !process_alive(child), "the background child to end");
-    wait_until(|| !group_alive(session.handle.pid()), "the group to empty");
-    session.handle.signal(GroupSignal::Kill).unwrap();
+    wait_until(|| !session.handle.tree().alive(), "the group to empty");
+    session.handle.tree().kill().unwrap();
+}
+
+#[test]
+fn a_tree_holds_the_program_and_its_children_only() {
+    let script = "sleep 30 & echo child=$!; echo ready; wait";
+    let session = spawn("/bin/sh", &["-c", script], size(80, 24));
+    let text = session.wait_for("ready");
+    let child: u32 = text
+        .split("child=")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|pid| pid.parse().ok())
+        .expect("no child pid");
+    let tree = session.handle.tree().clone();
+    assert!(tree.alive());
+    assert!(tree.contains(session.handle.pid()));
+    assert!(tree.contains(child));
+    assert!(!tree.contains(std::process::id()));
+    assert!(!tree.contains(u32::MAX));
+    tree.hang_up().unwrap();
+    assert_eq!(session.exit_code(), 128 + SIGHUP);
+    wait_until(|| !tree.alive(), "the tree to empty");
+    assert!(!tree.contains(child));
 }
 
 #[test]
