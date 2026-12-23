@@ -154,6 +154,9 @@ mod tests {
     fn the_computer_has_a_name() {
         let name = host_name().unwrap();
         let known = std::env::var("COMPUTERNAME").unwrap();
-        assert!(name.to_uppercase().starts_with(&known), "{name} {known}");
+        assert!(
+            name.to_uppercase().starts_with(&known.to_uppercase()),
+            "{name} {known}"
+        );
     }
 }
