@@ -42,8 +42,11 @@ fn an_isolated_run_removes_only_what_is_under_its_root() {
         scratch.write("root/cache/updates/feed.json", ""),
         scratch.write("root/logs/rustle.log", ""),
     ];
+    let update = scratch.write(".Rustle.app.update/Rustle.app/Contents/Info.plist", "");
+    let program = scratch.write("Rustle.app/Contents/MacOS/rustle", "");
+    fs::copy(env!("CARGO_BIN_EXE_rustle"), &program).unwrap();
     let purge = |root: Option<&str>| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rustle"));
+        let mut command = Command::new(&program);
         command
             .arg("--purge-all-data")
             .env_clear()
@@ -62,7 +65,10 @@ fn an_isolated_run_removes_only_what_is_under_its_root() {
     }
     assert_eq!(fs::read_to_string(&zshrc).unwrap(), RC_LINE);
     assert!(settings.exists());
+    assert!(update.exists());
     purge(None);
     assert_eq!(fs::read_to_string(&zshrc).unwrap(), "");
     assert!(!settings.exists());
+    assert!(!update.exists());
+    assert!(program.exists());
 }

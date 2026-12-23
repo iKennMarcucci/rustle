@@ -5,7 +5,7 @@ use rustle_core::dirs::AppDirs;
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
 use rustle_core::ports::{SecretStore, SystemPreferences};
-use rustle_core::secret::{SecretError, Service};
+use rustle_core::secret::{KEYCHAIN_VARIABLE, SecretError, Service};
 use rustle_store::{FileAliasFs, PurgeReport, purge};
 use rustle_update::{bundle_of, staging_path};
 
@@ -45,12 +45,13 @@ fn staged_update() -> Option<PathBuf> {
     Some(staging_path(&bundle)).filter(|staging| staging.exists())
 }
 
-/// Takes Rustle's line out of the startup files, removes every place Rustle keeps files, then its Keychain items.
+/// Removes every place Rustle keeps files, its line in the startup files, a waiting update and its Keychain items.
 ///
 /// # Arguments
-/// * `dirs` - Rustle's folders; an isolated run's leave the startup files alone.
+/// * `dirs` - Rustle's folders; an isolated run's leave everything outside them alone.
 /// * `zdotdir` - The user's `ZDOTDIR`, when set.
 /// * `secrets` - The Keychain.
+/// * `separate` - Whether the Keychain is this run's own, which lets an isolated run empty it.
 ///
 /// # Returns
 /// What was edited, kept, removed and what could not be.
@@ -58,16 +59,20 @@ pub fn purge_home_in(
     dirs: &AppDirs,
     zdotdir: Option<&Path>,
     secrets: &dyn SecretStore,
+    separate: bool,
 ) -> PurgeOutcome {
-    let lines = if dirs.is_default() {
-        remove_rc_lines(&FileAliasFs, &dirs.home, zdotdir)
-    } else {
-        Vec::new()
-    };
     let mut places: Vec<PathBuf> = dirs.written().map(Path::to_path_buf).into();
-    places.extend(staged_update());
+    let mut lines = Vec::new();
+    if dirs.is_default() {
+        lines = remove_rc_lines(&FileAliasFs, &dirs.home, zdotdir);
+        places.extend(staged_update());
+    }
     let files = purge(&places);
-    let keychain = remove_secrets(secrets);
+    let keychain = if dirs.is_default() || separate {
+        remove_secrets(secrets)
+    } else {
+        Ok(0)
+    };
     PurgeOutcome {
         lines,
         files,
@@ -95,7 +100,7 @@ fn remove_secrets(secrets: &dyn SecretStore) -> Result<usize, SecretError> {
         })
 }
 
-/// Purges the user's own home folder and Keychain items, and removes socket folders left by exited runs.
+/// Purges what this run may remove, and the socket folders left by exited runs.
 ///
 /// # Returns
 /// What was edited, kept, removed and what could not be.
@@ -105,6 +110,7 @@ pub fn purge_home() -> PurgeOutcome {
         &app_dirs(),
         user_zdotdir().as_deref(),
         &SecretVault::from_env(),
+        std::env::var_os(KEYCHAIN_VARIABLE).is_some_and(|name| !name.is_empty()),
     )
 }
 
@@ -195,7 +201,7 @@ mod tests {
         std::fs::write(places[0].join("index.sqlite"), vec![7u8; 3072]).unwrap();
         std::fs::create_dir_all(places[1]).unwrap();
         std::fs::write(home.join("keep.txt"), "mine").unwrap();
-        let outcome = purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new());
+        let outcome = purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false);
         assert_eq!(outcome.files.removed.len(), 2);
         assert!(!outcome.failed());
         assert!(places.iter().all(|place| !place.exists()));
@@ -206,7 +212,7 @@ mod tests {
         assert_eq!(lines[2], "Freed 3 KB");
         let again = describe(
             Language::Es,
-            &purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new()),
+            &purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false),
         );
         assert_eq!(again, vec!["No hay nada que borrar".to_string()]);
         std::fs::remove_dir_all(&home).unwrap();
@@ -221,7 +227,7 @@ mod tests {
         std::fs::write(home.join(".bashrc"), bashrc).unwrap();
         std::fs::create_dir_all(home.join(CONFIG_DIR)).unwrap();
         std::fs::write(home.join(CONFIG_DIR).join("aliases.sh"), "alias a='b'\n").unwrap();
-        let outcome = purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new());
+        let outcome = purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false);
         assert!(!outcome.failed());
         assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap(), zshrc);
         assert_eq!(
@@ -236,7 +242,7 @@ mod tests {
         assert!(lines.last().unwrap().starts_with("Freed "));
         let again = describe(
             Language::En,
-            &purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new()),
+            &purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false),
         );
         assert_eq!(again.len(), 1);
         assert!(again[0].starts_with("Left your own line in "));
@@ -256,12 +262,19 @@ mod tests {
         for folder in dirs.written() {
             std::fs::create_dir_all(folder).unwrap();
         }
-        let outcome = purge_home_in(&dirs, None, &MemorySecrets::new());
+        let secrets = MemorySecrets::new();
+        let saved = SecretId::host("aa");
+        let secret = Secret::new(b"value".to_vec()).unwrap();
+        secrets.set(&saved, &secret, "label").unwrap();
+        let outcome = purge_home_in(&dirs, None, &secrets, false);
         assert!(outcome.lines.is_empty());
+        assert_eq!(outcome.keychain, Ok(0));
+        assert!(secrets.get(&saved).unwrap().is_some());
         assert_eq!(outcome.files.removed.len(), 4);
         assert!(dirs.written().iter().all(|folder| !folder.exists()));
         assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap(), zshrc);
         assert!(own.exists());
+        assert_eq!(purge_home_in(&dirs, None, &secrets, true).keychain, Ok(1));
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -280,7 +293,7 @@ mod tests {
             let secret = Secret::new(format!("value-{index}").into_bytes()).unwrap();
             secrets.set(&id, &secret, "label").unwrap();
         }
-        let outcome = purge_home_in(&AppDirs::macos(&home), None, &secrets);
+        let outcome = purge_home_in(&AppDirs::macos(&home), None, &secrets, false);
         assert_eq!(outcome.keychain, Ok(3));
         assert!(!outcome.failed());
         assert_eq!(
@@ -290,17 +303,17 @@ mod tests {
         assert_eq!(
             describe(
                 Language::Es,
-                &purge_home_in(&AppDirs::macos(&home), None, &secrets)
+                &purge_home_in(&AppDirs::macos(&home), None, &secrets, false)
             ),
             vec!["No hay nada que borrar".to_string()]
         );
         secrets.fail_with(Some(SecretError::Unavailable));
         assert_eq!(
-            purge_home_in(&AppDirs::macos(&home), None, &secrets).keychain,
+            purge_home_in(&AppDirs::macos(&home), None, &secrets, false).keychain,
             Ok(0)
         );
         secrets.fail_with(Some(SecretError::Denied));
-        let denied = purge_home_in(&AppDirs::macos(&home), None, &secrets);
+        let denied = purge_home_in(&AppDirs::macos(&home), None, &secrets, false);
         assert!(denied.failed());
         assert_eq!(
             describe(Language::En, &denied),

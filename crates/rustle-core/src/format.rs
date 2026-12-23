@@ -1134,6 +1134,38 @@ pub fn update_problem(language: Language, checking: bool, problem: &str) -> Stri
     }
 }
 
+/// Says which shortcuts change the text size too.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `zoom_in` - The label of the shortcut that makes the text bigger, when it has one.
+/// * `zoom_out` - The label of the one that makes it smaller, when it has one.
+///
+/// # Returns
+/// The sentence, or `None` when neither command has a shortcut.
+pub fn font_size_shortcuts(
+    language: Language,
+    zoom_in: Option<&str>,
+    zoom_out: Option<&str>,
+) -> Option<String> {
+    let text = match (language, zoom_in, zoom_out) {
+        (_, None, None) => return None,
+        (Language::En, Some(bigger), Some(smaller)) => {
+            format!("{bigger} and {smaller} change it too")
+        }
+        (Language::Es, Some(bigger), Some(smaller)) => {
+            format!("{bigger} y {smaller} también lo cambian")
+        }
+        (Language::En, Some(only), None) | (Language::En, None, Some(only)) => {
+            format!("{only} changes it too")
+        }
+        (Language::Es, Some(only), None) | (Language::Es, None, Some(only)) => {
+            format!("{only} también lo cambia")
+        }
+    };
+    Some(text)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1165,6 +1197,27 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_font_size_sentence_names_the_shortcuts_there_are() {
+        assert_eq!(
+            font_size_shortcuts(Language::En, Some("⌘="), Some("⌘-")).as_deref(),
+            Some("⌘= and ⌘- change it too")
+        );
+        assert_eq!(
+            font_size_shortcuts(Language::Es, Some("Ctrl+="), Some("Ctrl+-")).as_deref(),
+            Some("Ctrl+= y Ctrl+- también lo cambian")
+        );
+        assert_eq!(
+            font_size_shortcuts(Language::En, None, Some("⌘-")).as_deref(),
+            Some("⌘- changes it too")
+        );
+        assert_eq!(
+            font_size_shortcuts(Language::Es, Some("⌘="), None).as_deref(),
+            Some("⌘= también lo cambia")
+        );
+        assert_eq!(font_size_shortcuts(Language::En, None, None), None);
+    }
 
     #[test]
     fn host_texts_name_the_jump_and_the_dependents() {
