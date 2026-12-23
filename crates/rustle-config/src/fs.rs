@@ -1,14 +1,13 @@
 use std::collections::BTreeMap;
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::UNIX_EPOCH;
 
-const FOLDER_MODE: u32 = 0o755;
-const FILE_MODE: u32 = 0o644;
+use crate::platform::{create_folder, public_file, rename};
+
 const TOML: &str = "toml";
 
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -101,12 +100,9 @@ impl ConfigFs for RealFs {
         let folder = path
             .parent()
             .ok_or_else(|| io::Error::other("the file has no folder"))?;
-        DirBuilder::new()
-            .recursive(true)
-            .mode(FOLDER_MODE)
-            .create(folder)?;
+        create_folder(folder)?;
         let temporary = temporary_path(path)?;
-        let written = write_new(&temporary, text).and_then(|()| fs::rename(&temporary, path));
+        let written = write_new(&temporary, text).and_then(|()| rename(&temporary, path));
         if written.is_err() {
             let _ = fs::remove_file(&temporary);
         }
@@ -200,11 +196,7 @@ fn temporary_path(path: &Path) -> io::Result<PathBuf> {
 /// # Errors
 /// Returns the I/O error.
 fn write_new(path: &Path, text: &str) -> io::Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(FILE_MODE)
-        .open(path)?;
+    let mut file = public_file(OpenOptions::new().write(true).create_new(true)).open(path)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()
 }
@@ -215,9 +207,10 @@ fn write_new(path: &Path, text: &str) -> io::Result<()> {
 /// * `path` - The path.
 ///
 /// # Returns
-/// True for a `.toml` extension.
+/// True for a `.toml` extension in any case.
 fn is_toml(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == TOML)
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(TOML))
 }
 
 #[derive(Debug, Default)]

@@ -4,6 +4,7 @@ mod disk;
 mod doc;
 mod fs;
 mod keymap_file;
+mod platform;
 mod settings_file;
 mod state_file;
 mod theme_file;
