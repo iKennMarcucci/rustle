@@ -27,7 +27,7 @@ use crate::workspace::Workspace;
 
 pub const FEED_VARIABLE: &str = "RUSTLE_UPDATE_FEED";
 pub const CACHE_DIR: &str = "Library/Caches/io.github.ikennmarcucci.Rustle";
-pub const INSTALL_COMMAND: &str = "curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle-macos/main/packaging/install.sh | bash";
+pub const INSTALL_COMMAND: &str = "curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/install.sh | bash";
 const PIN: &str = match option_env!("RUSTLE_UPDATE_PIN") {
     Some(pin) if !pin.is_empty() => pin,
     _ => include_str!("../../../packaging/signing-certificate.sha1").trim_ascii(),

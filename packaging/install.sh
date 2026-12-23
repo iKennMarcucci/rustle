@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-repo="iKennMarcucci/rustle-macos"
+repo="iKennMarcucci/rustle"
 app="Rustle.app"
 bundle_id="io.github.ikennmarcucci.Rustle"
 pin="742fe139d693c606802212050e86d0a8fa71b382"

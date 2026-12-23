@@ -30,16 +30,16 @@ Terminal para macOS escrita 100% en Rust: minimalista, rápida, liviana y totalm
 
 ## Instalación
 
-Rustle no está notarizado por Apple, así que macOS bloquea la app cuando la descargas con el navegador. La forma recomendada de instalarla es este comando: descarga la última versión de [GitHub Releases](https://github.com/iKennMarcucci/rustle-macos/releases), comprueba su checksum y la copia en `/Applications` (o en `~/Applications` si no tienes permiso de escritura en `/Applications`):
+Rustle no está notarizado por Apple, así que macOS bloquea la app cuando la descargas con el navegador. La forma recomendada de instalarla es este comando: descarga la última versión de [GitHub Releases](https://github.com/iKennMarcucci/rustle/releases), comprueba su checksum y la copia en `/Applications` (o en `~/Applications` si no tienes permiso de escritura en `/Applications`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle-macos/main/packaging/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/install.sh | bash
 ```
 
 Para instalar una versión concreta, incluidas las pre-releases:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle-macos/main/packaging/install.sh | RUSTLE_VERSION=v0.5.0-rc.1 bash
+curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/install.sh | RUSTLE_VERSION=v0.5.0-rc.1 bash
 ```
 
 Ejecuta el mismo comando para actualizar. El instalador comprueba el checksum y que la imagen y la app estén firmadas con el certificado de Rustle; las versiones anteriores a la 0.5.0 no llevan ese certificado y no se pueden instalar con él.
@@ -48,7 +48,7 @@ Las versiones publicadas se firman con un certificado propio de Rustle (autofirm
 
 ### Instalación manual desde el DMG
 
-1. Descarga `Rustle-<versión>-arm64.dmg` desde [GitHub Releases](https://github.com/iKennMarcucci/rustle-macos/releases), ábrelo y arrastra Rustle a Aplicaciones.
+1. Descarga `Rustle-<versión>-arm64.dmg` desde [GitHub Releases](https://github.com/iKennMarcucci/rustle/releases), ábrelo y arrastra Rustle a Aplicaciones.
 2. Abre Rustle. macOS mostrará «No se abrió "Rustle"»: pulsa **Listo**.
 3. Ve a **Ajustes del Sistema → Privacidad y seguridad**, baja hasta **Seguridad** y pulsa **Abrir de todos modos** junto a «Se bloqueó Rustle para proteger tu Mac».
 4. Vuelve a pulsar **Abrir de todos modos** e ingresa tu contraseña de administrador. Solo se pide la primera vez.
@@ -75,7 +75,7 @@ rm -rf /Applications/Rustle.app
 
 ## Actualizaciones
 
-Rustle busca versiones nuevas en [GitHub Releases](https://github.com/iKennMarcucci/rustle-macos/releases) al abrirse y una vez al día. Es la única conexión de red que hace por su cuenta, y solo envía su número de versión.
+Rustle busca versiones nuevas en [GitHub Releases](https://github.com/iKennMarcucci/rustle/releases) al abrirse y una vez al día. Es la única conexión de red que hace por su cuenta, y solo envía su número de versión.
 
 - Cuando hay una versión nueva aparece un aviso y un botón **Actualizar** en la barra de título. Nada se descarga hasta que lo pulsas.
 - Rustle descarga la imagen, comprueba su tamaño, su checksum y que esté firmada con el certificado de Rustle, y verifica de nuevo la app de dentro. Si algo no cuadra, no instala nada y lo explica.
