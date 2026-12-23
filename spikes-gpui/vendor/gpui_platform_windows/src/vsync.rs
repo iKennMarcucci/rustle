@@ -6,6 +6,7 @@ use std::{
 use anyhow::{Context, Result};
 use gpui::FrameRequestSource;
 use gpui_util::ResultExt;
+use parking_lot::{Condvar, Mutex};
 use windows::Win32::{
     Foundation::HWND,
     Graphics::Dwm::{DWM_TIMING_INFO, DwmFlush, DwmGetCompositionTimingInfo},
@@ -22,6 +23,33 @@ static QPC_TICKS_PER_SECOND: LazyLock<u64> = LazyLock::new(|| {
 
 const VSYNC_INTERVAL_THRESHOLD: Duration = Duration::from_millis(1);
 const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
+
+/// How often the vsync thread checks the device and the windows while no window wants a frame.
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Lets the vsync thread sleep while no window wants a frame.
+#[derive(Default)]
+pub(crate) struct FrameWaker {
+    woken: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl FrameWaker {
+    /// Makes the vsync thread look at the windows now.
+    pub(crate) fn wake(&self) {
+        *self.woken.lock() = true;
+        self.changed.notify_all();
+    }
+
+    /// Sleeps until the next wake, or until the next idle check.
+    pub(crate) fn wait(&self) {
+        let mut woken = self.woken.lock();
+        if !*woken {
+            self.changed.wait_for(&mut woken, IDLE_CHECK_INTERVAL);
+        }
+        *woken = false;
+    }
+}
 
 pub(crate) struct VSyncProvider {
     interval: Duration,
@@ -87,6 +115,17 @@ fn retrieve_duration(counts: u64, ticks_per_second: u64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wake_before_the_wait_is_not_lost() {
+        let waker = FrameWaker::default();
+        waker.wake();
+        let start = Instant::now();
+        waker.wait();
+        assert!(start.elapsed() < IDLE_CHECK_INTERVAL / 2);
+        waker.wait();
+        assert!(start.elapsed() >= IDLE_CHECK_INTERVAL);
+    }
 
     #[test]
     fn successful_compositor_wait_reports_native_callback() {

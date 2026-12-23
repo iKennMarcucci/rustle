@@ -1308,6 +1308,7 @@ impl WindowsWindowInner {
     // update completes, as activation does. The state is read at delivery so
     // a burst of messages collapses to the final value.
     fn report_visibility(self: &Rc<Self>) {
+        self.wake_vsync_thread();
         if self.state.last_visibility.get().is_none() {
             return;
         }
@@ -1339,7 +1340,11 @@ impl WindowsWindowInner {
         }
         match message {
             WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
-            WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
+            WM_GPUI_FORCE_UPDATE_WINDOW => {
+                let drawn = self.draw_window(handle, true);
+                self.request_frame();
+                drawn
+            }
             #[cfg(feature = "d3d11")]
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             _ => unreachable!(),
@@ -1380,15 +1385,21 @@ impl WindowsWindowInner {
             // Validate the region so a nested message pump doesn't keep
             // re-dispatching WM_PAINT for the still-invalid region in a busy
             // loop until the in-progress draw unwinds. The vsync thread
-            // re-invalidates every window on each vsync (see
-            // `begin_vsync_thread`), so the deferred frame still gets drawn,
-            // at most one vsync late.
+            // re-invalidates a window on each vsync while it waits for a frame
+            // (see `begin_vsync_thread`), so the deferred frame still gets
+            // drawn, at most one vsync late.
             unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+            self.request_frame();
             return Some(0);
         };
         let mut request_frame = self.state.callbacks.request_frame.take()?;
+        self.state.frame_requested.store(false, Ordering::Release);
+        unsafe { ValidateRect(Some(handle), None).ok().log_err() };
 
         self.state.direct_manipulation.update();
+        if self.state.direct_manipulation.needs_updates() {
+            self.request_frame();
+        }
 
         let events = self.state.direct_manipulation.drain_events();
         if !events.is_empty() {
@@ -1419,7 +1430,6 @@ impl WindowsWindowInner {
 
         self.state.callbacks.request_frame.set(Some(request_frame));
         self.update_ime_enabled(handle);
-        unsafe { ValidateRect(Some(handle), None).ok().log_err() };
 
         Some(0)
     }

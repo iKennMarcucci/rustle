@@ -25,6 +25,8 @@ pub(crate) struct DirectManipulationHandler {
     _handler_cookie: u32,
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
+    /// Whether a touchpad interaction is between its begin and its end.
+    interacting: Rc<Cell<bool>>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
 }
 
@@ -64,12 +66,14 @@ impl DirectManipulationHandler {
             viewport.Enable()?;
 
             let scale_factor = Rc::new(Cell::new(scale_factor));
+            let interacting = Rc::new(Cell::new(false));
             let pending_events = Rc::new(RefCell::new(Vec::new()));
 
             let event_handler: IDirectManipulationViewportEventHandler =
                 DirectManipulationEventHandler::new(
                     window,
                     Rc::clone(&scale_factor),
+                    Rc::clone(&interacting),
                     Rc::clone(&pending_events),
                 )
                 .into();
@@ -85,6 +89,7 @@ impl DirectManipulationHandler {
                 _handler_cookie: handler_cookie,
                 window,
                 scale_factor,
+                interacting,
                 pending_events,
             })
         }
@@ -111,6 +116,14 @@ impl DirectManipulationHandler {
         }
     }
 
+    /// Whether a gesture or its inertia runs, which only `update` advances.
+    pub fn needs_updates(&self) -> bool {
+        self.interacting.get()
+            || unsafe { self.viewport.GetStatus() }.is_ok_and(|status| {
+                status == DIRECTMANIPULATION_RUNNING || status == DIRECTMANIPULATION_INERTIA
+            })
+    }
+
     pub fn drain_events(&self) -> Vec<PlatformInput> {
         std::mem::take(&mut *self.pending_events.borrow_mut())
     }
@@ -133,10 +146,14 @@ enum GestureKind {
     Pinch,
 }
 
-#[windows_core::implement(IDirectManipulationViewportEventHandler)]
+#[windows_core::implement(
+    IDirectManipulationViewportEventHandler,
+    IDirectManipulationInteractionEventHandler
+)]
 struct DirectManipulationEventHandler {
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
+    interacting: Rc<Cell<bool>>,
     gesture_kind: Cell<GestureKind>,
     last_scale: Cell<f32>,
     last_x_offset: Cell<f32>,
@@ -149,11 +166,13 @@ impl DirectManipulationEventHandler {
     fn new(
         window: HWND,
         scale_factor: Rc<Cell<f32>>,
+        interacting: Rc<Cell<bool>>,
         pending_events: Rc<RefCell<Vec<PlatformInput>>>,
     ) -> Self {
         Self {
             window,
             scale_factor,
+            interacting,
             gesture_kind: Cell::new(GestureKind::None),
             last_scale: Cell::new(1.0),
             last_x_offset: Cell::new(0.0),
@@ -161,6 +180,13 @@ impl DirectManipulationEventHandler {
             scroll_phase: Cell::new(TouchPhase::Started),
             pending_events,
         }
+    }
+
+    /// Makes the window paint, which runs `update` and delivers the pending events.
+    fn request_paint(&self) {
+        unsafe { InvalidateRect(Some(self.window), None, false) }
+            .ok()
+            .log_err();
     }
 
     fn end_gesture(&self) {
@@ -214,6 +240,7 @@ impl IDirectManipulationViewportEventHandler_Impl for DirectManipulationEventHan
         if current == previous {
             return Ok(());
         }
+        self.request_paint();
 
         // A new gesture interrupted inertia, so end the old sequence.
         if current == DIRECTMANIPULATION_RUNNING && previous == DIRECTMANIPULATION_INERTIA {
@@ -355,7 +382,54 @@ impl IDirectManipulationViewportEventHandler_Impl for DirectManipulationEventHan
     }
 }
 
+impl IDirectManipulationInteractionEventHandler_Impl for DirectManipulationEventHandler_Impl {
+    fn OnInteraction(
+        &self,
+        _viewport: windows_core::Ref<'_, IDirectManipulationViewport2>,
+        interaction: DIRECTMANIPULATION_INTERACTION_TYPE,
+    ) -> windows_core::Result<()> {
+        if interaction == DIRECTMANIPULATION_INTERACTION_BEGIN {
+            self.interacting.set(true);
+        } else if interaction == DIRECTMANIPULATION_INTERACTION_END {
+            self.interacting.set(false);
+        } else {
+            return Ok(());
+        }
+        self.request_paint();
+        Ok(())
+    }
+}
+
 fn float_equals(f1: f32, f2: f32) -> bool {
     const EPSILON_SCALE: f32 = 0.00001;
     (f1 - f2).abs() < EPSILON_SCALE * f1.abs().max(f2.abs()).max(EPSILON_SCALE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DirectManipulationEventHandler;
+    use std::{cell::Cell, rc::Rc};
+    use windows::Win32::{Foundation::HWND, Graphics::DirectManipulation::*};
+    use windows_core::Interface as _;
+
+    #[test]
+    fn a_touchpad_interaction_lasts_from_its_begin_to_its_end() {
+        let interacting = Rc::new(Cell::new(false));
+        let handler: IDirectManipulationViewportEventHandler = DirectManipulationEventHandler::new(
+            HWND(1 as _),
+            Rc::new(Cell::new(1.0)),
+            Rc::clone(&interacting),
+            Rc::default(),
+        )
+        .into();
+        let handler: IDirectManipulationInteractionEventHandler = handler.cast().unwrap();
+        for (interaction, expected) in [
+            (DIRECTMANIPULATION_INTERACTION_BEGIN, true),
+            (DIRECTMANIPULATION_INTERACTION_TYPE_MANIPULATION, true),
+            (DIRECTMANIPULATION_INTERACTION_END, false),
+        ] {
+            unsafe { handler.OnInteraction(None, interaction) }.unwrap();
+            assert_eq!(interacting.get(), expected);
+        }
+    }
 }

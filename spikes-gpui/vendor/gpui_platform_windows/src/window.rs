@@ -6,7 +6,10 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
     str::FromStr,
-    sync::{Arc, Once, atomic::AtomicBool},
+    sync::{
+        Arc, Once,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -58,6 +61,8 @@ pub struct WindowsWindowState {
 
     pub callbacks: Callbacks,
     pub frame_signal: Arc<PlatformFrameSignal>,
+    /// Set while GPUI waits for a frame, and cleared when the window draws one.
+    pub frame_requested: Arc<AtomicBool>,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
@@ -174,6 +179,7 @@ impl WindowsWindowState {
             min_size,
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
+            frame_requested: Arc::default(),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
@@ -261,6 +267,19 @@ impl WindowsWindowInner {
     pub(crate) fn unregister(&self) {
         if let Some(platform) = self.platform.upgrade() {
             platform.unregister_window(self.hwnd);
+        }
+    }
+
+    /// Asks for a paint at the next vsync, or as soon as the window can be seen.
+    pub(crate) fn request_frame(&self) {
+        if !self.state.frame_requested.swap(true, Ordering::AcqRel) {
+            self.wake_vsync_thread();
+        }
+    }
+
+    pub(crate) fn wake_vsync_thread(&self) {
+        if let Some(platform) = self.platform.upgrade() {
+            platform.state.frame_waker.wake();
         }
     }
 
@@ -1069,6 +1088,19 @@ impl PlatformWindow for WindowsWindow {
             .log_err();
     }
 
+    fn schedule_frame(&self) {
+        self.inner.request_frame();
+    }
+
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let window = Rc::downgrade(&self.inner);
+        Some(Rc::new(move || {
+            if let Some(window) = window.upgrade() {
+                window.request_frame();
+            }
+        }))
+    }
+
     #[cfg(feature = "test-support")]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
         self.state
@@ -1734,7 +1766,12 @@ fn set_non_rude_hwnd(hwnd: HWND, non_rude: bool) {
 /// minimized, and not cloaked by DWM, which hides windows on other virtual
 /// desktops without changing their visible state.
 pub(crate) fn is_window_presentable(hwnd: HWND) -> bool {
-    unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !is_cloaked(hwnd) }
+    is_window_shown(hwnd) && !is_cloaked(hwnd)
+}
+
+/// Whether the window is shown and not minimized, on any virtual desktop.
+pub(crate) fn is_window_shown(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
 }
 
 fn is_cloaked(hwnd: HWND) -> bool {

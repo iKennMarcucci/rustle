@@ -42,6 +42,7 @@ use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
 struct TrackedWindow {
     handle: SafeHwnd,
     frame_signal: Arc<PlatformFrameSignal>,
+    frame_requested: Arc<AtomicBool>,
     /// Whether the window was presentable at the last vsync. Only the vsync
     /// thread uses it.
     presentable: AtomicBool,
@@ -79,7 +80,7 @@ pub struct WindowsPlatform {
 }
 
 pub(crate) struct WindowsPlatformInner {
-    state: WindowsPlatformState,
+    pub(crate) state: WindowsPlatformState,
     raw_window_handles: std::sync::Weak<RwLock<SmallVec<[TrackedWindow; 4]>>>,
     // The below members will never change throughout the entire lifecycle of the app.
     validation_number: usize,
@@ -98,6 +99,7 @@ pub(crate) struct WindowsPlatformState {
     /// Shared with each window to coordinate draws across windows on the UI
     /// thread; see [`DrawCoordinator`].
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
+    pub(crate) frame_waker: Arc<FrameWaker>,
     graphics: RefCell<Option<GraphicsSession>>,
     low_power_mode_enabled: Cell<bool>,
 }
@@ -129,6 +131,7 @@ impl WindowsPlatformState {
             current_cursor: Cell::new(current_cursor),
             cursor_visible: Arc::new(AtomicBool::new(true)),
             draw_coordinator: Rc::new(DrawCoordinator::new()),
+            frame_waker: Arc::default(),
             graphics: RefCell::new(None),
             low_power_mode_enabled: Cell::new(false),
             menus: RefCell::new(Vec::new()),
@@ -459,6 +462,7 @@ impl WindowsPlatform {
             // Not joined: the thread can be sending this thread a message. It exits after its
             // next vsync, and drops its reference to the devices then.
             stop.store(true, Ordering::Release);
+            self.inner.state.frame_waker.wake();
         }
         self.inner.state.graphics.borrow_mut().take();
     }
@@ -468,13 +472,20 @@ impl WindowsPlatform {
         *self.vsync_stop.borrow_mut() = Some(stop.clone());
         let validation_number = self.inner.validation_number;
         let all_windows = Arc::downgrade(&self.raw_window_handles);
+        let frame_waker = self.inner.state.frame_waker.clone();
 
         std::thread::Builder::new()
             .name("VSyncProvider".to_owned())
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
+                let mut frames_wanted = false;
                 loop {
-                    let signal_source = vsync_provider.wait_for_vsync();
+                    let signal_source = if frames_wanted {
+                        vsync_provider.wait_for_vsync()
+                    } else {
+                        frame_waker.wait();
+                        FrameRequestSource::LocalSchedule
+                    };
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -485,9 +496,13 @@ impl WindowsPlatform {
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
                     };
+                    frames_wanted = false;
                     for hwnd in all_windows.read().iter() {
                         let presentable = is_window_presentable(hwnd.as_raw());
-                        if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
+                        let requested = hwnd.frame_requested.load(Ordering::Acquire);
+                        frames_wanted |= requested && is_window_shown(hwnd.as_raw());
+                        let was_presentable = hwnd.presentable.swap(presentable, Ordering::Relaxed);
+                        if was_presentable != presentable {
                             unsafe {
                                 PostMessageW(
                                     Some(hwnd.as_raw()),
@@ -498,14 +513,17 @@ impl WindowsPlatform {
                             }
                             .log_err();
                         }
+                        if !presentable {
+                            // Hidden, minimized or cloaked windows may not
+                            // paint until shown, so don't latch a signal.
+                            hwnd.frame_signal.take();
+                            continue;
+                        }
+                        if !requested && was_presentable {
+                            continue;
+                        }
                         if let Some(signal_at) = signal_at {
-                            if presentable {
-                                hwnd.frame_signal.record(signal_at, signal_source);
-                            } else {
-                                // Hidden, minimized or cloaked windows may not
-                                // paint until shown, so don't latch a signal.
-                                hwnd.frame_signal.take();
-                            }
+                            hwnd.frame_signal.record(signal_at, signal_source);
                         }
                         unsafe {
                             RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
@@ -782,6 +800,7 @@ impl Platform for WindowsPlatform {
         self.raw_window_handles.write().push(TrackedWindow {
             handle: handle.into(),
             frame_signal: window.state.frame_signal.clone(),
+            frame_requested: window.state.frame_requested.clone(),
             presentable: AtomicBool::new(false),
         });
 
