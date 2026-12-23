@@ -633,11 +633,13 @@ impl Platform for WindowsPlatform {
         let mut msg = MSG::default();
         unsafe {
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message != WM_PAINT {
+                    self.inner.paint_due_windows();
+                }
                 if !self.inner.translate_accelerator(&msg) {
                     _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
-                self.inner.paint_due_windows();
             }
         }
 
@@ -1350,7 +1352,7 @@ impl WindowsPlatformInner {
 
     /// Paints the windows invalidated at the last vsync, which Windows leaves for an empty queue.
     fn paint_due_windows(&self) {
-        if !self.state.frame_waker.take_paint_due() {
+        if !self.state.draw_coordinator.has_rested() || !self.state.frame_waker.take_paint_due() {
             return;
         }
         let Some(windows) = self.raw_window_handles.upgrade() else {
@@ -1390,8 +1392,8 @@ impl WindowsPlatformInner {
                         process_message(&msg);
                     }
                     while peek_msg(&mut msg, PM_QS_INPUT) {
-                        process_message(&msg);
                         self.paint_due_windows();
+                        process_message(&msg);
                     }
                     // Allow the main loop to process other gpui events before going back into `run_foreground_task`
                     unsafe {
