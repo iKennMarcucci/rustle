@@ -1,0 +1,160 @@
+use std::io::Result;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use crate::emit::git_command;
+use crate::host::{Pty, Spec};
+use crate::pane::fixture;
+use crate::report::Report;
+use crate::screen::{Family, Screen};
+use crate::stream;
+
+const SEED: u64 = 20_261_223;
+const LIMIT: Duration = Duration::from_secs(240);
+
+/// S1: compares everything the host delivers with what the program wrote.
+///
+/// # Arguments
+/// * `host` - The bundled host's folder, or `None` for the inbox one.
+/// * `count` - How many markers.
+///
+/// # Returns
+/// The process exit code.
+///
+/// # Errors
+/// Returns the system error.
+pub fn run(host: Option<&Path>, count: usize) -> Result<i32> {
+    let mut report = Report::new(&format!("S1 order, {count} markers, {}", name(host)));
+    let folder = fixture("order")?;
+    for (code_page, newlines) in [(65001, "cooked"), (65001, "raw"), (850, "cooked")] {
+        one(&mut report, host, &folder, count, code_page, newlines)?;
+    }
+    Ok(report.finish())
+}
+
+/// Names a host for the reports.
+///
+/// # Arguments
+/// * `host` - Its folder.
+///
+/// # Returns
+/// The folder's name, or `inbox`.
+pub fn name(host: Option<&Path>) -> String {
+    host.and_then(Path::file_name)
+        .map_or("inbox".to_string(), |name| {
+            name.to_string_lossy().into_owned()
+        })
+}
+
+/// Runs the planned stream once and compares it group by group.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `host` - The host's folder.
+/// * `folder` - A folder with a git history.
+/// * `count` - How many markers.
+/// * `code_page` - The console output code page.
+/// * `newlines` - `cooked` or `raw`.
+///
+/// # Errors
+/// Returns the system error.
+fn one(
+    report: &mut Report,
+    host: Option<&Path>,
+    folder: &Path,
+    count: usize,
+    code_page: u32,
+    newlines: &str,
+) -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let command_line = format!(
+        "\"{}\" emit order {SEED} {count} {code_page} {newlines}",
+        exe.display()
+    );
+    let size = (100, 24);
+    let begun = Instant::now();
+    let mut pty = Pty::start(
+        host,
+        &Spec {
+            command_line: &command_line,
+            folder,
+            env: &[],
+            size,
+            job: false,
+        },
+    )?;
+    let mut screen = Screen::new(Family::PowerShell, stream::NONCE, size);
+    let last = stream::marker(count);
+    let mut bytes = Vec::new();
+    let mut memory = 0;
+    while begun.elapsed() < LIMIT {
+        let Ok((_, part)) = pty.output.recv_timeout(Duration::from_secs(10)) else {
+            break;
+        };
+        for reply in screen.feed(&part) {
+            pty.write(reply.as_bytes())?;
+        }
+        bytes.extend_from_slice(&part);
+        if memory == 0 && bytes.len() > 100_000 {
+            memory = pty.host().map_or(0, |(_, memory)| memory);
+        }
+        let tail = bytes.len().saturating_sub(part.len() + last.len());
+        if bytes[tail..].windows(last.len()).any(|text| text == last) {
+            break;
+        }
+    }
+    let seconds = begun.elapsed().as_secs_f32();
+    let plan = stream::plan(SEED, count);
+    let output = git_command().current_dir(folder).output()?;
+    let git = String::from_utf8_lossy(&output.stdout).into_owned();
+    let found = stream::groups(&bytes);
+    let ordered = found
+        .iter()
+        .enumerate()
+        .filter(|(at, (number, _))| at == number)
+        .count();
+    let label = format!("code page {code_page}, {newlines} newlines");
+    report.check(
+        &format!("markers, {label}"),
+        ordered == count && found.len() == count,
+        &format!("{ordered} of {count} whole and in place"),
+    );
+    let mut exact = 0;
+    let mut compared = 0;
+    let mut wrong = Vec::new();
+    for (number, received) in &found {
+        let Some(group) = plan.get(*number) else {
+            continue;
+        };
+        let expected = stream::expected(group, &git);
+        let comparable = code_page == 65001 || expected.is_ascii();
+        if !comparable {
+            continue;
+        }
+        compared += 1;
+        if stream::reduce(received, group.exact) == expected {
+            exact += 1;
+        } else if wrong.len() < 3 {
+            wrong.push(format!(
+                "group {number} {:?} arrived as {:?}",
+                String::from_utf8_lossy(&expected),
+                String::from_utf8_lossy(received)
+            ));
+        }
+    }
+    report.check(
+        &format!("text between markers, {label}"),
+        exact == compared && compared > 0,
+        &format!("{exact} of {compared} groups equal {}", wrong.join(" | ")),
+    );
+    let questions = bytes.windows(4).filter(|part| part == b"\x1b[6n").count();
+    report.note(
+        &format!("run, {label}"),
+        &format!(
+            "{} bytes in {seconds:.1} s, {questions} cursor questions, host memory {:.1} MB",
+            bytes.len(),
+            memory as f64 / 1_048_576.0
+        ),
+    );
+    Ok(())
+}

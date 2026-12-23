@@ -1,0 +1,1005 @@
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::vte::ansi::{
+    Attr, ClearMode, Handler, NamedPrivateMode, PrivateMode, Processor, StdSyncHandler,
+};
+
+use crate::scanner::{Marker, Scanner, Stop};
+
+pub const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
+pub const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
+const HISTORY: usize = 1_000_000;
+const QUIET: Duration = Duration::from_millis(40);
+const QUIET_BATCH: Duration = Duration::from_millis(150);
+const CODE_WAIT: Duration = Duration::from_millis(500);
+const QUIET_WITHOUT_CODE: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    PowerShell,
+    Bash,
+    Cmd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Starting,
+    Idle,
+    Editing,
+    Submitted,
+    Running,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub command: Option<String>,
+    pub lines: Vec<String>,
+    pub exit: Option<i32>,
+    pub failed: bool,
+    pub took: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub cursor: (usize, usize),
+    pub rows: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    AskCode,
+    Release,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Candidate {
+    row: usize,
+    alternate: bool,
+    at: Instant,
+}
+
+struct Running {
+    command: String,
+    since: Instant,
+    lines: Vec<String>,
+    open: bool,
+    discard: bool,
+    started: bool,
+}
+
+#[derive(Clone)]
+struct Listener(Sender<Event>);
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        let _ = self.0.send(event);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Size {
+    columns: usize,
+    rows: usize,
+}
+
+impl Dimensions for Size {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+
+    fn columns(&self) -> usize {
+        self.columns
+    }
+}
+
+pub struct Screen {
+    pub shell: Family,
+    pub phase: Phase,
+    pub blocks: Vec<Block>,
+    pub folder: String,
+    pub hidden_line: bool,
+    pub held: Vec<u8>,
+    pub pictures: Vec<(u32, Picture)>,
+    pub markers: Vec<(u8, Instant)>,
+    pub cleared: usize,
+    pub late_codes: usize,
+    term: Term<Listener>,
+    parser: Processor<StdSyncHandler>,
+    scanner: Scanner,
+    events: Receiver<Event>,
+    running: Option<Running>,
+    submitted: Option<String>,
+    base: usize,
+    prompt_row: usize,
+    candidate: Option<Candidate>,
+    unanswered: Option<Candidate>,
+    asked: Option<Instant>,
+    without_code: bool,
+    last_text: Instant,
+}
+
+impl Screen {
+    /// Creates the terminal side of a pane, waiting for the integration's first marker.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell family.
+    /// * `nonce` - The session nonce.
+    /// * `size` - Columns and rows.
+    ///
+    /// # Returns
+    /// The screen, empty.
+    pub fn new(shell: Family, nonce: &str, size: (u16, u16)) -> Self {
+        let (sender, events) = mpsc::channel();
+        let config = Config {
+            scrolling_history: HISTORY,
+            ..Config::default()
+        };
+        Self {
+            shell,
+            phase: Phase::Starting,
+            blocks: Vec::new(),
+            folder: String::new(),
+            hidden_line: true,
+            held: Vec::new(),
+            pictures: Vec::new(),
+            markers: Vec::new(),
+            cleared: 0,
+            late_codes: 0,
+            term: Term::new(config, &sized(size), Listener(sender)),
+            parser: Processor::new(),
+            scanner: Scanner::new(nonce, shell == Family::Cmd),
+            events,
+            running: None,
+            submitted: None,
+            base: 0,
+            prompt_row: 0,
+            candidate: None,
+            unanswered: None,
+            asked: None,
+            without_code: false,
+            last_text: Instant::now(),
+        }
+    }
+
+    /// Applies program output and every marker at its exact place.
+    ///
+    /// # Arguments
+    /// * `bytes` - The bytes read from the pipe.
+    ///
+    /// # Returns
+    /// What the terminal answers to the host.
+    pub fn feed(&mut self, mut bytes: &[u8]) -> Vec<String> {
+        while !bytes.is_empty() {
+            let (read, stop) = self.scanner.next(bytes);
+            let (piece, rest) = bytes.split_at(read);
+            bytes = rest;
+            if self.scanner.take_text() {
+                self.last_text = Instant::now();
+            }
+            match stop {
+                Some(Stop::Alternate) => {
+                    let (before, last) = piece.split_at(piece.len() - 1);
+                    self.parser.advance(&mut self.term, before);
+                    self.keep_history();
+                    self.parser.advance(&mut self.term, last);
+                }
+                Some(Stop::Marker(marker)) => {
+                    self.parser.advance(&mut self.term, piece);
+                    self.markers.push((marker.kind, Instant::now()));
+                    self.apply(&marker);
+                }
+                Some(Stop::Picture(id)) => {
+                    self.parser.advance(&mut self.term, piece);
+                    let picture = self.picture();
+                    self.pictures.push((id, picture));
+                }
+                None => self.parser.advance(&mut self.term, piece),
+            }
+            self.check_candidate();
+        }
+        self.events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::PtyWrite(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Applies a marker the way each shell needs it.
+    ///
+    /// # Arguments
+    /// * `marker` - The marker.
+    fn apply(&mut self, marker: &Marker) {
+        match marker.kind {
+            b'R' => {
+                let lines = self.take_all();
+                self.push_background(lines);
+                self.phase = Phase::Idle;
+            }
+            b'P' | b'p' => self.folder = marker.text(),
+            b'B' => self.editor_ready(),
+            b'C' => self.command_start(&marker.text()),
+            b'E' => {
+                let lines = self.take_all();
+                self.begin(marker.text(), true);
+                if let Some(running) = self.running.as_mut() {
+                    append(running, lines);
+                }
+            }
+            b'D' => self.end(marker.text().parse().ok()),
+            b'L' => {
+                self.clear_blocks();
+                if let Some(running) = self.running.as_mut() {
+                    running.discard = true;
+                }
+            }
+            b'b' => self.prompt_seen(),
+            b'd' => self.code_seen(marker.text().parse().ok()),
+            _ => {}
+        }
+    }
+
+    /// Forgets the finished blocks, as `clear` asks.
+    fn clear_blocks(&mut self) {
+        self.cleared += self.blocks.len();
+        self.blocks.clear();
+    }
+
+    /// Handles the editor-ready marker of PowerShell and bash.
+    fn editor_ready(&mut self) {
+        if self.running.is_some() {
+            self.end(None);
+        }
+        let lines = self.take_all();
+        self.push_background(lines);
+        self.submitted = None;
+        self.phase = Phase::Editing;
+    }
+
+    /// Handles the command-start marker: what is on screen is the echo of the line.
+    ///
+    /// # Arguments
+    /// * `reported` - The text the shell reports, used when the editor sent none.
+    fn command_start(&mut self, reported: &str) {
+        self.take_all();
+        self.candidate = None;
+        self.asked = None;
+        let command = self
+            .submitted
+            .take()
+            .unwrap_or_else(|| reported.to_string());
+        if self.shell == Family::Cmd && command.trim().eq_ignore_ascii_case("cls") {
+            self.clear_blocks();
+        }
+        self.begin(command, true);
+    }
+
+    /// Starts a block.
+    ///
+    /// # Arguments
+    /// * `command` - The command text.
+    /// * `started` - False when the shell never reached the command.
+    fn begin(&mut self, command: String, started: bool) {
+        self.running = Some(Running {
+            discard: self.shell == Family::Cmd && command.trim().eq_ignore_ascii_case("cls"),
+            command,
+            since: Instant::now(),
+            lines: Vec::new(),
+            open: false,
+            started,
+        });
+        self.phase = Phase::Running;
+    }
+
+    /// Ends the running block with everything on screen.
+    ///
+    /// # Arguments
+    /// * `exit` - The exit code, when known.
+    fn end(&mut self, exit: Option<i32>) {
+        self.reset_modes();
+        let lines = self.take_all();
+        self.complete(exit, lines, Instant::now());
+        self.phase = Phase::Idle;
+    }
+
+    /// Stores the running block.
+    ///
+    /// # Arguments
+    /// * `exit` - The exit code, when known.
+    /// * `lines` - Output that was still in the grid.
+    /// * `ended` - When the command ended.
+    fn complete(&mut self, exit: Option<i32>, lines: Vec<String>, ended: Instant) {
+        let Some(mut running) = self.running.take() else {
+            return;
+        };
+        append(&mut running, lines);
+        if self.shell == Family::Cmd
+            && running.started
+            && running.lines.first().is_some_and(String::is_empty)
+        {
+            running.lines.remove(0);
+        }
+        trim_end(&mut running.lines);
+        if !running.discard {
+            self.blocks.push(Block {
+                command: Some(running.command),
+                lines: running.lines,
+                exit,
+                failed: !running.started || exit.is_some_and(|code| code != 0),
+                took: ended.saturating_duration_since(running.since),
+            });
+        }
+    }
+
+    /// Stores output that belongs to no command, when there is any.
+    ///
+    /// # Arguments
+    /// * `lines` - The lines.
+    fn push_background(&mut self, mut lines: Vec<String>) {
+        trim_end(&mut lines);
+        let first = lines.iter().position(|line| !line.is_empty());
+        if let Some(first) = first {
+            lines.drain(..first);
+            self.blocks.push(Block {
+                command: None,
+                lines,
+                exit: None,
+                failed: false,
+                took: Duration::ZERO,
+            });
+        }
+    }
+
+    /// Records the text the editor is about to send, without moving the grid.
+    ///
+    /// # Arguments
+    /// * `text` - The submitted text.
+    pub fn submit(&mut self, text: &str) {
+        let row = self.cursor_row();
+        let above = match self.shell {
+            Family::Cmd => self.rows_between(self.after_line(self.prompt_row), row + 1),
+            Family::PowerShell | Family::Bash => self.rows_between(self.base, row),
+        };
+        self.push_background(above);
+        self.submitted = Some(text.to_string());
+        self.phase = Phase::Submitted;
+        self.without_code = false;
+    }
+
+    /// Handles cmd's prompt: the command may have ended, or a batch file is about to echo a line.
+    fn prompt_seen(&mut self) {
+        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let row = self.cursor_row();
+        match self.phase {
+            Phase::Submitted | Phase::Running => {
+                self.candidate = Some(Candidate {
+                    row,
+                    alternate,
+                    at: Instant::now(),
+                });
+            }
+            Phase::Starting | Phase::Idle | Phase::Editing => {
+                self.prompt_row = row;
+                self.phase = Phase::Editing;
+            }
+        }
+    }
+
+    /// Drops the candidate once the cursor has left the prompt's own line.
+    fn check_candidate(&mut self) {
+        let Some(candidate) = self.candidate else {
+            return;
+        };
+        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let row = self.cursor_row();
+        let same = candidate.alternate == alternate
+            && row >= candidate.row
+            && row < self.after_line(candidate.row).max(candidate.row + 1);
+        if !same && self.asked.is_none() {
+            self.candidate = None;
+        }
+    }
+
+    /// Decides whether cmd is waiting for a line, once the stream has been quiet.
+    ///
+    /// # Arguments
+    /// * `now` - The current time.
+    ///
+    /// # Returns
+    /// What to send, if anything.
+    pub fn tick(&mut self, now: Instant) -> Option<Action> {
+        if let Some(asked) = self.asked
+            && now.duration_since(asked) >= CODE_WAIT
+        {
+            self.asked = None;
+            self.without_code = true;
+            self.unanswered = self.candidate.take();
+        }
+        let candidate = self.candidate?;
+        let quiet = now.duration_since(self.last_text.max(candidate.at));
+        if self.asked.is_some() || quiet < self.patience() {
+            return None;
+        }
+        if self.hidden_line && !self.without_code {
+            self.asked = Some(now);
+            return Some(Action::AskCode);
+        }
+        self.end_at_candidate(candidate, None, false);
+        self.phase = Phase::Editing;
+        Some(Action::Release)
+    }
+
+    /// Tells how long the stream must be quiet before cmd counts as waiting.
+    ///
+    /// # Returns
+    /// Longer for batch files, and longest once a hidden line went unanswered.
+    fn patience(&self) -> Duration {
+        if self.without_code {
+            return QUIET_WITHOUT_CODE;
+        }
+        let command = self
+            .running
+            .as_ref()
+            .map(|running| running.command.as_str())
+            .or(self.submitted.as_deref())
+            .unwrap_or_default();
+        if runs_batch(command) {
+            QUIET_BATCH
+        } else {
+            QUIET
+        }
+    }
+
+    /// Handles the answer of the hidden line.
+    ///
+    /// # Arguments
+    /// * `code` - The value of `%errorlevel%`.
+    fn code_seen(&mut self, code: Option<i32>) {
+        if self.asked.take().is_none() {
+            self.late_codes += 1;
+        }
+        self.without_code = false;
+        if let Some(candidate) = self.candidate.take().or(self.unanswered) {
+            self.end_at_candidate(candidate, code, true);
+        }
+        self.reset_modes();
+        self.take_all();
+        self.phase = Phase::Idle;
+    }
+
+    /// Ends the block with the rows above cmd's prompt.
+    ///
+    /// # Arguments
+    /// * `candidate` - The prompt.
+    /// * `code` - The exit code, when known.
+    /// * `cleared` - True when both screens are emptied right after.
+    fn end_at_candidate(&mut self, candidate: Candidate, code: Option<i32>, cleared: bool) {
+        let first = if let Some(command) = self.submitted.take() {
+            let first = self.after_line(self.prompt_row);
+            self.begin(command, false);
+            first
+        } else {
+            self.base
+        };
+        let lines = if candidate.alternate {
+            self.reset_modes();
+            let bottom = self.base + self.term.grid().history_size() + self.term.screen_lines();
+            self.rows_between(first, bottom)
+        } else {
+            self.rows_between(first, candidate.row)
+        };
+        self.complete(code, lines, candidate.at);
+        self.candidate = None;
+        self.unanswered = None;
+        if !cleared {
+            self.reset_modes();
+            self.prompt_row = if candidate.alternate {
+                self.cursor_row()
+            } else {
+                candidate.row
+            };
+        }
+    }
+
+    /// Tells whether a key typed now must wait until cmd's prompt is settled.
+    ///
+    /// # Returns
+    /// True while a candidate is pending.
+    pub fn holds_keys(&self) -> bool {
+        self.candidate.is_some() || self.asked.is_some()
+    }
+
+    /// Changes the size after moving live history out of the grid, so nothing is pulled back.
+    ///
+    /// # Arguments
+    /// * `size` - Columns and rows.
+    pub fn resize(&mut self, size: (u16, u16)) {
+        let size = sized(size);
+        if size.rows > self.term.screen_lines() || size.columns > self.term.columns() {
+            self.keep_history();
+        }
+        let row = self.cursor_row();
+        self.term.resize(size);
+        let moved = self.cursor_row();
+        if let Some(candidate) = self.candidate.as_mut() {
+            candidate.row = (candidate.row + moved).saturating_sub(row);
+        }
+        self.prompt_row = (self.prompt_row + moved).saturating_sub(row);
+    }
+
+    /// Moves live history into the running block.
+    fn keep_history(&mut self) {
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        let history = self.term.grid().history_size();
+        if history == 0 {
+            return;
+        }
+        let first = Line(-signed(history));
+        let last = Line(-1);
+        let lines = self.freeze(first, last);
+        let wraps = self.wraps(last);
+        match self.running.as_mut() {
+            Some(running) => {
+                append(running, lines);
+                running.open = wraps;
+            }
+            None => self.push_background(lines),
+        }
+        self.term.grid_mut().clear_history();
+        self.base += history;
+    }
+
+    /// Freezes every row, then empties the grid as the shell empties the host's screen.
+    ///
+    /// # Returns
+    /// The logical lines.
+    fn take_all(&mut self) -> Vec<String> {
+        if self.parser.sync_timeout().sync_timeout().is_some() {
+            self.parser.stop_sync(&mut self.term);
+        }
+        let history = self.term.grid().history_size();
+        let bottom = signed(self.term.screen_lines()) - 1;
+        let mut lines = self.freeze(Line(-signed(history)), Line(bottom));
+        trim_end(&mut lines);
+        self.term.clear_screen(ClearMode::All);
+        self.term.clear_screen(ClearMode::Saved);
+        self.term.goto(0, 0);
+        self.base = 0;
+        self.prompt_row = 0;
+        lines
+    }
+
+    /// Leaves the alternate screen and undoes modes a program may have left on, except focus reports.
+    fn reset_modes(&mut self) {
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            self.term.unset_private_mode(PrivateMode::Named(
+                NamedPrivateMode::SwapScreenAndSetRestoreCursor,
+            ));
+        }
+        for mode in [
+            NamedPrivateMode::ReportMouseClicks,
+            NamedPrivateMode::ReportCellMouseMotion,
+            NamedPrivateMode::ReportAllMouseMotion,
+            NamedPrivateMode::SgrMouse,
+            NamedPrivateMode::Utf8Mouse,
+            NamedPrivateMode::CursorKeys,
+        ] {
+            self.term.unset_private_mode(PrivateMode::Named(mode));
+        }
+        self.term
+            .set_private_mode(PrivateMode::Named(NamedPrivateMode::ShowCursor));
+        self.term.unset_keypad_application_mode();
+        self.term.terminal_attribute(Attr::Reset);
+        self.term.set_scrolling_region(1, None);
+    }
+
+    /// Lists the terminal modes a program left on.
+    ///
+    /// # Returns
+    /// Their names, empty after a clean end.
+    pub fn leftover_modes(&self) -> Vec<&'static str> {
+        let mode = self.term.mode();
+        [
+            (TermMode::ALT_SCREEN, "alternate screen"),
+            (TermMode::MOUSE_MODE, "mouse"),
+            (TermMode::APP_CURSOR, "cursor keys"),
+            (TermMode::APP_KEYPAD, "keypad"),
+        ]
+        .into_iter()
+        .filter(|(flag, _)| mode.intersects(*flag))
+        .map(|(_, name)| name)
+        .chain((!mode.contains(TermMode::SHOW_CURSOR)).then_some("hidden cursor"))
+        .collect()
+    }
+
+    /// Tells whether a full-screen program is showing.
+    ///
+    /// # Returns
+    /// True on the alternate screen.
+    pub fn alternate(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    /// Reads what the screen shows, to compare it with the host's.
+    ///
+    /// # Returns
+    /// The cursor and the visible rows without trailing blanks.
+    pub fn picture(&self) -> Picture {
+        let cursor = self.term.grid().cursor.point;
+        Picture {
+            cursor: (cursor.column.0, usize::try_from(cursor.line.0).unwrap_or(0)),
+            rows: (0..self.term.screen_lines())
+                .map(|row| self.row(Line(signed(row))).trim_end().to_string())
+                .collect(),
+        }
+    }
+
+    /// Reads one row as it is, with blanks.
+    ///
+    /// # Arguments
+    /// * `line` - The grid line.
+    ///
+    /// # Returns
+    /// Its characters, skipping the second half of wide ones.
+    fn row(&self, line: Line) -> String {
+        let row = &self.term.grid()[line];
+        let mut text = String::new();
+        for column in 0..self.term.columns() {
+            let cell = &row[Column(column)];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            text.push(if cell.c == '\t' { ' ' } else { cell.c });
+            text.extend(cell.zerowidth().into_iter().flatten());
+        }
+        text
+    }
+
+    /// Tells whether a row continues on the next one.
+    ///
+    /// # Arguments
+    /// * `line` - The grid line.
+    ///
+    /// # Returns
+    /// True for a soft wrap.
+    fn wraps(&self, line: Line) -> bool {
+        self.term.grid()[line][Column(self.term.columns() - 1)]
+            .flags
+            .contains(Flags::WRAPLINE)
+    }
+
+    /// Joins rows into logical lines.
+    ///
+    /// # Arguments
+    /// * `first` - The first grid line.
+    /// * `last` - The last grid line.
+    ///
+    /// # Returns
+    /// The lines without trailing blanks.
+    fn freeze(&self, first: Line, last: Line) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut open = false;
+        for line in first.0..=last.0 {
+            let text = self.row(Line(line));
+            let wraps = self.wraps(Line(line));
+            let text = if wraps {
+                text.as_str()
+            } else {
+                text.trim_end()
+            };
+            match lines.last_mut() {
+                Some(previous) if open => String::push_str(previous, text),
+                _ => lines.push(text.to_string()),
+            }
+            open = wraps;
+        }
+        lines
+    }
+
+    /// Freezes a range of rows counted from the last clear.
+    ///
+    /// # Arguments
+    /// * `from` - The first row.
+    /// * `to` - The row after the last.
+    ///
+    /// # Returns
+    /// The logical lines, empty for an empty range.
+    fn rows_between(&self, from: usize, to: usize) -> Vec<String> {
+        let top = self.base;
+        let end = top + self.term.grid().history_size() + self.term.screen_lines();
+        let (from, to) = (from.clamp(top, end), to.clamp(top, end));
+        if from >= to {
+            return Vec::new();
+        }
+        self.freeze(self.line_of(from), self.line_of(to - 1))
+    }
+
+    /// Finds the row after a logical line.
+    ///
+    /// # Arguments
+    /// * `row` - The row where the line starts, counted from the last clear.
+    ///
+    /// # Returns
+    /// The first row that is not part of it.
+    fn after_line(&self, row: usize) -> usize {
+        let end = self.base + self.term.grid().history_size() + self.term.screen_lines();
+        let mut row = row.max(self.base);
+        while row + 1 < end && self.wraps(self.line_of(row)) {
+            row += 1;
+        }
+        row + 1
+    }
+
+    /// Converts a row counted from the last clear to a grid line.
+    ///
+    /// # Arguments
+    /// * `row` - The row.
+    ///
+    /// # Returns
+    /// The grid line.
+    fn line_of(&self, row: usize) -> Line {
+        Line(signed(row - self.base) - signed(self.term.grid().history_size()))
+    }
+
+    /// Counts the rows from the last clear to the cursor.
+    ///
+    /// # Returns
+    /// The cursor's row.
+    fn cursor_row(&self) -> usize {
+        let line = self.term.grid().cursor.point.line.0;
+        self.base + self.term.grid().history_size() + usize::try_from(line).unwrap_or(0)
+    }
+}
+
+/// Adds lines to a block, joining the first when the block ended in the middle of a line.
+///
+/// # Arguments
+/// * `running` - The block.
+/// * `lines` - The lines.
+fn append(running: &mut Running, lines: Vec<String>) {
+    let mut lines = lines.into_iter();
+    if running.open
+        && let (Some(last), Some(first)) = (running.lines.last_mut(), lines.next())
+    {
+        last.push_str(&first);
+    }
+    running.open = false;
+    running.lines.extend(lines);
+}
+
+/// Drops empty lines at the end.
+///
+/// # Arguments
+/// * `lines` - The lines.
+fn trim_end(lines: &mut Vec<String>) {
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+}
+
+/// Tells whether a cmd line runs a batch file.
+///
+/// # Arguments
+/// * `command` - The command text.
+///
+/// # Returns
+/// True for `call` and for names ending in `.bat` or `.cmd`.
+fn runs_batch(command: &str) -> bool {
+    let command = command.to_ascii_lowercase();
+    command.split_whitespace().any(|word| {
+        let word = word.trim_matches('"');
+        word == "call" || word.ends_with(".bat") || word.ends_with(".cmd")
+    })
+}
+
+/// Converts a row count to a grid offset.
+///
+/// # Arguments
+/// * `count` - The count.
+///
+/// # Returns
+/// The same number, signed.
+fn signed(count: usize) -> i32 {
+    i32::try_from(count).unwrap_or(i32::MAX)
+}
+
+/// Converts a pane size to the grid's own type.
+///
+/// # Arguments
+/// * `size` - Columns and rows.
+///
+/// # Returns
+/// The size.
+fn sized(size: (u16, u16)) -> Size {
+    Size {
+        columns: usize::from(size.0),
+        rows: usize::from(size.1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NONCE: &str = "ab";
+
+    fn mark(kind: char, payload: &str) -> String {
+        let payload = if kind.is_ascii_uppercase() {
+            crate::scanner::encode_hex(payload.as_bytes())
+        } else {
+            payload.to_string()
+        };
+        format!("\x1b]7777;{NONCE};{kind};{payload}\x07")
+    }
+
+    fn prompt(folder: &str) -> String {
+        format!("{}{folder}>{}", mark('p', folder), mark('b', ""))
+    }
+
+    fn screen(shell: Family) -> Screen {
+        let mut screen = Screen::new(shell, NONCE, (40, 6));
+        screen.feed(format!("{}{CLEAR}", mark('R', "")).as_bytes());
+        if shell == Family::Cmd {
+            screen.feed(format!("\r\n{}", prompt("C:\\a;b")).as_bytes());
+        } else {
+            screen.feed(format!("{}{CLEAR}", mark('B', "")).as_bytes());
+        }
+        assert_eq!(screen.phase, Phase::Editing);
+        screen
+    }
+
+    fn later(milliseconds: u64) -> Instant {
+        Instant::now() + Duration::from_millis(milliseconds)
+    }
+
+    fn start(screen: &mut Screen, text: &str) {
+        screen.submit(text);
+        let echo = format!("%RUSTLE_C%{text}\r\n");
+        screen.feed(format!("{echo}{}{RESET}{CLEAR}\r\n", mark('C', "")).as_bytes());
+    }
+
+    fn answer(screen: &mut Screen, code: i32) {
+        let echo = "echo %RUSTLE_D%%errorlevel%%RUSTLE_E%\r\n";
+        let code = mark('d', &code.to_string());
+        screen.feed(format!("{echo}{code}{RESET}{CLEAR}\r\n\r\n").as_bytes());
+        screen.feed(prompt("C:\\").as_bytes());
+    }
+
+    #[test]
+    fn powershell_output_becomes_one_block_and_leaves_an_empty_grid() {
+        let mut screen = screen(Family::PowerShell);
+        screen.submit("dir");
+        screen.feed(format!("\r\n{}{CLEAR}", mark('C', "dir")).as_bytes());
+        for row in 0..20 {
+            screen.feed(format!("row {row}\r\n").as_bytes());
+        }
+        screen.feed(format!("{}{RESET}{CLEAR}", mark('D', "3")).as_bytes());
+        screen.feed(format!("{}{CLEAR}\r", mark('B', "")).as_bytes());
+        assert_eq!(screen.blocks.len(), 1);
+        assert_eq!(screen.blocks[0].lines.len(), 20);
+        assert_eq!(screen.blocks[0].exit, Some(3));
+        assert_eq!(screen.picture().cursor, (0, 0));
+        assert!(screen.picture().rows.iter().all(String::is_empty));
+    }
+
+    #[test]
+    fn cmd_ends_a_block_with_the_hidden_line() {
+        let mut screen = screen(Family::Cmd);
+        assert_eq!(screen.folder, "C:\\a;b");
+        start(&mut screen, "echo hi");
+        screen.feed(format!("hi\r\n\r\n{}", prompt("C:\\")).as_bytes());
+        assert!(screen.holds_keys());
+        assert_eq!(screen.tick(later(10)), None);
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+        answer(&mut screen, 5);
+        assert_eq!(screen.phase, Phase::Editing);
+        assert_eq!(screen.blocks.len(), 1);
+        assert_eq!(screen.blocks[0].lines, ["hi"]);
+        assert_eq!(screen.blocks[0].exit, Some(5));
+    }
+
+    #[test]
+    fn a_batch_line_is_not_the_end() {
+        let mut screen = screen(Family::Cmd);
+        start(&mut screen, "loud.bat");
+        screen.feed(format!("{}echo one\r\none\r\n", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(500)), None);
+        screen.feed(format!("\r\n{}typed", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(100)), None);
+        assert_eq!(screen.tick(later(200)), Some(Action::AskCode));
+        answer(&mut screen, 0);
+        assert_eq!(screen.blocks[0].lines, ["C:\\>echo one", "one"]);
+    }
+
+    #[test]
+    fn a_line_cmd_cannot_parse_becomes_a_failed_block() {
+        let mut screen = screen(Family::Cmd);
+        screen.submit("if");
+        let echo = "%RUSTLE_C%if\r\nThe syntax of the command is incorrect.\r\n\r\n";
+        screen.feed(format!("{echo}{}", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+        answer(&mut screen, 0);
+        assert_eq!(screen.blocks.len(), 1);
+        assert_eq!(
+            screen.blocks[0].lines,
+            ["The syntax of the command is incorrect."]
+        );
+        assert!(screen.blocks[0].failed);
+    }
+
+    #[test]
+    fn without_the_hidden_line_rows_are_stored_once() {
+        let mut screen = screen(Family::Cmd);
+        screen.hidden_line = false;
+        for text in ["one", "two"] {
+            start(&mut screen, &format!("echo {text}"));
+            screen.feed(format!("{text}\r\n\r\n{}", prompt("C:\\")).as_bytes());
+            assert_eq!(screen.tick(later(60)), Some(Action::Release));
+        }
+        assert_eq!(screen.blocks.len(), 2);
+        assert_eq!(screen.blocks[1].lines, ["two"]);
+        assert_eq!(screen.blocks[1].exit, None);
+    }
+
+    #[test]
+    fn a_late_answer_still_ends_the_open_block() {
+        let mut screen = screen(Family::Cmd);
+        start(&mut screen, "slow");
+        screen.feed(format!("out\r\n\r\n{}", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+        assert_eq!(screen.tick(later(700)), None);
+        assert_eq!(screen.phase, Phase::Running);
+        answer(&mut screen, 2);
+        assert_eq!(screen.blocks[0].lines, ["out"]);
+        assert_eq!(screen.blocks[0].exit, Some(2));
+    }
+
+    #[test]
+    fn a_program_killed_in_full_screen_leaves_no_mode_and_keeps_its_rows() {
+        let mut screen = screen(Family::Cmd);
+        start(&mut screen, "vim");
+        screen.feed(b"above\r\n\x1b[?1049h\x1b[?1000h\x1b[?25lfull");
+        screen.feed(format!("\r\n{}", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+        answer(&mut screen, 1);
+        assert_eq!(screen.blocks[0].lines, ["above"]);
+        assert!(screen.leftover_modes().is_empty());
+    }
+
+    #[test]
+    fn growing_the_window_pulls_nothing_back() {
+        let mut screen = screen(Family::PowerShell);
+        screen.submit("many");
+        screen.feed(format!("{}{CLEAR}", mark('C', "many")).as_bytes());
+        for row in 0..20 {
+            screen.feed(format!("row {row}\r\n").as_bytes());
+            if row == 12 {
+                let before = screen.picture();
+                screen.resize((40, 12));
+                let after = screen.picture();
+                assert_eq!(after.cursor, before.cursor);
+                assert_eq!(after.rows[..6], before.rows[..]);
+                screen.resize((40, 6));
+            }
+        }
+        screen.feed(format!("{}{RESET}{CLEAR}", mark('D', "0")).as_bytes());
+        let wanted: Vec<String> = (0..20).map(|row| format!("row {row}")).collect();
+        assert_eq!(screen.blocks[0].lines, wanted);
+    }
+}

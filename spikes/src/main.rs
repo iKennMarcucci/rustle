@@ -1,19 +1,123 @@
+#[cfg(windows)]
+mod cmdline;
+#[cfg(windows)]
+mod console;
+#[cfg(windows)]
+mod emit;
+#[cfg(windows)]
+mod host;
 mod log;
+#[cfg(windows)]
+mod order;
+#[cfg(windows)]
+mod pane;
+#[cfg(windows)]
+mod powershell;
+mod report;
+#[cfg(any(windows, test))]
+mod scanner;
+#[cfg(any(windows, test))]
+mod screen;
+#[cfg(windows)]
+mod screens;
+#[cfg(any(windows, test))]
+mod shells;
+mod sqlite;
+#[cfg(any(windows, test))]
+mod stream;
+#[cfg(feature = "window")]
 mod window;
 
 /// Runs the check named on the command line; the window without one.
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let seconds = args
-        .iter()
-        .position(|arg| arg == "--seconds")
-        .and_then(|at| args.get(at + 1))
-        .and_then(|text| text.parse().ok());
-    match args.first().map(String::as_str) {
-        Some("window") | None => window::run(seconds),
-        Some(other) => {
-            log::line(&format!("unknown check {other}"));
-            std::process::exit(2);
+    let code = match args.first().map(String::as_str) {
+        #[cfg(feature = "window")]
+        Some("window") | None => {
+            window::run(option(&args, "--seconds").and_then(|text| text.parse().ok()));
+            0
         }
+        Some("sqlite") => sqlite::run(),
+        #[cfg(windows)]
+        Some(name) => terminal(name, &args),
+        #[cfg(not(windows))]
+        Some(name) => unknown(name),
+        #[cfg(not(feature = "window"))]
+        None => unknown("window"),
+    };
+    std::process::exit(code);
+}
+
+/// Finds the value that follows an option.
+///
+/// # Arguments
+/// * `args` - The command line.
+/// * `name` - The option.
+///
+/// # Returns
+/// The next argument, or `None`.
+#[cfg(any(windows, feature = "window"))]
+fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    let at = args.iter().position(|arg| arg == name)?;
+    args.get(at + 1).map(String::as_str)
+}
+
+/// Says that a check does not exist.
+///
+/// # Arguments
+/// * `name` - What was asked.
+///
+/// # Returns
+/// The exit code for a wrong command line.
+fn unknown(name: &str) -> i32 {
+    log::line(&format!("unknown check {name}"));
+    2
+}
+
+/// Runs a check that needs a console host, or one of the small programs those checks start.
+///
+/// # Arguments
+/// * `name` - The check.
+/// * `args` - The command line.
+///
+/// # Returns
+/// The process exit code.
+#[cfg(windows)]
+fn terminal(name: &str, args: &[String]) -> i32 {
+    use std::path::{Path, PathBuf};
+
+    let host = match option(args, "--host") {
+        Some("inbox") => None,
+        Some(folder) => Some(PathBuf::from(folder)),
+        None => std::env::current_exe().ok().and_then(|exe| {
+            exe.parent()
+                .map(|folder| folder.join("conpty\\1.25.261221001"))
+        }),
+    };
+    let host = host.as_deref();
+    let shell = option(args, "--shell").and_then(shells::Program::named);
+    let count = |standard| {
+        option(args, "--count")
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(standard)
+    };
+    let part = option(args, "--part").unwrap_or("cases");
+    let result = match (name, shell, args) {
+        ("emit", _, [_, rest @ ..]) => emit::run(rest),
+        ("probe", _, [_, path, id]) => console::probe(path, id).map(|()| 0),
+        ("watch", _, [_, pid]) => console::serve(pid.parse().unwrap_or(0)).map(|()| 0),
+        ("order", ..) => order::run(host, count(10_000)),
+        ("screens", Some(shell), _) => screens::run(host, shell, count(200)),
+        ("powershell", Some(shell), _) => powershell::run(host, shell, count(500)),
+        ("cmd", ..) => cmdline::run(host, part, count(1_000)),
+        _ => return unknown(name),
+    };
+    let folder = std::env::temp_dir().join(format!("rustle-check-{}", std::process::id()));
+    if Path::new(&folder).exists() {
+        let _ = std::fs::remove_dir_all(&folder);
     }
+    result.unwrap_or_else(|error| {
+        log::line(&format!("FAIL  {name}: {error}"));
+        1
+    })
 }

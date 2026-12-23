@@ -6,9 +6,38 @@ publish = false
 
 [workspace]
 
+[features]
+default = ["window"]
+window = ["dep:gpui", "dep:gpui_platform"]
+
 [dependencies]
-gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"], optional = true }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"], optional = true }
+
+[dev-dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
 
 [profile.release]
 opt-level = "s"

@@ -1,0 +1,483 @@
+use std::io::{BufRead, BufReader, Result, Write};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use crate::console::HostView;
+use crate::host::{Pty, Spec};
+use crate::screen::{Action, Block, Family, Phase, Screen};
+use crate::shells::{self, Program, Request};
+
+pub const LIMIT: Duration = Duration::from_secs(20);
+const TICK: Duration = Duration::from_millis(5);
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+static PANES: AtomicU32 = AtomicU32::new(0);
+
+pub struct Start<'a> {
+    pub host: Option<&'a Path>,
+    pub program: Program,
+    pub path: Option<&'a Path>,
+    pub folder: &'a Path,
+    pub size: (u16, u16),
+    pub before: &'a str,
+    pub env: &'a [(String, String)],
+    pub profile: bool,
+    pub job: bool,
+}
+
+struct Prober {
+    child: Child,
+    answers: Receiver<String>,
+}
+
+pub struct Pane {
+    pub pty: Pty,
+    pub screen: Screen,
+    pub record: Vec<u8>,
+    pub mute: bool,
+    pub cursor_questions: usize,
+    pub size: (u16, u16),
+    pub closed: bool,
+    pub returned: Vec<u8>,
+    pub prefix: bool,
+    pub key: Vec<u8>,
+    run_file: PathBuf,
+    prober: Option<Prober>,
+}
+
+impl<'a> Start<'a> {
+    /// Describes a pane with a standard size and nothing special.
+    ///
+    /// # Arguments
+    /// * `host` - The bundled host's folder, or `None` for the inbox one.
+    /// * `program` - The shell.
+    /// * `folder` - The working folder.
+    ///
+    /// # Returns
+    /// The description.
+    pub fn new(host: Option<&'a Path>, program: Program, folder: &'a Path) -> Self {
+        Self {
+            host,
+            program,
+            path: None,
+            folder,
+            size: (100, 24),
+            before: "",
+            env: &[],
+            profile: false,
+            job: false,
+        }
+    }
+
+    /// Starts the shell and waits for its first prompt.
+    ///
+    /// # Returns
+    /// The pane, ready for a command.
+    ///
+    /// # Errors
+    /// Returns the system error, or a message when no prompt comes.
+    pub fn open(&self) -> Result<Pane> {
+        let mut pane = self.launch()?;
+        if pane.wait(LIMIT, |screen| screen.phase == Phase::Editing) {
+            Ok(pane)
+        } else {
+            let shown = pane.screen.picture().rows.join("\n");
+            Err(std::io::Error::other(format!(
+                "no prompt from {:?}, it shows:\n{shown}",
+                self.program
+            )))
+        }
+    }
+
+    /// Starts the shell without waiting for it.
+    ///
+    /// # Returns
+    /// The pane.
+    ///
+    /// # Errors
+    /// Returns the system error.
+    pub fn launch(&self) -> Result<Pane> {
+        let number = PANES.fetch_add(1, Ordering::Relaxed);
+        let nonce = shells::nonce(number);
+        let scripts = std::env::temp_dir().join(format!("rustle-check-{}", std::process::id()));
+        std::fs::create_dir_all(&scripts)?;
+        let run_file = scripts.join(format!("run-{number}"));
+        let path = self
+            .path
+            .map_or_else(|| self.program.path(), Path::to_path_buf);
+        let launch = shells::launch(&Request {
+            program: self.program,
+            path: &path,
+            nonce: &nonce,
+            scripts: &scripts,
+            run_file: &run_file,
+            before: self.before,
+            profile: self.profile,
+        })?;
+        let mut env = launch.env;
+        env.extend_from_slice(self.env);
+        let pty = Pty::start(
+            self.host,
+            &Spec {
+                command_line: &launch.command_line,
+                folder: self.folder,
+                env: &env,
+                size: self.size,
+                job: self.job,
+            },
+        )?;
+        Ok(Pane {
+            pty,
+            screen: Screen::new(self.program.shell(), &nonce, self.size),
+            record: Vec::new(),
+            mute: false,
+            cursor_questions: 0,
+            size: self.size,
+            closed: false,
+            returned: Vec::new(),
+            prefix: true,
+            key: shells::POWERSHELL_KEY.to_vec(),
+            run_file,
+            prober: None,
+        })
+    }
+}
+
+impl Pane {
+    /// Handles the next output, or lets time pass.
+    ///
+    /// # Arguments
+    /// * `until` - When to give up.
+    pub fn pump(&mut self, until: Instant) {
+        let left = until.saturating_duration_since(Instant::now());
+        let wait = if self.screen.shell == Family::Cmd {
+            left.min(TICK)
+        } else {
+            left
+        };
+        match self.pty.output.recv_timeout(wait) {
+            Ok((_, bytes)) => {
+                self.record.extend_from_slice(&bytes);
+                for reply in self.screen.feed(&bytes) {
+                    let position = reply.starts_with("\x1b[") && reply.ends_with('R');
+                    self.cursor_questions += usize::from(position);
+                    if !(position && self.mute) {
+                        let _ = self.pty.write(reply.as_bytes());
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                self.closed = true;
+                std::thread::sleep(left.min(TICK));
+            }
+        }
+        match self.screen.tick(Instant::now()) {
+            Some(Action::AskCode) => {
+                self.returned.append(&mut self.screen.held);
+                let _ = self.pty.write(&shells::ask_code());
+            }
+            Some(Action::Release) => self.returned.append(&mut self.screen.held),
+            None if !self.screen.held.is_empty() && !self.screen.holds_keys() => {
+                let held = std::mem::take(&mut self.screen.held);
+                let _ = self.pty.write(&held);
+            }
+            None => {}
+        }
+    }
+
+    /// Handles output until a condition holds.
+    ///
+    /// # Arguments
+    /// * `limit` - The longest wait.
+    /// * `holds` - The condition.
+    ///
+    /// # Returns
+    /// False when time ran out or the shell closed.
+    pub fn wait(&mut self, limit: Duration, holds: impl Fn(&Screen) -> bool) -> bool {
+        let until = Instant::now() + limit;
+        while !holds(&self.screen) {
+            if Instant::now() >= until || self.closed {
+                return false;
+            }
+            self.pump(until);
+        }
+        true
+    }
+
+    /// Handles output for a time, whatever comes.
+    ///
+    /// # Arguments
+    /// * `time` - How long.
+    pub fn idle(&mut self, time: Duration) {
+        self.wait(time, |_| false);
+    }
+
+    /// Sends a command from the editor.
+    ///
+    /// # Arguments
+    /// * `text` - The command text.
+    pub fn submit(&mut self, text: &str) {
+        self.screen.submit(text);
+        let keys = match self.screen.shell {
+            Family::Cmd if !self.prefix => [shells::ESCAPE_KEY, text.as_bytes(), b"\r"].concat(),
+            shell => {
+                let keys = shells::deliver(shell, text, &self.run_file).unwrap_or_default();
+                if shell == Family::PowerShell {
+                    self.key.clone()
+                } else {
+                    keys
+                }
+            }
+        };
+        let _ = self.pty.write(&keys);
+    }
+
+    /// Types keys the way the pane does while a program runs.
+    ///
+    /// # Arguments
+    /// * `bytes` - The keys; Ctrl+C is never held.
+    pub fn press(&mut self, bytes: &[u8]) {
+        if self.screen.holds_keys() && bytes != b"\x03" {
+            self.screen.held.extend_from_slice(bytes);
+        } else {
+            let _ = self.pty.write(bytes);
+        }
+    }
+
+    /// Runs a command and waits for the next prompt.
+    ///
+    /// # Arguments
+    /// * `text` - The command text.
+    ///
+    /// # Returns
+    /// The blocks it produced, or what was on screen when no prompt came.
+    pub fn run(&mut self, text: &str) -> std::result::Result<Vec<Block>, String> {
+        self.run_for(text, LIMIT)
+    }
+
+    /// Runs a command that may take long.
+    ///
+    /// # Arguments
+    /// * `text` - The command text.
+    /// * `limit` - The longest wait.
+    ///
+    /// # Returns
+    /// The blocks it produced, or what was on screen when no prompt came.
+    pub fn run_for(
+        &mut self,
+        text: &str,
+        limit: Duration,
+    ) -> std::result::Result<Vec<Block>, String> {
+        let before = self.screen.blocks.len();
+        self.submit(text);
+        self.finish(before, limit)
+    }
+
+    /// Waits for the prompt after a submission.
+    ///
+    /// # Arguments
+    /// * `before` - How many blocks there were.
+    /// * `limit` - The longest wait.
+    ///
+    /// # Returns
+    /// The new blocks, or what was on screen when no prompt came.
+    pub fn finish(
+        &mut self,
+        before: usize,
+        limit: Duration,
+    ) -> std::result::Result<Vec<Block>, String> {
+        if !self.wait(limit, |screen| screen.phase == Phase::Editing) {
+            let phase = self.screen.phase;
+            let rows = self.screen.picture().rows;
+            let shown: Vec<&String> = rows.iter().filter(|row| !row.is_empty()).collect();
+            return Err(format!("no prompt, {phase:?}, screen {shown:?}"));
+        }
+        let start = before.min(self.screen.blocks.len());
+        Ok(self.screen.blocks[start..].to_vec())
+    }
+
+    /// Changes the size on both sides, Rustle's first.
+    ///
+    /// # Arguments
+    /// * `size` - Columns and rows.
+    pub fn resize(&mut self, size: (u16, u16)) {
+        self.size = size;
+        self.screen.resize(size);
+        self.pty.resize(size);
+    }
+
+    /// Reads the console host's own idea of the screen from outside.
+    ///
+    /// # Arguments
+    /// * `mute` - True to leave the host's cursor question unanswered, so it shows its own cursor.
+    ///
+    /// # Returns
+    /// The host's view, or `None` when it cannot be read.
+    pub fn host_view(&mut self, mute: bool) -> Option<HostView> {
+        if self.prober.is_none() {
+            self.prober = Prober::start(self.pty.pid).ok();
+        }
+        self.mute = mute;
+        let mut answer = None;
+        if let Some(prober) = self.prober.as_mut()
+            && let Some(requests) = prober.child.stdin.as_mut()
+            && requests.write_all(b"look\n").is_ok()
+        {
+            let until = Instant::now() + LIMIT;
+            while answer.is_none() && Instant::now() < until {
+                self.pump(Instant::now() + TICK);
+                answer = self
+                    .prober
+                    .as_ref()
+                    .and_then(|prober| prober.answers.try_recv().ok());
+            }
+        }
+        self.mute = false;
+        HostView::decode(&answer?)
+    }
+
+    /// Compares both screens now, at rest.
+    ///
+    /// # Arguments
+    /// * `mute` - True to compare the host's own cursor.
+    ///
+    /// # Returns
+    /// `None` when they are equal, else both.
+    pub fn difference(&mut self, mute: bool) -> Option<String> {
+        let Some(view) = self.host_view(mute) else {
+            return Some("the host's screen could not be read".to_string());
+        };
+        let own = self.screen.picture();
+        (own != view.picture).then(|| describe(&own, &view))
+    }
+}
+
+impl Drop for Pane {
+    /// Ends the watcher before the console closes.
+    fn drop(&mut self) {
+        if let Some(prober) = self.prober.as_mut() {
+            let _ = prober.child.kill();
+            let _ = prober.child.wait();
+        }
+    }
+}
+
+impl Prober {
+    /// Starts the process that reads a pane's console from outside.
+    ///
+    /// # Arguments
+    /// * `pid` - A process of the pane.
+    ///
+    /// # Returns
+    /// The watcher, attached.
+    ///
+    /// # Errors
+    /// Returns the system error.
+    fn start(pid: u32) -> Result<Self> {
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["watch", &pid.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+        let output = child
+            .stdout
+            .take()
+            .ok_or_else(|| std::io::Error::other("no output pipe"))?;
+        let (sender, answers) = mpsc::channel();
+        let (ready, attached) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if line == "ready" {
+                    let _ = ready.send(());
+                    continue;
+                }
+                text.push_str(&line);
+                text.push('\n');
+                if line == "end" && sender.send(std::mem::take(&mut text)).is_err() {
+                    break;
+                }
+            }
+        });
+        attached
+            .recv_timeout(LIMIT)
+            .map_err(std::io::Error::other)?;
+        Ok(Self { child, answers })
+    }
+}
+
+/// Puts two different screens side by side.
+///
+/// # Arguments
+/// * `own` - Rustle's screen.
+/// * `view` - The host's.
+///
+/// # Returns
+/// The cursors and the rows that differ.
+pub fn describe(own: &crate::screen::Picture, view: &HostView) -> String {
+    let rows: Vec<String> = (0..own.rows.len().max(view.picture.rows.len()))
+        .filter(|row| own.rows.get(*row) != view.picture.rows.get(*row))
+        .take(4)
+        .map(|row| {
+            format!(
+                "row {row}: {:?} against {:?}",
+                own.rows.get(row),
+                view.picture.rows.get(row)
+            )
+        })
+        .collect();
+    format!(
+        "cursor {:?} against {:?}; {}",
+        own.cursor,
+        view.picture.cursor,
+        rows.join("; ")
+    )
+}
+
+/// Creates a folder with the files and the git history the checks use.
+///
+/// # Arguments
+/// * `name` - The folder's name.
+///
+/// # Returns
+/// Its path.
+///
+/// # Errors
+/// Returns the file or git error.
+pub fn fixture(name: &str) -> Result<PathBuf> {
+    let folder = std::env::temp_dir()
+        .join(format!("rustle-check-{}", std::process::id()))
+        .join(name);
+    std::fs::create_dir_all(folder.join("sub"))?;
+    std::fs::write(folder.join("three.txt"), "one\r\ntwo\r\nthree\r\n")?;
+    let git = |args: &[&str]| -> Result<()> {
+        let output = Command::new("git")
+            .args(["-c", "user.name=check", "-c", "user.email=check@localhost"])
+            .args(args)
+            .current_dir(&folder)
+            .output()?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ))
+        }
+    };
+    git(&["init", "--quiet"])?;
+    for number in 1..=3 {
+        git(&[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            &format!("commit {number}"),
+        ])?;
+    }
+    Ok(folder)
+}
