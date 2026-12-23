@@ -1,12 +1,10 @@
 use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::sys;
+use crate::sys::{self, Hidden};
 
 const POLL: Duration = Duration::from_millis(5);
 
@@ -18,7 +16,7 @@ pub struct Capture<'a> {
     pub limit: usize,
 }
 
-/// Runs a short command without a terminal and returns its output, killing its whole process group at the deadline.
+/// Runs a short command without a terminal and returns its output, killing its whole process tree at the deadline.
 ///
 /// # Arguments
 /// * `request` - The command line, folder, extra environment, deadline and output cap.
@@ -26,35 +24,27 @@ pub struct Capture<'a> {
 /// # Returns
 /// The output of a successful run, or the first `limit` bytes of a longer one; `None` on failure or timeout.
 pub fn capture(request: &Capture<'_>) -> Option<Vec<u8>> {
-    let (program, args) = request.argv.split_first()?;
     let started = Instant::now();
-    let mut child = Command::new(program)
-        .args(args)
-        .current_dir(request.cwd)
-        .envs(request.env.iter().map(|(key, value)| (key, value)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .ok()?;
-    let group = i32::try_from(child.id()).ok()?;
-    let stdout = child.stdout.take()?;
+    let Hidden {
+        output,
+        mut child,
+        tree,
+    } = sys::spawn_hidden(request).ok()?;
     let limit = u64::try_from(request.limit).unwrap_or(u64::MAX);
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
-        let mut output = Vec::new();
-        let read = stdout.take(limit).read_to_end(&mut output).is_ok();
-        sender.send(read.then_some(output)).ok();
+        let mut bytes = Vec::new();
+        let read = output.take(limit).read_to_end(&mut bytes).is_ok();
+        sender.send(read.then_some(bytes)).ok();
     });
     let deadline = started + request.timeout;
     let success = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
+            Ok(Some(code)) => break code == 0,
             Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
             _ => {
-                sys::signal_group(group, libc::SIGKILL).ok();
-                child.wait().ok();
+                tree.kill().ok();
+                child.wait();
                 break false;
             }
         }
@@ -63,7 +53,7 @@ pub fn capture(request: &Capture<'_>) -> Option<Vec<u8>> {
     let output = match receiver.recv_timeout(remaining) {
         Ok(output) => output,
         Err(_) => {
-            sys::signal_group(group, libc::SIGKILL).ok();
+            tree.kill().ok();
             receiver.recv().ok().flatten()
         }
     }?;

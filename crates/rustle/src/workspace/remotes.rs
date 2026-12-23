@@ -992,8 +992,8 @@ impl Workspace {
             env,
             cwd: plan.cwd,
             title: plan.title,
-            spawned: Box::new(move |pid| {
-                if let Some(broker) = attach.upgrade() {
+            spawned: Box::new(move |pty| {
+                if let (Some(broker), Ok(pid)) = (attach.upgrade(), i32::try_from(pty.pid())) {
                     broker.attach(id, pid);
                 }
             }),

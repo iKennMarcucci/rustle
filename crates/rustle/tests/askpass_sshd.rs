@@ -540,7 +540,7 @@ impl Harness {
             },
         )
         .unwrap();
-        self.broker.attach(id, pty.pid());
+        self.broker.attach(id, i32::try_from(pty.pid()).unwrap());
         Session {
             id,
             token,
