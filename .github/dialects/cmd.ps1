@@ -7,18 +7,17 @@ foreach ($name in 'foo', 'bar', 'baz', 'qux', 'bad', 'git', 'npm', 'my tool', 'f
 }
 $newline = [string][char]0x2424
 $tab = [string][char]0x2409
-$log = Join-Path $root 'log.txt'
+$count = 0
 $result = foreach ($line in [IO.File]::ReadAllLines($Lines)) {
     if (-not $line.StartsWith('T ')) { continue }
     $text = $line.Substring(2).Replace($newline, "`r`n").Replace($tab, "`t")
-    $work = Join-Path $root 'work'
-    Set-Location $root
-    if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+    $count++
+    $work = Join-Path $root "work$count"
     New-Item -ItemType Directory -Force (Join-Path $work 'my dir'), (Join-Path $work 'sub') | Out-Null
     [IO.File]::WriteAllText((Join-Path $work 'a.txt'), "one two`r`n")
     Copy-Item $Probe (Join-Path $work 'sub\bar.exe')
     Copy-Item $Probe (Join-Path $work 'foo.exe')
-    if (Test-Path $log) { Remove-Item $log }
+    $log = Join-Path $root "log$count.txt"
     $start = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\cmd.exe", '/d')
     $start.WorkingDirectory = $work
     $start.UseShellExecute = $false
