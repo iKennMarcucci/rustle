@@ -7,11 +7,13 @@ mod corpus;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use corpus::{CMD, Entry, POWERSHELL, entries, show, squeeze};
-use rustle_shell::{CMD_BUILTINS, Language, analyze};
+use rustle_shell::{
+    CMD_BUILTINS, CommandIndex, Language, PathExt, PathScanner, ShellKind, ShellMetadata, analyze,
+};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 const NOT_FOUND: &str = "is not recognized as an internal or external command";
@@ -229,4 +231,78 @@ fn cmd_finds_its_own_commands_with_text_glued_to_them() {
     for name in CMD_BUILTINS {
         assert!(!bench.run(&format!("{name} /?")).missing, "{name}");
     }
+}
+
+struct Folder;
+
+impl PathScanner for Folder {
+    fn executables(&self, directory: &Path) -> Vec<String> {
+        fs::read_dir(directory)
+            .unwrap()
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect()
+    }
+
+    fn is_directory(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+}
+
+#[test]
+fn both_shells_find_the_files_the_index_knows() {
+    let folder = std::env::temp_dir().join(format!("rustle-pathext-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    for file in [
+        "alpha.cmd",
+        "beta.bat",
+        "gamma.txt",
+        "delta.ps1",
+        "epsilon",
+        "my.tool.cmd",
+    ] {
+        fs::write(folder.join(file), "").unwrap();
+    }
+    let metadata = ShellMetadata {
+        path: folder.to_str().unwrap().to_string(),
+        ..ShellMetadata::default()
+    };
+    let endings = ".COM;.EXE;.BAT;.CMD";
+    let index = |kind| CommandIndex::windows(kind, &metadata, PathExt::parse(endings), &Folder);
+    let (cmd, powershell) = (index(ShellKind::Cmd), index(ShellKind::PowerShell));
+    let system = std::env::var("SystemRoot").unwrap();
+    for name in [
+        "alpha",
+        "ALPHA",
+        "alpha.cmd",
+        "beta",
+        "beta.BAT",
+        "gamma",
+        "delta",
+        "delta.ps1",
+        "epsilon",
+        "my.tool",
+        "my",
+    ] {
+        let run = |program: &str, arguments: &[&str]| {
+            Command::new(program)
+                .args(arguments)
+                .env("PATH", &folder)
+                .env("PATHEXT", endings)
+                .output()
+                .unwrap()
+        };
+        if !name.contains(".ps1") {
+            let output = run(&format!("{system}\\System32\\cmd.exe"), &["/d", "/c", name]);
+            let missing = String::from_utf8_lossy(&output.stderr).contains(NOT_FOUND);
+            assert_eq!(cmd.knows(name), !missing, "cmd {name}");
+        }
+        let question = format!("[bool](Get-Command '{name}' -ErrorAction Ignore)");
+        let output = run(
+            &format!("{system}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+            &["-NoProfile", "-NonInteractive", "-Command", &question],
+        );
+        let found = String::from_utf8_lossy(&output.stdout).trim() == "True";
+        assert_eq!(powershell.knows(name), found, "PowerShell {name}");
+    }
+    fs::remove_dir_all(&folder).unwrap();
 }
