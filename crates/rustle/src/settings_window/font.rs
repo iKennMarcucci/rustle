@@ -159,7 +159,9 @@ impl SettingsView {
                 .control(picker)
                 .into_any_element(),
             SettingRow::new(cx.tr(Text::FontSizeLabel))
-                .description(cx.tr(Text::FontSizeDescription))
+                .when_some(SettingsCenter::font_size_shortcuts(cx), |row, text| {
+                    row.description(text)
+                })
                 .control(
                     Slider::new("settings-font-size", font.size, SIZE_RANGE)
                         .label(cx.tr(Text::FontSizeLabel))

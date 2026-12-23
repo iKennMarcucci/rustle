@@ -11,6 +11,7 @@ use rustle_config::{DiskConfig, RealFs};
 use rustle_core::config::{FileProblem, Stamp, StoreError, StoredTheme, WindowState};
 use rustle_core::config_text::{missing_font, problems_summary, store_error, theme_fallback};
 use rustle_core::dirs::AppDirs;
+use rustle_core::format;
 use rustle_core::keymap::Keymap;
 use rustle_core::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
 use rustle_core::settings::{AppearanceSettings, DARK_THEME, LIGHT_THEME, SettingChange, Settings};
@@ -158,6 +159,22 @@ impl SettingsCenter {
     /// The label, or `None` when the command has no shortcut.
     pub fn shortcut_label(cx: &App, id: &str) -> Option<SharedString> {
         Self::keymap(cx).label(id).map(SharedString::from)
+    }
+
+    /// Says which shortcuts change the font size, as the user has them now.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The sentence, or `None` when no shortcut does.
+    pub fn font_size_shortcuts(cx: &App) -> Option<String> {
+        let label = |id| Self::keymap(cx).label(id);
+        format::font_size_shortcuts(
+            cx.language(),
+            label("view.zoom_in").as_deref(),
+            label("view.zoom_out").as_deref(),
+        )
     }
 
     /// Gives the entries of `keymap.toml` that were skipped.

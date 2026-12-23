@@ -353,6 +353,24 @@ impl Channel {
     }
 }
 
+impl ResizeState {
+    /// Resizes the grid and the program's terminal, and records it in the frame trace.
+    ///
+    /// # Arguments
+    /// * `size` - The new grid size.
+    /// * `terminal` - The grid.
+    /// * `channel` - The program, once it runs.
+    fn apply(&mut self, size: GridSize, terminal: &SharedTerminal, channel: Option<&Channel>) {
+        terminal.lock().resize(size);
+        if let Some(channel) = channel {
+            channel.resize(size);
+        }
+        trace::frame(format_args!("resize {}x{}", size.columns, size.rows));
+        self.applied = Some(size);
+        self.applied_at = Some(Instant::now());
+    }
+}
+
 impl TerminalPane {
     /// Creates a pane; the shell starts once the first layout gives it a size.
     ///
@@ -919,10 +937,7 @@ impl TerminalPane {
         self.layout = Some(layout);
         let size = layout.grid_size();
         if self.status == PaneStatus::Starting && self.channel.is_none() {
-            self.terminal.lock().resize(size);
-            trace::frame(format_args!("resize {}x{}", size.columns, size.rows));
-            self.resize.applied = Some(size);
-            self.resize.applied_at = Some(Instant::now());
+            self.resize.apply(size, &self.terminal, None);
             self.spawn(size, cx);
             return;
         }
@@ -980,15 +995,10 @@ impl TerminalPane {
 
     /// Resizes the terminal grid and the PTY to the pending size.
     fn apply_pending_resize(&mut self) {
-        let Some(size) = self.resize.pending.take() else {
-            return;
-        };
-        self.terminal.lock().resize(size);
-        if let Some(channel) = &self.channel {
-            channel.resize(size);
+        if let Some(size) = self.resize.pending.take() {
+            self.resize
+                .apply(size, &self.terminal, self.channel.as_ref());
         }
-        self.resize.applied = Some(size);
-        self.resize.applied_at = Some(Instant::now());
     }
 
     /// Starts the login shell and the task that turns PTY output into redraws.
@@ -3218,5 +3228,49 @@ impl Render for TerminalPane {
             .children(toggle)
             .children(banner)
             .children(menu)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustle_core::theme::Appearance;
+
+    use super::*;
+
+    #[test]
+    fn every_applied_size_reaches_the_grid_and_the_frame_trace() {
+        if std::env::var_os(trace::FRAMES_VARIABLE).is_some() {
+            let palette = palette(&Theme::builtin(Appearance::Dark));
+            let terminal = SharedTerminal::new(Terminal::new(INITIAL_GRID, palette, 0));
+            let mut resize = ResizeState::default();
+            for columns in [100, 120] {
+                let size = GridSize {
+                    columns,
+                    ..INITIAL_GRID
+                };
+                resize.apply(size, &terminal, None);
+                assert_eq!(terminal.lock().size(), size);
+                assert_eq!(resize.applied, Some(size));
+            }
+            return;
+        }
+        let path = std::env::temp_dir().join(format!("rustle-resizes-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "terminal::pane::tests::every_applied_size_reaches_the_grid_and_the_frame_trace",
+            ])
+            .env(trace::FRAMES_VARIABLE, &path)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let events: Vec<&str> = text
+            .lines()
+            .filter_map(|line| Some(line.split_once(' ')?.1))
+            .collect();
+        assert_eq!(events, ["resize 100x24", "resize 120x24"]);
+        std::fs::remove_file(&path).unwrap();
     }
 }
