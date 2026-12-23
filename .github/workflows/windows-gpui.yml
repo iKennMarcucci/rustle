@@ -1,0 +1,59 @@
+name: Windows GPUI patch
+
+on:
+  push:
+    branches: [feature/windows-spikes]
+    paths: ["spikes-gpui/**", ".github/workflows/windows-gpui.yml"]
+
+concurrency:
+  group: gpui-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_TARGET_DIR: ${{ github.workspace }}/spikes-gpui/target
+
+jobs:
+  measure:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: spikes-gpui
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: spikes-gpui
+      - run: cargo fmt --check
+      - run: cargo build --release --locked --manifest-path plain/Cargo.toml
+      - run: cargo build --release --locked
+      - name: Plain GPUI
+        timeout-minutes: 6
+        run: |
+          target/release/gpui-bench-plain.exe | Tee-Object plain.log
+          "exit code $LASTEXITCODE"
+          exit 0
+      - name: Patched GPUI
+        timeout-minutes: 6
+        run: |
+          target/release/gpui-bench-patched.exe | Tee-Object patched.log
+          exit $LASTEXITCODE
+      - run: cargo clippy --locked -- -D warnings
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: gpui-bench
+          path: |
+            spikes-gpui/target/release/gpui-bench-plain.exe
+            spikes-gpui/target/release/gpui-bench-patched.exe
+            spikes-gpui/plain.log
+            spikes-gpui/patched.log
+          retention-days: 14
