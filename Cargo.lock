@@ -4014,6 +4014,9 @@ name = "rustle-pty"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "rustle-core",
+ "rustle-term",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -39,7 +39,7 @@ jobs:
     name: Windows fmt, clippy, test, dependency rules
     runs-on: windows-2025
     env:
-      CRATES: --workspace --exclude rustle --exclude rustle-ui --exclude rustle-macos --exclude rustle-pty
+      CRATES: --workspace --exclude rustle --exclude rustle-ui --exclude rustle-macos
     defaults:
       run:
         shell: bash

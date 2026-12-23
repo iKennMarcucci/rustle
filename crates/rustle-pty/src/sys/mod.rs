@@ -1,7 +1,6 @@
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
-#[rustfmt::skip]
 mod windows;
 
 #[cfg(unix)]
