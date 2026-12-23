@@ -22,14 +22,14 @@ use rustle_core::metrics::TitleInsets;
 
 pub use click::ClickPlayer;
 pub use console::{attach_parent_console, enable_vt_output};
-pub use dirs::app_dirs;
+pub use dirs::{Folder, app_dirs, known_folder};
 pub use environment::{UserEnvironment, base_environment, host_name};
 pub use file_dialog::choose_file;
 pub use files::{
     askpass_helper, command_name, create_private_file, create_private_folder, run_as_helper,
 };
 pub use fonts::{family_installed, monospaced_families};
-pub use instance::{Instance, Launch, RUNNING_MUTEX, claim};
+pub use instance::{Instance, Launch, RUNNING_MUTEX, claim, is_running};
 pub use pipe::{AskpassEndpoint, connect};
 pub use preferences::Preferences;
 pub use random::random_bytes;

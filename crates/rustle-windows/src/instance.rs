@@ -91,6 +91,18 @@ pub fn claim(state: &Path, show: impl Fn() + Send + 'static) -> io::Result<Launc
     }))
 }
 
+/// Tells whether a Rustle is using a state folder, without telling it anything.
+///
+/// # Arguments
+/// * `state` - The state folder.
+///
+/// # Returns
+/// True while its lock is held.
+pub fn is_running(state: &Path) -> bool {
+    File::open(state.join(LOCK_FILE))
+        .is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
 impl Drop for Instance {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::SeqCst);
@@ -254,7 +266,7 @@ mod tests {
         let (sender, shown) = mpsc::channel();
         let first = claim(&scratch.0, move || sender.send(()).unwrap()).unwrap();
         assert!(matches!(first, Launch::First(_)));
-        assert!(running());
+        assert!(running() && is_running(&scratch.0));
         for _ in 0..50 {
             let again = claim(&scratch.0, || panic!("the second copy is not the first")).unwrap();
             assert!(matches!(again, Launch::Activated));
@@ -271,7 +283,9 @@ mod tests {
         let first = claim(&one.0, || {}).unwrap();
         assert!(matches!(first, Launch::First(_)));
         assert!(matches!(claim(&two.0, || {}).unwrap(), Launch::First(_)));
+        assert!(!is_running(&two.0));
         drop(first);
+        assert!(!is_running(&one.0));
         let deadline = Instant::now() + WAIT;
         loop {
             match claim(&one.0, || {}) {

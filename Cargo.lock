@@ -5900,6 +5900,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "rustle-editor",
+ "rustle-windows",
  "serde_json",
 ]
 

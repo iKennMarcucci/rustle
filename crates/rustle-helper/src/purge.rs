@@ -9,7 +9,7 @@ use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
 use rustle_core::ports::{SecretStore, SystemPreferences};
 use rustle_core::secret::{SecretError, Service};
-use rustle_windows::{Launch, Preferences, SecretVault, app_dirs, claim};
+use rustle_windows::{Preferences, SecretVault, app_dirs, is_running};
 
 const ATTEMPTS: u32 = 10;
 const FIRST_PAUSE: Duration = Duration::from_millis(25);
@@ -77,17 +77,6 @@ fn own_dirs() -> AppDirs {
         }
         None => app_dirs(),
     }
-}
-
-/// Tells whether a Rustle uses a state folder, bringing its window forward when it does.
-///
-/// # Arguments
-/// * `state` - The state folder.
-///
-/// # Returns
-/// True when its files must not be touched.
-fn is_running(state: &Path) -> bool {
-    state.exists() && !matches!(claim(state, || {}), Ok(Launch::First(_)))
 }
 
 /// Measures a file or folder without following links.

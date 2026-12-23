@@ -6,8 +6,8 @@ use std::ptr;
 use rustle_core::dirs::{AppDirs, CONFIG_DIR};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramFiles, FOLDERID_System,
-    SHGetKnownFolderPath,
+    FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramFiles,
+    FOLDERID_System, SHGetKnownFolderPath,
 };
 
 use crate::text::from_wide;
@@ -19,6 +19,7 @@ const LOCAL_DATA: &str = r"AppData\Local";
 pub enum Folder {
     Profile,
     LocalData,
+    Documents,
     Programs,
     System,
 }
@@ -64,6 +65,7 @@ pub fn known_folder(folder: Folder) -> Option<PathBuf> {
     let id = match folder {
         Folder::Profile => &FOLDERID_Profile,
         Folder::LocalData => &FOLDERID_LocalAppData,
+        Folder::Documents => &FOLDERID_Documents,
         Folder::Programs => &FOLDERID_ProgramFiles,
         Folder::System => &FOLDERID_System,
     };
@@ -93,6 +95,7 @@ mod tests {
                 "{folder:?}"
             );
         }
+        assert!(known_folder(Folder::Documents).is_some());
         assert!(
             known_folder(Folder::System)
                 .unwrap()
