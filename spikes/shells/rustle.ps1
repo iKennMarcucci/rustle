@@ -9,6 +9,7 @@ if ($env:RUSTLE_NONCE) {
     Read     = $null
     Cls      = ${function:Clear-Host}
     Text     = $null
+    Failure  = $null
     Running  = $false
     Ready    = $false
     Busy     = $false
@@ -38,9 +39,8 @@ if ($env:RUSTLE_NONCE) {
 
   function Global:__Rustle-Status([bool]$Ok, $Code) {
     if ($Ok) { return '0' }
-    $last = Get-History -Count 1
-    if ($Error.Count -and $last -and $Error[0].InvocationInfo.HistoryId -eq $last.Id) { return '1' }
-    if ($Code) { "$Code" } else { '1' }
+    $new = $Error.Count -and -not [object]::ReferenceEquals($Error[0], $Global:__Rustle.Failure)
+    if ($Code -and -not $new) { "$Code" } else { '1' }
   }
 
   function Global:__Rustle-End([string]$Status) {
@@ -152,6 +152,8 @@ if ($env:RUSTLE_NONCE) {
   function Global:__Rustle-Read {
     Set-StrictMode -Off
     $state = $Global:__Rustle
+    $ours = "$function:prompt" -match '^__Rustle-Prompt '
+    if ($state.Running -and $ours) { return '' }
     __Rustle-WrapPrompt
     if (-not $state.Ready) {
       if ($state.Running) { __Rustle-End '' }
@@ -168,6 +170,7 @@ if ($env:RUSTLE_NONCE) {
     $state.Ready = $false
     if ("$line".Trim()) {
       $state.Running = $true
+      $state.Failure = $Error[0]
       __Rustle-Send ((__Rustle-Mark 'C' $line) + $state.Clear)
     }
     $line

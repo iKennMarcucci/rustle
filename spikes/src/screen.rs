@@ -121,6 +121,7 @@ pub struct Screen {
     submitted: Option<String>,
     base: usize,
     prompt_row: usize,
+    prompt_begins: usize,
     candidate: Option<Candidate>,
     unanswered: Option<Candidate>,
     asked: Option<Instant>,
@@ -163,6 +164,7 @@ impl Screen {
             submitted: None,
             base: 0,
             prompt_row: 0,
+            prompt_begins: 0,
             candidate: None,
             unanswered: None,
             asked: None,
@@ -227,12 +229,20 @@ impl Screen {
                 self.push_background(lines);
                 self.phase = Phase::Idle;
             }
-            b'P' | b'p' => self.folder = marker.text(),
+            b'P' => self.folder = marker.text(),
+            b'p' => {
+                self.folder = marker.text();
+                self.prompt_begins = self.cursor_row();
+            }
             b'B' => self.editor_ready(),
             b'C' => self.command_start(&marker.text()),
             b'E' => {
-                let lines = self.take_all();
-                self.begin(marker.text(), true);
+                let mut lines = self.take_all();
+                let text = self.submitted.take().unwrap_or_else(|| marker.text());
+                if lines.first() == Some(&text) {
+                    lines.remove(0);
+                }
+                self.begin(text, true);
                 if let Some(running) = self.running.as_mut() {
                     append(running, lines);
                 }
@@ -380,7 +390,7 @@ impl Screen {
     /// Handles cmd's prompt: the command may have ended, or a batch file is about to echo a line.
     fn prompt_seen(&mut self) {
         let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
-        let row = self.cursor_row();
+        let row = self.prompt_begins;
         match self.phase {
             Phase::Submitted | Phase::Running => {
                 self.candidate = Some(Candidate {
@@ -529,13 +539,13 @@ impl Screen {
         if size.rows > self.term.screen_lines() || size.columns > self.term.columns() {
             self.keep_history();
         }
-        let row = self.cursor_row();
+        let start = self.line_start(self.cursor_row());
         self.term.resize(size);
-        let moved = self.cursor_row();
+        let moved = self.line_start(self.cursor_row());
         if let Some(candidate) = self.candidate.as_mut() {
-            candidate.row = (candidate.row + moved).saturating_sub(row);
+            candidate.row = (candidate.row + moved).saturating_sub(start);
         }
-        self.prompt_row = (self.prompt_row + moved).saturating_sub(row);
+        self.prompt_row = (self.prompt_row + moved).saturating_sub(start);
     }
 
     /// Moves live history into the running block.
@@ -582,7 +592,7 @@ impl Screen {
         lines
     }
 
-    /// Leaves the alternate screen and undoes modes a program may have left on, except focus reports.
+    /// Leaves the alternate screen and undoes modes a program may have left on, keeping the cursor.
     fn reset_modes(&mut self) {
         if self.term.mode().contains(TermMode::ALT_SCREEN) {
             self.term.unset_private_mode(PrivateMode::Named(
@@ -603,7 +613,9 @@ impl Screen {
             .set_private_mode(PrivateMode::Named(NamedPrivateMode::ShowCursor));
         self.term.unset_keypad_application_mode();
         self.term.terminal_attribute(Attr::Reset);
+        let cursor = self.term.grid().cursor.point;
         self.term.set_scrolling_region(1, None);
+        self.term.grid_mut().cursor.point = cursor;
     }
 
     /// Lists the terminal modes a program left on.
@@ -744,6 +756,20 @@ impl Screen {
             row += 1;
         }
         row + 1
+    }
+
+    /// Finds the row where a logical line starts.
+    ///
+    /// # Arguments
+    /// * `row` - Any of its rows, counted from the last clear.
+    ///
+    /// # Returns
+    /// The first row.
+    fn line_start(&self, mut row: usize) -> usize {
+        while row > self.base && self.wraps(self.line_of(row - 1)) {
+            row -= 1;
+        }
+        row
     }
 
     /// Converts a row counted from the last clear to a grid line.
@@ -912,6 +938,28 @@ mod tests {
         assert_eq!(screen.blocks.len(), 1);
         assert_eq!(screen.blocks[0].lines, ["hi"]);
         assert_eq!(screen.blocks[0].exit, Some(5));
+    }
+
+    #[test]
+    fn a_prompt_longer_than_the_window_is_not_output() {
+        let mut screen = screen(Family::Cmd);
+        let long = "C:\\a folder with a name\\longer than the window";
+        start(&mut screen, "echo hi");
+        screen.feed(format!("hi\r\n\r\n{}", prompt(long)).as_bytes());
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+        answer(&mut screen, 0);
+        assert_eq!(screen.blocks[0].lines, ["hi"]);
+    }
+
+    #[test]
+    fn a_subshell_reported_late_loses_its_echo() {
+        let mut screen = screen(Family::Bash);
+        screen.submit("(echo a)");
+        let late = format!("{}{CLEAR}", mark('E', "(echo a)"));
+        let end = format!("{}{RESET}{CLEAR}", mark('D', "0"));
+        screen.feed(format!("(echo a)\r\na\r\n{late}{end}").as_bytes());
+        assert_eq!(screen.blocks[0].lines, ["a"]);
+        assert_eq!(screen.blocks[0].command.as_deref(), Some("(echo a)"));
     }
 
     #[test]
