@@ -4,7 +4,8 @@ use std::process::Command;
 
 use crate::image::{APP_ICON, BUNDLE_ICON, add_volume_icon, pack_image};
 use crate::sign::{sign, sign_image};
-use crate::util::{XResult, cargo, io_context, output, run, version, workspace_root};
+use crate::util::{XResult, cargo, io_context, output, run, workspace_root};
+use crate::version::version;
 
 pub const APP_NAME: &str = "Rustle.app";
 

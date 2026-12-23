@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
 rustle-editor.workspace = true
 rustle-store.workspace = true
 
