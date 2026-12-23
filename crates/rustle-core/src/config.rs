@@ -160,7 +160,7 @@ impl WindowState {
     /// Decides on which display, and where on it, the window reopens.
     ///
     /// # Arguments
-    /// * `displays` - Each connected display, its area in its own coordinates.
+    /// * `displays` - Each connected display and its area, in the coordinates window frames use.
     /// * `forced` - A display the window must open on, such as the live-test one.
     ///
     /// # Returns
@@ -542,6 +542,19 @@ mod tests {
         let past_side = frame(1100.0, 100.0, 1000.0, 600.0);
         assert_eq!(saved(past_side, Some("side")).restore(&both, None), None);
         assert_eq!(saved(on_side, Some("gone")).restore(&both, None), None);
+    }
+
+    #[test]
+    fn a_display_away_from_the_origin_keeps_its_windows() {
+        let main = display("main", frame(0.0, 0.0, 1920.0, 1080.0));
+        let left = display("left", frame(-1280.0, 200.0, 1280.0, 800.0));
+        let both = [main, left];
+        let window = frame(-1200.0, 300.0, 1000.0, 600.0);
+        assert_eq!(
+            saved(window, Some("left")).restore(&both, None),
+            placed("left", window)
+        );
+        assert_eq!(saved(window, Some("main")).restore(&both, None), None);
     }
 
     #[test]

@@ -108,14 +108,14 @@ fn restored_frame(
         .displays()
         .iter()
         .filter_map(|display| {
-            let size = display.bounds().size;
+            let bounds = display.bounds();
             let area = DisplayArea {
                 id: display.uuid().ok()?.to_string(),
                 frame: Frame {
-                    x: 0.0,
-                    y: 0.0,
-                    width: size.width.as_f32(),
-                    height: size.height.as_f32(),
+                    x: bounds.origin.x.as_f32(),
+                    y: bounds.origin.y.as_f32(),
+                    width: bounds.size.width.as_f32(),
+                    height: bounds.size.height.as_f32(),
                 },
             };
             Some((display.id(), area))
