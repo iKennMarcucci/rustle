@@ -1,13 +1,20 @@
 #![allow(unsafe_code)]
 
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::ffi::{CStr, CString, c_int};
 use std::fmt;
 use std::marker::PhantomData;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 
 use rustle_session::StoreError;
+
+use crate::platform::sqlite::{
+    RawDatabase, RawStatement, sqlite3_bind_int64, sqlite3_bind_null, sqlite3_bind_text,
+    sqlite3_busy_timeout, sqlite3_changes, sqlite3_close_v2, sqlite3_column_bytes,
+    sqlite3_column_int64, sqlite3_column_text, sqlite3_column_type, sqlite3_errmsg,
+    sqlite3_finalize, sqlite3_open_v2, sqlite3_prepare_v2, sqlite3_step,
+};
+use crate::platform::sqlite_path;
 
 const SQLITE_OK: c_int = 0;
 const SQLITE_ROW: c_int = 100;
@@ -18,52 +25,6 @@ const SQLITE_OPEN_CREATE: c_int = 0x0000_0004;
 const SQLITE_OPEN_NOMUTEX: c_int = 0x0000_8000;
 const SQLITE_TRANSIENT: isize = -1;
 const BUSY_TIMEOUT_MS: c_int = 2_000;
-
-#[repr(C)]
-struct RawDatabase {
-    _private: [u8; 0],
-}
-
-#[repr(C)]
-struct RawStatement {
-    _private: [u8; 0],
-}
-
-#[link(name = "sqlite3")]
-unsafe extern "C" {
-    fn sqlite3_open_v2(
-        filename: *const c_char,
-        database: *mut *mut RawDatabase,
-        flags: c_int,
-        vfs: *const c_char,
-    ) -> c_int;
-    fn sqlite3_close_v2(database: *mut RawDatabase) -> c_int;
-    fn sqlite3_errmsg(database: *mut RawDatabase) -> *const c_char;
-    fn sqlite3_busy_timeout(database: *mut RawDatabase, milliseconds: c_int) -> c_int;
-    fn sqlite3_changes(database: *mut RawDatabase) -> c_int;
-    fn sqlite3_prepare_v2(
-        database: *mut RawDatabase,
-        sql: *const c_char,
-        bytes: c_int,
-        statement: *mut *mut RawStatement,
-        tail: *mut *const c_char,
-    ) -> c_int;
-    fn sqlite3_step(statement: *mut RawStatement) -> c_int;
-    fn sqlite3_finalize(statement: *mut RawStatement) -> c_int;
-    fn sqlite3_bind_int64(statement: *mut RawStatement, index: c_int, value: i64) -> c_int;
-    fn sqlite3_bind_text(
-        statement: *mut RawStatement,
-        index: c_int,
-        text: *const c_char,
-        bytes: c_int,
-        destructor: isize,
-    ) -> c_int;
-    fn sqlite3_bind_null(statement: *mut RawStatement, index: c_int) -> c_int;
-    fn sqlite3_column_type(statement: *mut RawStatement, column: c_int) -> c_int;
-    fn sqlite3_column_int64(statement: *mut RawStatement, column: c_int) -> i64;
-    fn sqlite3_column_text(statement: *mut RawStatement, column: c_int) -> *const u8;
-    fn sqlite3_column_bytes(statement: *mut RawStatement, column: c_int) -> c_int;
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SqlError(pub String);
@@ -146,8 +107,8 @@ impl Connection {
     /// # Errors
     /// Returns SQLite's message when the file cannot be opened.
     pub fn open(path: &Path) -> Result<Self, SqlError> {
-        let name = CString::new(path.as_os_str().as_bytes())
-            .map_err(|_| SqlError("path contains a NUL byte".to_string()))?;
+        let name = sqlite_path(path)
+            .ok_or_else(|| SqlError("SQLite cannot open this path".to_string()))?;
         let mut database = ptr::null_mut();
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX;
         let code = unsafe { sqlite3_open_v2(name.as_ptr(), &mut database, flags, ptr::null()) };

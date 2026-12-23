@@ -11,11 +11,12 @@ use rustle_jobs::{
 use rustle_session::StoreError;
 
 use crate::fsutil::{remove_path, tree_size};
+use crate::platform::{private_dir, retry};
 use crate::segment::{
     ROTATE_AT, append_frame, encode_frame, read_frame, segment_name, segment_number,
 };
 use crate::sqlite::{Row, SqlError, Value};
-use crate::store::{SqliteStore, TRASH_DIR, private_dir};
+use crate::store::{SqliteStore, TRASH_DIR};
 
 pub const RUNS_DIR: &str = "job-runs";
 const JOB_COLUMNS: &str = "id, uid, name, description, cwd, mode, schedule_kind, schedule_value, schedule_anchor, created, updated";
@@ -542,7 +543,7 @@ impl SqliteStore {
         if fs::symlink_metadata(&trash).is_ok() {
             remove_path(&trash).map_err(io_failure)?;
         }
-        fs::rename(&folder, &trash).map_err(io_failure)
+        retry(|| fs::rename(&folder, &trash)).map_err(io_failure)
     }
 
     /// Deletes rows by the delete protocol: mark, move folders to the trash, delete, compact, empty, verify.

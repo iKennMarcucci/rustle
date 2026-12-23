@@ -1,80 +1,22 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rustle_core::color::Rgba;
-use rustle_core::shell::{MarkerKind, encode_marker};
+mod support;
+
+use support::{MARKER, Root, block, command, fill, new_session, uid};
+
 use rustle_session::{
-    CommandRecord, Library, NewSession, PaneKey, PaneRecord, PaneTree, RESTORED_LINES, Redactor,
-    Retention, SessionChange, SessionState, SessionStore, SessionUid, Snapshot, SplitAxis,
-    StoreError, Tracker, pane_blocks,
+    Library, NewSession, PaneKey, PaneRecord, PaneTree, RESTORED_LINES, Redactor, Retention,
+    SessionChange, SessionState, SessionStore, SessionUid, Snapshot, SplitAxis, StoreError,
+    Tracker, pane_blocks,
 };
 use rustle_store::{
-    FILE_HEADER, INDEX_FILE, ROTATE_AT, SqliteStore, crc32, decode_frame, encode_frame, purge,
+    FILE_HEADER, INDEX_FILE, ROTATE_AT, SqliteStore, crc32, decode_frame, deflate_decode,
+    deflate_encode, encode_frame, purge,
 };
-use rustle_term::{Block, BlockKind, GridSize, Palette, Terminal, encode_block};
-
-const NONCE: &str = "ffeeddccbbaa99887766554433221100";
-const MARKER: &str = "QZXMARKERQZX";
-static NEXT_ROOT: AtomicUsize = AtomicUsize::new(0);
-
-struct Root(PathBuf);
-
-impl Root {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "rustle-store-test-{}-{}",
-            std::process::id(),
-            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&path);
-        Self(path)
-    }
-}
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn uid(seed: u8) -> SessionUid {
-    SessionUid::from_bytes([seed; 16])
-}
-
-fn block(command: &str, output: &str) -> Block {
-    let palette = Palette {
-        ansi: [Rgba::from_hex(0x808080); 16],
-        foreground: Rgba::from_hex(0xE8EAED),
-        background: Rgba::from_hex(0x0A0C0F),
-        cursor: Rgba::from_hex(0x1597C1),
-        link: Rgba::from_hex(0x3DB6E0),
-    };
-    let size = GridSize {
-        columns: 80,
-        rows: 6,
-        cell_width: 8,
-        cell_height: 16,
-    };
-    let mut term = Terminal::new(size, palette, 100_000);
-    term.set_marker_nonce(NONCE);
-    term.start_shell_blocks();
-    let mut bytes = encode_marker(NONCE, MarkerKind::Ready, b"zsh");
-    bytes.extend(encode_marker(NONCE, MarkerKind::State, b"/tmp"));
-    bytes.extend(encode_marker(NONCE, MarkerKind::EditorReady, b""));
-    bytes.extend(encode_marker(
-        NONCE,
-        MarkerKind::CommandStart,
-        command.as_bytes(),
-    ));
-    term.feed(&bytes);
-    term.feed(output.as_bytes());
-    term.feed(&encode_marker(NONCE, MarkerKind::CommandEnd, b"0"));
-    term.blocks().last().cloned().unwrap()
-}
+use rustle_term::encode_block;
 
 fn noisy_output(seed: u64, lines: usize) -> String {
     let mut state = seed;
@@ -89,51 +31,6 @@ fn noisy_output(seed: u64, lines: usize) -> String {
         text.push_str("\r\n");
     }
     text
-}
-
-fn new_session(seed: u8) -> NewSession {
-    NewSession {
-        uid: uid(seed),
-        title: format!("{MARKER} title {seed}"),
-        layout: PaneTree::new().to_layout(),
-        created_ms: 1_000,
-        host: None,
-    }
-}
-
-fn command(pane: u32, text: &str) -> CommandRecord {
-    CommandRecord {
-        pane: PaneKey(pane),
-        kind: BlockKind::Command,
-        text: text.to_string(),
-        cwd: format!("/tmp/{MARKER}"),
-        branch: Some(format!("{MARKER}-branch")),
-        started_ms: 2_000,
-        duration_ms: Some(5),
-        exit: Some(0),
-    }
-}
-
-fn fill(store: &mut SqliteStore, seed: u8, blocks: usize) {
-    store.create(&new_session(seed)).unwrap();
-    store
-        .change(
-            &uid(seed),
-            &SessionChange::Pane(PaneRecord {
-                key: PaneKey(1),
-                cwd: format!("/tmp/{MARKER}"),
-                shell: "zsh".to_string(),
-                suggestions: true,
-            }),
-        )
-        .unwrap();
-    for index in 0..blocks {
-        let text = format!("echo {MARKER} {index}");
-        let bytes = encode_block(&block(&text, &format!("{MARKER} output {index}\r\n")));
-        store
-            .append(&uid(seed), &command(1, &text), &bytes)
-            .unwrap();
-    }
 }
 
 fn files_under(path: &Path, found: &mut Vec<PathBuf>) {
@@ -170,6 +67,16 @@ fn assert_no_marker(root: &Path) {
     assert_absent(root, MARKER);
 }
 
+fn framed(codec: u8, payload: &[u8], raw_len: u32) -> Vec<u8> {
+    let mut body = vec![codec];
+    body.extend(raw_len.to_le_bytes());
+    body.extend(payload);
+    let mut frame = u32::try_from(payload.len()).unwrap().to_le_bytes().to_vec();
+    frame.extend(crc32(&body).to_le_bytes());
+    frame.extend(body);
+    frame
+}
+
 fn index_size(root: &Path) -> u64 {
     ["", "-wal"]
         .iter()
@@ -177,10 +84,6 @@ fn index_size(root: &Path) -> u64 {
             fs::metadata(root.join(format!("{INDEX_FILE}{suffix}"))).map_or(0, |meta| meta.len())
         })
         .sum()
-}
-
-fn mode(path: &Path) -> u32 {
-    fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
 #[test]
@@ -192,7 +95,7 @@ fn frames_roundtrip_and_reject_damage() {
     assert_eq!(decode_frame(&frame), Some(small));
     let large = "abc ".repeat(500).into_bytes();
     let frame = encode_frame(&large);
-    assert_eq!(frame[8], 1);
+    assert_ne!(frame[8], 0);
     assert!(frame.len() < large.len());
     assert_eq!(decode_frame(&frame).as_deref(), Some(large.as_slice()));
     let mut flipped = frame.clone();
@@ -204,7 +107,7 @@ fn frames_roundtrip_and_reject_damage() {
 }
 
 #[test]
-fn the_store_is_private_and_keeps_sessions_across_reopening() {
+fn the_store_keeps_sessions_across_reopening() {
     let root = Root::new();
     {
         let mut store = SqliteStore::open(&root.0).unwrap();
@@ -213,12 +116,8 @@ fn the_store_is_private_and_keeps_sessions_across_reopening() {
             .change(&uid(1), &SessionChange::CustomTitle(Some("deploy".into())))
             .unwrap();
         store.change(&uid(1), &SessionChange::Pinned(true)).unwrap();
-        assert_eq!(mode(&root.0), 0o700);
-        assert_eq!(mode(&root.0.join(INDEX_FILE)), 0o600);
         let session = store.session_dir(&uid(1));
-        assert_eq!(mode(&session), 0o700);
         let segment = session.join("panes/1/seg-000001.bin");
-        assert_eq!(mode(&segment), 0o600);
         assert!(fs::read(&segment).unwrap().starts_with(FILE_HEADER));
         store
             .create(&NewSession {
@@ -568,4 +467,29 @@ fn a_continued_session_records_into_the_same_row_and_deletes_without_residue() {
     drop(library);
     assert_no_marker(&root.0);
     assert_absent(&root.0, &uid(1).to_string());
+}
+
+#[test]
+fn deflate_frames_are_read_on_every_system() {
+    let raw = "abc ".repeat(500).into_bytes();
+    let packed = deflate_encode(&raw).unwrap();
+    assert!(packed.len() < raw.len() / 10);
+    assert_eq!(decode_frame(&framed(2, &packed, 2000)), Some(raw));
+    assert_eq!(decode_frame(&framed(2, &packed, 1999)), None);
+    assert_eq!(decode_frame(&framed(2, &packed, 2001)), None);
+    assert_eq!(decode_frame(&framed(9, &packed, 2000)), None);
+    assert_eq!(deflate_encode(b"short"), None);
+    assert_eq!(deflate_decode(&[0xFF; 80], 80), None);
+}
+
+#[test]
+fn a_folder_with_accents_and_emoji_holds_a_store() {
+    let root = Root::new();
+    let folder = root.0.join("Sesión ñandú 🚀");
+    let mut store = SqliteStore::open(&folder).unwrap();
+    fill(&mut store, 1, 2);
+    drop(store);
+    assert!(folder.join(INDEX_FILE).is_file());
+    let store = SqliteStore::open(&folder).unwrap();
+    assert_eq!(store.load(&uid(1)).unwrap().unwrap().commands.len(), 2);
 }

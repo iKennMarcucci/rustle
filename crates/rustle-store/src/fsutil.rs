@@ -2,6 +2,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::platform::retry;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PurgeReport {
     pub removed: Vec<(PathBuf, u64)>,
@@ -49,9 +51,9 @@ pub fn tree_size(path: &Path) -> u64 {
 /// Returns the I/O error.
 pub fn remove_path(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.is_dir() {
-        fs::remove_dir_all(path)
+        retry(|| fs::remove_dir_all(path))
     } else {
-        fs::remove_file(path)
+        retry(|| fs::remove_file(path))
     }
 }
 

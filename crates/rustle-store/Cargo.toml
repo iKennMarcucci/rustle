@@ -9,11 +9,15 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+miniz_oxide.workspace = true
 rustle-alias.workspace = true
 rustle-jobs.workspace = true
 rustle-remote.workspace = true
 rustle-session.workspace = true
 rustle-term.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 rustle-core.workspace = true

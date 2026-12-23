@@ -1,8 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use rustle_session::{
@@ -12,6 +11,7 @@ use rustle_session::{
 use rustle_term::BlockKind;
 
 use crate::fsutil::{remove_path, tree_size};
+use crate::platform::{private_dir, private_file, retry};
 use crate::segment::{
     ROTATE_AT, append_frame, encode_frame, read_frame, segment_name, segment_number,
 };
@@ -202,18 +202,6 @@ pub(crate) fn io_error(error: io::Error) -> StoreError {
     StoreError::Io(error.to_string())
 }
 
-/// Creates a folder and its missing parents, readable only by the user.
-///
-/// # Arguments
-/// * `path` - The folder.
-///
-/// # Errors
-/// Returns the I/O error.
-pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(path)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-}
-
 /// Maps a block kind to its stored number.
 ///
 /// # Arguments
@@ -306,11 +294,7 @@ impl SqliteStore {
         private_dir(&root.join(SESSIONS_DIR)).map_err(io_error)?;
         private_dir(&root.join(TRASH_DIR)).map_err(io_error)?;
         let index = root.join(INDEX_FILE);
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
+        private_file(OpenOptions::new().write(true).create(true).truncate(false))
             .open(&index)
             .map_err(io_error)?;
         let connection = Connection::open(&index).map_err(db)?;
@@ -577,7 +561,7 @@ impl SqliteStore {
         if fs::symlink_metadata(&trash).is_ok() {
             remove_path(&trash).map_err(io_error)?;
         }
-        fs::rename(&folder, &trash).map_err(io_error)
+        retry(|| fs::rename(&folder, &trash)).map_err(io_error)
     }
 
     /// Removes everything in the trash.
@@ -961,7 +945,7 @@ impl SessionStore for SqliteStore {
                     ],
                 )
                 .map_err(db)?;
-            fs::remove_file(self.segment_path(uid, pane, number)).map_err(io_error)?;
+            remove_path(&self.segment_path(uid, pane, number)).map_err(io_error)?;
             total -= size;
             freed += size;
         }
@@ -1151,6 +1135,38 @@ mod tests {
             .batch("PRAGMA user_version = 5;")
             .unwrap();
         assert!(SqliteStore::open(&root).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn every_setting_the_delete_promise_needs_is_in_force() {
+        let root = std::env::temp_dir().join(format!("rustle-pragmas-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for _ in 0..2 {
+            let store = SqliteStore::open(&root).unwrap();
+            let number = |name: &str| {
+                store
+                    .connection
+                    .query_int(&format!("PRAGMA {name}"), &[])
+                    .unwrap()
+            };
+            assert_eq!(number("secure_delete"), Some(1));
+            assert_eq!(number("auto_vacuum"), Some(2));
+            assert_eq!(number("foreign_keys"), Some(1));
+            assert_eq!(number("page_size"), Some(4096));
+            assert_eq!(number("journal_size_limit"), Some(1_048_576));
+            assert_eq!(number("synchronous"), Some(1));
+            let mode = store
+                .connection
+                .query("PRAGMA journal_mode", &[], |row| row.text(0))
+                .unwrap();
+            assert_eq!(mode, ["wal"]);
+            let version = store
+                .connection
+                .query("SELECT sqlite_version()", &[], |row| row.text(0))
+                .unwrap();
+            println!("SQLite {}", version[0]);
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 }

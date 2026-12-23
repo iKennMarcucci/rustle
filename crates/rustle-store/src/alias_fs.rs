@@ -1,16 +1,13 @@
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustle_alias::{AliasFs, Creation, FsError, FsErrorKind, MAX_FILE_BYTES};
 
+use crate::platform::{create_folder, fill_and_swap};
+
 const MAX_LINKS: usize = 40;
-const PRIVATE_FOLDER: u32 = 0o700;
-const PRIVATE_FILE: u32 = 0o600;
-const SHARED_FILE: u32 = 0o644;
-const MODE_BITS: u32 = 0o7777;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -70,12 +67,12 @@ impl AliasFs for FileAliasFs {
     }
 }
 
-/// Replaces a file through a temporary sibling, keeping the mode of the file it replaces.
+/// Replaces a file through a temporary sibling, keeping the access rights of the file it replaces.
 ///
 /// # Arguments
 /// * `path` - The real file, symlinks already followed.
 /// * `text` - The new contents.
-/// * `creation` - The modes for a file or folder that does not exist yet.
+/// * `creation` - Who can read a file or folder that does not exist yet.
 ///
 /// # Errors
 /// Any I/O error; the temporary file is removed and the original stays as it was.
@@ -88,55 +85,19 @@ fn write_atomic(path: &Path, text: &str, creation: Creation) -> io::Result<()> {
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
     if !parent.is_dir() {
-        let mut builder = DirBuilder::new();
-        builder.recursive(true);
-        if creation == Creation::Private {
-            builder.mode(PRIVATE_FOLDER);
-        }
-        builder.create(parent)?;
+        create_folder(parent, creation)?;
     }
-    let mode = match fs::metadata(path) {
-        Ok(metadata) => metadata.permissions().mode() & MODE_BITS,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => match creation {
-            Creation::Private => PRIVATE_FILE,
-            Creation::Shared => SHARED_FILE,
-        },
-        Err(error) => return Err(error),
-    };
     let temp = parent.join(format!(
         ".{}.rustle-{}-{}",
         name.to_string_lossy(),
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
-    let result = fill_and_swap(&temp, path, text, mode);
+    let result = fill_and_swap(&temp, path, text, creation);
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
-}
-
-/// Writes the temporary file, gives it its final mode and renames it over the target.
-///
-/// # Arguments
-/// * `temp` - The temporary file, which must not exist.
-/// * `path` - The file to replace.
-/// * `text` - The contents.
-/// * `mode` - The permission bits.
-///
-/// # Errors
-/// Any I/O error.
-fn fill_and_swap(temp: &Path, path: &Path, text: &str, mode: u32) -> io::Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(PRIVATE_FILE)
-        .open(temp)?;
-    file.write_all(text.as_bytes())?;
-    file.set_permissions(Permissions::from_mode(mode))?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temp, path)
 }
 
 /// Turns an I/O error into the port's error.

@@ -4042,12 +4042,14 @@ dependencies = [
 name = "rustle-store"
 version = "0.0.0"
 dependencies = [
+ "miniz_oxide 0.9.1",
  "rustle-alias",
  "rustle-core",
  "rustle-jobs",
  "rustle-remote",
  "rustle-session",
  "rustle-term",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
