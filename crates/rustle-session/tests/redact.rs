@@ -81,6 +81,84 @@ fn values_of_secret_looking_keys_are_hidden() {
 }
 
 #[test]
+fn secrets_given_as_the_next_word_are_hidden() {
+    let cases = [
+        (
+            "mysql --password hunter2 -u root",
+            "mysql --password ******* -u root",
+        ),
+        (
+            "tool --password 'p a s s' next",
+            "tool --password '*******' next",
+        ),
+        (
+            "gh auth login --with-token abc",
+            "gh auth login --with-token ***",
+        ),
+        ("curl --api-key k1 x", "curl --api-key ** x"),
+        ("az login --client-secret s1", "az login --client-secret **"),
+        ("  --password hunter2 \\", "  --password ******* \\"),
+        (
+            "Connect-It -Password hunter2",
+            "Connect-It -Password *******",
+        ),
+        (
+            "Connect-It -Token \"ab cd\" -Force",
+            "Connect-It -Token \"*****\" -Force",
+        ),
+        (
+            "Connect-It -AccessToken abc; ls",
+            "Connect-It -AccessToken ***; ls",
+        ),
+        ("Connect-It -Password:abc", "Connect-It -Password:***"),
+        ("$env:TOKEN = 'abc'", "$env:TOKEN = '***'"),
+        ("set DB_PASSWORD=abc & run", "set DB_PASSWORD=*** & run"),
+        ("set \"API_TOKEN=abc\"", "set \"API_TOKEN=***\""),
+        ("  -x --password abc  \\", "  -x --password ***  \\"),
+        (
+            "-Password (ConvertTo-SecureString 'abc' -AsPlainText -Force)",
+            "-Password (ConvertTo-SecureString '***' -AsPlainText -Force)",
+        ),
+        (
+            "ConvertTo-SecureString -String \"abc\" -AsPlainText",
+            "ConvertTo-SecureString -String \"***\" -AsPlainText",
+        ),
+        (
+            "cmd /c \"mysql --password abc\"",
+            "cmd /c \"mysql --password ***\"",
+        ),
+        ("--password ñandú end", "--password ***** end"),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(hidden(input), expected, "{input}");
+    }
+}
+
+#[test]
+fn options_without_a_secret_beside_them_stay_readable() {
+    for line in [
+        "docker login --password-stdin registry.io",
+        "psql --no-password shop",
+        "gh auth status --show-token --hostname x",
+        "tool --password $PASS",
+        "tool --password \"$PASS\"",
+        "tool --password %PASS%",
+        "tool -Password (Read-Host -AsSecureString)",
+        "tool --password < secret.txt",
+        "tool --password",
+        "llm --max-tokens 100",
+        "docker build --secret id=aws,src=x .",
+        "  -p, --password string        Password",
+        "      --token string   Bearer token for the API",
+        "      --password <password>",
+        "one-password unlock",
+        "Get-Content -Path token.txt",
+    ] {
+        assert_eq!(hidden(line), line);
+    }
+}
+
+#[test]
 fn private_key_bodies_and_user_literals_are_hidden() {
     let key =
         "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\nBBBB\n-----END OPENSSH PRIVATE KEY-----\nok";

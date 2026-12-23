@@ -36,6 +36,19 @@ const SECRET_PAIRS: [(&str, &str); 4] = [
     ("secret", "key"),
 ];
 const VALUE_STOPS: &[u8] = b"\"',;&)}";
+const SECRET_OPTIONS: [&str; 6] = [
+    "password",
+    "passwd",
+    "passphrase",
+    "token",
+    "apikey",
+    "clientsecret",
+];
+const NEGATION: &str = "no-";
+const SECURE_STRING: &str = "convertto-securestring";
+const SECURE_STRING_INPUT: &str = "-string";
+const NOT_A_VALUE: &[u8] = b"-$(<[{|>&;\\`";
+const TABLE_GAP: &str = "  ";
 const PREFIX_MARK: char = '*';
 const PREFIX_TAIL: &[u8] = b"_-./+=";
 
@@ -108,6 +121,7 @@ impl Redactor {
         bearer_tokens(line, &mut found);
         url_passwords(line, &mut found);
         assignments(line, &mut found);
+        option_values(line, &mut found);
         for literal in &self.literals {
             found.extend(
                 line.match_indices(literal.as_str())
@@ -468,4 +482,126 @@ fn assignments(line: &str, found: &mut Vec<Range<usize>>) {
             found.push(value..value + length);
         }
     }
+}
+
+/// Tells whether an option takes a secret as its next word, such as `--password` or `-AccessToken`.
+///
+/// # Arguments
+/// * `word` - The word.
+///
+/// # Returns
+/// False for options that only talk about one, such as `--no-password` or `--password-stdin`.
+fn secret_option(word: &str) -> bool {
+    if !word.starts_with('-') {
+        return false;
+    }
+    let name = word.trim_start_matches('-').to_ascii_lowercase();
+    let plain = name.replace(['-', '_'], "");
+    !name.starts_with(NEGATION) && SECRET_OPTIONS.iter().any(|secret| plain.ends_with(secret))
+}
+
+/// Finds secrets given as the word after an option, and the text `ConvertTo-SecureString` turns into one.
+///
+/// # Arguments
+/// * `line` - The text.
+/// * `found` - Receives the ranges.
+fn option_values(line: &str, found: &mut Vec<Range<usize>>) {
+    if !line.contains('-') {
+        return;
+    }
+    let words = words(line);
+    for (index, word) in words.iter().enumerate() {
+        let text = &line[word.clone()];
+        let mut next = index + 1;
+        let cmdlet = text
+            .len()
+            .checked_sub(SECURE_STRING.len())
+            .and_then(|at| text.get(at..))
+            .is_some_and(|end| end.eq_ignore_ascii_case(SECURE_STRING));
+        if cmdlet {
+            let named = words
+                .get(next)
+                .is_some_and(|word| line[word.clone()].eq_ignore_ascii_case(SECURE_STRING_INPUT));
+            next += usize::from(named);
+        } else if !secret_option(text) || in_help(line, word.start, words.get(next)) {
+            continue;
+        }
+        if let Some(value) = words.get(next) {
+            found.extend(given_value(line, value.start));
+        }
+    }
+}
+
+/// Splits a line at its blanks.
+///
+/// # Arguments
+/// * `line` - The text.
+///
+/// # Returns
+/// The range of each word.
+fn words(line: &str) -> Vec<Range<usize>> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (at, character) in line.char_indices().chain([(line.len(), ' ')]) {
+        match (start, character.is_whitespace()) {
+            (None, false) => start = Some(at),
+            (Some(from), true) => {
+                words.push(from..at);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// Tells whether an option stands in the table of a program's help, where its value is only a name.
+///
+/// # Arguments
+/// * `line` - The text.
+/// * `option` - Where the option starts.
+/// * `value` - The word after it.
+///
+/// # Returns
+/// True when only options come before it and a wide gap separates the value from a description.
+fn in_help(line: &str, option: usize, value: Option<&Range<usize>>) -> bool {
+    value.is_some_and(|value| {
+        let after = &line[value.end..];
+        line[..option]
+            .split_whitespace()
+            .all(|word| word.starts_with('-'))
+            && after.starts_with(TABLE_GAP)
+            && after.trim_start().starts_with(char::is_alphabetic)
+    })
+}
+
+/// Finds the secret in the word given to an option.
+///
+/// # Arguments
+/// * `line` - The text.
+/// * `start` - Where the word starts.
+///
+/// # Returns
+/// Its range without quotes, or `None` for a variable, an expression or another option.
+fn given_value(line: &str, start: usize) -> Option<Range<usize>> {
+    let bytes = line.as_bytes();
+    let quote = bytes
+        .get(start)
+        .copied()
+        .filter(|byte| *byte == b'"' || *byte == b'\'');
+    let value = start + usize::from(quote.is_some());
+    let length = match quote {
+        Some(quote) => run(bytes, value, |byte| byte != quote),
+        None => run(bytes, value, |byte| {
+            !byte.is_ascii_whitespace() && !VALUE_STOPS.contains(&byte)
+        }),
+    };
+    let text = &line[value..value + length];
+    let variable = text.starts_with('$') || (text.starts_with('%') && text.ends_with('%'));
+    let expression = quote.is_none()
+        && text
+            .bytes()
+            .next()
+            .is_some_and(|byte| NOT_A_VALUE.contains(&byte));
+    (length > 0 && !variable && !expression).then_some(value..value + length)
 }
