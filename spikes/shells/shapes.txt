@@ -1,0 +1,75 @@
+echo hello
+echo one & echo two
+echo a && echo b
+echo a || echo b
+cmd /c exit 3
+echo %errorlevel%
+cmd /c exit 4
+if errorlevel 4 echo kept
+cmd /c exit 3 || echo failed
+cmd /c exit 0 && echo fine
+dir /b
+dir /b | sort /r
+type three.txt | find "two"
+echo text>out.txt
+type out.txt
+echo more>>out.txt
+type out.txt missing.txt
+del out.txt
+if exist three.txt echo yes
+if exist nofile (echo yes) else (echo no)
+if 1==1 echo same
+for %i in (a b c) do @echo %i
+for %i in (a b) do echo %i
+for /l %i in (1,1,3) do @echo %i
+for /f "tokens=1" %i in (three.txt) do @echo %i
+set X=5
+echo %X%
+set /a 2+3
+set X
+set X=
+echo %X%
+cd sub
+cd
+cd ..
+pushd sub
+popd
+rem a comment
+rem a & echo b
+:: a label
+echo ^& escaped
+echo "quoted & text"
+echo unbalanced "quote
+echo 100%
+echo a^|b
+title a new title
+ver
+@echo at
+(echo in & echo parens)
+(echo x) > p.txt
+type p.txt
+echo.
+echo(
+call echo called
+call quiet.bat
+quiet.bat
+loud.bat
+inner.cmd
+errors.bat
+echo %errorlevel%
+chcp
+where cmd
+nosuchcommand
+cd nosuchfolder
+copy three.txt four.txt
+fc three.txt four.txt
+findstr /n "o" three.txt
+cmd /v:on /c "set Y=1&echo !Y!"
+echo ñandú é 漢字
+git --version
+set /a 1/0
+"%SystemRoot%\System32\whoami.exe" /?
+%SystemRoot%\System32\hostname.exe
+echo    spaces   kept   
+vol
+date /t
