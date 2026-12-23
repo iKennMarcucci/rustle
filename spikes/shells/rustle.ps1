@@ -41,6 +41,7 @@ if ($env:RUSTLE_NONCE) {
 
   function Global:__Rustle-Status([bool]$Ok, $Code) {
     if ($Ok) { return '0' }
+    if ((Get-History -Count 1).ExecutionStatus -eq 'Stopped') { return '-1073741510' }
     $new = $Error.Count -and -not [object]::ReferenceEquals($Error[0], $Global:__Rustle.Failure)
     if ($Code -and -not $new) { "$Code" } else { '1' }
   }
