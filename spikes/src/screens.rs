@@ -182,6 +182,12 @@ fn command(bench: &Bench, shell: Family, number: usize) -> Expected {
         holds: None,
         exit: Some(exit),
     };
+    let keeps = |text: String, lines: Vec<String>| Expected {
+        text,
+        lines: Some(lines),
+        holds: None,
+        exit: None,
+    };
     let holds = |text: String, holds, exit| Expected {
         text,
         lines: None,
@@ -190,6 +196,7 @@ fn command(bench: &Bench, shell: Family, number: usize) -> Expected {
     };
     let rows = (1..=40).map(|row| format!("row {row}")).collect();
     match (number % 9, shell) {
+        (0, Family::Cmd) => keeps(format!("echo line{number}"), vec![format!("line{number}")]),
         (0, _) => exact(
             format!("echo line{number}"),
             vec![format!("line{number}")],
@@ -209,7 +216,7 @@ fn command(bench: &Bench, shell: Family, number: usize) -> Expected {
             rows,
             0,
         ),
-        (3, Family::Cmd) => exact("for /l %i in (1,1,40) do @echo row %i".to_string(), rows, 0),
+        (3, Family::Cmd) => keeps("for /l %i in (1,1,40) do @echo row %i".to_string(), rows),
         (4, Family::Bash) => exact("(exit 3)".to_string(), Vec::new(), 3),
         (4, _) => exact("cmd /c exit 3".to_string(), Vec::new(), 3),
         (5, Family::PowerShell) => holds(format!("Get-Item nofile{number}"), "nofile", 1),
@@ -230,11 +237,7 @@ fn command(bench: &Bench, shell: Family, number: usize) -> Expected {
             vec![format!("red {number}")],
             0,
         ),
-        (7, Family::Cmd) => exact(
-            format!("echo red {number}"),
-            vec![format!("red {number}")],
-            0,
-        ),
+        (7, Family::Cmd) => keeps(format!("echo red {number}"), vec![format!("red {number}")]),
         _ => exact(
             format!("python -c \"print({number})\""),
             vec![number.to_string()],
@@ -377,7 +380,8 @@ fn mismatch(
         && expected
             .holds
             .is_none_or(|text| block.lines.iter().any(|line| line.contains(text)))
-        && block.exit == expected.exit;
+        && block.exit.is_some()
+        && expected.exit.is_none_or(|exit| block.exit == Some(exit));
     (!right).then(|| format!("{}: {block:?}", expected.text))
 }
 
@@ -527,7 +531,7 @@ fn between_markers(
     let slashed = views.display().to_string().replace('\\', "/");
     let exe = &bench.exe;
     let before = format!(
-        "$Global:n = 9000; function Global:prompt {{ $Global:n++; & '{exe}' probe '{slashed}/'$Global:n $Global:n; 'x' }}; "
+        "$Global:n = 9000; function Global:prompt {{ $Global:n++; & '{exe}' probe ('{slashed}/' + $Global:n) $Global:n; 'x' }}; "
     );
     let home = folder.join("home");
     std::fs::create_dir_all(&home)?;

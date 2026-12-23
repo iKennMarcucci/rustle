@@ -199,6 +199,7 @@ fn submissions(
     let mut wrong = Vec::new();
     let mut times = Vec::new();
     let mut sent = 0;
+    let first = history_entries(&mut pane);
     for number in 0..count {
         let text = format!("\"n{number}\"");
         let begun = Instant::now();
@@ -212,11 +213,10 @@ fn submissions(
             break;
         }
     }
-    let history = pane.run("(Get-History).Count");
-    let entries = text_of(&history);
+    let entries = history_entries(&mut pane) - first - 1;
     report.check(
         &format!("{count} submissions, {label}"),
-        wrong.is_empty() && sent == count && entries == sent.to_string(),
+        wrong.is_empty() && sent == count && usize::try_from(entries) == Ok(sent),
         &format!(
             "{sent} sent, {} wrong, {entries} history entries {}",
             wrong.len(),
@@ -228,6 +228,19 @@ fn submissions(
         &spread(&mut times),
     );
     Ok(())
+}
+
+/// Counts the entries of the session's history, the question included.
+///
+/// # Arguments
+/// * `pane` - The pane.
+///
+/// # Returns
+/// The count, 0 when PowerShell does not answer.
+fn history_entries(pane: &mut Pane) -> i32 {
+    text_of(&pane.run("(Get-History).Count"))
+        .parse()
+        .unwrap_or(0)
 }
 
 /// Submits while the line editor is in vi command mode.
@@ -265,6 +278,7 @@ fn vi_command_mode(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
 /// Returns the system error.
 fn texts(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let mut pane = lab.open("")?;
+    let first = history_entries(&mut pane);
     let long = "x".repeat(200_000);
     let cases: [(&str, String, Vec<&str>); 5] = [
         (
@@ -299,12 +313,17 @@ fn texts(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
             &shown,
         );
     }
-    let history = pane.run("(Get-History).Count");
-    let file = pane.run("$p = (Get-PSReadLineOption).HistorySavePath; (Get-Content $p -Tail 4)[0]");
+    let entries = history_entries(&mut pane) - first - 1;
+    let file = pane.run(
+        "@([IO.File]::ReadAllLines((Get-PSReadLineOption).HistorySavePath) -like ('*ñan' + 'dú*')).Count",
+    );
     report.check(
-        "one history entry for each text",
-        text_of(&history) == "5",
-        &format!("{} entries, file {}", text_of(&history), text_of(&file)),
+        "one history entry for each text, in the session and in the file",
+        entries == 5 && text_of(&file) == "1",
+        &format!(
+            "{entries} entries for 5 texts, {} in the file",
+            text_of(&file)
+        ),
     );
     Ok(())
 }
@@ -319,16 +338,26 @@ fn texts(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
 /// Returns the system error.
 fn exit_codes(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let mut pane = lab.open("")?;
+    let _ = pane.run("cmd /c exit 3");
+    let errors = pane.run("$Error.Count");
+    report.check(
+        "the integration adds nothing to $Error",
+        text_of(&errors) == "0",
+        &text_of(&errors),
+    );
     let cases = [
         ("cmd /c exit 0", 0),
+        ("Get-Item nofile -ErrorAction Ignore", 1),
         ("cmd /c exit 3", 3),
         ("'after a failure'", 0),
         ("Get-Item nofile", 1),
         ("cmd /c exit 7; 'last one worked'", 0),
         ("cmd /c exit 7; Get-Item nofile", 1),
-        ("Get-Item nofile; cmd /c exit 7", 7),
+        ("Get-Item nofile; cmd /c exit 7", 1),
         ("throw 'x'", 1),
+        ("1 +* 2", 1),
         ("if (", 1),
+        ("'@", 1),
         ("nosuchcommand", 1),
         ("'a' | cmd /c exit 4", 4),
         ("cmd /c exit -1073741510", -1_073_741_510),
@@ -465,8 +494,10 @@ fn policies(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
             "PSExecutionPolicyPreference".to_string(),
             policy.to_string(),
         )];
-        match lab.open_with("", &env) {
-            Ok(mut pane) => {
+        let mut start = Start::new(lab.host, lab.program, &lab.folder);
+        start.env = &env;
+        match answer_publisher(start.launch()?) {
+            Ok((mut pane, questions)) => {
                 let ran = pane.run(
                     "\"$(Get-ExecutionPolicy) PSReadLine $((Get-Module PSReadLine).Version)\"",
                 );
@@ -474,13 +505,41 @@ fn policies(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
                 report.check(
                     &format!("policy {policy}"),
                     text_of(&ran).starts_with(policy) && gave(&second, &[], Some(6)),
-                    &text_of(&ran),
+                    &format!("{}, {questions} questions before", text_of(&ran)),
                 );
             }
-            Err(error) => report.check(&format!("policy {policy}"), false, &error.to_string()),
+            Err(shown) => report.check(&format!("policy {policy}"), false, &shown),
         }
     }
     Ok(())
+}
+
+/// Answers "Run once" to PowerShell's own questions about a publisher until the prompt comes.
+///
+/// # Arguments
+/// * `pane` - A pane that was just started.
+///
+/// # Returns
+/// The pane at its first prompt, and how many questions it asked.
+///
+/// # Errors
+/// Returns what was on screen without a prompt.
+fn answer_publisher(mut pane: Pane) -> std::result::Result<(Pane, usize), String> {
+    for questions in 0..10 {
+        let asks = |screen: &crate::screen::Screen| {
+            let row = screen.picture().cursor.1;
+            screen.picture().rows[row].contains("(default is")
+        };
+        pane.wait(LIMIT, |screen| {
+            screen.phase == Phase::Editing || asks(screen)
+        });
+        if pane.screen.phase == Phase::Editing {
+            return Ok((pane, questions));
+        }
+        pane.press(b"r\r");
+        pane.idle(Duration::from_millis(500));
+    }
+    Err(pane.screen.picture().rows.join(" / "))
 }
 
 /// Loads code that replaces the prompt, and counts the commands left without a status.

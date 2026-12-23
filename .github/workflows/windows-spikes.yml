@@ -76,7 +76,7 @@ jobs:
                sha256 = '96fed34fb8bc8b48eca8b092ca5a11ea39235938ad92827490a108877dcff237'
                url = 'https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.Windows.Console.ConPTY.1.25.261221001.nupkg' }
             @{ version = '1.25.261109001'
-               sha512 = 'wA6Fbai2mUlsF2J+pmtWEoRTHiAisIGobFxJ9u4r9XFEug9JnOn0zucPLIb/ez93Jm4JUXr8pj+XAswWZpzLXg=='
+               sha256 = '3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09'
                url = 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.261109001/microsoft.windows.console.conpty.1.25.261109001.nupkg' }
           )
           foreach ($package in $packages) {
@@ -84,11 +84,7 @@ jobs:
             Invoke-WebRequest $package.url -OutFile $file
             $sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
             "$($package.version)  $((Get-Item $file).Length) bytes  sha256 $sha256"
-            if ($package.sha256 -and $sha256 -ne $package.sha256) { throw 'wrong hash' }
-            if ($package.sha512) {
-              $hex = (Get-FileHash $file -Algorithm SHA512).Hash
-              if ([Convert]::ToBase64String([Convert]::FromHexString($hex)) -cne $package.sha512) { throw 'wrong hash' }
-            }
+            if ($sha256 -ne $package.sha256) { throw 'wrong hash' }
             $all = "$env:RUNNER_TEMP\$($package.version)"
             Expand-Archive $file $all
             $folder = New-Item -ItemType Directory "target/release/conpty/$($package.version)"

@@ -6,7 +6,7 @@ const WORDS: [&str; 12] = [
     "alpha", "bravo", "ñandú", "漢字", "delta", "épée", "🙂", "golf", "hotel", "índice", "juliet",
     "kilo",
 ];
-const SEQUENCES: [&str; 20] = [
+const SEQUENCES: [&str; 22] = [
     "\x1b]0;a title\x07",
     "\x1b]133;A\x07",
     "\x1b]633;A\x07",
@@ -21,6 +21,8 @@ const SEQUENCES: [&str; 20] = [
     "\x1b_Gi=1;x\x1b\\",
     "\x1b[>1u\x1b[<u",
     "\x1b[?1004h",
+    "\x1b[?1004l",
+    "\x1b[?9001l",
     "\x1bc",
     "\x1b[3;4Hmoved",
     "\x1b[2K",
@@ -178,9 +180,8 @@ pub fn expected(group: &Group, git: &str) -> Vec<u8> {
         }
     }
     let bytes = replace(&bytes, b"\x1bc", b"\x1bc\x1b[?1004h\x1b[?9001h");
-    let bytes = replace(&bytes, b"\x1b[?1004h\x1b[?9001h", b"\x01");
-    let bytes = replace(&bytes, b"\x1b[?1004h", b"\x1b[?1004h\x1b[?1004h");
-    let bytes = replace(&bytes, b"\x01", b"\x1b[?1004h\x1b[?9001h");
+    let bytes = replace(&bytes, b"\x1b[?1004l", b"\x1b[?1004l\x1b[?1004h");
+    let bytes = replace(&bytes, b"\x1b[?9001l", b"\x1b[?9001l\x1b[?9001h");
     reduce(&bytes, group.exact)
 }
 
@@ -205,7 +206,7 @@ pub fn reduce(bytes: &[u8], exact: bool) -> Vec<u8> {
     while let [first, tail @ ..] = rest {
         rest = match (first, tail) {
             (0x1b, [b'[', tail @ ..]) => after(tail, |byte| (0x40..=0x7e).contains(&byte)),
-            (0x1b, [b']', tail @ ..]) => after(tail, |byte| byte == 0x07),
+            (0x1b, [b']', tail @ ..]) => after(tail, |byte| byte == 0x07 || byte == b'\\'),
             (b'\n' | b'\r', _) => tail,
             _ => {
                 text.push(*first);
@@ -319,19 +320,19 @@ mod tests {
     #[test]
     fn allowed_changes_are_removed_and_others_are_not() {
         assert_eq!(reduce(b"a\r\r\nb\x1b[6n", true), b"a\nb");
-        assert_eq!(reduce(b"\x1b[1;31ma\x1b[2;1Hb\x1b]0;t\x07", false), b"ab");
+        assert_eq!(reduce(b"\x1b[1;31ma\x1b[2;1Hb\x1b]0;t\x1b\\", false), b"ab");
         assert_ne!(reduce(b"ab", true), reduce(b"ba", true));
     }
 
     #[test]
     fn injected_modes_are_expected_after_a_reset() {
         let group = Group {
-            steps: vec![Step::Bytes(b"\x1bc\x1b[?1004h".to_vec())],
+            steps: vec![Step::Bytes(b"\x1bc\x1b[?1004l\x1b[?1004h".to_vec())],
             exact: true,
         };
         assert_eq!(
             expected(&group, ""),
-            b"\x1bc\x1b[?1004h\x1b[?9001h\x1b[?1004h\x1b[?1004h"
+            b"\x1bc\x1b[?1004h\x1b[?9001h\x1b[?1004l\x1b[?1004h\x1b[?1004h"
         );
     }
 }

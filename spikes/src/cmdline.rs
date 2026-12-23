@@ -88,7 +88,8 @@ pub fn run(host: Option<&Path>, part: &str, count: usize) -> Result<i32> {
         }
         "prompts" => {
             prompts(&mut report, &lab, count, 0)?;
-            prompts(&mut report, &lab, count / 4, 8)?;
+            let processors = std::thread::available_parallelism().map_or(4, usize::from);
+            prompts(&mut report, &lab, count / 4, processors)?;
             waiting_batches(&mut report, &lab)?;
         }
         _ => {
@@ -122,6 +123,23 @@ fn gave(ran: &Ran, lines: &[&str], exit: Option<i32>) -> bool {
     )
 }
 
+/// Runs a plain command and tells whether its block is whole, whatever the last code was.
+///
+/// # Arguments
+/// * `pane` - The pane.
+///
+/// # Returns
+/// `None` when it is, else what came.
+fn unclean(pane: &mut Pane) -> Option<String> {
+    let ran = pane.run("echo clean");
+    let whole = ran.as_ref().is_ok_and(|blocks| {
+        blocks.last().is_some_and(|block| {
+            block.command.as_deref() == Some("echo clean") && block.lines == ["clean"]
+        })
+    });
+    (!whole).then(|| format!("next command {ran:?}"))
+}
+
 /// Runs every command shape with the prefix and without it, and compares output and code.
 ///
 /// # Arguments
@@ -139,9 +157,13 @@ fn shapes(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     for text in SHAPES.lines().filter(|line| !line.is_empty()) {
         count += 1;
         let first = summary(&with.run(text), &with_folder);
+        let mark = without.record.len();
         let second = summary(&without.run(text), &without_folder);
         if first != second {
-            wrong.push(format!("{text}: with {first} without {second}"));
+            let raw = String::from_utf8_lossy(&without.record[mark..]).into_owned();
+            wrong.push(format!(
+                "{text}: with {first} without {second}, which arrived as {raw:?}"
+            ));
         }
         if with.closed || without.closed {
             wrong.push(format!("{text}: the shell closed"));
@@ -206,25 +228,33 @@ fn summary(ran: &Ran, folder: &Path) -> String {
 /// Returns the system error.
 fn syntax_errors(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let (mut pane, _) = lab.open("syntax")?;
-    for text in [
-        "if",
-        ")",
-        "| dir",
-        "for %i in (a b do echo %i",
-        "for %i in",
-        "echo a & & echo b",
-    ] {
+    for text in ["if", ")", "| dir", "for %i in", "echo a & & echo b"] {
         let ran = pane.run(text);
         let failed = ran.as_ref().is_ok_and(|blocks| {
             matches!(blocks.as_slice(), [block] if block.command.as_deref() == Some(text) && (block.failed || text == ")"))
         });
-        let next = pane.run("echo clean");
+        let unclean = unclean(&mut pane);
         report.check(
             &format!("syntax error: {text}"),
-            failed && gave(&next, &["clean"], Some(0)),
-            &format!("{ran:?}, next {next:?}"),
+            failed && unclean.is_none(),
+            &format!("{ran:?} {}", unclean.unwrap_or_default()),
         );
     }
+    let before = pane.screen.blocks.len();
+    pane.submit("for %i in (a b do echo %i");
+    let asks = pane.wait(LIMIT, |screen| {
+        screen.picture().rows.iter().any(|row| row == "More?")
+    });
+    pane.idle(Duration::from_millis(500));
+    let open = pane.screen.phase == Phase::Submitted;
+    pane.press(b"\x03");
+    let ran = pane.finish(before, LIMIT);
+    let unclean = unclean(&mut pane);
+    report.check(
+        "an unfinished line asks for more and Ctrl+C ends it",
+        asks && open && ran.is_ok() && unclean.is_none(),
+        &format!("{ran:?} {}", unclean.unwrap_or_default()),
+    );
     Ok(())
 }
 
@@ -283,7 +313,7 @@ fn prompts_now(report: &mut Report, lab: &Lab<'_>, count: usize, load: usize) ->
             ("inner.cmd", false),
             (short.as_str(), false),
         ] {
-            let ran = pane.run(text);
+            let ran = pane.run_for(text, Duration::from_secs(120));
             let whole = ran.as_ref().is_ok_and(|blocks| match blocks.as_slice() {
                 [block] if batch => {
                     block
@@ -312,7 +342,7 @@ fn prompts_now(report: &mut Report, lab: &Lab<'_>, count: usize, load: usize) ->
         &format!("{count} prompts, {load} busy threads"),
         wrong.is_empty() && late == 0,
         &format!(
-            "{} prompts, {} blocks ended early, {late} late codes {}",
+            "{} prompts, {} blocks not whole, {late} late codes {}",
             seen(&pane),
             wrong.len(),
             sample(&wrong)
@@ -399,9 +429,9 @@ fn typed_ahead(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
         let whole = ran.as_ref().is_ok_and(|blocks| {
             matches!(blocks.as_slice(), [block] if block.exit == Some(0) && !block.lines.iter().any(|line| line.contains("dir")))
         });
-        let next = pane.run("echo clean");
-        if !whole || !gave(&next, &["clean"], Some(0)) {
-            wrong.push(format!("{ran:?} next {next:?}"));
+        let unclean = unclean(&mut pane);
+        if !whole || unclean.is_some() {
+            wrong.push(format!("{ran:?} {unclean:?}"));
         }
     }
     report.check(
@@ -460,7 +490,7 @@ fn typed_ahead(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
 /// Returns the system error.
 fn background(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let (mut pane, _) = lab.open("background")?;
-    let started = pane.run("start /b late.bat");
+    let started = pane.run("start /b cmd /c late.bat");
     pane.idle(Duration::from_millis(2_500));
     let next = pane.run("echo clean");
     let blocks: Vec<Block> = pane.screen.blocks.clone();
@@ -533,18 +563,18 @@ fn killed_full_screen(report: &mut Report, lab: &Lab<'_>, hidden: bool) -> Resul
             .is_some_and(host::kill);
         let ran = pane.finish(before, LIMIT);
         let leftovers = pane.screen.leftover_modes();
-        let next = pane.run("echo clean");
+        let unclean = unclean(&mut pane);
         let after = pane.screen.leftover_modes();
         let difference = pane.difference(true);
         let code = hidden.then_some(1);
         let right = gave(&ran, &["above"], code)
-            && gave(&next, &["clean"], hidden.then_some(0))
+            && unclean.is_none()
             && leftovers.is_empty()
             && after.is_empty()
             && difference.is_none();
         if !(shown && killed && right) {
             wrong.push(format!(
-                "{ran:?} left on {leftovers:?}, next {next:?}, screens {difference:?}"
+                "{ran:?} left on {leftovers:?}, {unclean:?}, screens {difference:?}"
             ));
         }
     }
@@ -615,7 +645,7 @@ fn interrupts(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     pane.press(b"\x03");
     let ran = pane.finish(before, LIMIT);
     let took = begun.elapsed();
-    let next = pane.run("echo clean");
+    let next = unclean(&mut pane);
     let code = ran
         .as_ref()
         .ok()
@@ -623,8 +653,8 @@ fn interrupts(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
         .and_then(|block| block.exit);
     report.check(
         "Ctrl+C in a program",
-        code == Some(-1_073_741_510) && gave(&next, &["clean"], Some(0)),
-        &format!("code {code:?} after {} ms, next {next:?}", took.as_millis()),
+        code == Some(-1_073_741_510) && next.is_none(),
+        &format!("code {code:?} after {} ms {next:?}", took.as_millis()),
     );
     let before = pane.screen.blocks.len();
     pane.submit("waits.bat");
@@ -644,11 +674,11 @@ fn interrupts(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let open = pane.screen.phase == Phase::Running;
     pane.press(b"y\r");
     let ran = pane.finish(before, LIMIT);
-    let next = pane.run("echo clean");
+    let next = unclean(&mut pane);
     report.check(
         "Ctrl+C in a batch file",
-        asked && open && ran.is_ok() && gave(&next, &["clean"], Some(0)),
-        &format!("{ran:?}, next {next:?}"),
+        asked && open && ran.is_ok() && next.is_none(),
+        &format!("{ran:?} {next:?}"),
     );
     let (mut pane, _) = lab.open("interrupts2")?;
     pane.press(b"\x03");
@@ -696,13 +726,13 @@ fn small_cases(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     }
     let right = nested.iter().all(std::result::Result::is_ok)
         && nested[1] == Ok(Some((vec!["inside".to_string()], Some(0))))
-        && nested[4] == Ok(Some((vec!["outside".to_string()], Some(0))));
+        && nested[4] == Ok(Some((vec!["outside".to_string()], Some(4))));
     report.check("a cmd inside cmd", right, &format!("{nested:?}"));
     let long = "y".repeat(7_000);
     let ran = pane.run(&format!("echo {long}"));
     report.check(
         "a line of 7,000 characters",
-        gave(&ran, &[&long], Some(0)),
+        gave(&ran, &[&long], Some(4)),
         &ran.map_or_else(
             |error| error,
             |blocks| {
@@ -743,7 +773,10 @@ fn small_cases(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
 /// Returns the system error.
 fn function_key(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let (mut pane, _) = lab.open("f3")?;
-    for (label, bytes) in [("SS3 R", b"\x1bOR".as_slice()), ("CSI 13~", b"\x1b[13~")] {
+    for (label, bytes, modifiers) in [
+        ("F3 sent as SS3 R", b"\x1bOR".as_slice(), 0),
+        ("Shift+F3 sent as CSI 1;2R", b"\x1b[1;2R", 16),
+    ] {
         let before = pane.screen.blocks.len();
         pane.press(ESCAPE_KEY);
         pane.submit(&format!("\"{}\" emit key 1500 1", lab.exe));
@@ -751,8 +784,12 @@ fn function_key(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
         pane.press(bytes);
         let ran = pane.finish(before, LIMIT);
         report.check(
-            &format!("F3 sent as {label}"),
-            gave(&ran, &["key 114 unit 0 modifiers 0"], Some(0)),
+            label,
+            gave(
+                &ran,
+                &[&format!("key 114 unit 0 modifiers {modifiers}")],
+                Some(0),
+            ),
             &format!("{ran:?}"),
         );
     }

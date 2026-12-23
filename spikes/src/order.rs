@@ -86,7 +86,7 @@ fn one(
     let mut screen = Screen::new(Family::PowerShell, stream::NONCE, size);
     let last = stream::marker(count);
     let mut bytes = Vec::new();
-    let mut memory = 0;
+    let mut served = None;
     while begun.elapsed() < LIMIT {
         let Ok((_, part)) = pty.output.recv_timeout(Duration::from_secs(10)) else {
             break;
@@ -95,8 +95,8 @@ fn one(
             pty.write(reply.as_bytes())?;
         }
         bytes.extend_from_slice(&part);
-        if memory == 0 && bytes.len() > 100_000 {
-            memory = pty.host().map_or(0, |(_, memory)| memory);
+        if served.is_none() && bytes.len() > 100_000 {
+            served = pty.host();
         }
         let tail = bytes.len().saturating_sub(part.len() + last.len());
         if bytes[tail..].windows(last.len()).any(|text| text == last) {
@@ -151,9 +151,18 @@ fn one(
     report.note(
         &format!("run, {label}"),
         &format!(
-            "{} bytes in {seconds:.1} s, {questions} cursor questions, host memory {:.1} MB",
+            "{} bytes in {seconds:.1} s, {questions} cursor questions, {}",
             bytes.len(),
-            memory as f64 / 1_048_576.0
+            served.map_or(
+                "the library cannot name its host".to_string(),
+                |(image, memory)| {
+                    format!(
+                        "host {} with {:.1} MB",
+                        image.display(),
+                        memory as f64 / 1_048_576.0
+                    )
+                }
+            )
         ),
     );
     Ok(())
