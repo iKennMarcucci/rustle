@@ -120,6 +120,19 @@ impl SidebarTab {
         }
     }
 
+    /// Returns the command that shows the tab.
+    ///
+    /// # Returns
+    /// The id its shortcut is kept under.
+    fn command(self) -> &'static str {
+        match self {
+            SidebarTab::Sessions => "sidebar.sessions",
+            SidebarTab::Jobs => "sidebar.jobs",
+            SidebarTab::Control => "sidebar.control",
+            SidebarTab::Alias => "sidebar.alias",
+        }
+    }
+
     /// Returns the empty-state texts and the create action label.
     ///
     /// # Returns
@@ -1307,11 +1320,10 @@ impl Workspace {
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let tabs = SidebarTab::ALL
             .iter()
-            .enumerate()
-            .map(|(index, tab)| TabSpec {
+            .map(|tab| TabSpec {
                 icon: tab.icon(),
                 label: cx.tr(tab.label()).into(),
-                shortcut: Some(format!("⌘{}", index + 1).into()),
+                shortcut: SettingsCenter::shortcut_label(cx, tab.command()),
             })
             .collect();
         let (_, _, action) = self.tab.empty_texts();
