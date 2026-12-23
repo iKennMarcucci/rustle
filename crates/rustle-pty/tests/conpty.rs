@@ -22,6 +22,7 @@ const FLOOD_LINES: usize = 80_000;
 const INTERRUPTED: i32 = 0xC000_013A_u32.cast_signed();
 const ENDED_BY_RUSTLE: i32 = 1;
 const GRACE: Duration = Duration::from_secs(5);
+const HOST_FAREWELL: &str = "\u{1b}[?9001l\u{1b}[?1004l";
 
 struct Session {
     handle: PtyHandle,
@@ -247,8 +248,8 @@ fn five_megabytes_arrive_whole_before_the_exit_code() {
     expected.push_str("last byte");
     assert!(expected.len() > 5_000_000);
     let from = text.find("00000000 ").unwrap();
-    assert_eq!(text[from..].len(), expected.len(), "{:?}", tail(&text));
-    assert!(text[from..] == expected);
+    let whole = text[from..].strip_prefix(expected.as_str());
+    assert_eq!(whole, Some(HOST_FAREWELL), "{:?}", tail(&text));
     assert!(
         at_exit + 64 * 1024 >= from + expected.len(),
         "{at_exit} bytes were read when the exit code came"

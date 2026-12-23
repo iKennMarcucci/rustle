@@ -39,8 +39,6 @@ jobs:
     name: Windows fmt, clippy, test, dependency rules
     runs-on: windows-2025
     timeout-minutes: 40
-    env:
-      CRATES: --workspace --exclude rustle --exclude rustle-ui --exclude rustle-macos
     defaults:
       run:
         shell: bash
@@ -52,9 +50,9 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo fmt --all --check
-      - run: cargo clippy $CRATES --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo xtask fetch-conpty
-      - run: cargo test $CRATES --locked --no-fail-fast
+      - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo xtask check-deps
 
   package:

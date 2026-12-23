@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    ERROR_NO_DATA, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
@@ -167,7 +169,12 @@ fn serve(listener: OwnedHandle, closing: &AtomicBool, show: &dyn Fn()) {
     loop {
         let handle = pipe.as_raw_handle();
         let connected = unsafe { ConnectNamedPipe(handle, ptr::null_mut()) } != 0
-            || io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32);
+            || matches!(
+                io::Error::last_os_error()
+                    .raw_os_error()
+                    .map(i32::cast_unsigned),
+                Some(ERROR_PIPE_CONNECTED | ERROR_NO_DATA)
+            );
         if closing.load(Ordering::SeqCst) {
             return;
         }
@@ -248,7 +255,7 @@ mod tests {
         let first = claim(&scratch.0, move || sender.send(()).unwrap()).unwrap();
         assert!(matches!(first, Launch::First(_)));
         assert!(running());
-        for _ in 0..3 {
+        for _ in 0..50 {
             let again = claim(&scratch.0, || panic!("the second copy is not the first")).unwrap();
             assert!(matches!(again, Launch::Activated));
             shown.recv_timeout(WAIT).unwrap();
