@@ -15,6 +15,7 @@ mod system {
     use std::sync::Arc;
 
     use rustle_core::dirs::AppDirs;
+    use rustle_core::platform::Platform;
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
@@ -29,6 +30,8 @@ mod system {
         create_private_file, create_private_folder, family_installed, monospaced_families,
         random_bytes,
     };
+
+    pub const PLATFORM: Platform = Platform::MacOs;
 
     /// Returns where Rustle keeps its files on this system.
     ///
@@ -98,6 +101,7 @@ mod system {
 mod system {
     use std::sync::Arc;
 
+    use rustle_core::platform::Platform;
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
 
@@ -108,6 +112,8 @@ mod system {
         create_private_folder, family_installed, monospaced_families, random_bytes, run_as_helper,
         shells,
     };
+
+    pub const PLATFORM: Platform = Platform::Windows;
 
     /// Tells the processes of a connection, which askpass helpers must be among.
     ///
