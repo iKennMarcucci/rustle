@@ -12,6 +12,7 @@ mod plain;
 mod png;
 mod processes;
 mod quit;
+mod resize;
 mod rounds;
 mod runner;
 mod sessions;
@@ -41,6 +42,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   plain <rustle.exe> <folder>      turns blocks off in Settings and types in plain terminals
   no-host <rustle.exe> <folder>    types in each PowerShell of a copy without its conpty folder
   limited <rustle.exe> <folder>    types in each PowerShell while a policy limits it
+  resize <rustle.exe> <folder>     types in every shell after each of many changes of size
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
@@ -71,6 +73,7 @@ pub fn run(args: &[String]) -> XResult<()> {
             shells::check(Path::new(program), Path::new(folder), Profile::None)
         }
         ["sessions", program, folder] => sessions::check(Path::new(program), Path::new(folder)),
+        ["resize", program, folder] => resize::check(Path::new(program), Path::new(folder)),
         ["quit", program, folder] => quit::check(Path::new(program), Path::new(folder)),
         ["blocks", program, folder, shell] => {
             blocks::check(Path::new(program), Path::new(folder), shell)
