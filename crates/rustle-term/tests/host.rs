@@ -11,7 +11,7 @@ use rustle_term::{
 use support::{grid, terminal};
 
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
-const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
+const CLEAR: &str = "\x1b[H\x1b[J\x1b[3J";
 const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
 const QUESTION: &str = "\x1b[6n";
 
@@ -51,14 +51,21 @@ fn print(range: std::ops::Range<usize>) -> String {
 }
 
 fn hosted(columns: u16, rows: u16) -> Terminal {
-    let mut term = terminal(columns, rows).with_owner(ScreenOwner::Host);
+    opened(ScreenOwner::Host, columns, rows)
+}
+
+fn opened(owner: ScreenOwner, columns: u16, rows: u16) -> Terminal {
+    let mut term = terminal(columns, rows).with_owner(owner);
     term.set_marker_nonce(NONCE);
     term.start_shell_blocks();
     term
 }
 
 fn started(columns: u16, rows: u16) -> Terminal {
-    let mut term = hosted(columns, rows);
+    prompted(hosted(columns, rows))
+}
+
+fn prompted(mut term: Terminal) -> Terminal {
     term.feed(format!("{}{}", ready(), prompt()).as_bytes());
     assert!(term.editing());
     term
@@ -403,6 +410,35 @@ fn a_command_reported_late_loses_its_echo() {
 }
 
 #[test]
+fn an_echo_that_left_the_screen_before_its_command_started_is_in_no_block() {
+    let text = "echo a command whose echo takes more rows than a narrow window has";
+    let begun = format!("{}out\r\n{}", begin(text), end("0"));
+    let late = format!("out\r\n{}{}", mark(MarkerKind::LateStart, text), end("0"));
+    for (owner, ran, blocks) in [
+        (ScreenOwner::Host, &begun, 1),
+        (ScreenOwner::Host, &late, 1),
+        (ScreenOwner::Host, &String::new(), 0),
+        (ScreenOwner::Rustle, &begun, 1),
+        (ScreenOwner::Rustle, &String::new(), 0),
+    ] {
+        for sizes in [[(12, 4), (80, 4)], [(12, 4), (12, 9)], [(40, 2), (80, 4)]] {
+            let mut term = prompted(opened(owner, 80, 4));
+            assert!(term.submit(text));
+            term.feed(text.as_bytes());
+            for (columns, rows) in sizes {
+                term.resize(grid(columns, rows));
+            }
+            term.feed(format!("\r\n{ran}{}", prompt()).as_bytes());
+            assert_eq!(
+                term.blocks().iter().map(texts).collect::<Vec<_>>(),
+                vec![vec!["out"]; blocks],
+                "{owner:?} {sizes:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_command_that_ends_without_a_status_still_ends() {
     let mut term = started(40, 6);
     term.submit("Activate");
@@ -607,5 +643,26 @@ fn every_read_size_gives_the_same_blocks() {
     assert_eq!(whole[2].1, Some(-1_073_741_510));
     for size in 1..40 {
         assert_eq!(summary(size), whole, "{size}");
+    }
+}
+
+#[test]
+fn a_size_that_comes_while_the_screen_is_emptied_leaves_no_empty_line() {
+    let started_line = format!("dir\r\n{}", begin("dir"));
+    for cut in 0..started_line.len() {
+        let (before, after) = started_line.as_bytes().split_at(cut);
+        for (columns, rows) in [(60, 12), (20, 4), (100, 6)] {
+            let mut term = started(40, 6);
+            assert!(term.submit("dir"));
+            term.feed(before);
+            term.resize(grid(columns, rows));
+            term.feed(after);
+            term.feed(format!("out\r\n{}{}", end("0"), prompt()).as_bytes());
+            assert_eq!(
+                term.blocks().iter().map(texts).collect::<Vec<_>>(),
+                [["out"]],
+                "{cut} {columns}x{rows}"
+            );
+        }
     }
 }

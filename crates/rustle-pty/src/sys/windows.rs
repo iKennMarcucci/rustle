@@ -3,15 +3,18 @@
 mod host;
 mod job;
 mod launch;
+mod settle;
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{
     HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -25,16 +28,18 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 
-use crate::{Capture, PtyHandle, PtySize, Purpose, SpawnSpec};
+use crate::{Capture, Piece, PtyHandle, PtySize, Purpose, SpawnSpec};
 use host::PseudoConsole;
 use job::{Job, Paused};
 pub use launch::own_environment;
 use launch::{Attributes, Launch, Started, environment_block};
+use settle::{Settling, Step, answers_cursor};
 
 const PIPE_BYTES: u32 = 128 * 1024;
 const CLOSE_GRACE_MS: u32 = 5_000;
 const ENDED_BY_RUSTLE: u32 = 1;
 const UNKNOWN_EXIT: i32 = -1;
+const MSYS_RUNTIMES: [&str; 2] = ["msys-2.0.dll", r"usr\bin\msys-2.0.dll"];
 const LINUX_LAUNCHERS: [&str; 3] = ["bash", "sh", "wsl"];
 
 static LAUNCHING: Mutex<()> = Mutex::new(());
@@ -72,6 +77,12 @@ pub(crate) struct Reader {
     delivery: Arc<Delivery>,
 }
 
+pub(crate) struct Writer {
+    pipe: File,
+    tree: ProcessTree,
+    settles: bool,
+}
+
 pub(crate) struct Child {
     process: OwnedHandle,
     output: Option<(File, Arc<Delivery>)>,
@@ -80,7 +91,7 @@ pub(crate) struct Child {
 pub(crate) struct Spawned {
     pub(crate) console: Console,
     pub(crate) reader: Reader,
-    pub(crate) writer: File,
+    pub(crate) writer: Writer,
     pub(crate) child: Child,
     pub(crate) pid: u32,
     pub(crate) tree: ProcessTree,
@@ -216,12 +227,19 @@ impl Console {
     /// # Arguments
     /// * `size` - The new grid; the cell size has no use here.
     ///
+    /// # Returns
+    /// True when columns or rows changed, which is all that programs are told.
+    ///
     /// # Errors
     /// Returns the host's error; a console that is closed is not an error.
-    pub(crate) fn resize(&self, size: PtySize) -> io::Result<()> {
+    pub(crate) fn resize(&self, size: PtySize) -> io::Result<bool> {
         match locked(&self.tree.0.console).as_ref() {
-            Some(console) => console.resize(size),
-            None => Ok(()),
+            Some(console) => {
+                let changed = console.grid() != (size.cols, size.rows);
+                console.resize(size)?;
+                Ok(changed)
+            }
+            None => Ok(false),
         }
     }
 
@@ -288,6 +306,60 @@ impl Read for Reader {
     }
 }
 
+impl Writer {
+    /// Writes what is queued in order; input waits until an MSYS2 program has taken a new size.
+    ///
+    /// # Arguments
+    /// * `queue` - The bytes, and the sizes the host was given.
+    ///
+    /// # Errors
+    /// Returns the Windows error when the host is gone.
+    pub(crate) fn serve(mut self, queue: &Receiver<Piece>) -> io::Result<()> {
+        let mut settling: Option<Settling> = None;
+        let mut input = Vec::new();
+        loop {
+            let piece = match &settling {
+                Some(state) => {
+                    queue.recv_timeout(state.due().saturating_duration_since(Instant::now()))
+                }
+                None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            let now = Instant::now();
+            match piece {
+                Ok(Piece::Bytes(bytes)) if answers_cursor(&bytes) => {
+                    self.pipe.write_all(&bytes)?;
+                    if let Some(state) = settling.as_mut() {
+                        state.answered(now);
+                    }
+                }
+                Ok(Piece::Bytes(bytes)) => input.extend(bytes),
+                Ok(Piece::Resized) => settling = self.settles.then(|| Settling::new(now)),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return self.pipe.write_all(&input),
+            }
+            match settling.as_mut().map(|state| state.step(now)) {
+                Some(Step::Nudge) => self.nudge()?,
+                Some(Step::Finished) => settling = None,
+                Some(Step::Wait) | None => {}
+            }
+            if settling.is_none() {
+                self.pipe.write_all(&std::mem::take(&mut input))?;
+            }
+        }
+    }
+
+    /// Wakes a program that may be stuck after a change of size.
+    ///
+    /// # Errors
+    /// Returns the host's error.
+    fn nudge(&self) -> io::Result<()> {
+        match locked(&self.tree.0.console).as_ref() {
+            Some(console) => console.nudge(),
+            None => Ok(()),
+        }
+    }
+}
+
 impl Child {
     /// Waits for the program to end and for its output to be delivered.
     ///
@@ -337,6 +409,21 @@ impl Child {
 /// Rustle's own variables, or none.
 fn inherited_environment(clear: bool) -> Vec<(String, String)> {
     if clear { Vec::new() } else { own_environment() }
+}
+
+/// Tells whether a program belongs to an MSYS2 folder, such as Git Bash.
+///
+/// # Arguments
+/// * `program` - The program's path.
+///
+/// # Returns
+/// True when the MSYS2 runtime is beside it or in the `usr` folder next to its own.
+fn uses_msys(program: &Path) -> bool {
+    program
+        .ancestors()
+        .skip(1)
+        .take(2)
+        .any(|folder| MSYS_RUNTIMES.iter().any(|name| folder.join(name).exists()))
 }
 
 /// Starts a program on a new pseudoconsole, inside a job object of its own unless it is a pane's.
@@ -389,7 +476,11 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
             pipe: reader,
             delivery: Arc::clone(&delivery),
         },
-        writer,
+        writer: Writer {
+            pipe: writer,
+            tree: tree.clone(),
+            settles: uses_msys(&program),
+        },
         pid: started.pid,
         child: Child {
             process: started.process,

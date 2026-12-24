@@ -12,7 +12,6 @@ use super::desktop::{Desktop, wait_for};
 use super::keyboard::stroke;
 use super::live::{Profile, Session, label};
 use super::processes::of_sessions;
-use super::resize::after_resize;
 use super::shells::{self as greetings, greeting};
 use crate::util::{XResult, io_context, run};
 
@@ -111,7 +110,7 @@ fn without_git_bash(program: &Path, desktop: &Desktop, folder: &Path) -> XResult
     let stand_in = &found[0];
     let mut session = Session::open(program, GIT_BASH, desktop, folder)?;
     let proof = session.app.root().join("before.txt");
-    session.prove(&after_resize(&greeting(GIT_BASH, &proof)), &proof, LIMIT)?;
+    session.prove(&greeting(GIT_BASH, &proof), &proof, LIMIT)?;
     session.pin()?;
     let _away = Away::hide(bash.program.clone())?;
     session.restart(program)?;

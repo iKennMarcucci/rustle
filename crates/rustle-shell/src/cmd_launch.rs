@@ -15,7 +15,7 @@ const LIST_MACROS: &str = "chcp 65001>nul&doskey /macros";
 const READY: &str = "%=RUSTLE_R%";
 const START: &str = "%=RUSTLE_C%";
 const START_VARIABLE: &str = "=RUSTLE_C";
-const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
+const CLEAR: &str = "\x1b[H\x1b[J\x1b[3J";
 const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
 const CLEAR_COMMAND: &str = "cls";
 const PROMPT_COMMAND: &str = "prompt";
