@@ -194,7 +194,7 @@ pub fn parse_macros(listing: &str) -> Vec<(String, String)> {
 ///
 /// # Arguments
 /// * `line` - The line; one that starts with a blank is left alone.
-/// * `macros` - Names, compared in any case, and bodies with `$1` to `$9`, `$*`, `$T`, `$G`, `$L`, `$B` and `$$`.
+/// * `macros` - Names, compared in any case, and bodies with `$1` to `$9`, `$*`, `$T`, `$G`, `$L` and `$B`.
 ///
 /// # Returns
 /// The line to run.
@@ -207,7 +207,9 @@ pub fn expand_first_word(line: &str, macros: &[(String, String)]) -> String {
         return line.to_string();
     };
     let (arguments, more) = rest.split_at(rest.find('\n').unwrap_or(rest.len()));
-    let arguments = arguments.strip_prefix(' ').unwrap_or(arguments);
+    let arguments = arguments.trim_start_matches(' ');
+    let mut places = arguments.split(' ').filter(|argument| !argument.is_empty());
+    let places: [&str; 9] = std::array::from_fn(|_| places.next().unwrap_or_default());
     let mut text = String::new();
     let mut letters = body.chars();
     while let Some(letter) = letters.next() {
@@ -215,20 +217,14 @@ pub fn expand_first_word(line: &str, macros: &[(String, String)]) -> String {
             text.push(letter);
             continue;
         }
-        match letters.next().map(|code| code.to_ascii_uppercase()) {
+        match letters.next() {
             Some('*') => text.push_str(arguments),
-            Some('T') => text.push('&'),
-            Some('G') => text.push('>'),
-            Some('L') => text.push('<'),
-            Some('B') => text.push('|'),
-            Some('$') | None => text.push('$'),
-            Some(code) => match code.to_digit(10) {
-                Some(place @ 1..=9) => {
-                    let place = usize::try_from(place).unwrap_or(1) - 1;
-                    text.push_str(arguments.split(' ').nth(place).unwrap_or_default());
-                }
-                _ => text.extend(['$', code]),
-            },
+            Some('t' | 'T') => text.push('&'),
+            Some('g' | 'G') => text.push('>'),
+            Some('l' | 'L') => text.push('<'),
+            Some('b' | 'B') => text.push('|'),
+            Some(digit @ '1'..='9') => text.push_str(places[usize::from(digit as u8 - b'1')]),
+            other => text.extend(std::iter::once('$').chain(other)),
         }
     }
     text + more
@@ -242,7 +238,7 @@ mod tests {
 
     fn macros() -> Vec<(String, String)> {
         parse_macros(
-            "ll=dir /b $*\r\nclear=cls\r\nmk=md $1$Tcd $1\r\ncost=echo $$5 $Q $gout.txt\r\n\r\n=x\r\nempty=\r\n",
+            "ll=dir /b $*\r\nclear=cls\r\nmk=md $1$Tcd $1\r\ncost=echo $$5 $q $gout.txt\r\npair=echo $2-$1 $\r\n\r\n=x\r\nempty=\r\n",
         )
     }
 
@@ -355,13 +351,14 @@ mod tests {
     fn the_first_word_expands_the_way_doskey_does() {
         for (line, wanted) in [
             ("ll", "dir /b "),
-            ("LL a  b", "dir /b a  b"),
+            ("LL  a  b", "dir /b a  b"),
+            ("pair  a   b c", "echo b-a $"),
             (" ll a", " ll a"),
             ("lla", "lla"),
             ("echo ll", "echo ll"),
             ("mk one two", "md one&cd one"),
             ("mk", "md &cd "),
-            ("cost", "echo $5 $Q >out.txt"),
+            ("cost", "echo $$5 $q >out.txt"),
             ("ll a\nll b", "dir /b a\nll b"),
             ("empty", "empty"),
             ("", ""),
