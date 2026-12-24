@@ -23,19 +23,17 @@ pub const KEY: &str = "key";
 pub const SIZE: &str = "size ";
 pub const DONE: &str = "printed ";
 pub const LOUD: &str = "loud";
-pub const STEADY: &str = "steady";
 pub const QUIET: &str = "quiet";
 const LINES: usize = 64;
 const COLOURS: usize = 6;
 const FIRST_COLOUR: usize = 31;
-const STEADY_REST: Duration = Duration::from_millis(2);
 
-/// Runs inside a pane of Rustle and notes its keys and sizes; unless quiet it prints and answers every key.
+/// Runs inside a pane of Rustle and notes its keys and sizes; when loud it prints without rest and answers every key.
 ///
 /// # Arguments
 /// * `notes` - The file for the notes, each with its milliseconds since 1970.
 /// * `seconds` - How long.
-/// * `manner` - `loud` to print without rest, `steady` to print a page every 2 ms, `quiet` not to print.
+/// * `manner` - `loud` to print meanwhile and to count the keys in the window's title, `quiet` not to.
 ///
 /// # Errors
 /// Returns an error without a console or when the file cannot be written.
@@ -57,13 +55,9 @@ pub fn run(notes: &Path, seconds: &str, manner: &str) -> XResult<()> {
     let mut notes = File::create(notes).map_err(io_context("create the notes"))?;
     note(&mut notes, READY)?;
     let answers = output.try_clone().map_err(io_context("open the console"))?;
-    let rest = match manner {
-        LOUD => Some(Duration::ZERO),
-        STEADY => Some(STEADY_REST),
-        _ => None,
-    };
-    let printing = rest.map(|rest| thread::spawn(move || pour(output, rest, end)));
-    let listened = listen(keyboard, &mut notes, rest.map(|_| answers), end);
+    let loud = manner == LOUD;
+    let printing = loud.then(|| thread::spawn(move || pour(output, end)));
+    let listened = listen(keyboard, &mut notes, loud.then_some(answers), end);
     let printed = printing.map_or(0, |printing| printing.join().unwrap_or_default());
     set_mode(keyboard, before)?;
     listened?;
@@ -171,16 +165,15 @@ fn listen(
     Ok(())
 }
 
-/// Prints numbered pages of coloured lines, no two alike.
+/// Prints numbered pages of coloured lines as fast as the console takes them, no two alike.
 ///
 /// # Arguments
 /// * `screen` - The console's output.
-/// * `rest` - How long to wait after each page.
 /// * `end` - When to stop.
 ///
 /// # Returns
 /// How many bytes it took.
-fn pour(mut screen: File, rest: Duration, end: Instant) -> usize {
+fn pour(mut screen: File, end: Instant) -> usize {
     let mut printed = 0;
     for page in 0.. {
         let text: String = (0..LINES)
@@ -195,7 +188,6 @@ fn pour(mut screen: File, rest: Duration, end: Instant) -> usize {
             break;
         }
         printed += text.len();
-        thread::sleep(rest);
     }
     printed
 }

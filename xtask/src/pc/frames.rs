@@ -13,7 +13,7 @@ use super::figures::{Figure, Verdict, delays, longest_gap, next_frames, table};
 use super::hands::scale;
 use super::keyboard::stroke;
 use super::live::{Session, label};
-use super::load::{DONE, KEY, LOUD, QUIET, READY, SIZE, STEADY};
+use super::load::{DONE, KEY, LOUD, QUIET, READY, SIZE};
 use super::measure;
 use super::meter::{Clock, Effort, colours, drawn_area, hold, set_size, tap};
 use super::sight::{Look, Sight};
@@ -39,6 +39,8 @@ const LEAST_OUTPUT: f64 = 1.0;
 const MOST_IDLE: f64 = 60.0;
 const LONGEST_GAP: f64 = 100.0;
 const TWO_REFRESHES: f64 = 33.3;
+const STILL: &str =
+    "key held 15 s with output: the text on the screen is never seen still for 100 ms";
 const STEP: Duration = Duration::from_millis(12);
 const STEPS_PER_LOOK: i32 = 5;
 const SETTLED_SIZES: [[i32; 2]; 10] = [
@@ -115,8 +117,8 @@ pub fn check(folder: &Path, programs: &[&str]) -> XResult<()> {
 pub fn check_held(folder: &Path, programs: &[&str]) -> XResult<()> {
     let missing = compare(folder, programs, |program, desktop, folder, title| {
         let bench = Bench::open(program, SHELL, desktop, folder)?;
-        let mut figures = bench.held_with_output("with output", LOUD)?;
-        figures.extend(bench.held_with_output("with steady output", STEADY)?);
+        let mut figures = bench.held_with_output()?;
+        figures.push(bench.seen_with_output()?);
         bench.keep_trace(title)?;
         bench.session.close()?;
         Ok(figures)
@@ -211,8 +213,8 @@ fn measure_all(
     let bench = Bench::open(program, SHELL, desktop, folder)?;
     let mut figures = bench.idle()?;
     figures.push(bench.keys_at_rest()?);
-    figures.extend(bench.held_with_output("with output", LOUD)?);
-    figures.extend(bench.held_with_output("with steady output", STEADY)?);
+    figures.extend(bench.held_with_output()?);
+    figures.push(bench.seen_with_output()?);
     bench.session.press(label(Text::Search))?;
     let held = bench.hold()?;
     figures.extend(bench.judge("in the search field", KEY, &held));
@@ -497,10 +499,8 @@ impl<'a> Bench<'a> {
     /// The gap and how long the keys took, not measured unless enough keys were sent and all arrived.
     fn judge(&self, place: &str, answer: &str, held: &Held) -> Vec<Figure> {
         let name = gap_in(place);
-        let arrived = self.times(KEY, held.before).len();
-        let sent = held.sent.len();
-        let gap = if sent < FEWEST_KEYS || arrived != sent {
-            Figure::unmeasured(&name, format!("{sent} keys sent, {arrived} arrived"))
+        let gap = if let Some(lost) = self.lost(held) {
+            Figure::unmeasured(&name, lost)
         } else {
             let gap = longest_gap(held.from, held.to, &self.times("frame ", held.before));
             let during = held.from..held.to;
@@ -509,7 +509,8 @@ impl<'a> Bench<'a> {
                 times.iter().filter(|at| during.contains(at)).count()
             };
             let text = format!(
-                "{gap:.1} ms; {sent} keys, {} frames presented, {} drawn and not presented",
+                "{gap:.1} ms; {} keys, {} frames presented, {} drawn and not presented",
+                held.sent.len(),
                 count("frame "),
                 count("unseen frame ")
             );
@@ -521,25 +522,31 @@ impl<'a> Bench<'a> {
         ]
     }
 
-    /// Holds a key while the program in the pane prints, and watches the text on the screen.
+    /// Tells whether keys got lost while one was held.
     ///
     /// # Arguments
-    /// * `place` - Names the figures.
-    /// * `manner` - How the program prints.
+    /// * `held` - When it was held.
     ///
     /// # Returns
-    /// The longest gap between frames and on the screen, the time to a frame and the time until the program got each key.
+    /// How many were sent and arrived, when they are too few or not the same.
+    fn lost(&self, held: &Held) -> Option<String> {
+        let (sent, arrived) = (held.sent.len(), self.times(KEY, held.before).len());
+        (sent < FEWEST_KEYS || arrived != sent)
+            .then(|| format!("{sent} keys sent, {arrived} arrived"))
+    }
+
+    /// Holds a key while the program in the pane prints without rest.
+    ///
+    /// # Returns
+    /// The longest gap between frames, the time to a frame and the time until the program got each key.
     ///
     /// # Errors
     /// Returns an error when the program does not run or the window loses the keyboard.
-    fn held_with_output(&self, place: &str, manner: &str) -> XResult<Vec<Figure>> {
-        let notes = self.load(manner, LOUD_SECONDS)?;
-        let sight = Sight::on(self.text()?, self.clock);
+    fn held_with_output(&self) -> XResult<Vec<Figure>> {
+        let notes = self.load(LOUD, LOUD_SECONDS)?;
         thread::sleep(WARM_UP);
         let held = self.hold()?;
-        let looks = sight.end()?;
-        let mut figures = self.judge(place, "title", &held);
-        figures.insert(1, stillness(place, &looks, &held));
+        let mut figures = self.judge("with output", "title", &held);
         let reached = self.times(KEY, held.before);
         let notes = self.finished(&notes)?;
         let got = since(&notes, KEY, held.before);
@@ -548,7 +555,7 @@ impl<'a> Bench<'a> {
             .find_map(|(_, note)| note.strip_prefix(DONE)?.parse().ok())
             .unwrap_or_default();
         let printed = printed / 1_000_000.0;
-        let name = format!("key held 15 s {place}: the program in the pane gets every key");
+        let name = "key held 15 s with output: the program in the pane gets every key";
         let counts = format!(
             "{} of {} keys, {printed:.1} MB printed",
             got.len(),
@@ -557,11 +564,31 @@ impl<'a> Bench<'a> {
         figures.push(match delays(&reached, &got) {
             Some((middle, late)) if printed >= LEAST_OUTPUT => {
                 let text = format!("{counts}; {middle:.1} ms after Rustle, 95 % {late:.1}");
-                Figure::plain(&name, text)
+                Figure::plain(name, text)
             }
-            _ => Figure::unmeasured(&name, counts),
+            _ => Figure::unmeasured(name, counts),
         });
         Ok(figures)
+    }
+
+    /// Does the same again and watches the screen, on its own because taking pictures slows the drawing.
+    ///
+    /// # Returns
+    /// The longest time the text on the screen stood still.
+    ///
+    /// # Errors
+    /// Returns an error when the program does not run or the window loses the keyboard.
+    fn seen_with_output(&self) -> XResult<Figure> {
+        let notes = self.load(LOUD, LOUD_SECONDS)?;
+        let sight = Sight::on(self.text()?, self.clock);
+        thread::sleep(WARM_UP);
+        let held = self.hold()?;
+        let looks = sight.end()?;
+        self.finished(&notes)?;
+        Ok(match self.lost(&held) {
+            Some(lost) => Figure::unmeasured(STILL, lost),
+            None => stillness(&looks, &held),
+        })
     }
 
     /// Finds a part of the pane that is full of text once a program has printed enough.
@@ -806,18 +833,15 @@ impl<'a> Bench<'a> {
 /// Looks for the longest time the text on the screen stood still while a key was held.
 ///
 /// # Arguments
-/// * `place` - Where the key went.
 /// * `looks` - The looks at the screen, from before the key on.
 /// * `held` - When the key was held.
 ///
 /// # Returns
-/// The longest time between two looks at the same text, not measured when nothing moved even before the key.
-fn stillness(place: &str, looks: &[Look], held: &Held) -> Figure {
-    let name =
-        format!("key held 15 s {place}: the text on the screen is never seen still for 100 ms");
+/// The longest time the same text was seen, not measured when looks are too far apart or nothing moved before the key.
+fn stillness(looks: &[Look], held: &Held) -> Figure {
     if !looks.iter().any(|look| look.changed && look.at < held.from) {
         let blind = "no change was seen before the key was held";
-        return Figure::unmeasured(&name, blind.to_string());
+        return Figure::unmeasured(STILL, blind.to_string());
     }
     let during = held.from..held.to;
     let looks: Vec<&Look> = looks
@@ -834,12 +858,15 @@ fn stillness(place: &str, looks: &[Look], held: &Held) -> Figure {
         }
     }
     let times: Vec<f64> = looks.iter().map(|look| look.at).collect();
+    let apart = longest_gap(held.from, held.to, &times);
     let text = format!(
-        "{longest:.1} ms; {changes} changes in {} looks, at most {:.1} ms apart",
-        looks.len(),
-        longest_gap(held.from, held.to, &times)
+        "{longest:.1} ms; {changes} changes in {} looks, at most {apart:.1} ms apart",
+        looks.len()
     );
-    Figure::judged(&name, text, longest <= LONGEST_GAP)
+    if longest <= LONGEST_GAP && apart > LONGEST_GAP {
+        return Figure::unmeasured(STILL, text);
+    }
+    Figure::judged(STILL, text, longest <= LONGEST_GAP)
 }
 
 /// Names the figure of the longest gap with a key held.
@@ -901,7 +928,7 @@ mod tests {
                     changed: *changed,
                 })
                 .collect();
-            let figure = stillness("here", &looks, &held);
+            let figure = stillness(&looks, &held);
             (figure.found, figure.verdict)
         };
         let moving = [
@@ -910,12 +937,13 @@ mod tests {
             (600.0, false),
             (640.0, false),
             (690.0, true),
-            (890.0, true),
+            (780.0, true),
+            (860.0, true),
         ];
         assert_eq!(
             judged(&moving),
             (
-                "90.0 ms; 3 changes in 5 looks, at most 200.0 ms apart".to_string(),
+                "90.0 ms; 4 changes in 6 looks, at most 90.0 ms apart".to_string(),
                 Verdict::Met
             )
         );
@@ -928,5 +956,7 @@ mod tests {
             )
         );
         assert_eq!(judged(&[(400.0, false)]).1, Verdict::Unmeasured);
+        let blind = [(400.0, true), (550.0, true), (860.0, true)];
+        assert_eq!(judged(&blind).1, Verdict::Unmeasured);
     }
 }
