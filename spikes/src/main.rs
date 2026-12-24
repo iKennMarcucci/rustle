@@ -110,7 +110,7 @@ fn terminal(name: &str, args: &[String]) -> i32 {
         ("screens", Some(shell), _) => screens::run(host, shell, count(200)),
         ("powershell", Some(shell), _) => powershell::run(host, shell, count(500)),
         ("cmd", ..) => cmdline::run(host, part, count(1_000)),
-        ("all", ..) => every_check(),
+        ("all", _, [_, rest @ ..]) => every_check(rest),
         _ => return unknown(name),
     };
     let folder = std::env::temp_dir().join(format!("rustle-check-{}", std::process::id()));
@@ -125,13 +125,16 @@ fn terminal(name: &str, args: &[String]) -> i32 {
 
 /// Runs every check of the terminal one after the other, each in its own process.
 ///
+/// # Arguments
+/// * `options` - Options passed on to every check, such as `--host` or `--count`.
+///
 /// # Returns
 /// The exit code: 0 when all of them passed.
 ///
 /// # Errors
 /// Returns the error of starting this program again.
 #[cfg(windows)]
-fn every_check() -> std::io::Result<i32> {
+fn every_check(options: &[String]) -> std::io::Result<i32> {
     let exe = std::env::current_exe()?;
     let mut checks = vec![
         vec!["sqlite"],
@@ -155,7 +158,10 @@ fn every_check() -> std::io::Result<i32> {
     }
     let mut failed = Vec::new();
     for check in checks {
-        let status = std::process::Command::new(&exe).args(&check).status()?;
+        let status = std::process::Command::new(&exe)
+            .args(&check)
+            .args(options)
+            .status()?;
         if !status.success() {
             failed.push(check.join(" "));
         }

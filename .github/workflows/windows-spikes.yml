@@ -124,6 +124,7 @@ jobs:
           - cmd --part prompts
           - cmd --part cases
           - sqlite
+          - all --count 20
     defaults:
       run:
         shell: pwsh
