@@ -14,6 +14,7 @@ use crate::shells::{self, Launch, Program, Request};
 
 pub const LIMIT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_millis(5);
+pub const SPARE_KEY: &[u8] = b"\x1b[16;42;0;0;0;1_";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static PANES: AtomicU32 = AtomicU32::new(0);
 
@@ -48,6 +49,7 @@ pub struct Pane {
     pub trace: Vec<(Instant, Event)>,
     pub mute: bool,
     pub answer_after: Duration,
+    pub spare_keys: bool,
     pub cursor_questions: usize,
     pub size: (u16, u16),
     pub closed: bool,
@@ -154,6 +156,7 @@ impl<'a> Start<'a> {
             trace: Vec::new(),
             mute: false,
             answer_after: Duration::ZERO,
+            spare_keys: true,
             cursor_questions: 0,
             size: self.size,
             closed: false,
@@ -202,7 +205,8 @@ impl Pane {
             }
         }
         while let Some((_, reply)) = self.answers.pop_front_if(|(due, _)| *due <= Instant::now()) {
-            self.send(reply.as_bytes());
+            let spare = if self.spare_keys { SPARE_KEY } else { b"" };
+            self.send(&[reply.as_bytes(), spare].concat());
             self.screen.question_answered();
         }
         match self.screen.tick(Instant::now()) {

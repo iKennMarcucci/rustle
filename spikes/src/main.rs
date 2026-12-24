@@ -118,10 +118,23 @@ fn terminal(name: &str, args: &[String]) -> i32 {
                 .and_then(resize::Layer::named)
                 .unwrap_or(resize::Layer::Blocks),
             count: count(500),
-            busy: args.iter().any(|arg| arg == "--busy"),
+            limit: std::time::Duration::from_secs(
+                option(args, "--seconds")
+                    .and_then(|text| text.parse().ok())
+                    .unwrap_or(600),
+            ),
+            load: match option(args, "--load") {
+                Some("all") => std::thread::available_parallelism().map_or(4, usize::from),
+                text => text.and_then(|text| text.parse().ok()).unwrap_or(0),
+            },
             seed: option(args, "--seed")
                 .and_then(|text| text.parse().ok())
                 .unwrap_or(1),
+            printing: option(args, "--after").map(|text| text == "program"),
+            delay: option(args, "--delay").and_then(|text| text.parse().ok()),
+            spare: option(args, "--spare")
+                .and_then(resize::Spare::named)
+                .unwrap_or(resize::Spare::AfterAnswer),
         }),
         ("cmd", ..) => cmdline::run(host, part, count(1_000)),
         ("all", _, [_, rest @ ..]) => every_check(rest),

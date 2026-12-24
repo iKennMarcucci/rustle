@@ -73,22 +73,30 @@ jobs:
   rounds:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         check:
-          - --shell bash --layer blocks --seed 1
-          - --shell bash --layer blocks --seed 2
-          - --shell bash --layer plain
           - --shell bash --layer program
-          - --shell bash --layer host
-          - --shell powershell --layer blocks
+          - --shell bash --layer program --delay 1000
+          - --shell bash --layer plain
+          - --shell bash --layer plain --after prompt --delay 0
+          - --shell bash --layer blocks
+          - --shell bash --layer blocks --after program --delay 0 --seed 2
+          - --shell bash --layer blocks --after program --delay 0 --seed 3
           - --shell powershell --layer plain
-          - --shell pwsh --layer blocks
+          - --shell powershell --layer blocks
           - --shell pwsh --layer plain
-          - --shell cmd --layer blocks
+          - --shell pwsh --layer blocks
           - --shell cmd --layer plain
+          - --shell cmd --layer blocks
+        spare: [answer]
+        include:
+          - check: --shell bash --layer program --seed 2
+            spare: input
+          - check: --shell bash --layer plain --seed 2
+            spare: input
     defaults:
       run:
         shell: pwsh
@@ -101,12 +109,22 @@ jobs:
         run: |
           "$(cmd /c ver), $(git version), $([Environment]::ProcessorCount) processors"
           & 'C:\Program Files\Git\usr\bin\uname.exe' -a
-      - name: Idle
+      - name: Without the repair
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --count 500
+          ./check/rustle-check.exe resize ${{ matrix.check }} --spare never --count 500 --seconds 300
           exit $LASTEXITCODE
-      - name: Every processor busy
+      - name: With the repair
         if: always()
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --count 500 --busy
+          ./check/rustle-check.exe resize ${{ matrix.check }} --spare ${{ matrix.spare }} --count 1000 --seconds 420
+          exit $LASTEXITCODE
+      - name: Without the repair, busy
+        if: always()
+        run: |
+          ./check/rustle-check.exe resize ${{ matrix.check }} --spare never --load 3 --count 500 --seconds 300
+          exit $LASTEXITCODE
+      - name: With the repair, busy
+        if: always()
+        run: |
+          ./check/rustle-check.exe resize ${{ matrix.check }} --spare ${{ matrix.spare }} --load 3 --count 1000 --seconds 420
           exit $LASTEXITCODE

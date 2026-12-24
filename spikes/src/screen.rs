@@ -87,10 +87,15 @@ pub struct Prompts {
 struct Running {
     command: String,
     since: Instant,
-    lines: Vec<String>,
-    open: bool,
+    rows: Kept,
     discard: bool,
     started: bool,
+}
+
+#[derive(Default)]
+struct Kept {
+    lines: Vec<String>,
+    open: bool,
 }
 
 #[derive(Clone)]
@@ -141,6 +146,7 @@ pub struct Screen {
     events: Receiver<Event>,
     running: Option<Running>,
     submitted: Option<String>,
+    early: Kept,
     base: usize,
     recorded: Place,
     prompt_row: usize,
@@ -188,6 +194,7 @@ impl Screen {
             events,
             running: None,
             submitted: None,
+            early: Kept::default(),
             base: 0,
             recorded: Place::default(),
             prompt_row: 0,
@@ -281,14 +288,15 @@ impl Screen {
             b'C' => self.command_start(&marker.text()),
             b'E' => {
                 self.recorded.column = 0;
-                let mut lines = self.take_all();
+                let mut rows = std::mem::take(&mut self.early);
+                rows.append(self.take_all());
                 let text = self.submitted.take().unwrap_or_else(|| marker.text());
-                if lines.first().is_some_and(|line| line.contains(&text)) {
-                    lines.remove(0);
+                if rows.lines.first().is_some_and(|line| line.contains(&text)) {
+                    rows.lines.remove(0);
                 }
                 self.begin(text, true);
                 if let Some(running) = self.running.as_mut() {
-                    append(running, lines);
+                    running.rows = rows;
                 }
             }
             b'D' => self.end(marker.text().parse().ok()),
@@ -315,8 +323,9 @@ impl Screen {
         if self.running.is_some() {
             self.end(None);
         }
-        let lines = self.take_all();
-        self.push_background(lines);
+        let mut rows = std::mem::take(&mut self.early);
+        rows.append(self.take_all());
+        self.push_background(rows.lines);
         self.submitted = None;
         self.phase = Phase::Editing;
     }
@@ -327,6 +336,7 @@ impl Screen {
     /// * `reported` - The text the shell reports, used when the editor sent none.
     fn command_start(&mut self, reported: &str) {
         self.take_all();
+        self.early = Kept::default();
         self.candidate = None;
         self.asked = None;
         let command = self
@@ -349,8 +359,7 @@ impl Screen {
             discard: self.shell == Family::Cmd && command.trim().eq_ignore_ascii_case("cls"),
             command,
             since: Instant::now(),
-            lines: Vec::new(),
-            open: false,
+            rows: Kept::default(),
             started,
         });
         self.phase = Phase::Running;
@@ -377,18 +386,19 @@ impl Screen {
         let Some(mut running) = self.running.take() else {
             return;
         };
-        append(&mut running, lines);
+        running.rows.append(lines);
+        let mut lines = running.rows.lines;
         if self.shell == Family::Cmd
             && running.started
-            && running.lines.first().is_some_and(String::is_empty)
+            && lines.first().is_some_and(String::is_empty)
         {
-            running.lines.remove(0);
+            lines.remove(0);
         }
-        trim_end(&mut running.lines);
+        trim_end(&mut lines);
         if !running.discard {
             self.blocks.push(Block {
                 command: Some(running.command),
-                lines: running.lines,
+                lines,
                 exit,
                 failed: !running.started || exit.is_some_and(|code| code != 0),
                 took: ended.saturating_duration_since(running.since),
@@ -598,10 +608,15 @@ impl Screen {
     /// * `candidate` - The prompt.
     /// * `code` - The exit code, when known.
     fn end_at_prompt(&mut self, candidate: Candidate, code: Option<i32>) {
+        let mut early = std::mem::take(&mut self.early);
         let first = if let Some(command) = self.submitted.take() {
-            let row = self.after_line(self.recorded.row);
             self.begin(command, false);
-            Place { row, column: 0 }
+            if early.lines.is_empty() {
+                let row = self.after_line(self.recorded.row);
+                Place { row, column: 0 }
+            } else {
+                self.recorded
+            }
         } else {
             self.recorded
         };
@@ -611,6 +626,12 @@ impl Screen {
             (self.rows_between(first, row), Place { row, column: 0 })
         } else {
             (self.rows_between(first, self.prompt_row), self.prompt_end)
+        };
+        let lines = if early.lines.is_empty() {
+            lines
+        } else {
+            early.append(lines);
+            early.lines.split_off(1)
         };
         self.complete(code, lines, candidate.at);
         self.recorded = recorded;
@@ -699,10 +720,14 @@ impl Screen {
         let end = self.base + history;
         let lines = self.rows_between(self.recorded, end);
         let wraps = self.wraps(Line(-1));
-        match self.running.as_mut() {
-            Some(running) => {
-                append(running, lines);
-                running.open = wraps;
+        let rows = match self.running.as_mut() {
+            Some(running) => Some(&mut running.rows),
+            None => self.submitted.is_some().then_some(&mut self.early),
+        };
+        match rows {
+            Some(rows) => {
+                rows.append(lines);
+                rows.open = wraps;
             }
             None => self.push_background(lines),
         }
@@ -948,20 +973,21 @@ impl Screen {
     }
 }
 
-/// Adds lines to a block, joining the first when the block ended in the middle of a line.
-///
-/// # Arguments
-/// * `running` - The block.
-/// * `lines` - The lines.
-fn append(running: &mut Running, lines: Vec<String>) {
-    let mut lines = lines.into_iter();
-    if running.open
-        && let (Some(last), Some(first)) = (running.lines.last_mut(), lines.next())
-    {
-        last.push_str(&first);
+impl Kept {
+    /// Adds lines, joining the first when the last one ended in the middle of a line.
+    ///
+    /// # Arguments
+    /// * `lines` - The lines.
+    fn append(&mut self, lines: Vec<String>) {
+        let mut lines = lines.into_iter();
+        if self.open
+            && let (Some(last), Some(first)) = (self.lines.last_mut(), lines.next())
+        {
+            last.push_str(&first);
+        }
+        self.open = false;
+        self.lines.extend(lines);
     }
-    running.open = false;
-    running.lines.extend(lines);
 }
 
 /// Drops empty lines at the end.
@@ -1389,5 +1415,46 @@ mod tests {
         assert_eq!(screen.prompts.echoes.len(), 1);
         screen.feed(format!("\r\n{}", prompt("C:\\")).as_bytes());
         assert_eq!(screen.tick(later(1_000)), Some(Action::AskCode));
+    }
+
+    #[test]
+    fn the_echo_of_a_command_that_starts_late_is_no_output() {
+        for family in [Family::Bash, Family::PowerShell, Family::Cmd] {
+            let mut screen = screen(family);
+            let text = format!("echo {}", "long words ".repeat(9));
+            screen.submit(&text);
+            screen.feed(text.as_bytes());
+            for size in [(20, 6), (40, 6), (30, 3), (60, 8)] {
+                screen.resize(size);
+            }
+            screen.feed(format!("\r\n{}{CLEAR}one\r\n", mark('C', "")).as_bytes());
+            assert_eq!(screen.blocks, [], "{family:?}");
+        }
+    }
+
+    #[test]
+    fn output_after_an_early_echo_belongs_to_the_command() {
+        let text = format!("(echo {})", "long words ".repeat(9));
+        let output = "one\r\ntwo\r\n";
+        let mut bash = screen(Family::Bash);
+        bash.submit(&text);
+        bash.feed(text.as_bytes());
+        bash.resize((20, 6));
+        bash.resize((40, 6));
+        let late = format!("{}{CLEAR}", mark('E', &text));
+        let end = format!("{}{RESET}{CLEAR}", mark('D', "0"));
+        bash.feed(format!("\r\n{output}{late}{end}").as_bytes());
+        let mut cmd = screen(Family::Cmd);
+        cmd.submit(&text);
+        cmd.feed(format!("%RUSTLE_C%{text}").as_bytes());
+        cmd.resize((20, 6));
+        cmd.resize((40, 6));
+        cmd.feed(format!("\r\n{output}\r\n{}", prompt("C:\\")).as_bytes());
+        assert_eq!(cmd.tick(later(60)), Some(Action::AskCode));
+        answer(&mut cmd, 1);
+        for screen in [bash, cmd] {
+            assert_eq!(screen.blocks.len(), 1);
+            assert_eq!(screen.blocks[0].lines, ["one", "two"]);
+        }
     }
 }

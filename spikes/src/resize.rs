@@ -8,7 +8,7 @@ use alacritty_terminal::vte::{Parser, Perform};
 use crate::cmdline::under_load;
 use crate::host;
 use crate::order::name;
-use crate::pane::{Event, LIMIT, Pane, Start};
+use crate::pane::{Event, LIMIT, Pane, SPARE_KEY, Start};
 use crate::report::Report;
 use crate::screen::{Family, Phase};
 use crate::shells::Program;
@@ -28,7 +28,8 @@ const SIZES: [(u16, u16); 9] = [
 const DELAYS: [u64; 9] = [0, 1, 3, 10, 20, 50, 100, 150, 200];
 const STEP_PAUSES: [u64; 5] = [0, 5, 16, 33, 120];
 const KEY_PAUSES: [u64; 3] = [0, 1, 8];
-const PATIENCE: Duration = Duration::from_secs(6);
+const PATIENCE: Duration = Duration::from_secs(4);
+const BUSY_PATIENCE: Duration = Duration::from_secs(12);
 const POKE: Duration = Duration::from_secs(2);
 const SHOWN_FAILURES: usize = 4;
 const SHOWN_BYTES: usize = 600;
@@ -41,13 +42,24 @@ pub enum Layer {
     Host,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spare {
+    Never,
+    AfterAnswer,
+    BeforeInput,
+}
+
 pub struct Options<'a> {
     pub host: Option<&'a Path>,
     pub program: Program,
     pub layer: Layer,
     pub count: usize,
-    pub busy: bool,
+    pub limit: Duration,
+    pub load: usize,
     pub seed: u64,
+    pub printing: Option<bool>,
+    pub delay: Option<u64>,
+    pub spare: Spare,
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +97,24 @@ impl Layer {
             "plain" => Some(Self::Plain),
             "program" => Some(Self::Program),
             "host" => Some(Self::Host),
+            _ => None,
+        }
+    }
+}
+
+impl Spare {
+    /// Finds when the spare key is sent by the name used on the command line.
+    ///
+    /// # Arguments
+    /// * `name` - `never`, `answer` or `input`.
+    ///
+    /// # Returns
+    /// The moment, or `None`.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "never" => Some(Self::Never),
+            "answer" => Some(Self::AfterAnswer),
+            "input" => Some(Self::BeforeInput),
             _ => None,
         }
     }
@@ -162,19 +192,18 @@ impl Round {
 /// # Errors
 /// Returns the system error, or what was on screen when a shell does not start.
 pub fn run(options: &Options<'_>) -> Result<i32> {
-    let threads = if options.busy {
-        std::thread::available_parallelism().map_or(4, usize::from)
-    } else {
-        0
-    };
     let mut report = Report::new(&format!(
-        "S7 input after a resize, {:?}, {:?}, {}, {threads} busy threads, seed {}",
+        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, spare key {:?}",
         options.program,
         options.layer,
         name(options.host),
-        options.seed
+        options.load,
+        options.seed,
+        options.printing,
+        options.delay,
+        options.spare
     ));
-    under_load(threads, || rounds(&mut report, options))?;
+    under_load(options.load, || rounds(&mut report, options))?;
     Ok(report.finish())
 }
 
@@ -194,8 +223,17 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut times = Vec::new();
     let mut failures = 0;
+    let mut played = 0;
+    let started = Instant::now();
     for number in 0..options.count {
-        let round = Round::draw(&mut random, number, pane.size);
+        if started.elapsed() >= options.limit {
+            report.note("stopped", "the time for this check is over");
+            break;
+        }
+        played += 1;
+        let mut round = Round::draw(&mut random, number, pane.size);
+        round.printing = options.printing.unwrap_or(round.printing);
+        round.delay = options.delay.unwrap_or(round.delay);
         pane.trace.clear();
         pane.record.clear();
         let begun = Instant::now();
@@ -234,7 +272,7 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
     report.check(
         "input after a resize",
         failures == 0,
-        &format!("{failures} of {} rounds failed", options.count),
+        &format!("{failures} of {played} rounds failed"),
     );
     Ok(())
 }
@@ -297,10 +335,15 @@ impl<'a> Bench<'a> {
         let mut start = Start::new(options.host, options.program, &self.folder);
         start.env = &self.env;
         start.command = self.command.as_deref();
+        let mut pane = if options.layer == Layer::Blocks {
+            start.open()?
+        } else {
+            start.launch()?
+        };
+        pane.spare_keys = options.spare == Spare::AfterAnswer;
         if options.layer == Layer::Blocks {
-            return start.open();
+            return Ok(pane);
         }
-        let mut pane = start.launch()?;
         let shell = options.program.shell();
         let mut ready = true;
         if options.layer != Layer::Host {
@@ -367,7 +410,7 @@ impl<'a> Bench<'a> {
                 pane.resize(*size);
             }
             let ended = if blocks {
-                pane.wait(LIMIT, |screen| screen.phase == Phase::Editing)
+                becomes(pane, LIMIT, at_prompt)
             } else {
                 appears(pane, &finish, LIMIT)
             };
@@ -379,6 +422,7 @@ impl<'a> Bench<'a> {
             } else {
                 SIZES[0]
             };
+            pane.idle(Duration::from_millis(round.step_pause));
             pane.resize(size);
         } else {
             for (step, size) in round.sizes.iter().enumerate() {
@@ -389,6 +433,9 @@ impl<'a> Bench<'a> {
             }
         }
         pane.idle(Duration::from_millis(round.delay));
+        if self.options.spare == Spare::BeforeInput {
+            pane.send(SPARE_KEY);
+        }
         if blocks {
             return self.submission(pane, round, before + usize::from(printing));
         }
@@ -403,7 +450,7 @@ impl<'a> Bench<'a> {
             }
         }
         let wanted = self.wanted(shell, round);
-        (!appears(pane, &wanted, PATIENCE)).then(|| {
+        (!appears(pane, &wanted, self.patience())).then(|| {
             format!(
                 "{wanted:?} never came, it printed {:?}",
                 visible(&pane.record)
@@ -427,13 +474,31 @@ impl<'a> Bench<'a> {
             Family::Cmd | Family::Bash => format!("echo r{number}"),
         };
         pane.submit(&text);
-        match pane.finish(before, PATIENCE) {
+        becomes(pane, self.patience(), at_prompt);
+        match pane.finish(before, Duration::ZERO) {
             Err(error) => Some(error),
             Ok(blocks) => {
                 let right = matches!(blocks.as_slice(), [block]
                     if block.command.as_ref() == Some(&text) && block.lines == [format!("r{number}")]);
-                (!right).then(|| format!("the blocks are {blocks:?}"))
+                let cut = visible(&pane.record).contains("5996~");
+                if cut {
+                    Some("the first key of the submission was lost".to_string())
+                } else {
+                    (!right).then(|| format!("the blocks are {blocks:?}"))
+                }
             }
+        }
+    }
+
+    /// Chooses how long nothing may come before the input counts as lost.
+    ///
+    /// # Returns
+    /// The time.
+    fn patience(&self) -> Duration {
+        if self.options.load == 0 {
+            PATIENCE
+        } else {
+            BUSY_PATIENCE
         }
     }
 
@@ -570,7 +635,7 @@ impl<'a> Bench<'a> {
     /// True when it came.
     fn arrives(&self, pane: &mut Pane, round: &Round) -> bool {
         if self.options.layer == Layer::Blocks {
-            return pane.wait(POKE, |screen| screen.phase == Phase::Editing);
+            return becomes(pane, POKE, at_prompt);
         }
         let wanted = self.wanted(self.options.program.shell(), round);
         appears(pane, &wanted, POKE)
@@ -614,25 +679,48 @@ fn total(shell: Family, number: usize) -> String {
 /// # Arguments
 /// * `pane` - The pane.
 /// * `text` - The text.
-/// * `limit` - The longest wait.
+/// * `silence` - How long nothing may come.
 ///
 /// # Returns
 /// True when it came.
-fn appears(pane: &mut Pane, text: &str, limit: Duration) -> bool {
-    let until = Instant::now() + limit;
-    let mut read = usize::MAX;
-    loop {
+fn appears(pane: &mut Pane, text: &str, silence: Duration) -> bool {
+    becomes(pane, silence, |pane| visible(&pane.record).contains(text))
+}
+
+/// Tells whether the shell waits for a command.
+///
+/// # Arguments
+/// * `pane` - The pane.
+///
+/// # Returns
+/// True at the prompt.
+fn at_prompt(pane: &Pane) -> bool {
+    pane.screen.phase == Phase::Editing
+}
+
+/// Waits until something holds, as long as the pane goes on printing.
+///
+/// # Arguments
+/// * `pane` - The pane.
+/// * `silence` - How long nothing may come.
+/// * `holds` - What must hold.
+///
+/// # Returns
+/// False when nothing came for that time or the shell closed.
+fn becomes(pane: &mut Pane, silence: Duration, holds: impl Fn(&Pane) -> bool) -> bool {
+    let mut read = pane.record.len();
+    let mut until = Instant::now() + silence;
+    while !holds(pane) {
         if pane.record.len() != read {
             read = pane.record.len();
-            if visible(&pane.record).contains(text) {
-                return true;
-            }
+            until = Instant::now() + silence;
         }
         if Instant::now() >= until || pane.closed {
             return false;
         }
         pane.pump(until);
     }
+    true
 }
 
 /// Takes the printed characters out of an output.
