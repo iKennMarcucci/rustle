@@ -799,8 +799,8 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Rustle se ejecuta desde una carpeta temporal. Muévelo a una carpeta propia y vuelve a abrirlo.",
         ),
         Text::ReasonReadOnly => (
-            "Rustle is running from a read-only disk. Copy it to this PC first.",
-            "Rustle se ejecuta desde un disco de solo lectura. Cópialo antes a este equipo.",
+            "The disk Rustle runs from can't swap its files safely. Copy Rustle to this PC first.",
+            "El disco donde está Rustle no permite cambiar sus archivos de forma segura. Copia Rustle antes a este equipo.",
         ),
         Text::UpdateManualHint => (
             "Close Rustle and run this command in another terminal, such as Windows PowerShell:",

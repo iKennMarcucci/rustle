@@ -28,3 +28,87 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo test --locked -p rustle-windows -p rustle-update update
+  windows-updates:
+    name: Windows updates
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      OLDER: 0.6.0-dev.${{ github.run_number }}
+      NEWER: 0.7.0-dev.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Make two throwaway certificates and trust one of them in the builds to test
+        run: |
+          packaging/throwaway-certificate.sh target/signing
+          packaging/throwaway-certificate.sh target/other "Rustle other"
+          pin="$(sha1sum < target/signing/certificate.der | cut -d ' ' -f 1)"
+          certificate="$(od -An -v -tx1 target/signing/certificate.der | tr -d ' \r\n')"
+          printf 'RUSTLE_UPDATE_PIN=%s\nRUSTLE_UPDATE_CERTIFICATE=%s\n' "$pin" "$certificate" >> "$GITHUB_ENV"
+      - name: Check that an official build cannot be made to trust it
+        run: |
+          if RUSTLE_OFFICIAL_BUILD=1 cargo check --locked -p rustle-windows 2>&1 | tee target/refused.txt; then
+            echo "an official build took a throwaway certificate"
+            exit 1
+          fi
+          grep "an official build trusts Rustle's certificate alone" target/refused.txt
+      - name: Build and pack two versions
+        run: |
+          for version in "$OLDER" "$NEWER"; do
+            export RUSTLE_BUILD_VERSION="$version"
+            cargo build --release --locked -p rustle -p rustle-helper
+            cargo xtask package-windows
+            cargo xtask release-windows
+          done
+          mkdir -p target/files
+          cp "dist/Rustle-$NEWER-windows-x64.zip" target/files/
+          cp "dist/Rustle-$OLDER-windows-x64.zip" target/files/older.zip
+          cp "dist/Rustle-$NEWER-windows-x64.zip" target/files/outside.zip
+          python -c "import zipfile; zipfile.ZipFile('target/files/outside.zip', 'a').writestr('../outside.txt', 'outside')"
+      - name: Sign them
+        run: |
+          sign() {
+            SIGNING_P12="$(cat "$1/signing.p12.base64")" SIGNING_PASSWORD="$(cat "$1/password.txt")" \
+              packaging/windows/sign.sh "$1/certificate.der" "${@:2}"
+          }
+          newer="target/files/Rustle-$NEWER-windows-x64.zip"
+          sign target/other "$newer"
+          mv "$newer.p7s" target/files/other.p7s
+          sign target/signing target/files/*.zip
+          rm target/{signing,other}/{signing.p12.base64,password.txt}
+      - name: Update, break and restore it as a user without administrator rights
+        timeout-minutes: 45
+        run: |
+          folder='C:\Users\Public\rustle-suites'
+          mkdir -p "$folder"
+          cp target/debug/xtask.exe "dist/Rustle-$OLDER-windows-x64-setup.exe" "$folder/"
+          cp -r target/files "$folder/files"
+          suite() {
+            echo "== $1 $2"
+            "$folder/xtask.exe" pc ordinary-user "$folder" update "$1" "$folder\Rustle-$OLDER-windows-x64-setup.exe" \
+              "$folder\files" "$folder\pictures" "$2" || failed="$failed; $1 $2"
+          }
+          suite running en
+          suite whole en
+          suite whole es
+          suite refused en
+          suite refused es
+          suite held en
+          suite held es
+          suite halfway en
+          suite read-only en
+          suite read-only es
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: rustle-windows-update-pictures
+          path: C:/Users/Public/rustle-suites/pictures
+          retention-days: 7
