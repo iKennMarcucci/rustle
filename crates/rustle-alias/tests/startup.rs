@@ -19,6 +19,7 @@ const SHELLS: [RcShell; 3] = [
 struct MemoryFs {
     files: RefCell<HashMap<PathBuf, Vec<u8>>>,
     writes: RefCell<usize>,
+    refused: RefCell<HashMap<PathBuf, (Refusal, usize)>>,
 }
 
 impl MemoryFs {
@@ -26,10 +27,20 @@ impl MemoryFs {
         let mut files = self.files.borrow_mut();
         files.insert(path.to_path_buf(), bytes.to_vec());
     }
+
+    fn refuse(&self, path: &Path, refusal: Refusal, after: usize) {
+        let mut refused = self.refused.borrow_mut();
+        refused.insert(path.to_path_buf(), (refusal, after));
+    }
 }
 
 impl StartupFs for MemoryFs {
     fn read_bytes(&self, path: &Path) -> Result<Option<Vec<u8>>, StartupError> {
+        match self.refused.borrow_mut().get_mut(path) {
+            Some((refusal, 0)) => return Err(StartupError::Refused(*refusal)),
+            Some((_, reads)) => *reads -= 1,
+            None => {}
+        }
         Ok(self.files.borrow().get(path).cloned())
     }
 
@@ -88,6 +99,11 @@ fn adding_and_removing_the_line_gives_back_the_same_bytes() {
         "mixed\r\nlines\nhere",
         "two\n\n\n",
         "blank at the end\r\n\r\n   ",
+        "\r",
+        "a\r",
+        "a\nb\r",
+        "a\r\nb\r",
+        "old\rmac\rfile\r",
     ];
     let mut checked = 0;
     for shell in SHELLS {
@@ -112,7 +128,7 @@ fn adding_and_removing_the_line_gives_back_the_same_bytes() {
             }
         }
     }
-    assert_eq!(checked, 144);
+    assert_eq!(checked, 204);
 }
 
 #[test]
@@ -126,9 +142,12 @@ fn the_line_is_written_as_the_rest_of_the_file() {
     );
     assert_eq!(
         with(b"a\nb", powershell),
-        format!("a\nb\n{line}").into_bytes()
+        format!("a\nb\n{line} (after a new line)\n").into_bytes()
     );
-    assert_eq!(with(b"a", powershell), format!("a\r\n{line}").into_bytes());
+    assert_eq!(
+        with(b"a", powershell),
+        format!("a\r\n{line} (after a new line)\r\n").into_bytes()
+    );
     assert_eq!(
         with(b"", RcShell::GitBash),
         format!("{line}\n").into_bytes()
@@ -152,6 +171,69 @@ fn what_was_written_after_the_line_stays() {
         let left = String::from_utf8(left).unwrap();
         assert!(!left.contains("aliases"), "{left:?}");
         assert!(left.starts_with("a\r\n") && left.ends_with("$x = 1\r\n"));
+    }
+}
+
+#[test]
+fn what_another_program_writes_right_behind_the_line_is_kept() {
+    let added = "export PATH=$PATH:/x\n";
+    let mut checked = 0;
+    for shell in SHELLS {
+        let line = loader_line(shell, None);
+        for before in ["", "a", "a\n", "a\nb", "a\r\nb", "a\r"] {
+            let more = encodings(added).into_iter();
+            for ((encoding, bytes), (_, more)) in encodings(before).into_iter().zip(more) {
+                let mark = encodings("").map(|(_, mark)| mark);
+                let more = mark.iter().fold(more.as_slice(), |more, mark| {
+                    more.strip_prefix(mark.as_slice()).unwrap_or(more)
+                });
+                let with = StartupText::new(&bytes).unwrap().with_line(&line, shell);
+                let later = [with.as_slice(), more].concat();
+                let left = StartupText::new(&later).unwrap().without_line(shell);
+                assert!(left.starts_with(&bytes), "{encoding} {before:?}");
+                assert!(left.ends_with(more), "{encoding} {before:?}");
+                let between = &left[bytes.len()..left.len() - more.len()];
+                let between: Vec<u8> = between.iter().copied().filter(|byte| *byte != 0).collect();
+                let wanted: &[&[u8]] = match before.is_empty() || before.ends_with('\n') {
+                    true => &[b""],
+                    false => &[b"\n", b"\r\n"],
+                };
+                assert!(
+                    wanted.contains(&between.as_slice()),
+                    "{encoding} {before:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 72);
+}
+
+#[test]
+fn only_rustles_part_of_its_line_goes_out() {
+    let shell = RcShell::GitBash;
+    let line = loader_line(shell, None);
+    let without = |text: &str| {
+        let left = StartupText::new(text.as_bytes())
+            .unwrap()
+            .without_line(shell);
+        String::from_utf8(left).unwrap()
+    };
+    let ended = " (after a new line)";
+    for (text, left) in [
+        (format!("a\n{line}export B=1\nc\n"), "a\nexport B=1\nc\n"),
+        (format!("a\n{line}{ended}export B=1"), "a\nexport B=1"),
+        (format!("a\n{line}{ended}"), "a"),
+        (format!("a\n{line}{ended}\nb"), "a\nb"),
+        (format!("a\n{line}  \nb\n"), "a\nb\n"),
+        (format!("{line}{ended}\n"), ""),
+        (format!("a\n{line}alias ñ=x\n"), "a\nalias ñ=x\n"),
+        (
+            format!("a\n{line} do not touch\n"),
+            "a\n# rustle-aliases do not touch\n",
+        ),
+    ] {
+        assert_eq!(without(&text), left, "{text:?}");
     }
 }
 
@@ -228,6 +310,38 @@ fn git_bash_gets_the_line_in_the_file_it_reads() {
     assert_eq!(bash(&fs), home.join(".profile"));
     fs.put(&home.join(".bash_profile"), b". ~/.bashrc\n");
     assert_eq!(bash(&fs), home.join(".bashrc"));
+}
+
+#[test]
+fn a_login_file_rustle_cannot_read_is_shown_and_not_replaced_by_another() {
+    let (documents, home) = (Path::new("/docs"), Path::new("/home"));
+    for refusal in [Refusal::Link, Refusal::ReadOnly, Refusal::Unanswered] {
+        for name in [".bash_profile", ".profile"] {
+            let fs = MemoryFs::default();
+            fs.put(&home.join(".bashrc"), b"export A=1\n");
+            fs.refuse(&home.join(name), refusal, 0);
+            let [_, _, bash] = startup_targets(&fs, documents, home);
+            assert_eq!(bash.path, home.join(name));
+            let status = startup_status(&fs, &bash).unwrap();
+            assert_eq!(status.state, RcState::Refused(refusal));
+            assert_eq!(*fs.writes.borrow(), 0);
+        }
+    }
+}
+
+#[test]
+fn a_purge_says_so_when_a_file_stops_answering_before_the_line_is_out() {
+    let fs = MemoryFs::default();
+    let target = target(RcShell::PowerShell);
+    let line = loader_line(target.shell, None);
+    set_startup(&fs, &target, Some(&line)).unwrap();
+    let with = fs.read_bytes(&target.path).unwrap();
+    fs.refuse(&target.path, Refusal::Unanswered, 1);
+    assert_eq!(
+        remove_startup_lines(&fs, std::slice::from_ref(&target)),
+        [RcRemoval::Refused(target.path.clone(), Refusal::Unanswered)]
+    );
+    assert_eq!(fs.files.borrow().get(&target.path), with.as_ref());
 }
 
 #[test]

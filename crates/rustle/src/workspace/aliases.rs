@@ -6,15 +6,15 @@ use gpui::{
     Pixels, Point, Styled, Subscription, Window, actions, div, prelude::*, px,
 };
 use rustle_alias::{
-    Alias, AliasShell, Problem, SaveError, aliases_of, delete, description_problem, name_problem,
-    name_problem_in, save, value_problem, value_problem_in,
+    Alias, AliasShell, Managed, Problem, SaveError, aliases_of, delete, description_problem,
+    name_problem, name_problem_in, save, value_problem, value_problem_in,
 };
 use rustle_core::dirs::AppDirs;
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing};
 use rustle_core::platform::Platform;
-use rustle_shell::ShellProfile;
+use rustle_shell::{ShellCatalog, ShellProfile};
 use rustle_store::FileAliasFs;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field, FieldMessage};
@@ -28,7 +28,7 @@ use rustle_ui::switch::Switch;
 use super::Workspace;
 use super::history::{fold_header, folded_contains, section};
 use super::rc::{RcPanel, read_user_rc, should_offer};
-use crate::aliases::{AliasBook, RcEntry, alias_shell, with_windows_aliases};
+use crate::aliases::{AliasBook, BookError, RcEntry, alias_shell, in_file, with_windows_aliases};
 use crate::platform::{PLATFORM, app_dirs};
 use crate::shells::{Shells, shell_catalog};
 
@@ -400,6 +400,45 @@ fn shell_label(language: Language, shell: AliasShell) -> &'static str {
     }
 }
 
+/// Picks the shell to use an alias in.
+///
+/// # Arguments
+/// * `catalog` - The shells of this computer.
+/// * `has_it` - Tells whether a shell has the alias.
+///
+/// # Returns
+/// The preferred shell, else the first other one that has it, or `None` when no shell does.
+fn shell_with(
+    catalog: &ShellCatalog,
+    has_it: impl Fn(&ShellProfile) -> bool,
+) -> Option<ShellProfile> {
+    let others = catalog.shells().iter().cloned();
+    std::iter::once(catalog.preferred())
+        .chain(others)
+        .find(has_it)
+}
+
+/// Explains why no shell of this computer has an alias.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `alias` - The alias.
+///
+/// # Returns
+/// Its first problem, or the shells that are missing.
+fn unplayable_text(language: Language, alias: &Alias) -> String {
+    let problems = alias.shell_problems();
+    let shells: Vec<&str> = alias
+        .shells
+        .iter()
+        .map(|shell| shell_label(language, *shell))
+        .collect();
+    problems.first().map_or_else(
+        || format::alias_shell_missing(language, &shells.join(", ")),
+        |problem| problem_text(language, problem),
+    )
+}
+
 /// Turns a note into the line under a field.
 ///
 /// # Arguments
@@ -508,14 +547,14 @@ pub(super) fn play_text(name: &str) -> String {
 ///
 /// # Errors
 /// Returns the problems with the alias, or why the file could not be read or written.
-fn run_change(change: &Change, home: &Path) -> Result<Vec<Alias>, SaveError> {
+fn run_change(change: &Change, home: &Path) -> Result<Managed, SaveError> {
     let file = match change {
         Change::Save { previous, alias } => {
             save(&FileAliasFs, home, previous.as_deref(), alias.clone())?
         }
         Change::Delete(name) => delete(&FileAliasFs, home, name).map_err(SaveError::Fs)?,
     };
-    Ok(file.aliases().into_iter().cloned().collect())
+    Ok(in_file(file))
 }
 
 /// Makes a change the way this system keeps its aliases.
@@ -529,7 +568,7 @@ fn run_change(change: &Change, home: &Path) -> Result<Vec<Alias>, SaveError> {
 ///
 /// # Errors
 /// Returns the problems with the alias, or why a file could not be read or written.
-fn change_aliases(change: &Change, dirs: &AppDirs) -> Result<Vec<Alias>, SaveError> {
+fn change_aliases(change: &Change, dirs: &AppDirs) -> Result<Managed, SaveError> {
     match PLATFORM {
         Platform::MacOs => run_change(change, &dirs.settings_home),
         Platform::Windows => with_windows_aliases(dirs, |book| match change {
@@ -885,7 +924,7 @@ impl Workspace {
     fn alias_change_done(
         &mut self,
         change: Change,
-        result: Result<Vec<Alias>, SaveError>,
+        result: Result<Managed, SaveError>,
         rc: Vec<RcEntry>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -893,8 +932,9 @@ impl Workspace {
         self.aliases.saving = false;
         self.aliases.rc.set_entries(rc);
         match result {
-            Ok(aliases) => {
+            Ok(managed) => {
                 let before = AliasBook::aliases(cx);
+                let aliases = &managed.aliases;
                 let offer = matches!(change, Change::Save { .. })
                     && self.aliases.rc.can_change()
                     && should_offer(before.len(), aliases.len(), self.aliases.rc.entries());
@@ -904,7 +944,7 @@ impl Workspace {
                         .filter(|old| !aliases.iter().any(|alias| alias.name == old.name))
                         .cloned(),
                 );
-                AliasBook::set(cx, aliases);
+                AliasBook::set(cx, managed);
                 self.aliases.failure = None;
                 if self.aliases.form.is_some() {
                     self.close_alias_form(window, cx);
@@ -936,7 +976,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Types an alias into the focused terminal, or into a new session when that one is busy or its shell does not have the alias.
+    /// Types an alias into the focused terminal, or into a new session of a shell that has it when that one is busy or does not.
     ///
     /// # Arguments
     /// * `name` - The alias name.
@@ -946,6 +986,7 @@ impl Workspace {
         let text = play_text(name);
         let managed = AliasBook::aliases(cx);
         let alias = managed.iter().find(|alias| alias.name == name).cloned();
+        let played = alias.clone();
         let has_it = move |shell: &ShellProfile| match (&alias, alias_shell(shell)) {
             (Some(alias), Some(shell)) => alias.works_in(shell),
             _ => true,
@@ -957,13 +998,15 @@ impl Workspace {
             return;
         }
         let type_it = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            let catalog = shell_catalog(cx);
-            let preferred = catalog.preferred();
-            let other = catalog.shells().iter().find(|shell| has_it(shell)).cloned();
-            let shell = other.filter(|_| !has_it(&preferred)).unwrap_or(preferred);
-            this.open_session(shell, false, window, cx);
-            if let Some(pane) = this.active_pane().cloned() {
-                pane.update(cx, |pane, _| pane.type_when_ready(&text));
+            if let Some(shell) = shell_with(&shell_catalog(cx), has_it) {
+                this.open_session(shell, false, window, cx);
+                if let Some(pane) = this.active_pane().cloned() {
+                    pane.update(cx, |pane, _| pane.type_when_ready(&text));
+                }
+            } else if let Some(alias) = played {
+                let message = unplayable_text(cx.language(), &alias);
+                this.toasts
+                    .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));
             }
         };
         Shells::refresh(cx);
@@ -1220,7 +1263,7 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// Renders the banner of a failed write or an unreadable alias file.
+    /// Renders the banner of a failed write, an unreadable alias file or a shell left with the old aliases.
     ///
     /// # Arguments
     /// * `cx` - The view's context.
@@ -1230,8 +1273,13 @@ impl Workspace {
     fn render_alias_banner(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (title, detail, retry_write) = match (&self.aliases.failure, AliasBook::error(cx)) {
             (Some(failure), _) => (Text::AliasSaveFailed, failure.message.clone(), true),
-            (None, Some(error)) if !self.aliases.editing() => {
+            (None, Some(BookError::Unread(error))) if !self.aliases.editing() => {
                 (Text::AliasReadFailed, error.message, false)
+            }
+            (None, Some(BookError::Outdated(error))) if !self.aliases.editing() => {
+                let file = error.path.file_name().unwrap_or_default().to_string_lossy();
+                let detail = format!("{file}: {}", error.message);
+                (Text::AliasesOutdated, detail, false)
             }
             _ => return None,
         };
@@ -2000,7 +2048,10 @@ mod tests {
             home.path(),
         )
         .unwrap();
-        assert_eq!(saved, vec![alias("gs", "git status", Some("Show changes"))]);
+        assert_eq!(
+            saved.aliases,
+            vec![alias("gs", "git status", Some("Show changes"))]
+        );
         let renamed = run_change(
             &Change::Save {
                 previous: Some("gs".into()),
@@ -2009,7 +2060,7 @@ mod tests {
             home.path(),
         )
         .unwrap();
-        assert_eq!(renamed, vec![alias("gst", "git status -sb", None)]);
+        assert_eq!(renamed.aliases, vec![alias("gst", "git status -sb", None)]);
         let duplicate = run_change(
             &Change::Save {
                 previous: None,
@@ -2021,6 +2072,40 @@ mod tests {
             matches!(duplicate, Err(SaveError::Invalid(problems)) if problems == [Problem::Duplicate])
         );
         let deleted = run_change(&Change::Delete("gst".into()), home.path()).unwrap();
-        assert!(deleted.is_empty());
+        assert!(deleted.aliases.is_empty());
+    }
+
+    #[test]
+    fn an_alias_plays_in_a_shell_that_has_it_and_says_which_one_is_missing() {
+        let installed = |ids: &[&str]| {
+            let profile = |id: &&str| ShellProfile {
+                id: id.to_string(),
+                ..ShellProfile::login("/bin/sh".into())
+            };
+            ShellCatalog::new(ids.iter().map(profile).collect(), "powershell")
+        };
+        let played = |alias: &Alias, catalog: &ShellCatalog| {
+            let has_it = |shell: &ShellProfile| {
+                AliasShell::from_id(&shell.id).is_some_and(|shell| alias.works_in(shell))
+            };
+            shell_with(catalog, has_it).map(|shell| shell.id)
+        };
+        let all = installed(&["pwsh", "powershell", "cmd", "git-bash"]);
+        let without_git = installed(&["powershell", "cmd"]);
+        let everywhere = alias("gs", "git status", None).in_shells(&AliasShell::ALL);
+        assert_eq!(played(&everywhere, &all).as_deref(), Some("powershell"));
+        let bash = alias("ll", "ls -la", None).in_shells(&[AliasShell::GitBash]);
+        assert_eq!(played(&bash, &all).as_deref(), Some("git-bash"));
+        assert_eq!(played(&bash, &without_git), None);
+        assert_eq!(
+            unplayable_text(Language::En, &bash),
+            "This alias needs Git Bash, which is not installed"
+        );
+        let nowhere = alias("ll", "ls -la", None).in_shells(&[]);
+        assert_eq!(played(&nowhere, &all), None);
+        assert_eq!(
+            unplayable_text(Language::Es, &nowhere),
+            "Elige al menos un shell"
+        );
     }
 }

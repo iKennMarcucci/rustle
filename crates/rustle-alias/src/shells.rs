@@ -61,10 +61,7 @@ impl AliasShell {
     /// # Returns
     /// True for equal names, in any case except in Git Bash.
     pub fn same_name(self, one: &str, other: &str) -> bool {
-        match self {
-            Self::GitBash => one == other,
-            Self::PowerShell | Self::CommandPrompt => one.eq_ignore_ascii_case(other),
-        }
+        same_name(self.kind(), one, other)
     }
 
     /// Checks that the shell runs a command when the name is typed.
@@ -98,6 +95,22 @@ impl AliasShell {
     fn value_problem(self, value: &str) -> Option<Problem> {
         let language = Language::new(self.kind(), &ShellMetadata::default());
         (!analyze(value, language).complete).then_some(Problem::Unfinished(self))
+    }
+}
+
+/// Tells whether a shell runs the same alias for two names.
+///
+/// # Arguments
+/// * `kind` - The shell.
+/// * `one` - A name.
+/// * `other` - Another name.
+///
+/// # Returns
+/// True for equal names, and in PowerShell and Command Prompt for those that differ only in case.
+pub fn same_name(kind: ShellKind, one: &str, other: &str) -> bool {
+    match kind {
+        ShellKind::PowerShell | ShellKind::Cmd => one.eq_ignore_ascii_case(other),
+        ShellKind::Zsh | ShellKind::Bash | ShellKind::Other => one == other,
     }
 }
 

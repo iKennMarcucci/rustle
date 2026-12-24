@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rustle_alias::{
-    Alias, AliasDocument, AliasFs, AliasShell, Creation, FsError, FsErrorKind, Problem, SaveError,
-    WindowsAliases,
+    Alias, AliasDocument, AliasFs, AliasShell, Creation, FsError, FsErrorKind, Managed, Problem,
+    SaveError, WindowsAliases,
 };
 use rustle_config::TomlAliases;
 
@@ -22,6 +22,8 @@ const MAC_TEXT: &str = "# Rustle aliases.\r\n\r\n# Short status\r\nalias gs='git
 struct MemoryFs {
     files: RefCell<HashMap<PathBuf, String>>,
     writes: RefCell<Vec<PathBuf>>,
+    unreadable: RefCell<Vec<PathBuf>>,
+    locked: RefCell<Vec<PathBuf>>,
 }
 
 impl MemoryFs {
@@ -49,10 +51,17 @@ impl MemoryFs {
 
 impl AliasFs for MemoryFs {
     fn read(&self, path: &Path) -> Result<Option<String>, FsError> {
+        if self.unreadable.borrow().iter().any(|file| file == path) {
+            return Err(failure(path, FsErrorKind::NotText));
+        }
         Ok(self.files.borrow().get(path).cloned())
     }
 
     fn write(&self, path: &Path, text: &str, _: Creation) -> Result<(), FsError> {
+        if self.locked.borrow().iter().any(|file| file == path) {
+            return Err(failure(path, FsErrorKind::Denied));
+        }
+        self.unreadable.borrow_mut().retain(|file| file != path);
         self.writes.borrow_mut().push(path.to_path_buf());
         let path = path.to_path_buf();
         self.files.borrow_mut().insert(path, text.to_string());
@@ -61,6 +70,14 @@ impl AliasFs for MemoryFs {
 
     fn resolve(&self, path: &Path) -> PathBuf {
         path.to_path_buf()
+    }
+}
+
+fn failure(path: &Path, kind: FsErrorKind) -> FsError {
+    FsError {
+        path: path.to_path_buf(),
+        kind,
+        message: "made up".to_string(),
     }
 }
 
@@ -76,7 +93,7 @@ fn names(aliases: &[Alias]) -> Vec<&str> {
 fn the_aliases_of_a_mac_are_taken_once_and_their_file_is_never_written() {
     let fs = MemoryFs::with(&[(MAC, MAC_TEXT)]);
     let book = fs.book();
-    let taken = book.load().unwrap();
+    let taken = book.load().unwrap().aliases;
     assert_eq!(
         taken,
         [
@@ -89,8 +106,8 @@ fn the_aliases_of_a_mac_are_taken_once_and_their_file_is_never_written() {
         .unwrap();
     book.save(Some("ll"), &alias("la", "ls -A", &[AliasShell::GitBash]))
         .unwrap();
-    assert_eq!(names(&book.delete("gs").unwrap()), ["la", "gp"]);
-    assert_eq!(names(&book.load().unwrap()), ["la", "gp"]);
+    assert_eq!(names(&book.delete("gs").unwrap().aliases), ["la", "gp"]);
+    assert_eq!(names(&book.load().unwrap().aliases), ["la", "gp"]);
     assert_eq!(fs.text(MAC).unwrap(), MAC_TEXT);
     assert!(!fs.written().contains(&PathBuf::from(MAC)));
 }
@@ -98,8 +115,8 @@ fn the_aliases_of_a_mac_are_taken_once_and_their_file_is_never_written() {
 #[test]
 fn nothing_is_written_until_there_is_an_alias() {
     let fs = MemoryFs::with(&[(MAC, "# only a comment\n")]);
-    assert!(fs.book().load().unwrap().is_empty());
-    assert!(fs.book().delete("gs").unwrap().is_empty());
+    assert_eq!(fs.book().load().unwrap(), Managed::default());
+    assert_eq!(fs.book().delete("gs").unwrap(), Managed::default());
     assert!(fs.written().is_empty());
 }
 
@@ -138,8 +155,116 @@ fn the_generated_files_follow_every_change_and_are_written_only_when_they_differ
     fs.files
         .borrow_mut()
         .insert(PathBuf::from(SOURCE), edited.to_string());
-    assert_eq!(names(&book.load().unwrap()), ["k"]);
+    assert_eq!(names(&book.load().unwrap().aliases), ["k"]);
     assert!(fs.text(POWERSHELL).unwrap().contains("@('k', 'kubectl')"));
+}
+
+#[test]
+fn a_generated_file_that_cannot_be_read_is_made_again() {
+    let fs = MemoryFs::default();
+    let book = fs.book();
+    book.save(None, &alias("gp", "git push", &AliasShell::ALL))
+        .unwrap();
+    let made = fs.text(POWERSHELL);
+    fs.files
+        .borrow_mut()
+        .insert(PathBuf::from(POWERSHELL), "ansi".to_string());
+    fs.unreadable.borrow_mut().push(PathBuf::from(POWERSHELL));
+    let loaded = book.load().unwrap();
+    assert_eq!(names(&loaded.aliases), ["gp"]);
+    assert_eq!(loaded.outdated, None);
+    assert_eq!(fs.text(POWERSHELL), made);
+}
+
+#[test]
+fn a_generated_file_that_cannot_be_written_is_told_apart_from_the_aliases() {
+    let fs = MemoryFs::default();
+    let book = fs.book();
+    book.save(None, &alias("gp", "git push", &AliasShell::ALL))
+        .unwrap();
+    fs.locked.borrow_mut().push(PathBuf::from(POWERSHELL));
+    let locked = failure(Path::new(POWERSHELL), FsErrorKind::Denied);
+    let saved = book
+        .save(None, &alias("x", "echo x", &AliasShell::ALL))
+        .unwrap();
+    assert_eq!(names(&saved.aliases), ["gp", "x"]);
+    assert_eq!(saved.outdated.as_ref(), Some(&locked));
+    assert!(fs.text(SOURCE).unwrap().contains("\"x\""));
+    assert!(fs.text(BASH).unwrap().contains("alias x='echo x'\n"));
+    assert_eq!(book.load().unwrap(), saved);
+    let deleted = book.delete("gp").unwrap();
+    assert_eq!(names(&deleted.aliases), ["x"]);
+    assert_eq!(deleted.outdated, Some(locked));
+    fs.locked.borrow_mut().clear();
+    assert_eq!(book.load().unwrap().outdated, None);
+    assert!(!fs.text(POWERSHELL).unwrap().contains("@('gp'"));
+}
+
+#[test]
+fn a_new_file_begins_with_what_it_is_for_and_grows_at_the_end() {
+    let fs = MemoryFs::default();
+    let book = fs.book();
+    let header = "# Rustle aliases for Windows. Change them here or in the Alias tab.\n\n";
+    let first = "[[alias]]\nname = \"gp\"\ncommand = \"git push\"\nshells = [\"powershell\", \"cmd\", \"git-bash\"]\n";
+    let second = "\n[[alias]]\nname = \"ll\"\ncommand = \"ls -la\"\ndescription = \"Long\"\nshells = [\"git-bash\"]\n";
+    let list = Alias::new("ll", "ls -la", Some("Long")).in_shells(&[AliasShell::GitBash]);
+    let text = || fs.text(SOURCE).unwrap();
+    for _ in 0..2 {
+        book.save(None, &alias("gp", "git push", &AliasShell::ALL))
+            .unwrap();
+        assert_eq!(text(), format!("{header}{first}"));
+        book.save(None, &list).unwrap();
+        assert_eq!(text(), format!("{header}{first}{second}"));
+        book.delete("ll").unwrap();
+        assert_eq!(text(), format!("{header}{first}"));
+        book.delete("gp").unwrap();
+        assert_eq!(text(), header);
+    }
+}
+
+#[test]
+fn a_new_alias_goes_after_everything_the_user_wrote() {
+    let added = "[[alias]]\nname = \"b\"\ncommand = \"two\"\nshells = [\"cmd\"]\n";
+    let new = alias("b", "two", &[AliasShell::CommandPrompt]);
+    let first = "# mine\n[[alias]]\nname = \"a\"\ncommand = \"one\"\nshells = [\"cmd\"]\n";
+    for (before, gap) in [
+        ("", ""),
+        ("# only a note", "\n\n"),
+        ("[other]\nkeep = true\n", "\n"),
+        (&format!("{first}\n[other]\nkeep = 1\n# the end\n\n"), ""),
+        (&format!("{first}# the end"), "\n\n"),
+    ] {
+        let after = TomlAliases.write(Some(before), None, &new).unwrap();
+        assert_eq!(after, format!("{before}{gap}{added}"));
+        let read = TomlAliases.read(&after).unwrap();
+        assert_eq!(read.last(), Some(&new), "{after}");
+        assert_eq!(read.len(), 1 + usize::from(before.contains("[[")));
+    }
+}
+
+#[test]
+fn deleting_an_alias_keeps_the_comments_above_it() {
+    let one = "[[alias]]\nname = \"a\" # beside\ncommand = \"one\"\n";
+    let two = "[[alias]]\nname = \"b\"\ncommand = \"two\"\n";
+    let notes = "# my notes at the top\n# keep me\n\n";
+    let without = |text: &str, name| TomlAliases.remove(text, name).unwrap();
+    let text = format!("{notes}{one}\n# about b\n{two}# the end\n");
+    assert_eq!(
+        without(&text, "a"),
+        format!("{notes}\n# about b\n{two}# the end\n")
+    );
+    let left = without(&text, "b");
+    assert_eq!(left, format!("{notes}{one}\n# about b\n# the end\n"));
+    assert_eq!(
+        without(&left, "a"),
+        format!("{notes}\n# about b\n# the end\n")
+    );
+    assert_eq!(without(&text, "c"), text);
+    let other = "[other]\nkeep = true\n";
+    assert_eq!(
+        without(&format!("{one}\n{two}\n{other}"), "b"),
+        format!("{one}\n{other}")
+    );
 }
 
 #[test]

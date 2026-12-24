@@ -10,6 +10,12 @@ use crate::shells::AliasShell;
 const SOURCE: &str = "aliases.toml";
 const GENERATED: &str = "aliases";
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Managed {
+    pub aliases: Vec<Alias>,
+    pub outdated: Option<FsError>,
+}
+
 pub trait AliasDocument {
     /// Reads the aliases of an `aliases.toml`.
     ///
@@ -23,7 +29,7 @@ pub trait AliasDocument {
     /// Returns where and why the text cannot be read.
     fn read(&self, text: &str) -> Result<Vec<Alias>, String>;
 
-    /// Writes one alias, leaving everything else as it is.
+    /// Writes one alias, a new one at the end, leaving everything else as it is.
     ///
     /// # Arguments
     /// * `text` - The current text, or `None` for a new file.
@@ -42,7 +48,7 @@ pub trait AliasDocument {
         alias: &Alias,
     ) -> Result<String, String>;
 
-    /// Removes an alias, leaving everything else as it is.
+    /// Removes an alias, leaving everything else as it is, the comments above it too.
     ///
     /// # Arguments
     /// * `text` - The current text.
@@ -94,14 +100,13 @@ impl<'a> WindowsAliases<'a> {
     /// The aliases, those of a Mac's `aliases.sh` the first time.
     ///
     /// # Errors
-    /// Returns why a file could not be read or written.
-    pub fn load(&self) -> Result<Vec<Alias>, FsError> {
+    /// Returns why `aliases.toml` could not be read or made.
+    pub fn load(&self) -> Result<Managed, FsError> {
         let aliases = match self.source()? {
             Some(text) => self.read(&text)?,
             None => Vec::new(),
         };
-        self.generate(&aliases)?;
-        Ok(aliases)
+        Ok(self.generate(aliases))
     }
 
     /// Adds or replaces one alias in the file as it is now.
@@ -114,8 +119,8 @@ impl<'a> WindowsAliases<'a> {
     /// The aliases as written.
     ///
     /// # Errors
-    /// Returns the problems with the alias, or why a file could not be read or written.
-    pub fn save(&self, previous: Option<&str>, alias: &Alias) -> Result<Vec<Alias>, SaveError> {
+    /// Returns the problems with the alias, or why `aliases.toml` could not be read or written.
+    pub fn save(&self, previous: Option<&str>, alias: &Alias) -> Result<Managed, SaveError> {
         let text = self.source().map_err(SaveError::Fs)?;
         let current = match &text {
             Some(text) => self.read(text).map_err(SaveError::Fs)?,
@@ -147,10 +152,10 @@ impl<'a> WindowsAliases<'a> {
     /// The aliases as they are afterwards.
     ///
     /// # Errors
-    /// Returns why a file could not be read or written.
-    pub fn delete(&self, name: &str) -> Result<Vec<Alias>, FsError> {
+    /// Returns why `aliases.toml` could not be read or written.
+    pub fn delete(&self, name: &str) -> Result<Managed, FsError> {
         let Some(text) = self.source()? else {
-            return Ok(Vec::new());
+            return Ok(Managed::default());
         };
         let text = self
             .document
@@ -226,13 +231,12 @@ impl<'a> WindowsAliases<'a> {
     /// The aliases it holds.
     ///
     /// # Errors
-    /// Returns why a file could not be written.
-    fn store(&self, text: &str) -> Result<Vec<Alias>, FsError> {
+    /// Returns why `aliases.toml` could not be written.
+    fn store(&self, text: &str) -> Result<Managed, FsError> {
         let aliases = self.read(text)?;
         self.fs
             .write(&self.source_path(), text, Creation::Private)?;
-        self.generate(&aliases)?;
-        Ok(aliases)
+        Ok(self.generate(aliases))
     }
 
     /// Reads the text of `aliases.toml`.
@@ -256,23 +260,28 @@ impl<'a> WindowsAliases<'a> {
     /// # Arguments
     /// * `aliases` - The aliases.
     ///
-    /// # Errors
-    /// Returns why a file could not be read or written.
-    fn generate(&self, aliases: &[Alias]) -> Result<(), FsError> {
-        for (path, text) in [
+    /// # Returns
+    /// The aliases, with why a shell still has the old ones when its file could not be written.
+    fn generate(&self, aliases: Vec<Alias>) -> Managed {
+        let files = [
             (
                 Self::powershell_file(&self.state),
-                powershell_aliases(aliases),
+                powershell_aliases(&aliases),
             ),
-            (Self::bash_file(&self.state), bash_aliases(aliases)),
-        ] {
-            let current = self.fs.read(&path)?;
-            let needed = current.is_some() || !aliases.is_empty();
-            if needed && current.as_deref() != Some(&text) {
-                self.fs.write(&path, &text, Creation::Private)?;
+            (Self::bash_file(&self.state), bash_aliases(&aliases)),
+        ];
+        let mut outdated = None;
+        for (path, text) in files {
+            let needed = match self.fs.read(&path) {
+                Ok(Some(current)) => current != text,
+                Ok(None) => !aliases.is_empty(),
+                Err(_) => true,
+            };
+            if needed && let Err(error) = self.fs.write(&path, &text, Creation::Private) {
+                outdated.get_or_insert(error);
             }
         }
-        Ok(())
+        Managed { aliases, outdated }
     }
 
     /// Names `aliases.toml` in an error about its text.

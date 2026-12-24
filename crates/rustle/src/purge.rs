@@ -10,7 +10,7 @@ use rustle_core::secret::{KEYCHAIN_VARIABLE, SecretError, Service};
 use rustle_store::{FileAliasFs, PurgeReport, purge};
 use rustle_update::{bundle_of, staging_path};
 
-use crate::aliases::user_zdotdir;
+use crate::aliases::{refusal_text, user_zdotdir};
 use crate::platform::{
     AskpassEndpoint, PLATFORM, Preferences, SecretVault, app_dirs, keep_closed, startup_folders,
 };
@@ -35,7 +35,7 @@ impl PurgeOutcome {
             || self
                 .lines
                 .iter()
-                .any(|line| matches!(line, RcRemoval::Failed(_)))
+                .any(|line| matches!(line, RcRemoval::Refused(..) | RcRemoval::Failed(_)))
     }
 }
 
@@ -151,6 +151,10 @@ pub fn describe(platform: Platform, language: Language, outcome: &PurgeOutcome) 
         .map(|line| match line {
             RcRemoval::Removed(path) => format::rc_line_removed(language, &path.to_string_lossy()),
             RcRemoval::KeptManual(path) => format::rc_line_kept(language, &path.to_string_lossy()),
+            RcRemoval::Refused(path, refusal) => {
+                let reason = text(platform, language, refusal_text(*refusal));
+                format::rc_line_not_removed(language, &path.to_string_lossy(), reason)
+            }
             RcRemoval::Failed(error) => {
                 format::rc_line_not_removed(language, &error.path.to_string_lossy(), &error.message)
             }
@@ -234,7 +238,7 @@ mod tests {
     #[cfg(windows)]
     mod windows_tests;
 
-    use rustle_alias::RC_LINE;
+    use rustle_alias::{RC_LINE, Refusal};
     use rustle_core::dirs::CONFIG_DIR;
     use rustle_core::secret::{MemorySecrets, Secret, SecretId};
 
@@ -447,6 +451,23 @@ mod tests {
         assert_eq!(
             describe(Platform::MacOs, Language::Es, &outcome),
             vec!["No se pudo quitar la línea de Rustle de /x/.zshrc: denied".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_startup_file_left_alone_in_the_middle_of_a_purge_fails_it_with_the_reason() {
+        let path = PathBuf::from("/net/profile.ps1");
+        let outcome = PurgeOutcome {
+            lines: vec![RcRemoval::Refused(path, Refusal::Unanswered)],
+            files: PurgeReport::default(),
+            keychain: Ok(0),
+        };
+        assert!(outcome.failed());
+        assert_eq!(
+            describe(Platform::Windows, Language::En, &outcome),
+            [
+                "Couldn't remove Rustle's line from /net/profile.ps1: The folder of this file does not answer"
+            ]
         );
     }
 }

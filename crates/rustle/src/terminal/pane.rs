@@ -1473,7 +1473,7 @@ impl TerminalPane {
             let (index, commands) = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut metadata = with_managed(&metadata, &managed);
+                    let mut metadata = with_managed(&metadata, &managed, kind);
                     let index = match (kind, names) {
                         (ShellKind::PowerShell, None) => None,
                         (ShellKind::PowerShell, Some(names)) => {
@@ -1498,7 +1498,7 @@ impl TerminalPane {
                         _ => Some(CommandIndex::new(&metadata, paths.as_ref())),
                     };
                     let commands = Commands::new(&metadata, paths.as_ref());
-                    (index, described(commands, &managed))
+                    (index, described(commands, &managed, kind))
                 })
                 .await;
             this.update(cx, |this, cx| {

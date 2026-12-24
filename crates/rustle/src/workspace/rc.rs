@@ -24,7 +24,9 @@ use rustle_ui::state::{ToHsla, UiExt};
 use rustle_ui::switch::Switch;
 
 use super::Workspace;
-use crate::aliases::{RcEntry, bash_login, profile_id, read_rc, read_startup, user_zdotdir};
+use crate::aliases::{
+    RcEntry, bash_login, profile_id, read_rc, read_startup, refusal_text, user_zdotdir,
+};
 use crate::platform::{PLATFORM, app_dirs, home_dir, session_environment, shells, startup_folders};
 use crate::terminal::display_path;
 
@@ -201,22 +203,6 @@ fn line_for(shell: RcShell) -> String {
             let file = WindowsAliases::powershell_file(&dirs.state);
             loader_line(shell, file.parent().filter(|_| !dirs.is_default()))
         }
-    }
-}
-
-/// Tells why Rustle leaves a startup file alone.
-///
-/// # Arguments
-/// * `refusal` - The reason.
-///
-/// # Returns
-/// The text key.
-fn refusal_text(refusal: Refusal) -> Text {
-    match refusal {
-        Refusal::ReadOnly => Text::RcReadOnly,
-        Refusal::Link => Text::RcIsLink,
-        Refusal::Unanswered => Text::RcUnanswered,
-        Refusal::Encoding => Text::RcOtherEncoding,
     }
 }
 

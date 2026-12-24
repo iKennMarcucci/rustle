@@ -22,7 +22,7 @@ use gpui::{
     ParentElement, Pixels, Render, SharedString, Styled, Subscription, Task, Window, WindowBounds,
     div, prelude::*, px, relative,
 };
-use rustle_alias::Alias;
+use rustle_alias::{Alias, same_name};
 use rustle_core::config::{Frame, SavedWindow, WindowState};
 use rustle_core::format;
 use rustle_core::i18n::Text;
@@ -2011,7 +2011,7 @@ fn local_blocks(
     let alias = |name: &str| {
         aliases
             .iter()
-            .find(|alias| alias.name == name)
+            .find(|alias| same_name(kind, &alias.name, name))
             .map(|alias| alias.value.clone())
     };
     blocks
@@ -2060,6 +2060,7 @@ fn saved_window(window: &Window, cx: &App) -> Option<SavedWindow> {
 mod tests {
     use std::time::SystemTime;
 
+    use rustle_alias::AliasShell;
     use rustle_term::{BlockId, BlockInfo, BlockKind, FrozenLine};
 
     use super::*;
@@ -2123,5 +2124,22 @@ mod tests {
         assert_eq!(kept[0].0.info.command, "ssh prod");
         assert_eq!(kept[0].0.info.exit, Some(0));
         assert_eq!(kept[0].1.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn an_alias_to_ssh_is_remote_in_any_case_where_the_shell_runs_it_so() {
+        let aliases = [Alias::new("prod", "ssh deploy@prod", None).in_shells(&AliasShell::ALL)];
+        let stored = |kind, line| {
+            let blocks = vec![(block(BlockKind::Command, line), None)];
+            output(&local_blocks(kind, blocks, &aliases, "not kept"))
+        };
+        for line in ["prod", "Prod", "PROD uptime"] {
+            assert_eq!(stored(ShellKind::PowerShell, line), ["not kept"], "{line}");
+            assert_eq!(stored(ShellKind::Cmd, line), ["not kept"], "{line}");
+        }
+        for kind in [ShellKind::Bash, ShellKind::Zsh] {
+            assert_eq!(stored(kind, "prod"), ["not kept"]);
+            assert_eq!(stored(kind, "Prod"), ["prod$ cat token"]);
+        }
     }
 }

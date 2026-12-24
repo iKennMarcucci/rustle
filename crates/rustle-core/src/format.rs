@@ -949,6 +949,21 @@ pub fn alias_unusable(language: Language, shell: &str) -> String {
     }
 }
 
+/// Explains that none of the shells an alias is for is installed.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `shells` - The names of the shells.
+///
+/// # Returns
+/// The message.
+pub fn alias_shell_missing(language: Language, shells: &str) -> String {
+    match language {
+        Language::En => format!("This alias needs {shells}, which is not installed"),
+        Language::Es => format!("Este alias necesita {shells}, que no está instalado"),
+    }
+}
+
 /// Explains that a shell would wait for the rest of an alias's command.
 ///
 /// # Arguments

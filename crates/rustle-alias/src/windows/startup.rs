@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::book::{FsError, RcRemoval, RcStatus};
-use crate::rc::{BASH_LOGIN_FILES, BASH_RC, RC_MARK, RcShell, RcState, RcTarget, Refusal, bash_rc};
+use crate::rc::{BASH_LOGIN_FILES, BASH_RC, RC_MARK, RcShell, RcState, RcTarget, Refusal};
 
 pub const POWERSHELL_FILE: &str = "aliases.ps1";
 pub const BASH_FILE: &str = "aliases.bash";
@@ -10,6 +10,7 @@ pub const BASH_FILE: &str = "aliases.bash";
 const POWERSHELL_FOLDER: &str = "PowerShell";
 const WINDOWS_POWERSHELL_FOLDER: &str = "WindowsPowerShell";
 const PROFILE: &str = "Microsoft.PowerShell_profile.ps1";
+const BREAK_ADDED: &str = " (after a new line)";
 const UTF8_MARK: &[u8] = &[0xef, 0xbb, 0xbf];
 const UTF16_MARK: &[u8] = &[0xff, 0xfe];
 const UTF32_MARK: &[u8] = &[0xff, 0xfe, 0, 0];
@@ -103,11 +104,12 @@ impl<'a> StartupText<'a> {
     /// * `shell` - The shell that runs the file.
     ///
     /// # Returns
-    /// The new bytes; the line ends without a break when the file did, so that removing it finds the way back.
+    /// The new bytes; the line says so when it had to end the one before it, so that removing it finds the way back.
     pub fn with_line(&self, line: &str, shell: RcShell) -> Vec<u8> {
         let mut bytes = self.bytes.to_vec();
         let text = self.decode(self.start..self.bytes.len());
-        let newline = match (text.contains("\r\n"), text.contains('\n'), shell) {
+        let returns = text.contains("\r\n") || text.ends_with('\r');
+        let newline = match (returns, text.contains('\n'), shell) {
             (true, _, _) | (false, false, RcShell::PowerShell | RcShell::WindowsPowerShell) => {
                 "\r\n"
             }
@@ -116,36 +118,67 @@ impl<'a> StartupText<'a> {
         let added = if text.is_empty() || text.ends_with('\n') {
             format!("{line}{newline}")
         } else {
-            format!("{newline}{line}")
+            format!("{newline}{line}{BREAK_ADDED}{newline}")
         };
         bytes.extend(self.encode(&added));
         bytes
     }
 
-    /// Takes Rustle's lines out, leaving every other byte in place.
+    /// Takes Rustle's lines out, leaving every other byte in place, what was written right behind them too.
     ///
     /// # Arguments
     /// * `shell` - The shell that runs the file.
     ///
     /// # Returns
-    /// The bytes as they were before the line was added.
+    /// The bytes as they were before the line was added, and what came after it.
     pub fn without_line(&self, shell: RcShell) -> Vec<u8> {
         let mut bytes = self.bytes[..self.start].to_vec();
         for line in self.lines() {
-            let text = self.decode(line.clone());
-            if !is_ours(&text, shell) {
-                bytes.extend_from_slice(&self.bytes[line]);
-            } else if !text.ends_with('\n') {
-                for newline in ["\r\n", "\n"] {
-                    let newline = self.encode(newline);
-                    if bytes[self.start..].ends_with(&newline) {
-                        bytes.truncate(bytes.len() - newline.len());
-                        break;
-                    }
-                }
+            let (own, break_added) = self.own_part(line.clone(), shell);
+            if break_added && own == self.bytes.len() {
+                let added = ["\r\n", "\n"]
+                    .map(|newline| self.encode(newline))
+                    .into_iter()
+                    .find(|newline| bytes[self.start..].ends_with(newline));
+                bytes.truncate(bytes.len() - added.map_or(0, |newline| newline.len()));
             }
+            bytes.extend_from_slice(&self.bytes[own..line.end]);
         }
         bytes
+    }
+
+    /// Finds how much of a line Rustle wrote.
+    ///
+    /// # Arguments
+    /// * `line` - The bytes of the line, its break included.
+    /// * `shell` - The shell that runs the file.
+    ///
+    /// # Returns
+    /// Where Rustle's part ends, which is the start for a line of the user's, and whether Rustle ended the line before it.
+    fn own_part(&self, line: Range<usize>, shell: RcShell) -> (usize, bool) {
+        if !is_ours(&self.decode(line.clone()), shell) {
+            return (line.start, false);
+        }
+        let mark = self.encode(RC_MARK);
+        let starts = |at: usize, text: &[u8]| self.bytes[at..line.end].starts_with(text);
+        let found = line
+            .clone()
+            .step_by(self.encode("\n").len())
+            .find(|at| starts(*at, &mark))
+            .unwrap_or(line.start);
+        let break_mark = self.encode(BREAK_ADDED);
+        let mut own = found + mark.len();
+        let break_added = starts(own, &break_mark);
+        if break_added {
+            own += break_mark.len();
+        }
+        let rest = self.decode(own..line.end);
+        if rest.trim().is_empty() {
+            own = line.end;
+        } else if rest.starts_with(char::is_whitespace) {
+            own = found;
+        }
+        (own, break_added)
     }
 
     /// Splits the text after the encoding mark into lines.
@@ -303,20 +336,17 @@ pub fn startup_targets(fs: &dyn StartupFs, documents: &Path, bash_home: &Path) -
 /// * `home` - The folder Git Bash takes as home.
 ///
 /// # Returns
-/// `.bashrc` when a login file loads it or there is none, because Git then writes one that does; else the login file.
+/// `.bashrc` when the login file loads it or there is none, because Git then writes one that does; else the login file, one Rustle cannot read included.
 fn git_bash_rc(fs: &dyn StartupFs, home: &Path) -> PathBuf {
-    let read = |path: &Path| {
-        let bytes = fs.read_bytes(path).ok().flatten()?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
-    };
-    let login = BASH_LOGIN_FILES
-        .iter()
-        .any(|name| read(&home.join(name)).is_some());
-    if login {
-        bash_rc(home, &read)
-    } else {
-        home.join(BASH_RC)
+    for name in BASH_LOGIN_FILES {
+        let login = home.join(name);
+        match fs.read_bytes(&login) {
+            Ok(None) => {}
+            Ok(Some(bytes)) if String::from_utf8_lossy(&bytes).contains(BASH_RC) => break,
+            _ => return login,
+        }
     }
+    home.join(BASH_RC)
 }
 
 /// Reads how a startup file loads the aliases.
@@ -391,8 +421,9 @@ pub fn remove_startup_lines(fs: &dyn StartupFs, targets: &[RcTarget]) -> Vec<RcR
             match startup_status(fs, target) {
                 Ok(status) if status.state == RcState::Installed => {
                     Some(match set_startup(fs, target, None) {
+                        Ok(()) => RcRemoval::Removed(path),
                         Err(StartupError::Fs(error)) => RcRemoval::Failed(error),
-                        _ => RcRemoval::Removed(path),
+                        Err(StartupError::Refused(refusal)) => RcRemoval::Refused(path, refusal),
                     })
                 }
                 Ok(status) if status.state == RcState::Manual => Some(RcRemoval::KeptManual(path)),
