@@ -12,7 +12,9 @@ use rustle_shell::{
     Analysis, CommandIndex, Dialect, Language, ShellKind, ShellMetadata, Span, SpanKind, analyze,
     sanitize,
 };
-use rustle_term::{CursorShape, CursorSnapshot, Row, SelectionSpan, TextRun, UnderlineStyle};
+use rustle_term::{
+    CursorShape, CursorSnapshot, Phase, Row, SelectionSpan, Terminal, TextRun, UnderlineStyle,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::platform::PLATFORM;
@@ -158,7 +160,8 @@ pub struct CommandLine {
     revision: u64,
     lint: Option<(LintKey, Vec<Range<usize>>)>,
     layout: Layout,
-    queued: Option<String>,
+    queued: Option<(String, Instant)>,
+    held: Vec<u8>,
     awaiting: bool,
     idle_since: Option<Instant>,
     started_at: Option<Instant>,
@@ -193,6 +196,7 @@ impl CommandLine {
             lint: None,
             layout: Layout::default(),
             queued: None,
+            held: Vec::new(),
             awaiting: false,
             idle_since: None,
             started_at: None,
@@ -225,6 +229,7 @@ impl CommandLine {
         self.menu = None;
         self.generation += 1;
         self.queued = None;
+        self.held.clear();
         self.awaiting = false;
         self.idle_since = None;
         self.started_at = None;
@@ -938,7 +943,7 @@ impl CommandLine {
     /// # Arguments
     /// * `text` - The submitted text.
     pub fn queue(&mut self, text: String) {
-        self.queued = Some(text);
+        self.queued = Some((text, Instant::now()));
         self.submitted();
     }
 
@@ -947,7 +952,57 @@ impl CommandLine {
     /// # Returns
     /// The text, if one is waiting.
     pub fn take_queued(&mut self) -> Option<String> {
-        self.queued.take()
+        self.queued.take().map(|(text, _)| text)
+    }
+
+    /// Tells whether keys wait behind a held submission, so that the shell gets everything in the order it was typed.
+    ///
+    /// # Arguments
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// False once the wait is long, and for a program that asks something while the shell loads.
+    pub fn holds_keys(&self, terminal: &Terminal) -> bool {
+        let recent = |(_, since): &(String, Instant)| since.elapsed() < self.startup_grace();
+        self.queued.as_ref().is_some_and(recent)
+            && match terminal.phase() {
+                Some(Phase::Starting) => {
+                    !terminal.modes().alt_screen && terminal.cursor_position().column == 0
+                }
+                Some(Phase::Running) => false,
+                Some(Phase::Idle) | None => true,
+            }
+    }
+
+    /// Keeps keys behind the held submission.
+    ///
+    /// # Arguments
+    /// * `keys` - The bytes for the shell.
+    pub fn hold(&mut self, keys: &[u8]) {
+        self.held.extend_from_slice(keys);
+    }
+
+    /// Takes the keys typed after the held submission.
+    ///
+    /// # Returns
+    /// The bytes for the shell.
+    pub fn take_held(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.held)
+    }
+
+    /// Gives up the editor for good, for a shell that turned out to be a plain terminal.
+    ///
+    /// # Returns
+    /// Everything typed so far, in order, as keys for the shell.
+    pub fn hand_over(&mut self) -> Vec<u8> {
+        let typed = match self.take_queued() {
+            Some(text) => format!("{text}\r"),
+            None => self.take(),
+        };
+        let mut keys = typed.replace('\n', "\r").into_bytes();
+        keys.append(&mut self.held);
+        self.set_kind(ShellKind::Other);
+        keys
     }
 
     /// Records that the shell went idle and its line editor should be ready soon.
@@ -1290,10 +1345,14 @@ mod tests {
     mod unix_tests;
 
     use super::*;
+    use rustle_core::shell::{MarkerKind, encode_marker};
     use rustle_core::theme::Appearance;
     use rustle_editor::Motion;
     use rustle_shell::PathScanner;
+    use rustle_term::{GridSize, ScreenOwner};
     use std::fs;
+
+    use crate::terminal::pane::palette;
 
     struct Names(&'static [&'static str]);
 
@@ -1653,6 +1712,60 @@ mod tests {
         assert!(command.starting());
         command.reset();
         assert!(!command.starting());
+    }
+
+    #[test]
+    fn a_plain_shell_gets_everything_typed_early_in_order() {
+        let mut command = line(ShellKind::PowerShell, "dir C:\\\ndir D:\\");
+        assert_eq!(command.hand_over(), b"dir C:\\\rdir D:\\");
+        assert_eq!(command.kind(), ShellKind::Other);
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        command.shell_started();
+        command.queue("cd C:\\work".to_string());
+        command.hold(b"del *.log");
+        command.hold(b"\r");
+        assert_eq!(command.hand_over(), b"cd C:\\work\rdel *.log\r");
+        assert!(command.take_queued().is_none() && command.take_held().is_empty());
+        assert!(!command.awaiting() && command.buffer().is_empty());
+    }
+
+    #[test]
+    fn keys_wait_behind_a_held_submission_unless_a_program_asks_for_them() {
+        let nonce = "0123456789abcdef";
+        let mark = |kind| encode_marker(nonce, kind, b"");
+        let mut terminal = Terminal::new(
+            GridSize {
+                columns: 40,
+                rows: 6,
+                cell_width: 8,
+                cell_height: 16,
+            },
+            palette(&Theme::builtin(Appearance::Dark)),
+            100,
+        )
+        .with_owner(ScreenOwner::Host);
+        terminal.set_marker_nonce(nonce);
+        terminal.start_shell_blocks();
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        assert!(!command.holds_keys(&terminal));
+        command.queue("cd C:\\work".to_string());
+        assert!(command.holds_keys(&terminal));
+        terminal.feed(b"Loading took 900 ms.\r\n");
+        assert!(command.holds_keys(&terminal));
+        terminal.feed(b"[R] Run once: ");
+        assert!(!command.holds_keys(&terminal));
+        terminal.feed(b"\r\n\x1b[?1049h");
+        assert!(!command.holds_keys(&terminal));
+        terminal.feed(b"\x1b[?1049l");
+        assert!(command.holds_keys(&terminal));
+        terminal.feed(&mark(MarkerKind::Ready));
+        terminal.feed(b"half a prompt");
+        assert!(command.holds_keys(&terminal));
+        terminal.feed(&mark(MarkerKind::CommandStart));
+        assert!(!command.holds_keys(&terminal));
+        assert_eq!(command.take_queued().as_deref(), Some("cd C:\\work"));
+        terminal.feed(&mark(MarkerKind::CommandEnd));
+        assert!(!command.holds_keys(&terminal));
     }
 
     #[test]

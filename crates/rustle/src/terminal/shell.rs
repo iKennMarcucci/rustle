@@ -11,7 +11,7 @@ use crate::platform::{create_private_file, create_private_folder, random_bytes};
 
 const SHELL_DIR: &str = "shell";
 const RUN_DIR: &str = "run";
-const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const LEFTOVER_AGE: Duration = Duration::from_secs(60);
 const HISTORY_TAIL: u64 = 4 * 1024 * 1024;
 const TITLE_SEPARATOR: &str = " - ";
 const POWERSHELL_FOR_TESTS: [&str; 3] = ["-NoProfile", "-NoExit", "-Command"];
@@ -163,7 +163,7 @@ pub fn write_run_file(path: &Path, text: &str) -> io::Result<()> {
     create_private_file(path)?.write_all(text.as_bytes())
 }
 
-/// Deletes submissions that no shell read, left by a session that ended first.
+/// Deletes submissions that no shell read, sparing those another copy of Rustle may have just written.
 ///
 /// # Arguments
 /// * `root` - The state root.

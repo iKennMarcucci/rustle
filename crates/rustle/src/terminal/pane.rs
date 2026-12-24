@@ -101,6 +101,7 @@ pub(crate) const REMOVED_ENV: [&str; 11] = [
 const INTEGRATION_VARIABLES: [&str; 3] = [USER_ZDOTDIR_VARIABLE, ALIASES_VARIABLE, NONCE_VARIABLE];
 pub(crate) const LOCALE_VARIABLES: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 const EOF: u8 = 0x04;
+const INTERRUPT: u8 = 0x03;
 const SEARCH_ROWS: usize = 8;
 const SEARCH_MAX_WIDTH: f32 = 720.0;
 const SEARCH_ICON: f32 = 14.0;
@@ -523,6 +524,11 @@ impl TerminalPane {
                 cx.notify();
             }),
             cx.observe_global::<AliasBook>(|this: &mut Self, cx| this.refresh_index(cx)),
+            cx.observe_global::<CommandNames>(|this: &mut Self, cx| {
+                if this.command.kind() == ShellKind::PowerShell {
+                    this.refresh_index(cx);
+                }
+            }),
             cx.observe_global::<TerminalSettings>(|this: &mut Self, cx| {
                 this.arm_stats_refresh(cx);
                 this.settings_changed(cx);
@@ -1059,6 +1065,8 @@ impl TerminalPane {
     /// * `size` - The initial grid size.
     /// * `cx` - The pane's context.
     fn spawn(&mut self, size: GridSize, cx: &mut Context<Self>) {
+        self.run_file = None;
+        self.command.set_kind(ShellKind::Other);
         let mut shell = self.shell.clone();
         let blocks = shell.kind.integrated() && !self.plain && wants_blocks(&shell, cx);
         let cwd = self
@@ -1151,7 +1159,7 @@ impl TerminalPane {
     fn start_plain(&mut self, size: GridSize, cx: &mut Context<Self>) {
         self.plain = true;
         self.terminal = shell_terminal(size, cx.theme());
-        let typed = self.leave_editor();
+        let typed = self.command.hand_over();
         self.typed_early.extend(typed);
         self.spawn(size, cx);
     }
@@ -1338,11 +1346,13 @@ impl TerminalPane {
         if ready && let Some(text) = self.typed_later.take() {
             self.replace_editor_text(&text, cx);
         }
-        if ready
-            && let Some(text) = self.command.take_queued()
-            && !self.deliver_submission(&text, cx)
-        {
-            self.command.queue(text);
+        if ready && let Some(text) = self.command.take_queued() {
+            if self.deliver_submission(&text, cx) {
+                let keys = self.command.take_held();
+                self.send_input(keys, cx);
+            } else {
+                self.command.queue(text);
+            }
         }
         if rescan {
             self.refresh_index(cx);
@@ -1354,26 +1364,13 @@ impl TerminalPane {
     /// # Arguments
     /// * `cx` - The pane's context.
     fn go_plain(&mut self, cx: &mut Context<Self>) {
-        let typed = self.leave_editor();
+        let typed = self.command.hand_over();
         logs::note(format_args!(
             "{} may not run its integration",
             self.shell.name
         ));
         cx.emit(PaneEvent::LimitedShell);
         self.send_input(typed, cx);
-    }
-
-    /// Gives up the command editor for good.
-    ///
-    /// # Returns
-    /// What was typed in it, as keys for the shell.
-    fn leave_editor(&mut self) -> Vec<u8> {
-        let typed = match self.command.take_queued() {
-            Some(text) => format!("{text}\r"),
-            None => self.command.take(),
-        };
-        self.command.set_kind(ShellKind::Other);
-        typed.replace('\n', "\r").into_bytes()
     }
 
     /// Redraws once a grace period for the shell's line editor ends, falling back to raw keys.
@@ -1567,7 +1564,7 @@ impl TerminalPane {
         }));
     }
 
-    /// Sends bytes to the shell, returning the viewport to the live screen.
+    /// Sends bytes to the shell, or keeps them behind a submission it has not taken yet, and shows the live screen.
     ///
     /// # Arguments
     /// * `bytes` - The input bytes.
@@ -1578,6 +1575,10 @@ impl TerminalPane {
         }
         {
             let mut terminal = self.terminal.lock();
+            if bytes != [INTERRUPT] && self.command.holds_keys(&terminal) {
+                self.command.hold(&bytes);
+                return;
+            }
             terminal.keys_sent(&bytes);
             if terminal.display_offset() > 0 {
                 terminal.scroll(ScrollTarget::Bottom);
