@@ -37,7 +37,6 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   memory <rustle.exe>              measures the memory of a quiet session
   shells <rustle.exe> <folder>     types a command in every shell and closes them
   sessions <rustle.exe> <folder>   splits, closes and reopens a session and changes the default shell
-  quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
   blocks <rustle.exe> <folder> <shell>  uses the pwsh or powershell of this PC through the command editor
   plain <rustle.exe> <folder>      turns blocks off in Settings and types in plain terminals
   no-host <rustle.exe> <folder>    types in each PowerShell of a copy without its conpty folder
@@ -46,7 +45,8 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
   keyboard <rustle.exe>            types with Spanish and international keyboards
-these change the PC, so they only run on a CI runner:
+these change the PC or delete everything of a copy, so they only run on a CI runner:
+  quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
   as-user <rustle.exe> <folder>    does what shells does with the user's own profile and history
   broken <rustle.exe> <folder>     takes Git Bash away and puts a dead server on the search path";
 

@@ -7,6 +7,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_COMMA};
 use super::desktop::Desktop;
 use super::keyboard::stroke;
 use super::live::{Session, label};
+use super::runner::only_on_a_runner;
 use crate::util::XResult;
 
 const SHELL: &str = "cmd";
@@ -20,8 +21,9 @@ const SETTINGS_AREA: [i32; 4] = [160, 220, 800, 440];
 /// * `folder` - Where the pictures go.
 ///
 /// # Errors
-/// Returns the first thing that did not work.
+/// Returns the first thing that did not work, or refuses outside a CI runner because it deletes everything Rustle keeps.
 pub fn check(program: &Path, folder: &Path) -> XResult<()> {
+    only_on_a_runner()?;
     let desktop = Desktop::connect()?;
     let mut session = Session::open(program, SHELL, &desktop, folder)?;
     let settings = session.app.root().join(CONFIG_DIR).join("config.toml");
