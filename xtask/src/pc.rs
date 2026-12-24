@@ -10,8 +10,13 @@ mod processes;
 mod shells;
 
 use std::path::Path;
+use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 use crate::util::XResult;
+
+const PATIENCE: Duration = Duration::from_secs(300);
 
 const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   guard record <file>              notes the state of the places no test may change
@@ -33,6 +38,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
 /// # Errors
 /// Returns an error for an unknown suite or when the suite fails.
 pub fn run(args: &[String]) -> XResult<()> {
+    thread::spawn(give_up);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["guard", "record", file] => guard::record(Path::new(file)),
@@ -47,4 +53,14 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),
         _ => Err(USAGE.to_string()),
     }
+}
+
+/// Ends this suite and everything it started when it takes too long, as it does when Rustle stops answering.
+fn give_up() {
+    thread::sleep(PATIENCE);
+    eprintln!("error: the suite took more than {PATIENCE:?}, so Rustle may have stopped answering");
+    let own = std::process::id().to_string();
+    let _ = Command::new("taskkill.exe")
+        .args(["/F", "/T", "/PID", &own])
+        .status();
 }
