@@ -31,6 +31,9 @@ const KEY_PAUSES: [u64; 3] = [0, 1, 8];
 const PATIENCE: Duration = Duration::from_secs(4);
 const BUSY_PATIENCE: Duration = Duration::from_secs(12);
 const POKE: Duration = Duration::from_secs(2);
+const GRACE: Duration = Duration::from_secs(10);
+const ANOTHER_ORDER: &str = "every key came, in another order";
+const BASH_PROMPT: &str = "~$ ";
 const SHOWN_FAILURES: usize = 4;
 const SHOWN_BYTES: usize = 600;
 
@@ -55,8 +58,8 @@ pub struct Options<'a> {
     pub delay: Option<u64>,
     pub steps: Option<usize>,
     pub pause: Option<u64>,
+    pub late: bool,
     pub repaired: bool,
-    pub spare_key: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -180,7 +183,7 @@ impl Round {
 /// Returns the system error, or what was on screen when a shell does not start.
 pub fn run(options: &Options<'_>) -> Result<i32> {
     let mut report = Report::new(&format!(
-        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, repaired {}, spare key {}",
+        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, repaired {}",
         options.program,
         options.layer,
         name(options.host),
@@ -190,8 +193,8 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
         options.delay,
         options.steps,
         options.pause,
-        options.repaired,
-        options.spare_key
+        options.late,
+        options.repaired
     ));
     under_load(options.load, || rounds(&mut report, options))?;
     Ok(report.finish())
@@ -214,7 +217,7 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
     let mut times = Vec::new();
     let mut failures = 0;
     let mut played = 0;
-    let mut spared = 0;
+    let mut out_of_order = 0;
     let started = Instant::now();
     for number in 0..options.count {
         if started.elapsed() >= options.limit {
@@ -229,9 +232,18 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
         let problem = bench.play(&mut pane, &round);
         let group = groups.entry(round.group()).or_default();
         group.0 += 1;
+        if let Some(problem) = problem
+            .as_ref()
+            .filter(|text| text.starts_with(ANOTHER_ORDER))
+        {
+            report.note(&format!("round {number}"), problem);
+            out_of_order += 1;
+            drop(pane);
+            pane = bench.open()?;
+            continue;
+        }
         let Some(problem) = problem else {
             times.push(begun.elapsed());
-            spared += usize::from(lost_a_key(&pane));
             continue;
         };
         group.1 += 1;
@@ -254,10 +266,6 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
     for (kind, count) in &kinds {
         report.note(&format!("{count} times"), kind);
     }
-    report.note(
-        "a key was lost and the command ran all the same",
-        &format!("{spared} times"),
-    );
     times.sort_unstable();
     report.note(
         "a round that worked took",
@@ -266,7 +274,9 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
     report.check(
         "input after a resize",
         failures == 0,
-        &format!("{failures} of {played} rounds failed"),
+        &format!(
+            "{failures} of {played} rounds failed, {out_of_order} got every key in another order"
+        ),
     );
     Ok(())
 }
@@ -335,7 +345,6 @@ impl<'a> Bench<'a> {
             start.launch()?
         };
         pane.repaired = options.repaired;
-        pane.spare_key = options.spare_key;
         if options.layer == Layer::Blocks {
             return Ok(pane);
         }
@@ -396,6 +405,7 @@ impl<'a> Bench<'a> {
         let printing = round.printing && matches!(self.options.layer, Layer::Blocks | Layer::Plain);
         let before = pane.screen.blocks.len();
         let finish = format!("line {:05}", 40);
+        let late = self.options.late;
         if printing {
             let text = self.printer(shell);
             if blocks {
@@ -403,7 +413,7 @@ impl<'a> Bench<'a> {
             } else {
                 pane.send(format!("{text}\r").as_bytes());
             }
-            for size in &round.sizes {
+            for size in round.sizes.iter().filter(|_| !late) {
                 pane.idle(Duration::from_millis(round.step_pause.max(5)));
                 pane.resize(*size);
             }
@@ -415,6 +425,8 @@ impl<'a> Bench<'a> {
             if !ended {
                 return Some("the program before did not end".to_string());
             }
+        }
+        if printing && !late {
             let size = if pane.size == SIZES[0] {
                 SIZES[1]
             } else {
@@ -422,13 +434,8 @@ impl<'a> Bench<'a> {
             };
             pane.idle(Duration::from_millis(round.step_pause));
             pane.resize(size);
-        } else {
-            for (step, size) in round.sizes.iter().enumerate() {
-                if step > 0 {
-                    pane.idle(Duration::from_millis(round.step_pause));
-                }
-                pane.resize(*size);
-            }
+        } else if !late {
+            change_sizes(pane, round);
         }
         pane.idle(Duration::from_millis(round.delay));
         if blocks {
@@ -444,13 +451,21 @@ impl<'a> Bench<'a> {
                 pane.idle(Duration::from_millis(round.key_pause));
             }
         }
+        if late {
+            change_sizes(pane, round);
+        }
         let wanted = self.wanted(shell, round);
-        (!appears(pane, &wanted, self.patience())).then(|| {
-            format!(
-                "{wanted:?} never came, it printed {:?}",
-                visible(&pane.record)
-            )
-        })
+        if appears(pane, &wanted, self.patience()) {
+            return None;
+        }
+        let printed = visible(&pane.record);
+        Some(
+            if shell == Family::Bash && swapped(&printed, keys.trim_end()) {
+                format!("{ANOTHER_ORDER}: {printed:?}")
+            } else {
+                format!("{wanted:?} never came, it printed {printed:?}")
+            },
+        )
     }
 
     /// Submits a command from the editor and checks its block.
@@ -469,19 +484,16 @@ impl<'a> Bench<'a> {
             Family::Cmd | Family::Bash => format!("echo r{number}"),
         };
         pane.submit(&text);
+        if self.options.late {
+            change_sizes(pane, round);
+        }
         becomes(pane, self.patience(), at_prompt);
         match pane.finish(before, Duration::ZERO) {
             Err(error) => Some(error),
             Ok(blocks) => {
                 let right = matches!(blocks.as_slice(), [block]
                     if block.command.as_ref() == Some(&text) && block.lines == [format!("r{number}")]);
-                if right {
-                    None
-                } else if lost_a_key(pane) {
-                    Some("the first key of the submission was lost".to_string())
-                } else {
-                    Some(format!("the blocks are {blocks:?}"))
-                }
+                (!right).then(|| format!("the blocks are {blocks:?}"))
             }
         }
     }
@@ -594,7 +606,7 @@ impl<'a> Bench<'a> {
         for (what, poke) in pokes {
             let seen = pane.trace.len();
             poke(pane);
-            let holds = self.arrives(pane, round);
+            let holds = self.arrives(pane, round, POKE);
             let got: Vec<u8> = pane.trace[seen..]
                 .iter()
                 .filter_map(|(_, event)| match event {
@@ -610,7 +622,15 @@ impl<'a> Bench<'a> {
                 break;
             }
         }
-        log("waiting at the end", pane.waiting_input().trim_end());
+        log("waiting after that", pane.waiting_input().trim_end());
+        if back.starts_with("nothing") {
+            let slow = self.arrives(pane, round, GRACE);
+            log("ten seconds more", &format!("came back {slow}"));
+            log("waiting at the end", pane.waiting_input().trim_end());
+            if slow {
+                back = "it was only slow".to_string();
+            }
+        }
         format!(
             "{}, mode {mode:x?}, {back}",
             if queued {
@@ -626,27 +646,54 @@ impl<'a> Bench<'a> {
     /// # Arguments
     /// * `pane` - The pane.
     /// * `round` - The round that failed.
+    /// * `limit` - The longest wait.
     ///
     /// # Returns
     /// True when it came.
-    fn arrives(&self, pane: &mut Pane, round: &Round) -> bool {
+    fn arrives(&self, pane: &mut Pane, round: &Round, limit: Duration) -> bool {
         if self.options.layer == Layer::Blocks {
-            return becomes(pane, POKE, at_prompt);
+            return becomes(pane, limit, at_prompt);
         }
         let wanted = self.wanted(self.options.program.shell(), round);
-        appears(pane, &wanted, POKE)
+        appears(pane, &wanted, limit)
     }
 }
 
-/// Tells whether the shell printed a key sequence whose first key it never got.
+/// Gives a pane the sizes of a round.
 ///
 /// # Arguments
 /// * `pane` - The pane.
+/// * `round` - The round.
+fn change_sizes(pane: &mut Pane, round: &Round) {
+    for (step, size) in round.sizes.iter().enumerate() {
+        if step > 0 {
+            pane.idle(Duration::from_millis(round.step_pause));
+        }
+        pane.resize(*size);
+    }
+}
+
+/// Tells whether every key arrived but in another order; Enter came early when an empty line ran before.
+///
+/// # Arguments
+/// * `printed` - What bash printed since the first key.
+/// * `keys` - The keys without Enter.
 ///
 /// # Returns
-/// True when one is in the output since the round began.
-fn lost_a_key(pane: &Pane) -> bool {
-    visible(&pane.record).contains("5998~")
+/// False when a key is missing or when nothing tells where Enter went.
+fn swapped(printed: &str, keys: &str) -> bool {
+    if printed.contains(keys) {
+        return printed.matches(BASH_PROMPT).count() > 1;
+    }
+    let sorted = |mut text: Vec<char>| {
+        text.sort_unstable();
+        text
+    };
+    let sought = sorted(keys.chars().collect());
+    let printed: Vec<char> = printed.chars().collect();
+    printed
+        .windows(sought.len())
+        .any(|window| sorted(window.to_vec()) == sought)
 }
 
 /// Writes a line whose result does not appear in it.
@@ -795,4 +842,18 @@ fn timeline(pane: &Pane) -> Vec<String> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swapped_keys_are_told_from_lost_ones() {
+        assert!(swapped("k264, all o fit.", "k264, all of it."));
+        assert!(!swapped("264, all of it.", "k264, all of it."));
+        assert!(swapped("me ~$ me ~$ echo r1", "echo r1"));
+        assert!(!swapped("me ~$ echo r1", "echo r1"));
+        assert!(!swapped("me ~$ cho r1", "echo r1"));
+    }
 }

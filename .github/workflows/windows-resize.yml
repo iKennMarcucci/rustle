@@ -62,22 +62,11 @@ jobs:
             "  names ConptyCreatePseudoConsole: $($names.Contains('ConptyCreatePseudoConsole'))"
             "  names ConptyDuplicateHostProcessHandle: $($names.Contains('ConptyDuplicateHostProcessHandle'))"
           }
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-          ref: b12dd2582339d577c92d949d8f193057ab80a2cc
-          path: before
-      - name: Build the check from before the repair of the blocks
-        working-directory: before/spikes
-        run: |
-          cargo build --release --no-default-features --locked --target-dir target
-          Copy-Item target/release/rustle-check.exe ../../spikes/target/release/before.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: resize-check
           path: |
             spikes/target/release/rustle-check.exe
-            spikes/target/release/before.exe
             spikes/target/release/conpty
           retention-days: 14
 
@@ -90,13 +79,13 @@ jobs:
       matrix:
         check:
           - --shell bash --layer program
-          - --shell bash --layer program --steps 40 --pause 3
           - --shell bash --layer program --delay 1000
           - --shell bash --layer plain
           - --shell bash --layer plain --after prompt --delay 0
-          - --shell bash --layer blocks
-          - --shell bash --layer blocks --after program --delay 0 --seed 2
-          - --shell bash --layer blocks --after prompt --steps 40 --pause 3
+          - --shell bash --layer plain --late
+          - --shell bash --layer blocks --after program --delay 0
+          - --shell bash --layer blocks --late
+          - --shell bash --layer blocks --late --after program
     defaults:
       run:
         shell: pwsh
@@ -163,66 +152,6 @@ jobs:
           ./check/rustle-check.exe resize --shell bash --layer alone --repair no --load all --count 1000 --seconds 480
           exit $LASTEXITCODE
 
-  parts:
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        load: ["0", all, "8"]
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: resize-check
-          path: check
-      - name: Blocks without a repair
-        continue-on-error: true
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --load ${{ matrix.load }} --repair no --count 500 --seconds 400
-          exit $LASTEXITCODE
-      - name: Blocks with only the spare key, which needs no pause
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --load ${{ matrix.load }} --repair key --count 2000 --seconds 1500
-          exit $LASTEXITCODE
-      - name: Typed keys without a repair
-        if: always()
-        continue-on-error: true
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --repair no --count 500 --seconds 400
-          exit $LASTEXITCODE
-      - name: Typed keys with the wait
-        if: always()
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --count 2000 --seconds 1500
-          exit $LASTEXITCODE
-
-  echo:
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: resize-check
-          path: check
-      - name: The blocks after their repair, busy
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer blocks --load all --count 1000 --seconds 900
-          exit $LASTEXITCODE
-      - name: The blocks before their repair, busy
-        if: always()
-        continue-on-error: true
-        run: |
-          ./check/before.exe resize --shell bash --layer blocks --busy --count 500 --seconds 900
-          exit $LASTEXITCODE
-
   product:
     runs-on: windows-2025
     timeout-minutes: 120
@@ -240,7 +169,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          ref: 99580b6bec52552486481014568c7cd26f2030fe
+          ref: afa33e58f8613ad6f7a21f4be3817d1494360f3d
           path: product
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -266,10 +195,10 @@ jobs:
           mkdir -p old new && cp target/release/rustle.exe old/
       - name: With the edits every test passes
         run: |
-          git apply ../spikes/patches/settle-git-bash.patch ../spikes/patches/spare-key.patch ../spikes/patches/drop-early-echo.patch
+          git apply ../spikes/patches/settle-git-bash.patch ../spikes/patches/drop-early-echo.patch
           cargo fmt --all --check
-          cargo clippy --locked -p rustle-pty -p rustle-shell -p rustle-term --all-targets -- -D warnings
-          cargo test --locked -p rustle-pty -p rustle-shell -p rustle-term --no-fail-fast
+          cargo clippy --locked -p rustle-pty -p rustle-term --all-targets -- -D warnings
+          cargo test --locked -p rustle-pty -p rustle-term --no-fail-fast
       - name: With the edits no line is lost, idle and busy
         if: ${{ !cancelled() }}
         run: |

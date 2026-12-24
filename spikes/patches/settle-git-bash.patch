@@ -76,7 +76,7 @@ index 7ac83d2..7381255 100644
  
      /// Clears a screen that a console host keeps besides Rustle's, all but the cursor's row, which goes to the top.
 diff --git a/crates/rustle-pty/src/sys/unix.rs b/crates/rustle-pty/src/sys/unix.rs
-index 678eb95..741f3b6 100644
+index 87efb7e..274533f 100644
 --- a/crates/rustle-pty/src/sys/unix.rs
 +++ b/crates/rustle-pty/src/sys/unix.rs
 @@ -2,15 +2,16 @@
@@ -149,7 +149,7 @@ index 678eb95..741f3b6 100644
          child: Child(child),
          pid,
 diff --git a/crates/rustle-pty/src/sys/windows.rs b/crates/rustle-pty/src/sys/windows.rs
-index 15b8ef4..e3cd367 100644
+index 7940d9a..6492243 100644
 --- a/crates/rustle-pty/src/sys/windows.rs
 +++ b/crates/rustle-pty/src/sys/windows.rs
 @@ -3,15 +3,18 @@
@@ -289,7 +289,7 @@ index 15b8ef4..e3cd367 100644
  impl Child {
      /// Waits for the program to end and for its output to be delivered.
      ///
-@@ -327,6 +407,21 @@ impl Child {
+@@ -342,6 +422,21 @@ fn inherited_environment(clear: bool) -> Vec<(String, String)> {
      }
  }
  
@@ -311,7 +311,7 @@ index 15b8ef4..e3cd367 100644
  /// Starts a program on a new pseudoconsole, inside a job object of its own unless it is a pane's.
  ///
  /// # Arguments
-@@ -381,7 +476,12 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
+@@ -392,7 +487,12 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
              pipe: reader,
              delivery: Arc::clone(&delivery),
          },
@@ -392,228 +392,3 @@ index d41e971..87c58ff 100644
      /// Clears the host's screen, all but the cursor's row, which goes to the top; Windows' own host cannot.
      pub fn clear(&self) {
          if let Some(clear) = self.library.clear {
-diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
-new file mode 100644
-index 0000000..5501896
---- /dev/null
-+++ b/crates/rustle-pty/src/sys/windows/settle.rs
-@@ -0,0 +1,219 @@
-+use std::time::{Duration, Instant};
-+
-+const PAUSE: Duration = Duration::from_millis(60);
-+const LONGEST_PAUSE: Duration = Duration::from_millis(400);
-+const PAUSE_PER_DELAY: u32 = 3;
-+const NUDGE_AGAIN: Duration = Duration::from_millis(250);
-+const NOBODY_ASKS: Duration = Duration::from_secs(1);
-+const LONGEST: Duration = Duration::from_secs(3);
-+const CLEAN_NUDGES: u32 = 2;
-+
-+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-+pub enum Step {
-+    Wait,
-+    Nudge,
-+    Finished,
-+}
-+
-+#[derive(Debug, Clone, PartialEq, Eq)]
-+pub struct Settling {
-+    resized: Instant,
-+    began: Instant,
-+    nudged: Option<Instant>,
-+    asked: Option<Instant>,
-+    questions: u32,
-+    clean: u32,
-+    pause: Duration,
-+}
-+
-+impl Settling {
-+    /// Starts when a program was given a new size, which leaves an MSYS2 program stuck now and then.
-+    ///
-+    /// # Arguments
-+    /// * `now` - The current time.
-+    ///
-+    /// # Returns
-+    /// What to follow until input may go to the program again.
-+    pub fn new(now: Instant) -> Self {
-+        Self {
-+            resized: now,
-+            began: now,
-+            nudged: None,
-+            asked: None,
-+            questions: 0,
-+            clean: 0,
-+            pause: PAUSE,
-+        }
-+    }
-+
-+    /// Notes that the console host's question for the cursor was answered.
-+    ///
-+    /// # Arguments
-+    /// * `now` - The current time.
-+    pub fn answered(&mut self, now: Instant) {
-+        if self.nudged.is_some() && self.questions == 0 {
-+            let slow = PAUSE_PER_DELAY * now.saturating_duration_since(self.began);
-+            self.pause = self.pause.max(slow.min(LONGEST_PAUSE));
-+        }
-+        self.questions += 1;
-+        self.asked = Some(now);
-+    }
-+
-+    /// Decides what to do once time has passed; a nudge that led to one question and no more is clean.
-+    ///
-+    /// # Arguments
-+    /// * `now` - The current time.
-+    ///
-+    /// # Returns
-+    /// Whether to nudge the program, or that it reads again or is not one that asks.
-+    pub fn step(&mut self, now: Instant) -> Step {
-+        if now < self.due() {
-+            return Step::Wait;
-+        }
-+        if now >= self.resized + LONGEST {
-+            return Step::Finished;
-+        }
-+        if self.questions == 0 {
-+            if now >= self.began + NOBODY_ASKS {
-+                return Step::Finished;
-+            }
-+        } else {
-+            let clean = self.nudged.is_some() && self.questions == 1;
-+            self.clean = if clean { self.clean + 1 } else { 0 };
-+            if self.clean == CLEAN_NUDGES {
-+                return Step::Finished;
-+            }
-+            self.began = now;
-+            self.questions = 0;
-+        }
-+        self.nudged = Some(now);
-+        Step::Nudge
-+    }
-+
-+    /// Finds when to look again if no question comes.
-+    ///
-+    /// # Returns
-+    /// The time.
-+    pub fn due(&self) -> Instant {
-+        let next = match (self.asked, self.nudged) {
-+            (Some(asked), _) if self.questions > 0 => asked + self.pause,
-+            (_, Some(nudged)) => (nudged + NUDGE_AGAIN).min(self.began + NOBODY_ASKS),
-+            _ => self.began + NOBODY_ASKS,
-+        };
-+        next.min(self.resized + LONGEST)
-+    }
-+}
-+
-+/// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
-+///
-+/// # Arguments
-+/// * `bytes` - The bytes on their way to the host.
-+///
-+/// # Returns
-+/// True for an answer, alone or among others.
-+pub fn answers_cursor(bytes: &[u8]) -> bool {
-+    bytes.split(|byte| *byte == b'\x1b').skip(1).any(|part| {
-+        part.strip_prefix(b"[")
-+            .and_then(|part| part.strip_suffix(b"R"))
-+            .is_some_and(|place| {
-+                place.contains(&b';')
-+                    && place
-+                        .iter()
-+                        .all(|byte| byte.is_ascii_digit() || *byte == b';')
-+            })
-+    })
-+}
-+
-+#[cfg(test)]
-+mod tests {
-+    use super::*;
-+
-+    const MILLISECOND: Duration = Duration::from_millis(1);
-+
-+    fn nudged(start: Instant) -> Settling {
-+        let mut settling = Settling::new(start);
-+        settling.answered(start);
-+        assert_eq!(settling.step(start + 59 * MILLISECOND), Step::Wait);
-+        assert_eq!(settling.step(start + PAUSE), Step::Nudge);
-+        settling
-+    }
-+
-+    #[test]
-+    fn a_program_that_never_asks_gets_its_input_after_a_second() {
-+        let start = Instant::now();
-+        let mut settling = Settling::new(start);
-+        assert_eq!(settling.step(start + 999 * MILLISECOND), Step::Wait);
-+        assert_eq!(settling.step(start + NOBODY_ASKS), Step::Finished);
-+    }
-+
-+    #[test]
-+    fn two_nudges_with_one_question_each_settle_it() {
-+        let start = Instant::now();
-+        let mut settling = nudged(start);
-+        settling.answered(start + 61 * MILLISECOND);
-+        assert_eq!(settling.step(start + 121 * MILLISECOND), Step::Nudge);
-+        settling.answered(start + 122 * MILLISECOND);
-+        assert_eq!(settling.step(start + 181 * MILLISECOND), Step::Wait);
-+        assert_eq!(settling.step(start + 182 * MILLISECOND), Step::Finished);
-+    }
-+
-+    #[test]
-+    fn a_second_question_means_that_the_size_between_was_seen() {
-+        let start = Instant::now();
-+        let mut settling = nudged(start);
-+        settling.answered(start + 61 * MILLISECOND);
-+        assert_eq!(settling.step(start + 121 * MILLISECOND), Step::Nudge);
-+        settling.answered(start + 122 * MILLISECOND);
-+        settling.answered(start + 138 * MILLISECOND);
-+        let mut now = start + 198 * MILLISECOND;
-+        for _ in 0..CLEAN_NUDGES {
-+            assert_eq!(settling.step(now), Step::Nudge);
-+            settling.answered(now);
-+            now += PAUSE;
-+        }
-+        assert_eq!(settling.step(now), Step::Finished);
-+    }
-+
-+    #[test]
-+    fn a_slow_answer_to_a_nudge_makes_the_pauses_longer() {
-+        let start = Instant::now();
-+        let mut settling = nudged(start);
-+        let answer = start + PAUSE + 100 * MILLISECOND;
-+        settling.answered(answer);
-+        assert_eq!(settling.step(answer + 299 * MILLISECOND), Step::Wait);
-+        assert_eq!(settling.step(answer + 300 * MILLISECOND), Step::Nudge);
-+    }
-+
-+    #[test]
-+    fn a_nudge_without_a_question_is_repeated_and_then_given_up() {
-+        let start = Instant::now();
-+        let mut settling = nudged(start);
-+        let first = start + PAUSE;
-+        for nudge in 1..4 {
-+            assert_eq!(settling.due(), first + nudge * NUDGE_AGAIN);
-+            assert_eq!(settling.step(first + nudge * NUDGE_AGAIN), Step::Nudge);
-+        }
-+        assert_eq!(settling.step(first + NOBODY_ASKS), Step::Finished);
-+    }
-+
-+    #[test]
-+    fn endless_questions_hold_the_input_for_three_seconds_at_most() {
-+        let start = Instant::now();
-+        let mut settling = Settling::new(start);
-+        for step in 0..300 {
-+            let now = start + step * 10 * MILLISECOND;
-+            settling.answered(now);
-+            assert_eq!(settling.step(now), Step::Wait);
-+        }
-+        assert_eq!(settling.step(start + LONGEST), Step::Finished);
-+    }
-+
-+    #[test]
-+    fn only_cursor_reports_count_as_answers() {
-+        assert!(answers_cursor(b"\x1b[12;40R"));
-+        assert!(answers_cursor(b"\x1b[?1;2c\x1b[1;1R"));
-+        for other in [&b"R"[..], b"[1;1R", b"\x1b[R", b"\x1b[1;1H", b"\x1b[1;2R x"] {
-+            assert!(!answers_cursor(other), "{other:?}");
-+        }
-+    }
-+}

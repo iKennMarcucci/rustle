@@ -1,8 +1,8 @@
 diff --git a/xtask/src/pc/panes.rs b/xtask/src/pc/panes.rs
-index 093cc61..610eab9 100644
+index 411a96d..cc15614 100644
 --- a/xtask/src/pc/panes.rs
 +++ b/xtask/src/pc/panes.rs
-@@ -34,6 +34,12 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
+@@ -35,6 +35,12 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
          return Err("Git Bash is not installed".to_string());
      }
      let desktop = Desktop::connect()?;
@@ -15,7 +15,7 @@ index 093cc61..610eab9 100644
      let session = Session::open(program, GIT_BASH, &desktop, folder)?;
      size(&session)?;
      vim(&session)?;
-@@ -284,7 +290,10 @@ fn grow(session: &Session<'_>) -> XResult<()> {
+@@ -301,7 +307,10 @@ fn grow(session: &Session<'_>) -> XResult<()> {
          session.prove(&line, &proof, LIMIT)?;
          write("unfinished line")?;
          session.picture(&format!("grow-{step}"))?;

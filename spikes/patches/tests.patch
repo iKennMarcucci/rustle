@@ -1,8 +1,8 @@
 diff --git a/crates/rustle-pty/tests/conpty.rs b/crates/rustle-pty/tests/conpty.rs
-index d579c6b..446b339 100644
+index 2c7da8e..95f9d43 100644
 --- a/crates/rustle-pty/tests/conpty.rs
 +++ b/crates/rustle-pty/tests/conpty.rs
-@@ -31,6 +31,8 @@ const GRACE: Duration = Duration::from_secs(5);
+@@ -32,6 +32,8 @@ const GRACE: Duration = Duration::from_secs(5);
  const ACCESS_DENIED: u32 = 5;
  const CREATE_NEW_CONSOLE: u32 = 0x10;
  const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
@@ -11,7 +11,7 @@ index d579c6b..446b339 100644
  const HOST_FAREWELL: &str = "\u{1b}[?1004l\u{1b}[?9001l";
  
  struct Session {
-@@ -63,6 +65,16 @@ impl Session {
+@@ -64,6 +66,16 @@ impl Session {
          wait_until(|| self.screen().contains(needle), || self.screen());
      }
  
@@ -28,7 +28,7 @@ index d579c6b..446b339 100644
      fn exit_code(&self) -> i32 {
          self.exited.recv_timeout(TIMEOUT).unwrap_or_else(|_| {
              panic!("the program did not end: {:?}", self.screen());
-@@ -168,6 +180,10 @@ fn spec(program: &Path, args: &[&str]) -> SpawnSpec {
+@@ -169,6 +181,10 @@ fn spec(program: &Path, args: &[&str]) -> SpawnSpec {
  }
  
  fn start(spec: SpawnSpec) -> Session {
@@ -39,7 +39,7 @@ index d579c6b..446b339 100644
      bring_console_host();
      let raw = Arc::new(Mutex::new(Vec::new()));
      let screen = Arc::new(Mutex::new(terminal(spec.size)));
-@@ -179,7 +195,12 @@ fn start(spec: SpawnSpec) -> Session {
+@@ -180,7 +196,12 @@ fn start(spec: SpawnSpec) -> Session {
              raw_sink.lock().unwrap().extend_from_slice(bytes);
              let mut screen = screen_sink.lock().unwrap();
              screen.feed(bytes);
@@ -53,7 +53,7 @@ index d579c6b..446b339 100644
          }),
          closed: Box::new(move || {
              let _ = closed_sender.send(());
-@@ -305,15 +326,8 @@ fn the_program_sees_its_size_and_every_change() {
+@@ -306,15 +327,8 @@ fn the_program_sees_its_size_and_every_change() {
      let session = run("size");
      session.wait_for("size 100x30");
      for (cols, rows) in [(132, 40), (60, 12), (100, 30)] {
@@ -70,7 +70,7 @@ index d579c6b..446b339 100644
          session.wait_for(&format!("size {cols}x{rows}"));
      }
  }
-@@ -636,6 +650,21 @@ fn git_bash_speaks_utf8_both_ways() {
+@@ -682,6 +696,21 @@ fn git_bash_speaks_utf8_both_ways() {
      );
  }
  
@@ -93,10 +93,10 @@ index d579c6b..446b339 100644
      let argv: Vec<String> = argv.iter().map(|word| word.to_string()).collect();
      captured_with(&argv, &[], timeout, limit)
 diff --git a/crates/rustle-term/tests/host.rs b/crates/rustle-term/tests/host.rs
-index d3de03c..b278e3c 100644
+index 5213862..f789080 100644
 --- a/crates/rustle-term/tests/host.rs
 +++ b/crates/rustle-term/tests/host.rs
-@@ -398,6 +398,35 @@ fn a_command_reported_late_loses_its_echo() {
+@@ -402,6 +402,35 @@ fn a_command_reported_late_loses_its_echo() {
      assert_eq!(term.blocks()[0].info.command, "(echo a)");
  }
  
@@ -132,29 +132,3 @@ index d3de03c..b278e3c 100644
  #[test]
  fn a_command_that_ends_without_a_status_still_ends() {
      let mut term = started(40, 6);
-diff --git a/crates/rustle/tests/shell_integration.rs b/crates/rustle/tests/shell_integration.rs
-index c452eaa..ebcbaea 100644
---- a/crates/rustle/tests/shell_integration.rs
-+++ b/crates/rustle/tests/shell_integration.rs
-@@ -784,6 +784,21 @@ fn zsh_history_files_read_back_as_submitted() {
-     assert_eq!(latest_metadata(&shell).history_file, "relative");
- }
- 
-+#[test]
-+fn bash_runs_a_submission_that_lost_its_first_key() {
-+    let mut options = Options::new("/bin/bash");
-+    options.blocks = true;
-+    let mut shell = Shell::start(options);
-+    assert!(shell.terminal.lock().submit("echo whole"));
-+    let Delivery::Keys(keys) = deliver("echo whole", ShellKind::Bash) else {
-+        panic!("a short line goes through a file");
-+    };
-+    shell.pty.write(keys[1..].to_vec());
-+    shell.wait_prompt();
-+    let block = ("echo whole".to_string(), Some(0), vec!["whole".to_string()]);
-+    assert_eq!(shell.last_block(), block);
-+}
-+
- #[test]
- fn bash_history_files_read_back_as_submitted() {
-     let mut options = Options::new("/bin/bash");

@@ -53,7 +53,6 @@ pub struct Pane {
     pub mute: bool,
     pub answer_after: Duration,
     pub repaired: bool,
-    pub spare_key: bool,
     pub cursor_questions: usize,
     pub size: (u16, u16),
     pub closed: bool,
@@ -166,7 +165,6 @@ impl<'a> Start<'a> {
             mute: false,
             answer_after: Duration::ZERO,
             repaired: true,
-            spare_key: true,
             cursor_questions: 0,
             size: self.size,
             closed: false,
@@ -326,10 +324,10 @@ impl Pane {
             Family::Cmd if !self.prefix => shells::cmd_line(text),
             shell => {
                 let keys = shells::deliver(shell, text, &self.run_file).unwrap_or_default();
-                match shell {
-                    Family::PowerShell => self.key.clone(),
-                    Family::Bash if self.spare_key => [shells::BASH_KILL_LINE, &keys].concat(),
-                    Family::Bash | Family::Cmd => keys,
+                if shell == Family::PowerShell {
+                    self.key.clone()
+                } else {
+                    keys
                 }
             }
         };
