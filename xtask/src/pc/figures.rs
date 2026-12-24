@@ -1,6 +1,8 @@
 use std::fmt::Write;
 use std::iter;
+use std::time::Duration;
 
+pub const REPEAT: Duration = Duration::from_millis(33);
 const LATE: f64 = 0.95;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -220,21 +222,56 @@ pub fn delays(starts: &[f64], ends: &[f64]) -> Option<(f64, f64)> {
     Some(middle_and_late(&delays))
 }
 
-/// Measures the least time something can have taken when some starts share an end, as repeats that Windows joined.
+/// Finds the message that brought each repeat of a held key, as Windows joins the repeats a window leaves waiting.
 ///
 /// # Arguments
-/// * `starts` - When it started, in milliseconds.
-/// * `ends` - When it ended, in the same order and not more often.
+/// * `sent` - When each repeat was sent, in milliseconds.
+/// * `arrived` - When each message arrived, in order.
+/// * `frames` - When each frame was presented, in order.
 ///
 /// # Returns
-/// The middle time and the one that 95 of 100 do not pass, or `None` without an end or with too many.
-pub fn least_delays(starts: &[f64], ends: &[f64]) -> Option<(f64, f64)> {
-    let first = *ends.first()?;
-    let shared = starts.len().checked_sub(ends.len())?;
-    let earliest: Vec<f64> = iter::repeat_n(first, shared)
-        .chain(ends.iter().copied())
+/// The place of the latest message each can have come with, or `None` when no standstill explains the missing ones.
+pub fn messages(sent: &[f64], arrived: &[f64], frames: &[f64]) -> Option<Vec<usize>> {
+    let starts = sent.first().into_iter().chain(arrived);
+    let joinable: Vec<usize> = starts
+        .zip(arrived)
+        .map(|(from, to)| {
+            let waited = sent.iter().filter(|at| (from..=to).contains(at)).count();
+            let still = longest_gap(*from, *to, frames, &[]) / (REPEAT.as_secs_f64() * 1000.0);
+            waited.saturating_sub(1).min(still as usize)
+        })
         .collect();
-    delays(starts, &earliest)
+    let mut missing = sent.len().checked_sub(arrived.len())?;
+    let mut later: usize = joinable.iter().sum();
+    if missing > later {
+        return None;
+    }
+    let mut messages = Vec::new();
+    for (message, joinable) in joinable.iter().enumerate() {
+        later -= joinable;
+        let joined = missing.saturating_sub(later);
+        missing -= joined;
+        messages.extend(iter::repeat_n(message, joined + 1));
+    }
+    let mut pairs = sent.iter().zip(per_repeat(arrived, &messages)?);
+    pairs
+        .all(|(sent, arrived)| *sent <= arrived)
+        .then_some(messages)
+}
+
+/// Gives each repeat of a held key what its message has.
+///
+/// # Arguments
+/// * `values` - What each message has, in order.
+/// * `messages` - The place of each repeat's message.
+///
+/// # Returns
+/// The value of each repeat, or `None` unless every message has one.
+pub fn per_repeat(values: &[f64], messages: &[usize]) -> Option<Vec<f64>> {
+    let count = messages.last().map_or(0, |last| last + 1);
+    let of = |message: &usize| values.get(*message).copied();
+    let found = messages.iter().map(of).collect();
+    if values.len() == count { found } else { None }
 }
 
 /// Picks the middle value and the one that 95 of 100 do not pass.
@@ -265,16 +302,45 @@ mod tests {
     }
 
     #[test]
-    fn joined_repeats_took_at_least_as_long_as_the_earliest_end_they_can_have() {
-        let sent = [0.0, 30.0, 60.0, 90.0];
-        assert_eq!(delays(&sent, &[80.0, 110.0, 140.0]), None);
-        let least = least_delays(&sent, &[80.0, 110.0, 140.0]);
-        assert_eq!(least, delays(&sent, &[80.0, 80.0, 110.0, 140.0]));
-        assert_eq!(least, Some((50.0, 80.0)));
-        let ends = [10.0, 40.0, 70.0, 100.0];
-        assert_eq!(least_delays(&sent, &ends), delays(&sent, &ends));
-        assert_eq!(least_delays(&sent[..2], &ends), None);
-        assert_eq!(least_delays(&sent, &[]), None);
+    fn repeats_that_waited_while_the_window_stood_still_came_with_one_message() {
+        let sent = [0.0, 33.0, 66.0, 99.0, 132.0, 165.0];
+        let every = [2.0, 35.0, 68.0, 101.0, 134.0, 167.0];
+        assert_eq!(messages(&sent, &every, &[]), Some(vec![0, 1, 2, 3, 4, 5]));
+        let joined = [2.0, 101.0, 134.0, 167.0];
+        let brought = messages(&sent, &joined, &[20.0, 100.0, 120.0]).unwrap();
+        assert_eq!(brought, [0, 1, 1, 1, 2, 3]);
+        assert_eq!(
+            per_repeat(&joined, &brought),
+            Some(vec![2.0, 101.0, 101.0, 101.0, 134.0, 167.0])
+        );
+        assert_eq!(per_repeat(&joined[..3], &brought), None);
+        assert_eq!(per_repeat(&every, &brought), None);
+        assert_eq!(messages(&[], &[], &[]), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_repeat_takes_the_latest_message_it_can_have_come_with() {
+        let sent = [0.0, 33.0, 66.0, 99.0, 132.0, 165.0, 198.0];
+        let arrived = [2.0, 70.0, 71.0, 134.0, 167.0, 200.0];
+        assert_eq!(
+            messages(&sent, &arrived, &[]),
+            Some(vec![0, 1, 2, 3, 3, 4, 5])
+        );
+    }
+
+    #[test]
+    fn a_missing_repeat_that_no_standstill_explains_got_lost() {
+        let sent = [0.0, 33.0, 66.0, 99.0, 132.0];
+        let frames = [10.0, 27.0, 43.0, 60.0, 77.0, 93.0, 110.0, 127.0];
+        let without = |lost: usize| -> Vec<f64> {
+            let kept = sent.iter().enumerate().filter(|(place, _)| *place != lost);
+            kept.map(|(_, at)| at + 2.0).collect()
+        };
+        assert_eq!(messages(&sent, &without(2), &frames), None);
+        assert_eq!(messages(&sent, &without(4), &[]), None);
+        assert_eq!(messages(&sent, &[2.0, 90.0, 91.0, 101.0], &[]), None);
+        assert_eq!(messages(&sent, &[], &[]), None);
+        assert_eq!(messages(&sent[..1], &[1.0, 2.0], &[]), None);
     }
 
     #[test]
