@@ -1560,6 +1560,7 @@ impl TerminalPane {
         }
         {
             let mut terminal = self.terminal.lock();
+            terminal.keys_sent(&bytes);
             if terminal.display_offset() > 0 {
                 terminal.scroll(ScrollTarget::Bottom);
                 cx.notify();

@@ -10,7 +10,7 @@ use alacritty_terminal::vte::ansi::{
 use rustle_core::shell::{MarkerKind, ShellMarker};
 
 use crate::frozen::{self, FrozenLine};
-use crate::owner::{self, ScreenOwner};
+use crate::owner::{self, Place, ScreenOwner};
 use crate::terminal::GridSize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -47,6 +47,7 @@ pub enum Phase {
     Running,
 }
 
+const TYPED_BYTES: usize = 4 * 1024;
 pub(crate) const UNBOUNDED_HISTORY: usize = usize::MAX / 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +74,8 @@ struct Running {
 
 pub(crate) struct BlockEngine {
     owner: ScreenOwner,
-    recorded: usize,
+    recorded: Place,
+    typed: String,
     phase: Phase,
     blocks: Vec<Block>,
     running: Option<Running>,
@@ -101,7 +103,8 @@ impl BlockEngine {
     pub fn integrated(owner: ScreenOwner, limits: Limits) -> Self {
         Self {
             owner,
-            recorded: 0,
+            recorded: Place::default(),
+            typed: String::new(),
             phase: Phase::Starting,
             blocks: Vec::new(),
             running: None,
@@ -224,7 +227,21 @@ impl BlockEngine {
     /// # Returns
     /// The rows to skip; always none when Rustle owns the screen.
     pub fn recorded(&self) -> usize {
-        self.recorded
+        self.recorded.row + usize::from(self.recorded.column > 0)
+    }
+
+    /// Notes keys sent past the editor; a host's shell shows those no program read, and they are not output.
+    ///
+    /// # Arguments
+    /// * `keys` - The bytes sent.
+    pub fn keys_sent(&mut self, keys: &[u8]) {
+        if self.owner == ScreenOwner::Rustle || self.submitted.is_some() {
+            return;
+        }
+        let last = &keys[keys.len().saturating_sub(TYPED_BYTES)..];
+        self.typed.push_str(&String::from_utf8_lossy(last));
+        let old = self.typed.len().saturating_sub(TYPED_BYTES);
+        self.typed.drain(..self.typed.ceil_char_boundary(old));
     }
 
     /// Applies a marker at its exact position in the output.
@@ -275,7 +292,7 @@ impl BlockEngine {
         }
         let lines = match self.owner {
             ScreenOwner::Rustle => take_above_cursor(term, parser),
-            ScreenOwner::Host => self.record_above_cursor(term, parser),
+            ScreenOwner::Host => self.record(term, parser),
         };
         self.pending.extend(lines);
         self.push_background();
@@ -398,7 +415,13 @@ impl BlockEngine {
     /// * `term` - The terminal.
     fn move_out<T>(&mut self, count: usize, term: &mut Term<T>) {
         let lines = owner::rows_between(term, self.recorded, count);
-        self.recorded = self.recorded.saturating_sub(count);
+        self.recorded = match self.recorded.row.checked_sub(count) {
+            Some(row) => Place {
+                row,
+                ..self.recorded
+            },
+            None => Place::default(),
+        };
         self.target().extend(lines);
         let grid = term.grid_mut();
         grid.update_history(grid.history_size() - count);
@@ -417,11 +440,12 @@ impl BlockEngine {
                 if size.screen_lines() > term.screen_lines() || size.columns() > term.columns() {
                     self.empty_history(term);
                 }
-                let start = owner::cursor_line_start(term);
-                term.resize(size);
-                if self.recorded > 0 {
-                    let moved = owner::cursor_line_start(term);
-                    self.recorded = (self.recorded + moved).saturating_sub(start);
+                if self.recorded() == 0 || term.mode().contains(TermMode::ALT_SCREEN) {
+                    term.resize(size);
+                } else {
+                    let recorded = owner::anchor(term, self.recorded);
+                    term.resize(size);
+                    self.recorded = owner::anchored(term, recorded);
                 }
             }
         }
@@ -506,12 +530,11 @@ impl BlockEngine {
             }
             Phase::Idle => {}
         }
-        let blank = blank_above_cursor(term);
-        if self.editing && !blank && self.owner == ScreenOwner::Rustle {
+        if self.editing && self.owner == ScreenOwner::Rustle && !blank_above_cursor(term) {
             return;
         }
         let lines = self.take_finished(term, parser);
-        if self.editing && blank {
+        if self.editing && lines.iter().all(|line| bare_prompt(line.text())) {
             return;
         }
         self.pending.extend(lines);
@@ -574,7 +597,10 @@ impl BlockEngine {
         let command = self.submitted.take().unwrap_or(command);
         let mut output = std::mem::take(&mut self.pending);
         output.extend(self.take_all(term, parser));
-        let echo = echo_lines(output.iter(), &command);
+        let echo = match output.first() {
+            Some(line) if self.owner == ScreenOwner::Host && line.text().contains(&command) => 1,
+            _ => echo_lines(output.iter(), &command),
+        };
         output.drain(..echo);
         self.begin(BlockKind::Command, command);
         if let Some(running) = self.running.as_mut() {
@@ -684,7 +710,7 @@ impl BlockEngine {
         }
     }
 
-    /// Copies the rows above the cursor that no block holds yet, leaving the grid as the host knows it.
+    /// Copies what no block holds yet without what the user typed, leaving the grid as the host knows it.
     ///
     /// # Arguments
     /// * `term` - The terminal.
@@ -692,15 +718,17 @@ impl BlockEngine {
     ///
     /// # Returns
     /// The logical lines.
-    fn record_above_cursor<T: EventListener>(
+    fn record<T: EventListener>(
         &mut self,
         term: &mut Term<T>,
         parser: &mut Parser,
     ) -> Vec<FrozenLine> {
         flush_sync(term, parser);
-        let end = owner::cursor_row(term);
-        let lines = owner::rows_between(term, self.recorded, end);
-        self.recorded = self.recorded.max(end);
+        let cursor = owner::cursor_place(term);
+        let mut lines = owner::rows_between(term, self.recorded, cursor.row + 1);
+        lines.pop_if(|last| self.typed.contains(last.text()));
+        self.recorded = cursor;
+        self.typed.clear();
         lines
     }
 
@@ -740,7 +768,7 @@ impl BlockEngine {
         let mut lines = owner::rows_between(term, self.recorded, usize::MAX);
         frozen::trim_trailing_empty(&mut lines);
         clear_grid(term);
-        self.recorded = 0;
+        self.recorded = Place::default();
         lines
     }
 
@@ -895,7 +923,7 @@ fn blank_above_cursor<T>(term: &Term<T>) -> bool {
     let history = offset(term.grid().history_size());
     let row = term.grid().cursor.point.line.0;
     history + row <= 0
-        || frozen::freeze(term, Line(-history), Line(row - 1))
+        || frozen::freeze(term, Line(-history), 0, Line(row - 1))
             .iter()
             .all(|line| bare_prompt(line.text()))
 }
@@ -915,7 +943,7 @@ fn take_above_cursor<T: EventListener>(term: &mut Term<T>, parser: &mut Parser) 
     if history == 0 && row == 0 {
         return Vec::new();
     }
-    let lines = frozen::freeze(term, Line(-history), Line(row - 1));
+    let lines = frozen::freeze(term, Line(-history), 0, Line(row - 1));
     if row > 0 {
         term.scroll_up(usize::try_from(row).unwrap_or(0));
         term.grid_mut().cursor.point.line = Line(0);

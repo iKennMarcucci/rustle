@@ -157,6 +157,92 @@ fn recorded_rows_are_skipped_by_the_view_the_spill_and_a_growing_window() {
 }
 
 #[test]
+fn text_at_the_prompt_without_a_line_break_is_stored_once() {
+    for (late, kept) in [
+        ("50 %", vec!["50 %"]),
+        ("50 %\r", vec!["50 %"]),
+        (
+            "late\r\n50 % of a long line",
+            vec!["late", "50 % of a long line"],
+        ),
+        ("a line of just 20 ce", vec!["a line of just 20 ce"]),
+    ] {
+        let mut term = started(20, 6);
+        term.feed(late.as_bytes());
+        assert!(term.submit("dir"));
+        if !late.ends_with('\r') {
+            assert_eq!(live(&mut term).concat(), "", "{late:?}");
+        }
+        term.feed(format!("\r\n{}{}{}", begin("dir"), end("0"), prompt()).as_bytes());
+        let stored: Vec<_> = term.blocks().iter().map(texts).collect();
+        assert_eq!(stored, [kept, vec![]], "{late:?}");
+    }
+}
+
+#[test]
+fn text_at_the_prompt_stays_when_the_shell_draws_it_again() {
+    let mut term = started(20, 6);
+    term.feed(b"50 %");
+    term.feed(prompt().as_bytes());
+    assert_eq!(texts(&term.blocks()[0]), ["50 %"]);
+    assert!(term.editing());
+}
+
+#[test]
+fn text_at_the_prompt_is_not_output_of_a_command_reported_late() {
+    for (late, kept) in [
+        ("late\r\n", "late"),
+        ("50 %", "50 %"),
+        ("50 %\r", "50 %"),
+        ("50 % of a long line\r", "50 % of a long line"),
+    ] {
+        let mut term = started(40, 6);
+        term.feed(late.as_bytes());
+        term.submit("(echo a)");
+        let start = format!("{}{CLEAR}", mark(MarkerKind::LateStart, "(echo a)"));
+        term.feed(format!("(echo a)\r\na\r\n{start}{}", end("0")).as_bytes());
+        let stored: Vec<_> = term.blocks().iter().map(texts).collect();
+        assert_eq!(stored, [[kept], ["a"]], "{late:?}");
+    }
+}
+
+#[test]
+fn keys_that_no_program_read_are_not_output() {
+    let mut term = started(40, 6);
+    term.submit("Start-Sleep 3");
+    term.keys_sent(b"\x1b[24;8~");
+    term.feed(begin("Start-Sleep 3").as_bytes());
+    term.keys_sent("a".repeat(5_000).as_bytes());
+    term.keys_sent(b"\rdir ");
+    term.keys_sent(b"C:");
+    term.feed(format!("{}{}late\r\ndir C:", end("0"), prompt()).as_bytes());
+    assert!(term.submit("next"));
+    let stored: Vec<_> = term.blocks().iter().map(texts).collect();
+    assert_eq!(stored, [vec![], vec!["late"]]);
+    term.feed(format!("{}{}{}dir C:", begin("next"), end("0"), prompt()).as_bytes());
+    assert!(term.submit("last"));
+    assert_eq!(texts(term.blocks().last().unwrap()), ["dir C:"]);
+}
+
+#[test]
+fn a_recorded_place_is_found_again_after_a_resize() {
+    for (columns, rows) in [(40, 12), (9, 6), (60, 6), (20, 3)] {
+        let mut term = started(20, 6);
+        let rows_before = "a row longer than the window\r\n".repeat(3);
+        term.feed(format!("{rows_before}and 50 % of another one").as_bytes());
+        term.submit("next");
+        term.resize(grid(columns, rows));
+        term.feed(b", late");
+        term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+        term.submit("again");
+        let stored: Vec<_> = term.blocks().iter().map(texts).collect();
+        let first = "a row longer than the window";
+        let wanted = [vec![first, first, first, "and 50 % of another one"]];
+        assert_eq!(stored, wanted, "{columns}x{rows}");
+    }
+}
+
+#[test]
 fn a_growing_window_pulls_nothing_back_while_a_program_prints() {
     let mut term = started(40, 6);
     term.submit("many");

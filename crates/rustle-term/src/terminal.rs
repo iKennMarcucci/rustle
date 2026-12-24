@@ -527,7 +527,7 @@ impl Terminal {
     pub fn live_lines(&self) -> Vec<String> {
         let history = i32::try_from(self.term.grid().history_size()).unwrap_or(i32::MAX);
         let bottom = i32::try_from(self.term.screen_lines()).unwrap_or(i32::MAX) - 1;
-        let mut lines = frozen::freeze(&self.term, Line(-history), Line(bottom));
+        let mut lines = frozen::freeze(&self.term, Line(-history), 0, Line(bottom));
         frozen::trim_trailing_empty(&mut lines);
         lines.iter().map(|line| line.text().to_string()).collect()
     }
@@ -1110,6 +1110,16 @@ impl Terminal {
             .is_some_and(|engine| engine.submit(text, term, parser));
         self.dirty |= accepted;
         accepted
+    }
+
+    /// Notes keys that go to the shell or a program, because a shell may show those nobody read.
+    ///
+    /// # Arguments
+    /// * `keys` - The bytes sent.
+    pub fn keys_sent(&mut self, keys: &[u8]) {
+        if let Some(engine) = self.engine.as_mut() {
+            engine.keys_sent(keys);
+        }
     }
 
     /// Clears finished blocks, or scrollback and screen in a classic terminal, keeping the cursor line.

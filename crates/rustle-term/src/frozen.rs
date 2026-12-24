@@ -444,11 +444,12 @@ impl LineBuilder {
 /// # Arguments
 /// * `term` - The terminal.
 /// * `top` - First grid line, negative for history.
+/// * `start` - First column of that line.
 /// * `bottom` - Last grid line, inclusive.
 ///
 /// # Returns
 /// The logical lines; a last row that wraps yields a line marked as continuing.
-pub(crate) fn freeze<T>(term: &Term<T>, top: Line, bottom: Line) -> Vec<FrozenLine> {
+pub(crate) fn freeze<T>(term: &Term<T>, top: Line, start: usize, bottom: Line) -> Vec<FrozenLine> {
     let grid = term.grid();
     let columns = grid.columns();
     let mut lines = Vec::new();
@@ -456,7 +457,8 @@ pub(crate) fn freeze<T>(term: &Term<T>, top: Line, bottom: Line) -> Vec<FrozenLi
     let mut open = false;
     for line in top.0..=bottom.0 {
         let row = &grid[Line(line)];
-        for column in 0..columns {
+        let first = if line == top.0 { start } else { 0 };
+        for column in first..columns {
             let cell = &row[Column(column)];
             if !cell.flags.intersects(SPACERS) {
                 builder.push(cell);
