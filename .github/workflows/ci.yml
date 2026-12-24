@@ -123,7 +123,7 @@ jobs:
           if (-not $icon) { throw 'the program has no icon' }
       - name: Use the unpacked zip with the keyboard and the mouse
         if: ${{ !cancelled() }}
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: |
           mkdir -p target/live/program
           powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/live/program"
@@ -135,6 +135,13 @@ jobs:
           mkdir -p target/live/no-host && cp target/live/program/*.exe target/live/no-host/
           suite window target/live/no-host/rustle.exe target/live/pictures/no-host
           suite panes "$program" target/live/pictures
+          suite blocks "$program" target/live/pictures pwsh
+          suite blocks "$program" target/live/pictures powershell
+          suite plain "$program" target/live/pictures
+          limit() { powershell.exe -NoProfile -Command "[Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $1, 'Machine')"; }
+          limit "'4'"
+          suite limited "$program" target/live/pictures
+          limit '$null'
           suite no-display "$program"
           suite start "$program"
           suite memory "$program"

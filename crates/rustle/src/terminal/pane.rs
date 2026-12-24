@@ -1299,7 +1299,10 @@ impl TerminalPane {
                     self.command.went_idle();
                     self.arm_grace(self.command.grace(), cx);
                 }
-                MarkerKind::CommandStart | MarkerKind::LateStart => self.command.command_started(),
+                MarkerKind::CommandStart | MarkerKind::LateStart => {
+                    trace::frame("command");
+                    self.command.command_started();
+                }
                 MarkerKind::EditorReady => {
                     trace::start("prompt");
                     self.command.editor_ready();
@@ -1897,6 +1900,7 @@ impl TerminalPane {
         }
         self.command.submitted();
         self.send_input(bytes, cx);
+        trace::frame("submit");
         true
     }
 

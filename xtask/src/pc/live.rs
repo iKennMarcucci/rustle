@@ -41,6 +41,18 @@ pub struct Session<'a> {
 }
 
 impl App {
+    /// Starts Rustle again on the folders of this run, once it ended by itself.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    ///
+    /// # Errors
+    /// Returns an error when it does not start.
+    fn restart(&mut self, program: &Path) -> XResult<()> {
+        self.child = launch(program, &self.root)?;
+        Ok(())
+    }
+
     /// Starts Rustle on folders of its own, with shells that leave the user's files alone.
     ///
     /// # Arguments
@@ -80,6 +92,14 @@ impl App {
     /// Returns an error when Windows does not list the processes.
     pub fn family(&self) -> XResult<Vec<Process>> {
         family(self.child.id())
+    }
+
+    /// Returns the id of Rustle's process.
+    ///
+    /// # Returns
+    /// The id.
+    pub fn id(&self) -> u32 {
+        self.child.id()
     }
 
     /// Returns the folder of this run.
@@ -347,7 +367,7 @@ impl<'a> Session<'a> {
         Ok(pixels)
     }
 
-    /// Closes the window with its own button and waits until nothing it started is left.
+    /// Closes the window, removing the folders of the run.
     ///
     /// # Returns
     /// How many processes ended.
@@ -355,6 +375,30 @@ impl<'a> Session<'a> {
     /// # Errors
     /// Returns an error when Rustle or one of its programs stays.
     pub fn close(mut self) -> XResult<usize> {
+        self.leave()
+    }
+
+    /// Opens Rustle again on the same folders, after [`Session::leave`].
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    ///
+    /// # Errors
+    /// Returns an error when the window does not open.
+    pub fn come_back(&mut self, program: &Path) -> XResult<()> {
+        self.app.restart(program)?;
+        self.window = self.app.window()?;
+        self.window.place(AREA)
+    }
+
+    /// Closes the window with its own button and waits until nothing it started is left.
+    ///
+    /// # Returns
+    /// How many processes ended.
+    ///
+    /// # Errors
+    /// Returns an error when Rustle or one of its programs stays.
+    pub fn leave(&mut self) -> XResult<usize> {
         let family = self.app.family()?;
         let top = self.named(label(Text::Close))?;
         let area = top.first().map(|control| control.area).unwrap_or_default();

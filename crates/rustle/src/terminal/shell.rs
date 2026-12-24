@@ -14,12 +14,8 @@ const RUN_DIR: &str = "run";
 const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const HISTORY_TAIL: u64 = 4 * 1024 * 1024;
 const TITLE_SEPARATOR: &str = " - ";
-const POWERSHELL_FOR_TESTS: [&str; 4] = [
-    "-NoProfile",
-    "-NoExit",
-    "-Command",
-    "Set-PSReadLineOption -HistorySaveStyle SaveNothing",
-];
+const POWERSHELL_FOR_TESTS: [&str; 3] = ["-NoProfile", "-NoExit", "-Command"];
+const TEST_HISTORY: &str = "powershell-history.txt";
 
 /// Lists what tells programs that they run inside Rustle.
 ///
@@ -57,7 +53,15 @@ pub fn shield_user_files(
     home: &Path,
 ) {
     match shell.id.as_str() {
-        "pwsh" | "powershell" => shell.args.extend(POWERSHELL_FOR_TESTS.map(str::to_string)),
+        "pwsh" | "powershell" => {
+            let history = home
+                .join(TEST_HISTORY)
+                .to_string_lossy()
+                .replace('\'', "''");
+            let command = format!("Set-PSReadLineOption -HistorySavePath '{history}'");
+            shell.args.extend(POWERSHELL_FOR_TESTS.map(str::to_string));
+            shell.args.push(command);
+        }
         "cmd" => shell.args.push("/d".to_string()),
         _ => variables.push(("HOME".to_string(), home.to_string_lossy().into_owned())),
     }
@@ -271,7 +275,8 @@ mod tests {
         for id in ["pwsh", "powershell"] {
             let (args, variables) = shielded(id);
             assert_eq!(args[..2], ["-NoLogo", "-NoProfile"]);
-            assert!(args.last().unwrap().ends_with("SaveNothing"));
+            let history = args.last().unwrap();
+            assert!(history.contains("-HistorySavePath 'isolated"), "{history}");
             assert!(variables.is_empty());
         }
         assert_eq!(shielded("cmd").0, ["-NoLogo", "/d"]);

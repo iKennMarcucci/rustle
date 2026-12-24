@@ -1,3 +1,4 @@
+mod blocks;
 mod desktop;
 mod guard;
 mod hands;
@@ -7,6 +8,7 @@ mod measure;
 mod no_display;
 mod panes;
 mod pictures;
+mod plain;
 mod png;
 mod processes;
 mod shells;
@@ -29,6 +31,9 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   idle <rustle.exe>                measures the processor time of a quiet session
   memory <rustle.exe>              measures the memory of a quiet session
   shells <rustle.exe> <folder>     types a command in every shell and closes them
+  blocks <rustle.exe> <folder> <shell>  uses the pwsh or powershell of this PC through the command editor
+  plain <rustle.exe> <folder>      turns blocks off in Settings and types in plain terminals
+  limited <rustle.exe> <folder>    types in each PowerShell while a policy limits it
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
@@ -52,6 +57,11 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["idle", program] => measure::idle(Path::new(program)),
         ["memory", program] => measure::memory(Path::new(program)),
         ["shells", program, folder] => shells::check(Path::new(program), Path::new(folder)),
+        ["blocks", program, folder, shell] => {
+            blocks::check(Path::new(program), Path::new(folder), shell)
+        }
+        ["plain", program, folder] => plain::chosen(Path::new(program), Path::new(folder)),
+        ["limited", program, folder] => plain::limited(Path::new(program), Path::new(folder)),
         ["no-display", program] => no_display::check(Path::new(program)),
         ["panes", program, folder] => panes::check(Path::new(program), Path::new(folder)),
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),
