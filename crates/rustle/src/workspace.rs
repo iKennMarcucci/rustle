@@ -67,7 +67,7 @@ use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
 use crate::settings_window;
-use crate::shells::shell_catalog;
+use crate::shells::{Shells, shell_catalog};
 use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
 use crate::update::{ToastAction, UpdateCenter};
 
@@ -324,6 +324,8 @@ fn split_drag_id(path: &[Branch]) -> SharedString {
     format!("{SPLIT_DRAG_PREFIX}{digits}").into()
 }
 
+type Work = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
+
 pub struct Workspace {
     focus: FocusHandle,
     ids: IdAllocator,
@@ -344,6 +346,7 @@ pub struct Workspace {
     toasts: Entity<ToastStack>,
     menu: Option<Entity<MenuButton>>,
     console_warned: bool,
+    waiting: Vec<Work>,
     elevated: bool,
     window_state: WindowState,
     window_save: Option<Task<()>>,
@@ -429,6 +432,12 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe_global::<HostCenter>(|_, cx| cx.notify()),
+            cx.observe_global_in::<Shells>(window, |this: &mut Self, window, cx| {
+                for work in std::mem::take(&mut this.waiting) {
+                    work(this, window, cx);
+                }
+                cx.notify();
+            }),
             cx.on_app_quit(|this: &mut Self, cx| {
                 this.seal_link_records(cx);
                 this.links.stop_broker();
@@ -467,6 +476,7 @@ impl Workspace {
             toasts: toast_stack(cx),
             menu: (cx.platform() == Platform::Windows).then(|| cx.new(|_| MenuButton::new())),
             console_warned: false,
+            waiting: Vec::new(),
             elevated: is_elevated(),
             window_state,
             window_save: None,
@@ -487,7 +497,7 @@ impl Workspace {
         }
         workspace.watch_store(opened, cx);
         JobCenter::start(cx);
-        workspace.new_session(false, window, cx);
+        workspace.open_preferred(false, window, cx);
         let entity = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             entity
@@ -575,14 +585,50 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens a session with the preferred shell and focuses it.
+    /// Does something that needs the shells, at once or when the first search for them ends.
+    ///
+    /// # Arguments
+    /// * `work` - What to do.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn with_shells(
+        &mut self,
+        work: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if Shells::known(cx) {
+            work(self, window, cx);
+        } else {
+            self.waiting.push(Box::new(work));
+        }
+    }
+
+    /// Opens a session with the preferred shell among those installed now and focuses it.
     ///
     /// # Arguments
     /// * `incognito` - True to keep the session out of the store.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn new_session(&mut self, incognito: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_session(shell_catalog(cx).preferred(), incognito, window, cx);
+        Shells::refresh(cx);
+        self.open_preferred(incognito, window, cx);
+    }
+
+    /// Opens a session with the preferred shell among those known and focuses it.
+    ///
+    /// # Arguments
+    /// * `incognito` - True to keep the session out of the store.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn open_preferred(&mut self, incognito: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_shells(
+            move |this, window, cx| {
+                this.open_session(shell_catalog(cx).preferred(), incognito, window, cx)
+            },
+            window,
+            cx,
+        );
     }
 
     /// Opens a session with a shell and focuses it.

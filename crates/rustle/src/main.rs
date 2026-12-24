@@ -48,6 +48,7 @@ use crate::platform::{AskpassEndpoint, ClickPlayer, PLATFORM, Preferences, Secre
 use crate::recorder::Recorder;
 use crate::remote::center::Keychain;
 use crate::settings::SettingsCenter;
+use crate::shells::Shells;
 use crate::workspace::Workspace;
 
 pub const NO_ACTIVATE_VARIABLE: &str = "RUSTLE_NO_ACTIVATE";
@@ -257,6 +258,7 @@ fn main() {
     logs::start(&dirs.logs);
     logs::starting(true);
     application().run(move |cx: &mut App| {
+        let search = Shells::search(cx);
         cx.set_reduce_motion(Preferences.reduce_motion());
         let appearance = appearance_of(cx.window_appearance());
         let center = SettingsCenter::load(&dirs);
@@ -284,6 +286,7 @@ fn main() {
             .spawn(async { AskpassEndpoint::sweep() })
             .detach();
         update::UpdateCenter::start(cx);
+        Shells::start(cx, search);
         cx.on_app_quit(move |cx| {
             leaving.leave();
             logs::note("quit");
