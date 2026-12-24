@@ -113,6 +113,35 @@ jobs:
       - run: cargo test --locked -p rustle-pty --no-fail-fast -- --nocapture
         if: ${{ !cancelled() }}
 
+  start:
+    name: Enter to the start of a block, before and after
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: typed-ahead
+      - run: cargo xtask fetch-conpty
+      - run: |
+          cp crates/rustle-shell/scripts/rustle.ps1 "$RUNNER_TEMP/new.ps1"
+          git show afa33e58f8613ad6f7a21f4be3817d1494360f3d:crates/rustle-shell/scripts/rustle.ps1 > "$RUNNER_TEMP/old.ps1"
+          for turn in 1 2 3 4 5; do
+            for side in old new; do
+              cp "$RUNNER_TEMP/$side.ps1" crates/rustle-shell/scripts/rustle.ps1
+              touch crates/rustle-shell/scripts/rustle.ps1
+              cargo test --locked -p rustle-pty --test powershell a_submission_runs_once -- --nocapture 2>&1 | grep -a "submission to block" | sed "s/^/$side $turn /"
+            done
+          done
+
   blocks:
     name: The blocks suite, five times
     strategy:
