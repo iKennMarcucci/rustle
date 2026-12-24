@@ -6,7 +6,7 @@ mod support;
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -83,6 +83,44 @@ fn replacing_a_file_keeps_its_access_rights() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "new");
     assert_eq!(access(&file), before);
     assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+}
+
+#[test]
+fn replacing_a_file_waits_for_a_program_that_reads_it() {
+    let root = Root::new();
+    fs::create_dir_all(&root.0).unwrap();
+    let file = root.0.join("profile.ps1");
+    fs::write(&file, "old").unwrap();
+    let held = hold(&file);
+    let reader = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        drop(held);
+    });
+    FileAliasFs.write(&file, "new", Creation::Shared).unwrap();
+    reader.join().unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_backup_that_cannot_be_deleted_does_not_fail_the_write() {
+    let root = Root::new();
+    fs::create_dir_all(&root.0).unwrap();
+    let file = root.0.join("running.exe");
+    let system = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32");
+    fs::copy(system.join("cmd.exe"), &file).unwrap();
+    let mut running = Command::new(&file)
+        .args(["/d", "/q"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    FileAliasFs.write(&file, "new", Creation::Shared).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 2);
+    assert!(running.try_wait().unwrap().is_none());
+    running.kill().unwrap();
+    running.wait().unwrap();
 }
 
 #[test]

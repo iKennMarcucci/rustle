@@ -12,6 +12,8 @@ use std::time::Duration;
 use rustle_alias::Creation;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
+    ERROR_UNABLE_TO_MOVE_REPLACEMENT, ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
+    ERROR_UNABLE_TO_REMOVE_REPLACED,
 };
 use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
 
@@ -78,7 +80,7 @@ pub fn retry(mut operation: impl FnMut() -> io::Result<()>) -> io::Result<()> {
 /// * `error` - The error.
 ///
 /// # Returns
-/// True for access denied and for sharing and lock violations.
+/// True for access denied, for sharing and lock violations and for a swap that stopped.
 fn is_in_use(error: &io::Error) -> bool {
     error
         .raw_os_error()
@@ -86,7 +88,12 @@ fn is_in_use(error: &io::Error) -> bool {
         .is_some_and(|code| {
             matches!(
                 code,
-                ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION
+                ERROR_ACCESS_DENIED
+                    | ERROR_SHARING_VIOLATION
+                    | ERROR_LOCK_VIOLATION
+                    | ERROR_UNABLE_TO_REMOVE_REPLACED
+                    | ERROR_UNABLE_TO_MOVE_REPLACEMENT
+                    | ERROR_UNABLE_TO_MOVE_REPLACEMENT_2
             )
         })
 }
@@ -119,22 +126,27 @@ pub fn fill_and_swap(temp: &Path, path: &Path, text: &str, _creation: Creation) 
     file.sync_all()?;
     drop(file);
     match fs::metadata(path) {
-        Ok(_) => retry(|| replace(temp, path)),
+        Ok(_) => {
+            let backup = temp.with_added_extension("bak");
+            retry(|| replace(temp, path, &backup))?;
+            let _ = retry(|| fs::remove_file(&backup));
+            Ok(())
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => retry(|| fs::rename(temp, path)),
         Err(error) => Err(error),
     }
 }
 
-/// Swaps an existing file for a new one through a backup, which is put back when the swap stops half-way.
+/// Swaps an existing file for a new one, leaving the old one as a backup.
 ///
 /// # Arguments
 /// * `new` - The file with the new contents.
 /// * `path` - The existing file.
+/// * `backup` - Where the old file goes.
 ///
 /// # Errors
-/// Returns the error from `ReplaceFileW` or from removing the backup.
-fn replace(new: &Path, path: &Path) -> io::Result<()> {
-    let backup = new.with_added_extension("bak");
+/// Returns the error from `ReplaceFileW` with the old file in its place, or one that says where it is.
+fn replace(new: &Path, path: &Path, backup: &Path) -> io::Result<()> {
     let (target, source, spare) = (
         wide(path.as_os_str()),
         wide(new.as_os_str()),
@@ -151,13 +163,28 @@ fn replace(new: &Path, path: &Path) -> io::Result<()> {
         )
     };
     if replaced == 0 {
-        let error = io::Error::last_os_error();
-        if fs::symlink_metadata(path).is_err() {
-            let _ = fs::rename(&backup, path);
-        }
-        return Err(error);
+        return Err(put_back(backup, path, io::Error::last_os_error()));
     }
-    retry(|| fs::remove_file(&backup))
+    Ok(())
+}
+
+/// Puts the old file back when a swap stopped half-way.
+///
+/// # Arguments
+/// * `backup` - Where the old file is then.
+/// * `path` - Its place.
+/// * `error` - Why the swap stopped.
+///
+/// # Returns
+/// The same error, or one that names the backup when the old file could not be put back.
+fn put_back(backup: &Path, path: &Path, error: io::Error) -> io::Error {
+    if path.exists() || !backup.exists() {
+        return error;
+    }
+    match retry(|| fs::rename(backup, path)) {
+        Ok(()) => error,
+        Err(_) => io::Error::other(format!("{error}; the file is now {}", backup.display())),
+    }
 }
 
 /// Converts text to the NUL-terminated UTF-16 that Windows calls take.
@@ -169,4 +196,53 @@ fn replace(new: &Path, path: &Path) -> io::Result<()> {
 /// The code units with a final zero.
 fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(Some(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use std::fs::File;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use super::*;
+
+    const SHARE_READ_WRITE: u32 = 0x3;
+
+    fn stopped() -> io::Error {
+        io::Error::from_raw_os_error(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2.cast_signed())
+    }
+
+    fn hold(path: &Path) -> File {
+        OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ_WRITE)
+            .open(path)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_swap_that_stops_half_way_loses_no_file() {
+        let folder = std::env::temp_dir().join(format!("rustle-half-way-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let (path, backup) = (folder.join("profile.ps1"), folder.join("old.bak"));
+        fs::write(&backup, "old").unwrap();
+        let held = hold(&backup);
+        let error = put_back(&backup, &path, stopped());
+        assert!(error.to_string().contains("old.bak"), "{error}");
+        assert!(!is_in_use(&error) && backup.exists());
+        let reader = thread::spawn(move || {
+            thread::sleep(FIRST_PAUSE * 8);
+            drop(held);
+        });
+        let error = put_back(&backup, &path, stopped());
+        reader.join().unwrap();
+        assert!(is_in_use(&error));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        fs::write(&backup, "older").unwrap();
+        put_back(&backup, &path, stopped());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }
