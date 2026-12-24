@@ -1,17 +1,17 @@
 [1t[c[?1004h[?9001h[?7l[?7h]0;C:\Windows\System32\cmd.exe - echo  on\]0;C:\Windows\System32\cmd.exe\]0;C:\Windows\System32\cmd.exe - prompt  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;$P•$P$G←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;•\]0;C:\Windows\System32\cmd.exe\]0;C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;R;•←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;R;[H[2J[3J
 ]0;C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;19H[3;19H%RUSTLE_C%echo hello[3;39H[3;39H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;19H[3;19H%=RUSTLE_C%echo hello[3;40H[3;40H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - echo  hello\hello
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%RUSTLE_C%cmd /c exit 3[4;42H[4;42H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%=RUSTLE_C%cmd /c exit 3[4;43H[4;43H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - cmd  /c exit 3\[?7l[?7h]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;19H[3;19H%RUSTLE_C%echo %errorlevel%[3;46H[3;46H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;19H[3;19H%=RUSTLE_C%echo %errorlevel%[3;47H[3;47H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - echo  3\3
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%RUSTLE_C%loud.bat[4;37H[4;37H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%=RUSTLE_C%loud.bat[4;38H[4;38H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - loud.bat\
 ]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;echo loud one 
@@ -22,10 +22,10 @@ loud one
 ]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;echo loud two 
 loud two
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[11;19H[11;19H%RUSTLE_C%if[11;31H[11;31H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[11;19H[11;19H%=RUSTLE_C%if[11;32H[11;32H
 The syntax of the command is incorrect.
 
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[14;19H[14;19H%RUSTLE_C%inner.cmd[14;38H[14;38H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[14;19H[14;19H%=RUSTLE_C%inner.cmd[14;39H[14;39H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - inner.cmd\
 ]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;call loud.bat 
@@ -42,7 +42,7 @@ loud two
 quiet one
 quiet two
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[17;19H[17;19H%RUSTLE_C%waits.bat[17;38H[17;38H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[17;19H[17;19H%=RUSTLE_C%waits.bat[17;39H[17;39H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - waits.bat\
 ]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;echo step 1 
@@ -64,11 +64,11 @@ step 2
 ]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;echo hello kenn 
 hello kenn
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[22;19H[22;19H%RUSTLE_C%errors.bat[22;39H[22;39H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[22;19H[22;19H%=RUSTLE_C%errors.bat[22;40H[22;40H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - errors.bat\failing
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%RUSTLE_C%dir /b[4;35H[4;35H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%=RUSTLE_C%dir /b[4;36H[4;36H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - dir  /b\[6n[2;1Hasks.bat
 errors.bat
@@ -81,7 +81,7 @@ sub
 three.txt
 waits.bat
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[13;19H[13;19H%RUSTLE_C%long.bat[13;37H[13;37H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[13;19H[13;19H%=RUSTLE_C%long.bat[13;38H[13;38H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - long.bat\
 ]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;echo 1 
@@ -654,15 +654,15 @@ waits.bat
 ]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;echo 190 
 190
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[24;19H[24;19H%RUSTLE_C%echo a line that is longer than the eighty columns of this window, so that it has to wrap on two rows[24;50H[24;50H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[24;19H[24;19H%=RUSTLE_C%echo a line that is longer than the eighty columns of this window, so that it has to wrap on two rows[24;51H[24;51H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - echo  a line that is longer than the eighty columns of this window, so that it has to wrap on two rows\a line that is longer than the eighty columns of this window, so that it has to wrap on two rows
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[5;19H[5;19H%RUSTLE_C%echo ñ 漢字 🙂[5;43H[5;43H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[5;19H[5;19H%=RUSTLE_C%echo ñ 漢字 🙂[5;44H[5;44H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - echo  ñ 漢字 🙂\ñ 漢字 🙂
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%RUSTLE_C%ping -n 2 127.0.0.1[4;48H[4;48H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%=RUSTLE_C%ping -n 2 127.0.0.1[4;49H[4;49H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - ping  -n 2 127.0.0.1\
 Pinging 127.0.0.1 with 32 bytes of data:
@@ -677,30 +677,30 @@ waits.bat
 ]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[12;19H[12;19Hecho typed early[12;35H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  typed early\typed early
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[15;19H[15;19H%RUSTLE_C%powershell -NoProfile -Command "[Console]::Write([char]27 + '[31mred' + [char]27 + '[0m')"[16;39H[16;39H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[15;19H[15;19H%=RUSTLE_C%powershell -NoProfile -Command "[Console]::Write([char]27 + '[31mred' + [char]27 + '[0m')"[16;40H[16;40H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - powershell  -NoProfile -Command "[Console]::Write([char]27 + '[31mred' + [char]27 + '[0m')"\[6n[2;1H[31mred[0m]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;19H[3;19H%RUSTLE_C%powershell -NoProfile -Command "[Console]::Write('left' + [char]27 + '[?1049h' + [char]27 + '[?1000h' + [char]27 + '[2Jinside')"[4;77H[4;77H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;19H[3;19H%=RUSTLE_C%powershell -NoProfile -Command "[Console]::Write('left' + [char]27 + '[?1049h' + [char]27 + '[?1000h' + [char]27 + '[2Jinside')"[4;78H[4;78H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - powershell  -NoProfile -Command "[Console]::Write('left' + [char]27 + '[?1049h' + [char]27 + '[?1000h' + [char]27 + '[2Jinside')"\[6n[2;1Hleft[?1049h[?1000h[2Jinside]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;19H[3;19H%RUSTLE_C%echo after the full screen[3;55H[3;55H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;19H[3;19H%=RUSTLE_C%echo after the full screen[3;56H[3;56H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - echo  after the full screen\after the full screen
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%RUSTLE_C%cd sub[4;35H[4;35H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixtureC:\rustle-fixture>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;19H[4;19H%=RUSTLE_C%cd sub[4;36H[4;36H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - cd  sub\]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixture\subC:\rustle-fixture\sub>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;23H[3;23H%RUSTLE_C%| dir[3;38H[3;38H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixture\subC:\rustle-fixture\sub>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[3;23H[3;23H%=RUSTLE_C%| dir[3;39H[3;39H
 | was unexpected at this time.
 
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixture\subC:\rustle-fixture\sub>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[6;23H[6;23H%RUSTLE_C%cls[6;36H[6;36H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixture\subC:\rustle-fixture\sub>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[6;23H[6;23H%=RUSTLE_C%cls[6;37H[6;37H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - cls\[6n[2;1H[H[2J[3J[1;1H]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixture\subC:\rustle-fixture\sub>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[2;23H[2;23H%RUSTLE_C%echo after cls[2;47H[2;47H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixture\subC:\rustle-fixture\sub>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[2;23H[2;23H%=RUSTLE_C%echo after cls[2;48H[2;48H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\]0;Administrator: C:\Windows\System32\cmd.exe - echo  after cls\after cls
 ]0;Administrator: C:\Windows\System32\cmd.exe\
-]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixture\subC:\rustle-fixture\sub>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;23H[4;23H%RUSTLE_C%nosuchcommand[4;46H[4;46H
+]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;p;C:\rustle-fixture\subC:\rustle-fixture\sub>]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;b;[6n[4;23H[4;23H%=RUSTLE_C%nosuchcommand[4;47H[4;47H
 ]0;Administrator: C:\Windows\System32\cmd.exe - echo  ←]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;•←[?1049l←[?9l←[?1000l←[?1002l←[?1003l←[?1005l←[?1006l←[?1l←[?66l←[?25h←[m←[r←[H←[2J←[3J\]7777;0f1e2d3c4b5a69788796a5b4c3d2e1f0;C;[?1049l[?9l[?1000l[?1002l[?1003l[?1005l[?1006l[?1l[?66l[?25h[m[r[H[2J[3J
 ]0;Administrator: C:\Windows\System32\cmd.exe\[6n[2;1H]9001;CmdNotFound;nosuchcommand\'nosuchcommand' is not recognized as an internal or external command,
 operable program or batch file.
