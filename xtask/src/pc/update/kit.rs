@@ -194,9 +194,10 @@ impl<'a> Kit<'a> {
         })
     }
 
-    /// Unpacks the older version by hand, in a folder of its own.
+    /// Unpacks the older version by hand.
     ///
     /// # Arguments
+    /// * `folder` - Where to, which must not be there yet.
     /// * `files` - The folder with the archives.
     /// * `pictures` - Where pictures go.
     /// * `language` - `en` or `es`.
@@ -205,9 +206,16 @@ impl<'a> Kit<'a> {
     /// What the part needs.
     ///
     /// # Errors
-    /// Returns an error when something is missing or cannot be unpacked.
-    pub fn unzip(files: &'a Path, pictures: &Path, language: &str) -> XResult<Self> {
-        let folder = own_folder().join("Rustle by hand");
+    /// Returns an error when the folder is there, something is missing or it cannot be unpacked.
+    pub fn unzip(
+        folder: PathBuf,
+        files: &'a Path,
+        pictures: &Path,
+        language: &str,
+    ) -> XResult<Self> {
+        if folder.exists() {
+            return Err(format!("{} is there already", folder.display()));
+        }
         let kit = Self::new(folder, files, pictures, language)?;
         unpack(&files.join(OLDER), &kit.folder)?;
         Ok(kit)

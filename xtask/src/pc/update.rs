@@ -4,29 +4,36 @@ mod player;
 mod server;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rustle_core::i18n::Text;
+use rustle_term::Block;
 
+use super::blocks::sessions;
 use super::install::STANDARD_PARENTS;
 use super::install::snapshot::{Scope, Snapshot};
 use super::runner::only_on_a_runner;
 use crate::util::{XResult, io_context};
 use kit::{
-    Installed, Kit, Listing, STAGING, UNINSTALLER, listing, print_listing, program_files, same,
+    DATA, Installed, Kit, Listing, STAGING, UNINSTALLER, listing, own_folder, print_listing,
+    program_files, same,
 };
 use player::{POWERSHELL, Player};
 use server::{Offer, PAUSE, Pace};
 
+const GREETING: &str = "Hello from";
+
 pub const USAGE: &str = "  update unzipped <files> <folder> <en|es>             updates a copy unpacked by hand, with sessions open
+  update no-second-names <new folder on a FAT or exFAT disk> <files> <folder> <en|es>  opens a copy where a swap would not be safe
 these update an installed Rustle, so they only run on a CI runner; <files> holds the archive of the newer version, `other.p7s` by another certificate, `older.zip` and `outside.zip`, signed:
   update whole <setup.exe> <files> <folder> <en|es>    updates with sessions open, then uninstalls
   update running <setup.exe> <files> <folder> <en|es>  replaces every file of a running copy and goes on using it
   update refused <setup.exe> <files> <folder> <en|es>  offers wrong and broken downloads
   update held <setup.exe> <files> <folder> <en|es>     updates while another program holds a file, then once it lets go
+  update late <setup.exe> <files> <folder> <en|es>     starts the old version again while the update goes in
   update halfway <setup.exe> <files> <folder> <en|es>  stops Rustle at many moments of an update
-  update read-only <setup.exe> <files> <folder> <en|es>  opens a copy whose folder cannot be written";
+  update read-only <setup.exe> <files> <folder> <en|es>  opens a copy whose folder, and then whose files, cannot be changed";
 
 /// Runs one part of the updater's suite.
 ///
@@ -36,15 +43,17 @@ these update an installed Rustle, so they only run on a CI runner; <files> holds
 /// # Errors
 /// Returns an error for an unknown part, when it fails, or when it needs the installer and this is no CI runner.
 pub fn run(args: &[&str]) -> XResult<()> {
-    if let ["unzipped", files, folder, language] = args {
-        let kit = Kit::unzip(
-            Path::new(files),
-            &Path::new(folder).join("unzipped"),
-            language,
-        )?;
-        let outcome = unzipped(&kit);
-        let _ = fs::remove_dir_all(&kit.root);
-        return outcome;
+    match args {
+        ["unzipped", files, folder, language] => {
+            let place = own_folder().join("Rustle by hand");
+            return by_hand(place, [files, folder, language], unzipped);
+        }
+        ["no-second-names", place, files, folder, language] => {
+            return by_hand(PathBuf::from(place), [files, folder, language], |kit| {
+                broken::says_what_to_do(kit, "no-second-names")
+            });
+        }
+        _ => {}
     }
     let [part, setup, files, folder, language] = args else {
         return Err(format!("usage:\n{USAGE}"));
@@ -54,6 +63,7 @@ pub fn run(args: &[&str]) -> XResult<()> {
         "running" => under_a_running_copy,
         "refused" => broken::refused,
         "held" => broken::held,
+        "late" => broken::late,
         "halfway" => broken::halfway,
         "read-only" => broken::read_only,
         _ => return Err(format!("usage:\n{USAGE}")),
@@ -67,6 +77,28 @@ pub fn run(args: &[&str]) -> XResult<()> {
     )?;
     let outcome = check(&copy);
     let _ = fs::remove_dir_all(&copy.kit.root);
+    outcome
+}
+
+/// Unpacks the older version by hand, checks something with it and removes it.
+///
+/// # Arguments
+/// * `place` - Where to unpack it.
+/// * `args` - The archives, the folder for the pictures and the language.
+/// * `check` - The check.
+///
+/// # Errors
+/// Returns an error when it cannot be unpacked or the check fails.
+fn by_hand(
+    place: PathBuf,
+    [files, folder, language]: [&str; 3],
+    check: impl Fn(&Kit<'_>) -> XResult<()>,
+) -> XResult<()> {
+    let pictures = Path::new(folder).join("by-hand");
+    let kit = Kit::unzip(place, Path::new(files), &pictures, language)?;
+    let outcome = check(&kit);
+    let _ = fs::remove_dir_all(&kit.folder);
+    let _ = fs::remove_dir_all(&kit.root);
     outcome
 }
 
@@ -126,6 +158,45 @@ fn update_with_sessions<'a>(kit: &'a Kit<'_>) -> XResult<Player<'a>> {
     Ok(player)
 }
 
+/// Checks that each session has its block from before the update, with its output, and went on after it.
+///
+/// # Arguments
+/// * `kit` - What was used, closed.
+///
+/// # Errors
+/// Returns an error naming the session that lost something.
+fn blocks_came_back(kit: &Kit<'_>) -> XResult<()> {
+    let stored = sessions(&kit.root.join(DATA))?;
+    for shell in ["powershell", "cmd"] {
+        let place = |blocks: &[Block], step: &str| {
+            blocks.iter().position(|block| {
+                block.info.command.contains(step)
+                    && block.info.command.contains(&format!("-{shell}.txt"))
+                    && block
+                        .lines
+                        .iter()
+                        .any(|line| line.text().contains(GREETING))
+            })
+        };
+        let found = stored.iter().find_map(|session| {
+            let blocks = &session.blocks;
+            Some((
+                place(blocks, "before-")?,
+                place(blocks, "reopened-")?,
+                blocks.len(),
+            ))
+        });
+        match found {
+            Some((before, after, count)) if before < after => println!(
+                "update: the {shell} session came back with its blocks, {after} from before the update and {} later",
+                count - after
+            ),
+            _ => return Err(format!("the {shell} session lost its blocks")),
+        }
+    }
+    Ok(())
+}
+
 /// Updates an installed copy, then uninstalls it.
 ///
 /// # Arguments
@@ -145,6 +216,7 @@ fn whole(copy: &Installed<'_>) -> XResult<()> {
     same("after the update", &before, &uninstaller()?)?;
     copy.is_listed_as(&kit.version)?;
     player.close()?;
+    blocks_came_back(kit)?;
     print_listing("installed after the update", &kit.installed()?);
     remove(copy)
 }
@@ -159,6 +231,7 @@ fn whole(copy: &Installed<'_>) -> XResult<()> {
 fn unzipped(kit: &Kit<'_>) -> XResult<()> {
     let mut player = update_with_sessions(kit)?;
     player.close()?;
+    blocks_came_back(kit)?;
     let changed = kit.clean.changes(&Snapshot::take(Scope::RustlePlaces)?);
     if !changed.is_empty() {
         return Err(format!("it also changed {changed:?}"));

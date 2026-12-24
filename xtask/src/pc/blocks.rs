@@ -561,17 +561,34 @@ pub(super) struct Stored {
     pub(super) blocks: Vec<Block>,
 }
 
-/// Reads the session Rustle stored, once it has ended.
+/// Reads the session with the most commands Rustle stored, once it has ended.
 ///
 /// # Arguments
 /// * `root` - The folder of the run.
 ///
 /// # Returns
-/// The title and the commands of the newest session with any.
+/// Its title and its commands.
 ///
 /// # Errors
 /// Returns an error when there is none or it cannot be read.
 pub(super) fn blocks(root: &Path) -> XResult<Stored> {
+    sessions(root)?
+        .into_iter()
+        .max_by_key(|session| session.blocks.len())
+        .ok_or_else(|| "no session was stored".to_string())
+}
+
+/// Reads the sessions Rustle stored, once it has ended.
+///
+/// # Arguments
+/// * `root` - The folder of the run.
+///
+/// # Returns
+/// The title and the commands of each one.
+///
+/// # Errors
+/// Returns an error when one cannot be read.
+pub(super) fn sessions(root: &Path) -> XResult<Vec<Stored>> {
     let state: PathBuf = app_dirs().moved_to(root).state;
     let failed = |error| format!("could not read the stored session: {error:?}");
     let limits = Settings::default().limits.sessions;
@@ -581,26 +598,24 @@ pub(super) fn blocks(root: &Path) -> XResult<Stored> {
         Redactor::new(Vec::new()),
         Retention::from_limits(&limits),
     );
-    let sessions = library.list().map_err(failed)?;
-    let newest = sessions
-        .iter()
-        .filter(|session| session.commands > 0)
-        .max_by_key(|session| session.commands)
-        .ok_or("no session was stored")?;
-    let restored = library
-        .load(&newest.uid)
-        .map_err(failed)?
-        .ok_or("the stored session is gone")?;
-    let blocks = restored
-        .blocks
-        .into_iter()
-        .map(|(_, block)| block)
-        .filter(|block| block.info.kind == BlockKind::Command)
-        .collect();
-    Ok(Stored {
-        title: newest.display_title().to_string(),
-        blocks,
-    })
+    let listed = library.list().map_err(failed)?;
+    let read = listed.iter().map(|session| {
+        let restored = library
+            .load(&session.uid)
+            .map_err(failed)?
+            .ok_or("a stored session is gone")?;
+        let blocks = restored
+            .blocks
+            .into_iter()
+            .map(|(_, block)| block)
+            .filter(|block| block.info.kind == BlockKind::Command)
+            .collect();
+        Ok(Stored {
+            title: session.display_title().to_string(),
+            blocks,
+        })
+    });
+    read.collect()
 }
 
 /// Compares what was typed with what was stored.

@@ -329,6 +329,12 @@ jobs:
           mv "$newer.p7s" target/files/other.p7s
           sign target/signing target/files/*.zip
           rm target/{signing,other}/{signing.p12.base64,password.txt}
+      - name: Make a disk that cannot give a file a second name
+        run: |
+          printf '%s\r\n' 'create vdisk file="C:\rustle-exfat.vhdx" maximum=256 type=expandable' \
+            'select vdisk file="C:\rustle-exfat.vhdx"' 'attach vdisk' 'create partition primary' \
+            'format fs=exfat label=rustle quick' 'assign letter=R' > target/disk.txt
+          diskpart.exe //s target/disk.txt
       - name: Update, break and restore it as a user without administrator rights
         timeout-minutes: 45
         run: |
@@ -342,6 +348,7 @@ jobs:
           }
           suite() { part "$1" "$folder\Rustle-$OLDER-windows-x64-setup.exe" "$folder\files" "$folder\pictures" "$2"; }
           part unzipped "$folder\files" "$folder\pictures" en
+          part no-second-names 'R:\Rustle' "$folder\files" "$folder\pictures" en
           suite running en
           suite whole en
           suite whole es
@@ -349,6 +356,7 @@ jobs:
           suite refused es
           suite held en
           suite held es
+          suite late en
           suite halfway en
           suite read-only en
           suite read-only es

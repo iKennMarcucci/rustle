@@ -1,4 +1,4 @@
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::thread;
@@ -10,6 +10,7 @@ use rustle_core::i18n::{Language, Text, text};
 use rustle_core::platform::Platform;
 use rustle_core::secret::KEYCHAIN_VARIABLE;
 use rustle_update::Problem;
+use rustle_windows::app_dirs;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_COMMA, VK_RETURN};
 
 use crate::conpty::system_tool;
@@ -81,13 +82,7 @@ impl<'a> Player<'a> {
             );
             fs::write(settings, text).map_err(io_context("write the settings"))?;
         }
-        let mut child = Command::new(program)
-            .env(DATA_ROOT_VARIABLE, root)
-            .env(KEYCHAIN_VARIABLE, SECRETS)
-            .env(TEST_SHELL_VARIABLE, "1")
-            .env(FEED_VARIABLE, feed)
-            .spawn()
-            .map_err(io_context("start Rustle"))?;
+        let mut child = start(program, root, feed)?;
         let process = child.id();
         let window = open_window(process).inspect_err(|_| {
             let _ = child.kill();
@@ -406,16 +401,66 @@ impl<'a> Player<'a> {
     pub fn restart_to_update(&mut self) -> XResult<()> {
         let before = self.family()?;
         self.press(Text::RestartToUpdate)?;
+        self.follow(self.process)?;
+        all_gone(&before)
+    }
+
+    /// Goes on with the copy of Rustle that started by itself.
+    ///
+    /// # Arguments
+    /// * `other` - A copy that is not the one, besides the one in use until now.
+    ///
+    /// # Errors
+    /// Returns an error when there is none or its window does not open.
+    fn follow(&mut self, other: u32) -> XResult<()> {
         self.process = wait_for("starting again", LIMIT, || {
             running()
                 .ok()?
                 .into_iter()
-                .find(|(id, (_, name))| *id != self.process && name.eq_ignore_ascii_case(PROGRAM))
+                .filter(|(id, _)| ![self.process, other].contains(id))
+                .find(|(_, (_, name))| name.eq_ignore_ascii_case(PROGRAM))
                 .map(|(id, _)| id)
         })?;
         self.child = None;
         self.window = open_window(self.process)?;
-        all_gone(&before)
+        Ok(())
+    }
+
+    /// Closes the window and starts the same program again before the update is in, which then ends for the new version.
+    ///
+    /// # Arguments
+    /// * `journal` - The file that is there while an update goes in.
+    /// * `held` - A file it needs, let go once the other copy has started.
+    ///
+    /// # Errors
+    /// Returns an error when the copy that started late stays or the new version does not open.
+    pub fn close_and_start_late(&mut self, journal: &Path, held: File) -> XResult<()> {
+        let before = self.family()?;
+        self.ask_to_close();
+        wait_for("beginning the update", LIMIT, || {
+            journal.exists().then_some(())
+        })?;
+        let mut late = start(&self.program, &self.root, &self.feed)?;
+        drop(held);
+        all_gone(&before)?;
+        self.follow(late.id())?;
+        let ended = wait_for("ending the copy that started late", LIMIT, || {
+            late.try_wait().ok()?
+        })?;
+        if ended.success() {
+            Ok(())
+        } else {
+            Err(format!("the copy that started late ended with {ended}"))
+        }
+    }
+
+    /// Reads what Rustle wrote in its log.
+    ///
+    /// # Errors
+    /// Returns an error when it cannot be read.
+    pub fn log(&self) -> XResult<String> {
+        let folder = app_dirs().moved_to(&self.root).logs;
+        fs::read_to_string(folder.join("rustle.log")).map_err(io_context("read the log"))
     }
 
     /// Asks the window to close, which is when an update is installed.
@@ -458,6 +503,25 @@ impl Drop for Player<'_> {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Starts a copy of Rustle on data of its own.
+///
+/// # Arguments
+/// * `program` - The program.
+/// * `root` - Its data.
+/// * `feed` - The address of the list of releases.
+///
+/// # Errors
+/// Returns an error when it does not start.
+fn start(program: &Path, root: &Path, feed: &str) -> XResult<Child> {
+    Command::new(program)
+        .env(DATA_ROOT_VARIABLE, root)
+        .env(KEYCHAIN_VARIABLE, SECRETS)
+        .env(TEST_SHELL_VARIABLE, "1")
+        .env(FEED_VARIABLE, feed)
+        .spawn()
+        .map_err(io_context("start Rustle"))
 }
 
 /// Names a language as the settings file does.

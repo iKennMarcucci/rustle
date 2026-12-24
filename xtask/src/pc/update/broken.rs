@@ -23,6 +23,7 @@ const JOURNAL: &str = "swap";
 const HELPER: &str = "rustle-helper.exe";
 const OUTSIDE: &str = "outside.zip";
 const EVERYONE: &str = "*S-1-1-0";
+const GAVE_WAY: &str = "the installed version starts instead";
 const LAST_SHARE: u32 = 1;
 const QUIET: Duration = Duration::from_secs(14);
 const LIMIT: Duration = Duration::from_secs(30);
@@ -266,7 +267,35 @@ pub fn halfway(copy: &Installed<'_>) -> XResult<()> {
     Ok(())
 }
 
-/// Opens a copy whose folder this user may not write to, which says how to update instead.
+/// Quits to update and starts the old version again before the new one is in, as a user in a hurry does.
+///
+/// # Arguments
+/// * `copy` - The installed copy.
+///
+/// # Errors
+/// Returns an error when the old version stays or changes what was installed.
+pub fn late(copy: &Installed<'_>) -> XResult<()> {
+    let kit = &copy.kit;
+    let server = kit.good()?.serve()?;
+    let mut player = kit.ready(&server)?;
+    let journal = kit.folder.join(STAGING).join(JOURNAL);
+    player.close_and_start_late(&journal, hold(&kit.folder.join(HELPER))?)?;
+    player.prove("powershell", "late")?;
+    player.settings("late-start", Text::CheckNow)?;
+    same(
+        "after a copy that started late",
+        &kit.newer()?,
+        &program_files(kit.installed()?),
+    )?;
+    copy.is_listed_as(&kit.version)?;
+    if !player.log()?.contains(GAVE_WAY) {
+        return Err("the copy that started late did not say why it ended".to_string());
+    }
+    println!("update: an old copy started while the update went in left its place to the new one");
+    player.close()
+}
+
+/// Opens an installed copy whose folder, or whose files, this user may not change.
 ///
 /// # Arguments
 /// * `copy` - The installed copy.
@@ -275,29 +304,65 @@ pub fn halfway(copy: &Installed<'_>) -> XResult<()> {
 /// Returns an error when it offers to update itself or changes a file.
 pub fn read_only(copy: &Installed<'_>) -> XResult<()> {
     let kit = &copy.kit;
+    let folder = kit.folder.as_path();
+    let programs = folder.join("*.exe");
+    let cases: [(&str, &[(&Path, &str)]); 2] = [
+        ("read-only", &[(folder, "(WD,AD)")]),
+        (
+            "files-read-only",
+            &[(folder, "(DC)"), (&programs, "(DE,WA)")],
+        ),
+    ];
+    for (name, denied) in cases {
+        for (place, right) in denied {
+            change_rights(place, ["/deny", &format!("{EVERYONE}:{right}")])?;
+        }
+        let outcome = says_what_to_do(kit, name);
+        for (place, _) in denied {
+            change_rights(place, ["/remove:d", EVERYONE])?;
+        }
+        outcome?;
+    }
+    Ok(())
+}
+
+/// Changes who may do what with a file or a folder.
+///
+/// # Arguments
+/// * `place` - The place, or a pattern for several.
+/// * `change` - The change, as `icacls` takes it.
+///
+/// # Errors
+/// Returns an error when `icacls` fails.
+fn change_rights(place: &Path, change: [&str; 2]) -> XResult<()> {
+    run(Command::new(system_tool("icacls.exe"))
+        .arg(place)
+        .args(change)
+        .stdout(Stdio::null()))
+}
+
+/// Opens a copy that cannot update itself, which says how to update instead.
+///
+/// # Arguments
+/// * `kit` - What it needs.
+/// * `name` - Why it cannot, which names the picture.
+///
+/// # Errors
+/// Returns an error when it offers to update itself or changes a file.
+pub fn says_what_to_do(kit: &Kit<'_>, name: &str) -> XResult<()> {
     let before = kit.installed()?;
     let server = kit.good()?.serve()?;
-    let folder = &kit.folder;
-    let may = |change: &[&str]| {
-        run(Command::new(system_tool("icacls.exe"))
-            .arg(folder)
-            .args(change)
-            .stdout(Stdio::null()))
-    };
-    may(&["/deny", &format!("{EVERYONE}:(WD,AD)")])?;
-    let outcome = (|| {
-        let mut player = kit.play(&server)?;
-        thread::sleep(QUIET);
-        if player.shows(player.say(Text::UpdateNow))? {
-            return Err("an update was offered where it cannot go in".to_string());
-        }
-        player.settings("read-only", Text::UpdateManualTitle)?;
-        player.prove("powershell", "read-only")?;
-        player.close()?;
-        same("of a folder only to read", &before, &kit.installed()?)
-    })();
-    may(&["/remove:d", EVERYONE])?;
-    outcome?;
-    println!("update: in a folder it cannot write Rustle offers no update and says what to do");
+    let mut player = kit.play(&server)?;
+    thread::sleep(QUIET);
+    if player.shows(player.say(Text::UpdateNow))? {
+        return Err(format!(
+            "{name}: an update was offered where it cannot go in"
+        ));
+    }
+    player.settings(name, Text::UpdateManualTitle)?;
+    player.prove("powershell", name)?;
+    player.close()?;
+    same(name, &before, &kit.installed()?)?;
+    println!("update: {name}: Rustle offers no update, says what to do and changes no file");
     Ok(())
 }
