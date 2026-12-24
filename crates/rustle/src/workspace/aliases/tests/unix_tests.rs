@@ -43,9 +43,9 @@ fn exit_check_the_first_alias_offer_brings_the_alias_to_plain_zsh_and_bash_login
     let entries = read_rc(&FileAliasFs, root, None, false);
     assert_eq!(entries.len(), 2);
     assert!(entries[1].target.path.ends_with(".bashrc"));
-    assert!(should_offer(0, saved.aliases.len(), &entries));
+    assert!(should_offer(0, &saved.aliases, &entries));
 
-    let choices = initial_choices(&entries, true);
+    let choices = initial_choices(&entries, &saved.aliases);
     let errors = apply_rc_changes(&FileAliasFs, &rc_changes(&entries, &choices));
     assert!(errors.is_empty(), "{errors:?}");
     let installed = read_rc(&FileAliasFs, root, None, false);
@@ -54,7 +54,7 @@ fn exit_check_the_first_alias_offer_brings_the_alias_to_plain_zsh_and_bash_login
             .iter()
             .all(|entry| entry.state() == Some(RcState::Installed))
     );
-    assert!(!should_offer(1, 2, &installed));
+    assert!(!should_offer(0, &saved.aliases, &installed));
     assert!(
         std::fs::symlink_metadata(root.join(".zshrc"))
             .unwrap()

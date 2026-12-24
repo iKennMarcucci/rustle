@@ -314,6 +314,7 @@ pub struct ScrollArea {
     id: ElementId,
     handle: ScrollHandle,
     content: AnyElement,
+    max_height: Option<Pixels>,
 }
 
 impl ScrollArea {
@@ -331,7 +332,20 @@ impl ScrollArea {
             id: id.into(),
             handle,
             content: content.into_any_element(),
+            max_height: None,
         }
+    }
+
+    /// Makes the area as high as its content up to a limit, instead of filling its parent.
+    ///
+    /// # Arguments
+    /// * `height` - The limit, from which on it scrolls.
+    ///
+    /// # Returns
+    /// The scroll area.
+    pub fn max_height(mut self, height: Pixels) -> Self {
+        self.max_height = Some(height);
+        self
     }
 }
 
@@ -352,7 +366,10 @@ impl RenderOnce for ScrollArea {
         let drag_grab = grab.clone();
         div()
             .relative()
-            .size_full()
+            .map(|el| match self.max_height {
+                Some(height) => el.w_full().max_h(height).flex().flex_col(),
+                None => el.size_full(),
+            })
             .min_h_0()
             .group(group.clone())
             .on_drag_move::<ScrollbarDrag>(move |event, window, cx| {
@@ -378,7 +395,10 @@ impl RenderOnce for ScrollArea {
             .child(
                 div()
                     .id(self.id.clone())
-                    .size_full()
+                    .map(|el| match self.max_height {
+                        Some(_) => el.w_full().min_h_0(),
+                        None => el.size_full(),
+                    })
                     .overflow_y_scroll()
                     .track_scroll(&self.handle)
                     .child(self.content),

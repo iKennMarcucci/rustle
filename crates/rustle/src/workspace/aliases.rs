@@ -3,7 +3,7 @@ use std::path::Path;
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
     Focusable, FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, Point, Role, Styled, Subscription, Window, actions, div, prelude::*, px,
+    Pixels, Point, Role, ScrollHandle, Styled, Subscription, Window, actions, div, prelude::*, px,
 };
 use rustle_alias::{
     Alias, AliasShell, Managed, Problem, SaveError, aliases_of, delete, description_problem,
@@ -163,6 +163,7 @@ pub(super) struct AliasTab {
     saving: bool,
     retired: Vec<Alias>,
     rc: RcPanel,
+    rc_scroll: ScrollHandle,
 }
 
 impl AliasTab {
@@ -184,7 +185,16 @@ impl AliasTab {
             saving: false,
             retired: Vec::new(),
             rc: RcPanel::default(),
+            rc_scroll: ScrollHandle::new(),
         }
+    }
+
+    /// Returns how far the dialog of the startup files is scrolled.
+    ///
+    /// # Returns
+    /// A clone of the handle.
+    pub(super) fn rc_scroll(&self) -> ScrollHandle {
+        self.rc_scroll.clone()
     }
 
     /// Returns the startup files and the dialog that edits them.
@@ -937,7 +947,7 @@ impl Workspace {
                 let aliases = &managed.aliases;
                 let offer = matches!(change, Change::Save { .. })
                     && self.aliases.rc.can_change()
-                    && should_offer(before.len(), aliases.len(), self.aliases.rc.entries());
+                    && should_offer(before.len(), aliases, self.aliases.rc.entries());
                 self.aliases.retired.extend(
                     before
                         .iter()

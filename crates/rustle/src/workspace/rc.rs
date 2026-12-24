@@ -3,13 +3,13 @@ use std::thread;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, IntoElement, ParentElement, Pixels, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, IntoElement, ParentElement, Pixels, Point,
+    Styled, Window, div, prelude::*, px,
 };
 use rustle_alias::{
-    AliasFs, POLICY_COMMAND, RC_LINE, RcShell, RcState, RcStatus, Refusal, ScriptPolicy,
-    StartupError, StartupFs, WindowsAliases, loader_line, offer_rc, policy_question, set_rc,
-    set_startup,
+    Alias, AliasFs, AliasShell, POLICY_COMMAND, RC_LINE, RcShell, RcState, RcStatus, Refusal,
+    ScriptPolicy, StartupError, StartupFs, WindowsAliases, loader_line, offer_rc, policy_question,
+    set_rc, set_startup,
 };
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
@@ -19,13 +19,14 @@ use rustle_pty::{Capture, capture};
 use rustle_store::FileAliasFs;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
 use rustle_ui::icon::Icon;
+use rustle_ui::layout::ScrollArea;
 use rustle_ui::overlay::{Modal, ToastKind};
 use rustle_ui::state::{ToHsla, UiExt};
 use rustle_ui::switch::Switch;
 
 use super::Workspace;
 use crate::aliases::{
-    RcEntry, bash_login, profile_id, read_rc, read_startup, refusal_text, user_zdotdir,
+    AliasBook, RcEntry, bash_login, profile_id, read_rc, read_startup, refusal_text, user_zdotdir,
 };
 use crate::platform::{PLATFORM, app_dirs, home_dir, session_environment, shells, startup_folders};
 use crate::terminal::display_path;
@@ -232,19 +233,37 @@ pub(super) fn rc_summary(entries: &[RcEntry]) -> String {
 ///
 /// # Arguments
 /// * `entries` - The files and their states.
-/// * `offer` - True when the dialog offers the line after the first alias.
+/// * `offered` - The aliases when the dialog offers the line after the first one, or none.
 ///
 /// # Returns
-/// On for files that load the aliases, and for every other readable file when offering.
-pub(super) fn initial_choices(entries: &[RcEntry], offer: bool) -> Vec<bool> {
+/// On for files that load the aliases, and for the readable files of the shells that have one of those offered.
+pub(super) fn initial_choices(entries: &[RcEntry], offered: &[Alias]) -> Vec<bool> {
     entries
         .iter()
         .map(|entry| match entry.state() {
             Some(RcState::Installed | RcState::Manual) => true,
-            Some(RcState::Absent | RcState::Missing) => offer,
+            Some(RcState::Absent | RcState::Missing) => has_alias(offered, entry.target.shell),
             Some(RcState::Refused(_)) | None => false,
         })
         .collect()
+}
+
+/// Tells whether a shell has any of some aliases.
+///
+/// # Arguments
+/// * `aliases` - The aliases.
+/// * `shell` - The shell whose startup file would load them.
+///
+/// # Returns
+/// True when one of them is meant for it; on macOS each is meant for both.
+fn has_alias(aliases: &[Alias], shell: RcShell) -> bool {
+    let marked = match shell {
+        RcShell::Zsh | RcShell::Bash => None,
+        RcShell::PowerShell | RcShell::WindowsPowerShell => Some(AliasShell::PowerShell),
+        RcShell::GitBash => Some(AliasShell::GitBash),
+    };
+    let meant = |alias: &Alias| marked.is_none_or(|shell| alias.works_in(shell));
+    aliases.iter().any(meant)
 }
 
 /// Lists the writes Apply makes: the line added where switched on, removed where switched off.
@@ -267,21 +286,22 @@ pub(super) fn rc_changes(entries: &[RcEntry], choices: &[bool]) -> Vec<(PathBuf,
         .collect()
 }
 
-/// Tells whether a save should offer the line: the first alias, and no file loads them yet.
+/// Tells whether a save should offer the line: the first alias, a shell to load it and no file that does yet.
 ///
 /// # Arguments
 /// * `before` - How many aliases there were.
-/// * `after` - How many there are now.
+/// * `after` - The aliases there are now.
 /// * `entries` - The startup files and their states.
 ///
 /// # Returns
 /// True to open the dialog.
-pub(super) fn should_offer(before: usize, after: usize, entries: &[RcEntry]) -> bool {
+pub(super) fn should_offer(before: usize, after: &[Alias], entries: &[RcEntry]) -> bool {
     let statuses: Vec<RcStatus> = entries
         .iter()
         .filter_map(|entry| entry.status.clone().ok())
         .collect();
-    offer_rc(before, after, &statuses)
+    let wanted = |entry: &RcEntry| has_alias(after, entry.target.shell);
+    entries.iter().any(wanted) && offer_rc(before, after.len(), &statuses)
 }
 
 /// Returns the shell's name as the user types it.
@@ -485,7 +505,7 @@ impl Workspace {
     /// Opens the startup-file dialog.
     ///
     /// # Arguments
-    /// * `offer` - True after the first alias, which switches every readable file on.
+    /// * `offer` - True after the first alias, which switches on the readable files of its shells.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     pub(super) fn open_rc_dialog(
@@ -494,7 +514,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let choices = initial_choices(self.aliases.rc().entries(), offer);
+        let offered = if offer {
+            AliasBook::aliases(cx)
+        } else {
+            Default::default()
+        };
+        let choices = initial_choices(self.aliases.rc().entries(), &offered);
+        self.aliases.rc_scroll().set_offset(Point::default());
         self.aliases.rc_mut().dialog = Some(RcDialog {
             choices,
             errors: Vec::new(),
@@ -818,19 +844,22 @@ impl Workspace {
             .enumerate()
             .map(|(index, entry)| self.render_rc_row(index, entry, &dialog, cx))
             .collect();
-        let content = div()
-            .id("rc-files")
-            .flex()
-            .flex_col()
-            .gap(px(spacing::S12))
-            .when(PLATFORM == Platform::Windows, |el| {
-                el.max_h(height - px(RC_FRAME))
-                    .overflow_y_scroll()
+        let lines = lines.iter().map(|line| code_box(line, cx));
+        let content = div().flex().flex_col().gap(px(spacing::S12));
+        let content = match PLATFORM {
+            Platform::MacOs => content.children(lines).children(rows).into_any_element(),
+            Platform::Windows => {
+                let files = content
                     .p(px(size::FOCUS_RING))
+                    .children(rows)
+                    .children(lines);
+                let area = ScrollArea::new("rc-files", self.aliases.rc_scroll(), files);
+                div()
                     .m(px(-size::FOCUS_RING))
-            })
-            .children(lines.iter().map(|line| code_box(line, cx)))
-            .children(rows);
+                    .child(area.max_height(height - px(RC_FRAME)))
+                    .into_any_element()
+            }
+        };
         let dismiss = cx.entity().downgrade();
         Some(
             Modal::new(
@@ -937,6 +966,10 @@ mod tests {
         RcEntry { target, status }
     }
 
+    fn one() -> Vec<Alias> {
+        vec![Alias::new("gp", "git push", None).in_shells(&AliasShell::ALL)]
+    }
+
     #[test]
     fn the_footer_marks_each_file() {
         let entries = vec![
@@ -959,8 +992,30 @@ mod tests {
             entry(RcShell::Bash, "/h/.profile", Some(RcState::Manual)),
             entry(RcShell::Bash, "/h/.bash_login", None),
         ];
-        assert_eq!(initial_choices(&entries, true), [true, true, true, false]);
-        assert_eq!(initial_choices(&entries, false), [false, true, true, false]);
+        assert_eq!(initial_choices(&entries, &one()), [true, true, true, false]);
+        assert_eq!(initial_choices(&entries, &[]), [false, true, true, false]);
+    }
+
+    #[test]
+    fn the_offer_is_only_for_the_shells_that_have_the_alias() {
+        let entries = [
+            (RcShell::PowerShell, "/d/a.ps1"),
+            (RcShell::WindowsPowerShell, "/d/b.ps1"),
+            (RcShell::GitBash, "/h/.bashrc"),
+        ]
+        .map(|(shell, path)| entry(shell, path, Some(RcState::Absent)));
+        for (shells, expected) in [
+            (vec![AliasShell::PowerShell], [true, true, false]),
+            (vec![AliasShell::GitBash], [false, false, true]),
+            (vec![AliasShell::CommandPrompt], [false, false, false]),
+        ] {
+            let aliases = [Alias::new("gp", "git push", None).in_shells(&shells)];
+            assert_eq!(initial_choices(&entries, &aliases), expected);
+            assert_eq!(
+                should_offer(0, &aliases, &entries),
+                expected.contains(&true)
+            );
+        }
     }
 
     #[test]
@@ -984,13 +1039,14 @@ mod tests {
     #[test]
     fn the_offer_needs_the_first_alias_and_no_file_loading_them() {
         let absent = vec![entry(RcShell::Zsh, "/h/.zshrc", Some(RcState::Absent))];
-        assert!(should_offer(0, 1, &absent));
-        assert!(!should_offer(1, 2, &absent));
-        assert!(!should_offer(0, 0, &absent));
+        let two = [one(), one()].concat();
+        assert!(should_offer(0, &one(), &absent));
+        assert!(!should_offer(1, &two, &absent));
+        assert!(!should_offer(0, &[], &absent));
         let manual = vec![entry(RcShell::Zsh, "/h/.zshrc", Some(RcState::Manual))];
-        assert!(!should_offer(0, 1, &manual));
+        assert!(!should_offer(0, &one(), &manual));
         let unreadable = vec![entry(RcShell::Zsh, "/h/.zshrc", None)];
-        assert!(should_offer(0, 1, &unreadable));
+        assert!(should_offer(0, &one(), &unreadable));
     }
 
     #[test]
@@ -1015,7 +1071,7 @@ mod tests {
         assert_eq!(switchable(&panel), [false, true, false]);
         assert!(panel.can_change());
         assert_eq!(panel.in_use(), 0);
-        let choices = initial_choices(&panel.entries, true);
+        let choices = initial_choices(&panel.entries, &one());
         assert_eq!(choices, [true, true, false]);
         panel.dialog = Some(RcDialog {
             choices,
@@ -1079,7 +1135,7 @@ mod tests {
             let changes = rc_changes(entries, choices);
             apply_startup_changes(&files, Language::En, entries, &changes)
         };
-        assert!(apply(&entries, &initial_choices(&entries, true)).is_empty());
+        assert!(apply(&entries, &initial_choices(&entries, &one())).is_empty());
         assert_eq!(read()[0].state(), Some(RcState::Installed));
         assert!(apply(&read(), &[false, false]).is_empty());
         assert_eq!(read()[0].state(), Some(RcState::Absent));
