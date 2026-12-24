@@ -25,7 +25,7 @@ const MOST_TURNS: usize = 25;
 const TABS_TO_COMMAND: usize = 3;
 const EVERY_MINUTE: &str = "* * * * *";
 const SECRET: &str = "Zq7-suite-secret-ñ€";
-const HIDDEN: &str = "it is ••••••";
+const HIDDEN: &str = "it is ******";
 const FRAME_HEADER: usize = 13;
 
 struct Board<'a> {
@@ -249,6 +249,7 @@ pub fn clock(program: &Path, folder: &Path) -> XResult<()> {
     board.session.picture("es-jobs-list")?;
     let at = board.reads(&clock, NEXT_MINUTE)?;
     println!("job-clock: the schedule ran the job at {at:?}");
+    board.beside("Reloj", Text::RunJob)?;
     board.press_named("Reloj")?;
     board.session.picture("es-jobs-history")?;
     board.oldest_run()?;
