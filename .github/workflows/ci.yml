@@ -130,13 +130,12 @@ jobs:
           suite() { echo "== $1"; target/debug/xtask.exe pc "$@" || failed="$failed $1"; }
           program=target/live/program/rustle.exe
           suite guard record target/live/places.txt
-          suite resize "$program" target/live/pictures/resize-1
-          suite resize "$program" target/live/pictures/resize-2
           suite window "$program" target/live/pictures
           suite shells "$program" target/live/pictures
           mkdir -p target/live/no-host && cp target/live/program/*.exe target/live/no-host/
           suite window target/live/no-host/rustle.exe target/live/pictures/no-host
           suite panes "$program" target/live/pictures
+          suite resize "$program" target/live/pictures
           suite sessions "$program" target/live/pictures
           suite quit "$program" target/live/pictures
           suite blocks "$program" target/live/pictures pwsh
