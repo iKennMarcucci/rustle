@@ -1617,12 +1617,16 @@ impl TerminalPane {
         cx.notify();
     }
 
-    /// Encodes named keys, control combinations and ⌘ editing keys; leaves text to the IME.
+    /// Encodes named keys, control combinations and ⌘ editing keys; leaves text to the IME and a button inside the pane its keys.
     ///
     /// # Arguments
     /// * `event` - The key event.
+    /// * `window` - The window.
     /// * `cx` - The pane's context.
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) {
+            return;
+        }
         trace::frame("key");
         self.restart_blink(cx);
         if self.editor_active() {
