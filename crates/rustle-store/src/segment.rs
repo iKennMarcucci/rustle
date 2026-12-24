@@ -1,41 +1,32 @@
-#![allow(unsafe_code)]
-
-use std::ffi::{c_int, c_void};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::ptr;
+
+use miniz_oxide::deflate::compress_to_vec;
+use miniz_oxide::inflate::decompress_to_vec_with_limit;
+
+use crate::platform::{CODECS, private_file};
 
 pub const ROTATE_AT: u64 = 1024 * 1024;
 pub const FILE_HEADER: &[u8; 5] = b"RSSG\x01";
 const FRAME_HEADER: usize = 13;
 const CODEC_RAW: u8 = 0;
-const CODEC_LZFSE: u8 = 1;
-const COMPRESSION_LZFSE: c_int = 0x801;
-const MIN_COMPRESSED: usize = 64;
+const DEFLATE_LEVEL: u8 = 6;
+pub const MIN_COMPRESSED: usize = 64;
 const PREFIX: &str = "seg-";
 const SUFFIX: &str = ".bin";
 const CRC_TABLE: [u32; 256] = crc_table();
 
-#[link(name = "compression")]
-unsafe extern "C" {
-    fn compression_encode_buffer(
-        destination: *mut u8,
-        destination_size: usize,
-        source: *const u8,
-        source_size: usize,
-        scratch: *mut c_void,
-        algorithm: c_int,
-    ) -> usize;
-    fn compression_decode_buffer(
-        destination: *mut u8,
-        destination_size: usize,
-        source: *const u8,
-        source_size: usize,
-        scratch: *mut c_void,
-        algorithm: c_int,
-    ) -> usize;
+pub const DEFLATE: Codec = Codec {
+    id: 2,
+    encode: deflate_encode,
+    decode: deflate_decode,
+};
+
+pub struct Codec {
+    pub id: u8,
+    pub encode: fn(&[u8]) -> Option<Vec<u8>>,
+    pub decode: fn(&[u8], usize) -> Option<Vec<u8>>,
 }
 
 /// Builds the CRC-32 (IEEE) lookup table.
@@ -75,36 +66,22 @@ pub fn crc32(bytes: &[u8]) -> u32 {
     })
 }
 
-/// Compresses bytes with Apple's LZFSE.
+/// Compresses bytes with DEFLATE.
 ///
 /// # Arguments
 /// * `raw` - The data.
 ///
 /// # Returns
 /// The compressed bytes, or `None` when they would not be smaller.
-pub fn lzfse_encode(raw: &[u8]) -> Option<Vec<u8>> {
+fn deflate_encode(raw: &[u8]) -> Option<Vec<u8>> {
     if raw.len() < MIN_COMPRESSED {
         return None;
     }
-    let mut out = vec![0u8; raw.len()];
-    let written = unsafe {
-        compression_encode_buffer(
-            out.as_mut_ptr(),
-            out.len(),
-            raw.as_ptr(),
-            raw.len(),
-            ptr::null_mut(),
-            COMPRESSION_LZFSE,
-        )
-    };
-    if written == 0 || written >= raw.len() {
-        return None;
-    }
-    out.truncate(written);
-    Some(out)
+    let out = compress_to_vec(raw, DEFLATE_LEVEL);
+    (out.len() < raw.len()).then_some(out)
 }
 
-/// Decompresses LZFSE data of a known size.
+/// Decompresses DEFLATE data of a known size.
 ///
 /// # Arguments
 /// * `data` - The compressed bytes.
@@ -112,23 +89,10 @@ pub fn lzfse_encode(raw: &[u8]) -> Option<Vec<u8>> {
 ///
 /// # Returns
 /// The original bytes, or `None` when the data does not decode to exactly that size.
-pub fn lzfse_decode(data: &[u8], raw_len: usize) -> Option<Vec<u8>> {
-    let mut out = vec![0u8; raw_len.checked_add(1)?];
-    let written = unsafe {
-        compression_decode_buffer(
-            out.as_mut_ptr(),
-            out.len(),
-            data.as_ptr(),
-            data.len(),
-            ptr::null_mut(),
-            COMPRESSION_LZFSE,
-        )
-    };
-    if written != raw_len {
-        return None;
-    }
-    out.truncate(raw_len);
-    Some(out)
+fn deflate_decode(data: &[u8], raw_len: usize) -> Option<Vec<u8>> {
+    decompress_to_vec_with_limit(data, raw_len)
+        .ok()
+        .filter(|out| out.len() == raw_len)
 }
 
 /// Builds a frame: length, checksum, codec, original length and payload.
@@ -137,12 +101,12 @@ pub fn lzfse_decode(data: &[u8], raw_len: usize) -> Option<Vec<u8>> {
 /// * `raw` - The encoded block.
 ///
 /// # Returns
-/// The frame, LZFSE-compressed when that is smaller.
+/// The frame, compressed with the system's first codec when that is smaller.
 pub fn encode_frame(raw: &[u8]) -> Vec<u8> {
-    let (codec, payload) = match lzfse_encode(raw) {
-        Some(compressed) => (CODEC_LZFSE, compressed),
-        None => (CODEC_RAW, raw.to_vec()),
-    };
+    let (codec, payload) = CODECS
+        .first()
+        .and_then(|codec| Some((codec.id, (codec.encode)(raw)?)))
+        .unwrap_or_else(|| (CODEC_RAW, raw.to_vec()));
     let mut body = Vec::with_capacity(5 + payload.len());
     body.push(codec);
     body.extend_from_slice(&u32::try_from(raw.len()).unwrap_or(u32::MAX).to_le_bytes());
@@ -174,11 +138,11 @@ pub fn decode_frame(frame: &[u8]) -> Option<Vec<u8>> {
     }
     let raw_len = usize::try_from(u32::from_le_bytes(body.get(1..5)?.try_into().ok()?)).ok()?;
     let payload = &body[5..];
-    match body[0] {
-        CODEC_RAW if payload.len() == raw_len => Some(payload.to_vec()),
-        CODEC_LZFSE => lzfse_decode(payload, raw_len),
-        _ => None,
+    if body[0] == CODEC_RAW {
+        return (payload.len() == raw_len).then(|| payload.to_vec());
     }
+    let codec = CODECS.iter().find(|codec| codec.id == body[0])?;
+    (codec.decode)(payload, raw_len)
 }
 
 /// Names a segment file.
@@ -219,11 +183,7 @@ pub fn segment_number(name: &str) -> Option<u32> {
 /// # Errors
 /// Returns the I/O error.
 pub fn append_frame(path: &Path, frame: &[u8]) -> io::Result<(u64, u64)> {
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = private_file(OpenOptions::new().create(true).append(true)).open(path)?;
     let mut offset = file.metadata()?.len();
     let mut added = 0;
     if offset == 0 {

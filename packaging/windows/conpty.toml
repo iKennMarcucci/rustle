@@ -1,0 +1,5 @@
+version = "1.25.261221001"
+url = "https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.Windows.Console.ConPTY.1.25.261221001.nupkg"
+sha256 = "96fed34fb8bc8b48eca8b092ca5a11ea39235938ad92827490a108877dcff237"
+library = "runtimes/win-x64/native/conpty.dll"
+host = "build/native/runtimes/x64/OpenConsole.exe"

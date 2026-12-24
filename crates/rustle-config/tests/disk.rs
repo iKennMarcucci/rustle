@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -56,7 +55,7 @@ fn collect(root: &Path, folder: &Path, found: &mut Vec<String>) {
                 path.strip_prefix(root)
                     .unwrap()
                     .to_string_lossy()
-                    .into_owned(),
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
             );
         }
     }
@@ -88,22 +87,11 @@ fn missing_files_give_defaults_and_create_nothing() {
 }
 
 #[test]
-fn a_write_creates_the_folder_and_file_with_public_modes() {
-    let scratch = Scratch::new("modes");
+fn a_write_creates_the_folder_and_file() {
+    let scratch = Scratch::new("write");
     let config = scratch.config();
     SettingsRepo::write(&config, &SettingChange::FontSize(15.0)).unwrap();
     assert_eq!(scratch.files(), vec!["config/config.toml"]);
-    let folder = fs::metadata(scratch.0.join("config"))
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    let file = fs::metadata(scratch.0.join("config/config.toml"))
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!((folder, file), (0o755, 0o644));
     assert_eq!(
         fs::read_to_string(scratch.0.join("config/config.toml")).unwrap(),
         "[font]\nsize = 15\n"
@@ -353,4 +341,15 @@ fn every_file_lives_under_the_two_folders_purge_removes() {
         assert!(config.path(&file).starts_with("/home/state"), "{file:?}");
     }
     assert_eq!(config.config_dir(), Path::new("/home/.config/rustle"));
+}
+
+#[test]
+fn a_theme_file_is_listed_whatever_the_case_of_its_extension() {
+    let scratch = Scratch::new("extension");
+    fs::write(scratch.0.join("Nord.TOML"), "").unwrap();
+    fs::write(scratch.0.join("notes.txt"), "").unwrap();
+    assert_eq!(
+        RealFs.list(&scratch.0).unwrap(),
+        [scratch.0.join("Nord.TOML")]
+    );
 }

@@ -35,5 +35,8 @@ unicode-segmentation.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 rustle-macos.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+rustle-windows.workspace = true
+
 [lints]
 workspace = true

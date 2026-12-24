@@ -12,5 +12,8 @@ publish.workspace = true
 serde_json.workspace = true
 rustle-editor.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+rustle-windows.workspace = true
+
 [lints]
 workspace = true

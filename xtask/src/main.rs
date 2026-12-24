@@ -1,14 +1,27 @@
+#[cfg(unix)]
 mod bundle;
+#[cfg(windows)]
+mod conpty;
 mod deps;
 mod fig;
+#[cfg(unix)]
 mod image;
+#[cfg(windows)]
+mod pc;
+#[cfg(unix)]
 mod sign;
+#[cfg(unix)]
 mod size;
 mod util;
+#[cfg(unix)]
+mod version;
 
 use std::process::ExitCode;
 
+#[cfg(unix)]
 const USAGE: &str = "usage: cargo xtask <bundle | dmg [--prebuilt] | size-report [--gate] | check-deps | check-signature | fig-import <package dir>>";
+#[cfg(windows)]
+const USAGE: &str = "usage: cargo xtask <check-deps | fetch-conpty [program folder...] | pc <suite> | fig-import <package dir>>";
 
 /// Dispatches the xtask subcommand given on the command line.
 ///
@@ -17,10 +30,18 @@ const USAGE: &str = "usage: cargo xtask <bundle | dmg [--prebuilt] | size-report
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
+        #[cfg(unix)]
         Some("bundle") => bundle::bundle().map(|_| ()),
+        #[cfg(unix)]
         Some("dmg") => bundle::dmg(args.iter().any(|arg| arg == "--prebuilt")).map(|_| ()),
+        #[cfg(unix)]
         Some("size-report") => size::report(args.iter().any(|arg| arg == "--gate")),
         Some("check-deps") => deps::check(),
+        #[cfg(windows)]
+        Some("fetch-conpty") => conpty::fetch(&args[1..]),
+        #[cfg(windows)]
+        Some("pc") => pc::run(&args[1..]),
+        #[cfg(unix)]
         Some("check-signature") => sign::check(),
         Some("fig-import") => match args.get(1) {
             Some(package) => fig::import(std::path::Path::new(package)),

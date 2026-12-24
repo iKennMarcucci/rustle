@@ -3951,6 +3951,7 @@ dependencies = [
  "rustle-term",
  "rustle-ui",
  "rustle-update",
+ "rustle-windows",
  "unicode-segmentation",
  "unicode-width",
 ]
@@ -3987,6 +3988,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustle-helper"
+version = "0.0.0"
+dependencies = [
+ "rustle-core",
+ "rustle-remote",
+ "rustle-windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rustle-jobs"
 version = "0.0.0"
 dependencies = [
@@ -4015,6 +4026,9 @@ name = "rustle-pty"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "rustle-core",
+ "rustle-term",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4043,12 +4057,14 @@ dependencies = [
 name = "rustle-store"
 version = "0.0.0"
 dependencies = [
+ "miniz_oxide 0.9.1",
  "rustle-alias",
  "rustle-core",
  "rustle-jobs",
  "rustle-remote",
  "rustle-session",
  "rustle-term",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4075,6 +4091,19 @@ version = "0.0.0"
 dependencies = [
  "rustle-core",
  "serde_json",
+]
+
+[[package]]
+name = "rustle-windows"
+version = "0.0.0"
+dependencies = [
+ "rustle-core",
+ "rustle-jobs",
+ "rustle-remote",
+ "rustle-shell",
+ "rustle-update",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5871,6 +5900,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "rustle-editor",
+ "rustle-windows",
  "serde_json",
 ]
 

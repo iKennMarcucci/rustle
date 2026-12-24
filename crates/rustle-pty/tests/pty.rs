@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustle_pty::{
-    Capture, PtyCallbacks, PtyHandle, PtySize, SpawnSpec, capture, home_dir, login_argv0,
+    Capture, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, capture, home_dir, login_argv0,
     process_alive, user_shell,
 };
 
@@ -81,6 +81,7 @@ fn spawn_with(
     let (closed_tx, closed) = mpsc::channel();
     let (exited_tx, exited) = mpsc::channel();
     let spec = SpawnSpec {
+        purpose: Purpose::Pane,
         program: PathBuf::from(program),
         argv0: None,
         args: args.iter().map(|arg| arg.to_string()).collect(),

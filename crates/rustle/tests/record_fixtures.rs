@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rustle_core::color::Rgba;
 use rustle_core::shell::{MarkerKind, decode_hex, encode_hex, encode_marker};
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_shell::{INTEGRATION_FILES, LaunchRequest, launch};
 use rustle_term::{GridSize, Palette, Terminal};
 
@@ -283,6 +283,7 @@ fn session(program: &str, home: &Path, integration: &Path, script: &[Step]) -> V
         .filter(|key| !env.iter().any(|(name, _)| name == key))
         .collect();
     let spec = SpawnSpec {
+        purpose: Purpose::Pane,
         program: program.clone(),
         argv0: Some(launch.argv0.clone()),
         args: launch.args.clone(),

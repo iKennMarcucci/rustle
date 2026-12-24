@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rustle_editor::complete::{
@@ -12,7 +12,7 @@ use rustle_editor::specs::{Arg, Generator, Opt, Spec, Suggestion, Templates};
 struct Fake {
     commands: Commands,
     specs: HashMap<String, Arc<Spec>>,
-    files: HashMap<String, Vec<FileEntry>>,
+    files: HashMap<PathBuf, Vec<FileEntry>>,
     outputs: HashMap<Vec<String>, Arc<str>>,
 }
 
@@ -26,10 +26,7 @@ impl Sources for Fake {
     }
 
     fn files(&self, folder: &Path) -> Vec<FileEntry> {
-        self.files
-            .get(folder.to_str().unwrap())
-            .cloned()
-            .unwrap_or_default()
+        self.files.get(folder).cloned().unwrap_or_default()
     }
 
     fn output(&self, script: &[String]) -> Option<Arc<str>> {
@@ -219,7 +216,7 @@ fn fake() -> Fake {
         ("/h", vec![file("Documents", true), file("Desktop", true)]),
     ]
     .into_iter()
-    .map(|(folder, entries)| (s(folder), entries))
+    .map(|(folder, entries)| (PathBuf::from(folder), entries))
     .collect();
     Fake {
         commands,

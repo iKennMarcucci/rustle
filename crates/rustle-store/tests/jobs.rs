@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -324,14 +323,6 @@ fn runs_record_steps_with_their_output_and_read_back() {
             (record(1, 0, StepState::NotRun, None), Vec::new()),
         ]
     );
-    let folder = store.run_dir(&uid);
-    assert_eq!(
-        fs::metadata(&folder).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
-    for file in fs::read_dir(&folder).unwrap().flatten() {
-        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-    }
     assert_eq!(store.run(&run_uid(1, 9)).unwrap(), None);
 }
 

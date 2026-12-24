@@ -1,0 +1,257 @@
+use std::io::{self, BufWriter, Read, Write};
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, exit};
+use std::ptr;
+use std::sync::Once;
+use std::thread;
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::System::Console::{
+    CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+    GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
+    SetConsoleCtrlHandler, SetConsoleMode,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, PROCESS_TERMINATE, TerminateProcess,
+};
+
+const TICK: Duration = Duration::from_millis(50);
+const BUFFER: usize = 32 * 1024;
+const BAD_USAGE: i32 = 64;
+const WORDS_VARIABLE: &str = "RUSTLE_PROBE";
+const ENTRY: [&str; 4] = ["probe_entry", "--exact", "--nocapture", "--test-threads=1"];
+
+/// Names this very program, which acts as the probe when it is asked to.
+///
+/// # Arguments
+/// * `words` - What the probe does.
+///
+/// # Returns
+/// The program, its arguments and the variable that carries the words.
+pub fn command(words: &str) -> (PathBuf, Vec<String>, (String, String)) {
+    (
+        std::env::current_exe().unwrap(),
+        ENTRY.map(str::to_string).into(),
+        (WORDS_VARIABLE.to_string(), words.to_string()),
+    )
+}
+
+/// Puts this process in a job that lets programs leave it, because cargo's own job does not.
+pub fn allow_leaving() {
+    static JOB: Once = Once::new();
+    JOB.call_once(|| unsafe {
+        let job = CreateJobObjectW(ptr::null(), ptr::null());
+        let mut limits = std::mem::zeroed::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        let limited = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            ptr::from_ref(&limits).cast(),
+            size_of_val(&limits) as u32,
+        );
+        assert_ne!(limited, 0, "{}", io::Error::last_os_error());
+        let inside = AssignProcessToJobObject(job, GetCurrentProcess());
+        assert_ne!(inside, 0, "{}", io::Error::last_os_error());
+    });
+}
+
+/// Ends a process a test has left running.
+///
+/// # Arguments
+/// * `pid` - The process.
+pub fn end(pid: u32) {
+    unsafe {
+        let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        TerminateProcess(process, 0);
+        CloseHandle(process);
+    }
+}
+
+/// Runs the part of a console test that happens inside the console, when this process is a probe.
+pub fn run() {
+    let Ok(words) = std::env::var(WORDS_VARIABLE) else {
+        return;
+    };
+    let words: Vec<&str> = words.split(' ').collect();
+    let word = |index: usize| words.get(index).copied().unwrap_or_default();
+    let number = |index: usize| word(index).parse::<usize>().unwrap_or(0);
+    match word(0) {
+        "flood" => flood(number(1), number(2)),
+        "forever" => forever(),
+        "size" => sizes(),
+        "tree" => tree(number(1)),
+        "stubborn" => stubborn(number(1)),
+        "child" => child(word(1).parse().unwrap_or(0)),
+        "lines" => lines(),
+        "exit" => exit(word(1).parse::<u32>().unwrap_or(0).cast_signed()),
+        "sleep" => {
+            println!("ready");
+            thread::sleep(Duration::from_secs(60));
+        }
+        "show" => show(word(1)),
+        "stdin" => stdin(),
+        _ => exit(BAD_USAGE),
+    }
+    exit(0);
+}
+
+/// Starts another probe in the same console.
+///
+/// # Arguments
+/// * `words` - What it does.
+fn start_another(words: &str) {
+    let (program, args, (name, value)) = command(words);
+    let _ = Command::new(program).args(args).env(name, value).spawn();
+}
+
+/// Writes numbered lines as fast as it can.
+///
+/// # Arguments
+/// * `count` - How many lines.
+/// * `code` - The exit code.
+fn flood(count: usize, code: usize) {
+    pass_output_through();
+    let mut output = BufWriter::with_capacity(BUFFER, io::stdout().lock());
+    for index in 0..count {
+        let _ = write!(output, "{index:08} ñandú 🚀 {}\r\n", "x".repeat(40));
+    }
+    let _ = write!(output, "last byte");
+    let _ = output.flush();
+    exit(i32::try_from(code).unwrap_or(0));
+}
+
+/// Writes until something ends it.
+fn forever() {
+    let mut output = BufWriter::with_capacity(BUFFER, io::stdout().lock());
+    while writeln!(output, "{}", "y".repeat(60)).is_ok() {}
+}
+
+/// Prints the window's size at the start and each time it changes.
+fn sizes() {
+    let mut last = (0, 0);
+    loop {
+        let mut info = unsafe { std::mem::zeroed::<CONSOLE_SCREEN_BUFFER_INFO>() };
+        unsafe { GetConsoleScreenBufferInfo(output_handle(), &mut info) };
+        let window = info.srWindow;
+        let size = (
+            window.Right - window.Left + 1,
+            window.Bottom - window.Top + 1,
+        );
+        if size != last {
+            println!("size {}x{}", size.0, size.1);
+            last = size;
+        }
+        thread::sleep(TICK);
+    }
+}
+
+/// Starts a chain of processes that all keep printing.
+///
+/// # Arguments
+/// * `below` - How many more processes to start under this one.
+fn tree(below: usize) {
+    println!("pid{below}={};", std::process::id());
+    if below > 0 {
+        start_another(&format!("tree {}", below - 1));
+    }
+    loop {
+        println!("tick{below}");
+        thread::sleep(TICK);
+    }
+}
+
+/// Ignores that its console closes, alone or with more of its kind.
+///
+/// # Arguments
+/// * `more` - How many others to start.
+fn stubborn(more: usize) {
+    unsafe extern "system" fn ignore(_event: u32) -> i32 {
+        loop {
+            thread::sleep(Duration::from_secs(60));
+        }
+    }
+    unsafe { SetConsoleCtrlHandler(Some(ignore), 1) };
+    for _ in 0..more {
+        start_another("stubborn 0");
+    }
+    println!("pid{more}={};", std::process::id());
+    thread::sleep(Duration::from_secs(120));
+}
+
+/// Starts a probe that sleeps and prints its id, or the error when Windows refuses to.
+///
+/// # Arguments
+/// * `flags` - How it is created.
+fn child(flags: u32) {
+    let (program, args, (name, value)) = command("sleep");
+    let started = Command::new(program)
+        .args(args)
+        .env(name, value)
+        .creation_flags(flags)
+        .spawn();
+    match started {
+        Ok(child) => println!("child={};", child.id()),
+        Err(error) => println!("refused={};", error.raw_os_error().unwrap_or(-1)),
+    }
+    thread::sleep(Duration::from_secs(60));
+}
+
+/// Repeats each line it is given with its length in bytes.
+fn lines() {
+    println!("ready");
+    for line in io::stdin().lines().map_while(Result::ok) {
+        println!("got {} in {}", line.trim(), line.trim().len());
+    }
+}
+
+/// Prints a variable and the folder it was started in.
+///
+/// # Arguments
+/// * `name` - The variable.
+fn show(name: &str) {
+    println!("[{}]", std::env::var(name).unwrap_or_default());
+    println!(
+        "[{}]",
+        std::env::current_dir().unwrap_or_default().display()
+    );
+    println!("[{}]", std::env::vars_os().count());
+}
+
+/// Prints how many bytes its input holds.
+fn stdin() {
+    let mut input = Vec::new();
+    let read = io::stdin().read_to_end(&mut input);
+    println!("{} {}", read.is_ok(), input.len());
+}
+
+/// Makes the console host hand every byte on as it is.
+fn pass_output_through() {
+    let output = output_handle();
+    let mut mode = 0;
+    unsafe {
+        GetConsoleMode(output, &mut mode);
+        SetConsoleMode(
+            output,
+            mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN,
+        );
+    }
+}
+
+/// Gives the console's output.
+///
+/// # Returns
+/// The handle, null without a console.
+fn output_handle() -> HANDLE {
+    let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
+    handle
+}
