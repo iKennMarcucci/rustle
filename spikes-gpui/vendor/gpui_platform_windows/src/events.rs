@@ -54,7 +54,7 @@ pub(crate) struct DrawCoordinator {
     last_draw: Cell<Option<Instant>>,
 }
 
-/// How long other messages may keep a paint waiting, which stays below 100 ms with the draw.
+/// How long keys may keep a paint waiting, which stays below 100 ms with the draw.
 const LONGEST_PAINT_WAIT: Duration = Duration::from_millis(50);
 
 impl DrawCoordinator {
@@ -65,7 +65,7 @@ impl DrawCoordinator {
         }
     }
 
-    /// Whether no window has drawn for so long that a paint goes ahead of other messages.
+    /// Whether no window has drawn for so long that a paint goes ahead of the next key.
     pub(crate) fn is_starved(&self) -> bool {
         self.last_draw
             .get()

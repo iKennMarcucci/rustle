@@ -532,7 +532,6 @@ impl WindowsPlatform {
                                 .ok()
                                 .log_err();
                         }
-                        frame_waker.set_paint_due();
                     }
                 }
             })
@@ -635,9 +634,6 @@ impl Platform for WindowsPlatform {
         let mut msg = MSG::default();
         unsafe {
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                if msg.message != WM_PAINT {
-                    self.inner.paint_due_windows();
-                }
                 if !self.inner.translate_accelerator(&msg) {
                     _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
@@ -1237,6 +1233,7 @@ impl WindowsPlatformInner {
         if msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN {
             return false;
         }
+        self.paint_starved_windows();
 
         self.window_from_hwnd(msg.hwnd)
             .is_some_and(|window| window.handle_keydown_msg(msg.wParam, msg.lParam) == Some(0))
@@ -1352,9 +1349,9 @@ impl WindowsPlatformInner {
         }
     }
 
-    /// Paints the windows that wait too long for an empty queue, when Windows would paint them.
-    fn paint_due_windows(&self) {
-        if !self.state.draw_coordinator.is_starved() || !self.state.frame_waker.take_paint_due() {
+    /// Paints before a key when keys keep the queue from emptying, which `WM_PAINT` waits for.
+    fn paint_starved_windows(&self) {
+        if !self.state.draw_coordinator.is_starved() {
             return;
         }
         let Some(windows) = self.raw_window_handles.upgrade() else {
@@ -1394,7 +1391,6 @@ impl WindowsPlatformInner {
                         process_message(&msg);
                     }
                     while peek_msg(&mut msg, PM_QS_INPUT) {
-                        self.paint_due_windows();
                         process_message(&msg);
                     }
                     // Allow the main loop to process other gpui events before going back into `run_foreground_task`
