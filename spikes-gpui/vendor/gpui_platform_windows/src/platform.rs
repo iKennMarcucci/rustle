@@ -1352,7 +1352,8 @@ impl WindowsPlatformInner {
 
     /// Paints the windows invalidated at the last vsync, which Windows leaves for an empty queue.
     fn paint_due_windows(&self) {
-        if !self.state.draw_coordinator.has_rested() || !self.state.frame_waker.take_paint_due() {
+        if !self.state.draw_coordinator.may_draw_first() || !self.state.frame_waker.take_paint_due()
+        {
             return;
         }
         let Some(windows) = self.raw_window_handles.upgrade() else {

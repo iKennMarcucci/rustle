@@ -277,6 +277,7 @@ impl WindowsWindowInner {
         }
     }
 
+    /// Makes the vsync thread look at the windows now.
     pub(crate) fn wake_vsync_thread(&self) {
         if let Some(platform) = self.platform.upgrade() {
             platform.state.frame_waker.wake();

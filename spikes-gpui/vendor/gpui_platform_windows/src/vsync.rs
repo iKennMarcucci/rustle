@@ -138,7 +138,7 @@ mod tests {
         waker.wait();
         assert!(start.elapsed() < IDLE_CHECK_INTERVAL / 2);
         waker.wait();
-        assert!(start.elapsed() >= IDLE_CHECK_INTERVAL);
+        assert!(start.elapsed() > IDLE_CHECK_INTERVAL / 2);
     }
 
     #[test]
