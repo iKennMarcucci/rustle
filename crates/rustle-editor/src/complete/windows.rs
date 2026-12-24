@@ -26,8 +26,9 @@ const FOLDER_COMMANDS: [&str; 9] = [
     "rmdir",
     "set-location",
 ];
-const DIFFERENT_ON_WINDOWS: [&str; 10] = [
-    "find", "format", "hostname", "more", "mount", "ping", "sort", "time", "tree", "where",
+const DIFFERENT_ON_WINDOWS: [&str; 13] = [
+    "find", "format", "help", "hostname", "klist", "more", "mount", "ping", "sort", "sudo", "time",
+    "tree", "where",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

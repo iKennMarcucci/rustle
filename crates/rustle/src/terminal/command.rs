@@ -584,11 +584,16 @@ impl CommandLine {
 
     /// Takes a folder that was read, which may settle whether a command exists and what goes on from the text.
     ///
+    /// # Arguments
+    /// * `changed` - Whether it holds something else than before.
+    ///
     /// # Returns
-    /// How the suggestions waiting for it were asked for, `None` when nothing waits or the text is another one.
-    pub fn folder_arrived(&mut self) -> Option<bool> {
-        self.generation += 1;
-        let waiting = self.waiting.take()?;
+    /// How the suggestions waiting for it were asked for, `None` when nothing waits for it or the text is another one.
+    pub fn folder_arrived(&mut self, changed: bool) -> Option<bool> {
+        self.generation += u64::from(changed);
+        let waiting = self
+            .waiting
+            .take_if(|waiting| changed || waiting.explicit)?;
         self.arrived = self.wants_refresh(&waiting.text, waiting.cursor);
         self.arrived.then_some(waiting.explicit)
     }
@@ -1580,7 +1585,7 @@ mod tests {
             cursor: 6,
             explicit: true,
         });
-        assert_eq!(command.folder_arrived(), Some(true));
+        assert_eq!(command.folder_arrived(false), Some(true));
         command.suggest(&folder, &folder, true);
         assert_eq!(command.buffer().text(), "cat only.txt ");
         command.waiting = Some(Waiting {
@@ -1588,7 +1593,11 @@ mod tests {
             cursor: 6,
             explicit: true,
         });
-        assert_eq!(command.folder_arrived(), None, "the text is another one");
+        assert_eq!(
+            command.folder_arrived(true),
+            None,
+            "the text is another one"
+        );
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

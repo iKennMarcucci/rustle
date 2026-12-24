@@ -631,10 +631,11 @@ impl TerminalPane {
         cx.spawn(async move |this, cx| {
             while let Some(changed) = arrivals.next().await {
                 let followed = this.update(cx, |this, cx| {
-                    if changed {
-                        if let Some(explicit) = this.command.folder_arrived() {
-                            this.suggest(explicit, cx);
-                        }
+                    let waiting = this.command.folder_arrived(changed);
+                    if let Some(explicit) = waiting {
+                        this.suggest(explicit, cx);
+                    }
+                    if changed || waiting.is_some() {
                         cx.notify();
                     }
                 });

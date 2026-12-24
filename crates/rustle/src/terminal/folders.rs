@@ -21,6 +21,7 @@ const FRESH: Duration = Duration::from_secs(10);
 const RECENT: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_millis(4);
 const POLL: Duration = Duration::from_micros(500);
+const QUICK: Duration = Duration::from_micros(500);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Ask {
@@ -263,7 +264,10 @@ impl FileCache {
             self.shelf.read_aside(folder, arrivals.clone());
             let asked = Instant::now();
             while !remote && self.shelf.is_reading(folder) && asked.elapsed() < PATIENCE {
-                thread::sleep(POLL);
+                match asked.elapsed() < QUICK {
+                    true => thread::yield_now(),
+                    false => thread::sleep(POLL),
+                }
             }
         }
         if self.shelf.is_reading(folder) {
