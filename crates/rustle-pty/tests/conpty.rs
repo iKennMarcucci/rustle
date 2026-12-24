@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use rustle_core::color::Rgba;
 use rustle_pty::{
-    Capture, ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, can_pause,
-    capture, process_alive,
+    Capture, ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, can_pause, capture,
+    process_alive,
 };
 use rustle_term::{GridSize, Palette, Terminal};
 
