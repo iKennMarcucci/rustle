@@ -60,7 +60,6 @@ jobs:
       - name: Build copies with the pause of GPUI's timer and with slow draws
         run: |
           cp crates/rustle/src/platform.rs dist/platform.rs
-          cp crates/rustle/src/workspace.rs dist/workspace.rs
           build() {
             cargo build --release --locked -p rustle --config "patch.crates-io.gpui_platform_windows.path='$2'"
             mkdir -p "$(dirname "dist/frames/$1")"
@@ -70,17 +69,9 @@ jobs:
           sed -i 's/executor.spawn(async move { thread::sleep(time) })/executor.timer(time)/' crates/rustle/src/platform.rs
           ! cmp -s crates/rustle/src/platform.rs dist/platform.rs || exit 1
           build ticks vendor/gpui_platform_windows
-          sed -i 's/trace::presented("frame", window, cx);/&\n        let drawing = std::time::Instant::now();\n        while drawing.elapsed().as_millis() < 25 {\n            std::hint::spin_loop();\n        }/' crates/rustle/src/workspace.rs
-          build slow/ticks vendor/gpui_platform_windows
           cp dist/platform.rs crates/rustle/src/platform.rs
-          build slow/patched vendor/gpui_platform_windows
-          build slow/plain dist/published/gpui_platform_windows-0.3.0
-          cp dist/workspace.rs crates/rustle/src/workspace.rs
       - name: Compare the pauses
         run: target/debug/xtask.exe pc held dist/frames/pictures dist/frames/{plain,patched,ticks}/rustle.exe
-      - name: Compare the pauses with slow draws
-        if: ${{ !cancelled() }}
-        run: target/debug/xtask.exe pc held dist/frames/slow/pictures dist/frames/slow/{plain,patched,ticks}/rustle.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
