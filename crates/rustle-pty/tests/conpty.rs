@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use rustle_core::color::Rgba;
 use rustle_pty::{
-    Capture, ConsoleHost, PtyCallbacks, PtyHandle, PtySize, SpawnSpec, capture, process_alive,
+    Capture, ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, capture,
+    process_alive,
 };
 use rustle_term::{GridSize, Palette, Terminal};
 
@@ -22,6 +23,9 @@ const FLOOD_LINES: usize = 80_000;
 const INTERRUPTED: i32 = 0xC000_013A_u32.cast_signed();
 const ENDED_BY_RUSTLE: i32 = 1;
 const GRACE: Duration = Duration::from_secs(5);
+const ACCESS_DENIED: u32 = 5;
+const CREATE_NEW_CONSOLE: u32 = 0x10;
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 const HOST_FAREWELL: &str = "\u{1b}[?1004l\u{1b}[?9001l";
 
 struct Session {
@@ -169,6 +173,7 @@ fn probe_spec(words: &str) -> SpawnSpec {
 
 fn spec(program: &Path, args: &[&str]) -> SpawnSpec {
     SpawnSpec {
+        purpose: Purpose::Pane,
         program: program.to_path_buf(),
         argv0: None,
         args: args.iter().map(|arg| arg.to_string()).collect(),
@@ -215,6 +220,13 @@ fn run(words: &str) -> Session {
     start(probe_spec(words))
 }
 
+fn run_step(words: &str) -> Session {
+    start(SpawnSpec {
+        purpose: Purpose::JobStep,
+        ..probe_spec(words)
+    })
+}
+
 fn gone(pids: &[u32]) {
     wait_until(
         || !pids.iter().any(|pid| process_alive(*pid)),
@@ -251,11 +263,31 @@ fn five_megabytes_arrive_whole_before_the_exit_code() {
     let whole = text[from..].strip_prefix(expected.as_str());
     assert_eq!(whole, Some(HOST_FAREWELL), "{:?}", tail(&text));
     assert!(
-        at_exit + 64 * 1024 >= from + expected.len(),
-        "{at_exit} bytes were read when the exit code came"
+        at_exit >= from + expected.len(),
+        "{at_exit} bytes were delivered when the exit code came"
     );
     assert!(session.handle.has_exited());
     assert!(!session.handle.tree().alive());
+}
+
+#[test]
+fn the_exit_code_waits_for_a_slow_reader() {
+    bring_console_host();
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&shown);
+    let (sender, exited) = mpsc::channel();
+    let callbacks = PtyCallbacks {
+        output: Box::new(move |bytes, _| {
+            thread::sleep(Duration::from_millis(200));
+            sink.lock().unwrap().extend_from_slice(bytes);
+        }),
+        closed: Box::new(|| {}),
+        exited: Box::new(move |code| sender.send(code).unwrap()),
+    };
+    let _handle = PtyHandle::spawn(probe_spec("flood 20 4"), callbacks).unwrap();
+    assert_eq!(exited.recv_timeout(TIMEOUT), Ok(4));
+    let shown = String::from_utf8(shown.lock().unwrap().clone()).unwrap();
+    assert!(shown.contains("last byte"), "{shown:?}");
 }
 
 #[test]
@@ -352,7 +384,7 @@ fn typed_text_arrives_in_utf8() {
 
 #[test]
 fn killing_ends_a_tree_of_three_processes() {
-    let session = run("tree 2");
+    let session = run_step("tree 2");
     let pids = ["pid2", "pid1", "pid0"].map(|name| session.pid(name));
     let tree = session.handle.tree().clone();
     assert_eq!(pids[0], session.handle.pid());
@@ -372,7 +404,7 @@ fn killing_ends_a_tree_of_three_processes() {
 
 #[test]
 fn stopping_closes_every_program_that_listens() {
-    let session = run("tree 2");
+    let session = run_step("tree 2");
     let pids = ["pid2", "pid1", "pid0"].map(|name| session.pid(name));
     let started = Instant::now();
     session.handle.tree().terminate().unwrap();
@@ -385,7 +417,7 @@ fn stopping_closes_every_program_that_listens() {
 
 #[test]
 fn five_programs_that_ignore_the_close_are_killed_after_the_grace() {
-    let session = run("stubborn 4");
+    let session = run_step("stubborn 4");
     let first = session.pid("pid4");
     wait_until(
         || session.text().matches("pid0=").count() == 4,
@@ -408,7 +440,7 @@ fn five_programs_that_ignore_the_close_are_killed_after_the_grace() {
 
 #[test]
 fn a_paused_tree_prints_nothing_and_goes_on_when_resumed() {
-    let session = run("tree 2");
+    let session = run_step("tree 2");
     session.pid("pid0");
     session.wait_for("tick0");
     let ticks = |level: usize| session.text().matches(&format!("tick{level}")).count();
@@ -452,42 +484,83 @@ fn closing_while_the_program_prints_never_hangs() {
 }
 
 #[test]
-fn closing_ends_a_first_program_that_ignores_it() {
-    let session = run("stubborn 0");
-    let pid = session.pid("pid0");
+fn closing_ends_the_first_program_in_time_while_others_keep_the_host_busy() {
+    let session = run("stubborn 2");
+    let first = session.pid("pid2");
+    wait_until(
+        || session.text().matches("pid0=").count() == 2,
+        || session.text(),
+    );
     let Session {
         handle,
         closed,
         exited,
         ..
     } = session;
+    let started = Instant::now();
     drop(handle);
-    exited.recv_timeout(TIMEOUT).expect("the program went on");
+    let code = exited.recv_timeout(TIMEOUT).expect("the program went on");
+    assert_eq!(code, ENDED_BY_RUSTLE, "after {:?}", started.elapsed());
+    assert!(started.elapsed() < GRACE + Duration::from_secs(2));
+    assert!(!process_alive(first));
     closed.recv_timeout(TIMEOUT).expect("the output went on");
-    assert!(!process_alive(pid));
 }
 
 #[test]
-fn closing_leaves_programs_with_their_own_window_open() {
-    let mut wanted = probe_spec("sleep");
-    let window = format!(
-        "start \"\" /min \"{}\" {}& ping -n 60 127.0.0.1",
-        wanted.program.display(),
-        wanted.args.join(" ")
+fn closing_leaves_programs_with_their_own_window_open_except_a_connections() {
+    for (purpose, survives) in [
+        (Purpose::Pane, true),
+        (Purpose::JobStep, true),
+        (Purpose::Connection, false),
+    ] {
+        let session = start(SpawnSpec {
+            purpose,
+            ..probe_spec(&format!("child {CREATE_NEW_CONSOLE}"))
+        });
+        let (first, other) = (session.handle.pid(), session.pid("child"));
+        let Session {
+            handle,
+            closed,
+            exited,
+            ..
+        } = session;
+        drop(handle);
+        exited.recv_timeout(TIMEOUT).expect("the program went on");
+        closed.recv_timeout(TIMEOUT).expect("the output went on");
+        gone(&[first]);
+        if survives {
+            thread::sleep(Duration::from_millis(500));
+            assert!(process_alive(other), "{purpose:?} closed the other window");
+            probe::end(other);
+        }
+        gone(&[other]);
+    }
+}
+
+#[test]
+fn only_a_pane_leaves_its_programs_free_to_leave_the_job() {
+    probe::allow_leaving();
+    let words = format!("child {CREATE_BREAKAWAY_FROM_JOB}");
+    let pane = run(&words);
+    let child = pane.pid("child");
+    assert!(process_alive(child));
+    let tree = pane.handle.tree();
+    assert!(tree.contains(pane.handle.pid()) && !tree.contains(child));
+    assert_eq!(
+        tree.suspend().unwrap_err().kind(),
+        std::io::ErrorKind::Unsupported
     );
-    wanted.program = system32("cmd.exe");
-    wanted.args = ["/d", "/c", &window].map(str::to_string).into();
-    let session = start(wanted);
-    session.wait_for("127.0.0.1");
-    let tree = session.handle.tree().clone();
-    let first = session.handle.pid();
-    let Session { handle, exited, .. } = session;
-    drop(handle);
-    exited.recv_timeout(TIMEOUT).expect("cmd went on");
-    gone(&[first]);
-    assert!(tree.alive(), "the other window was closed too");
     tree.kill().unwrap();
-    wait_until(|| !tree.alive(), || "the window is open".to_string());
+    assert_eq!(pane.exit_code(), ENDED_BY_RUSTLE);
+    assert!(!tree.alive());
+    tree.kill().unwrap();
+    for purpose in [Purpose::JobStep, Purpose::Connection] {
+        let strict = start(SpawnSpec {
+            purpose,
+            ..probe_spec(&words)
+        });
+        assert_eq!(strict.pid("refused"), ACCESS_DENIED, "{purpose:?}");
+    }
 }
 
 fn system32(name: &str) -> PathBuf {

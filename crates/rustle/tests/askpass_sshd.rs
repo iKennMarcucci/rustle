@@ -17,7 +17,7 @@ use rustle_core::secret::{MemorySecrets, Secret, SecretError, SecretId, Service}
 use rustle_core::secret_worker::SecretWorker;
 use rustle_core::shell::encode_hex;
 use rustle_macos::{AskpassEndpoint, MacKeychain, descends_from, random_bytes};
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_remote::{
     Action, AskNote, Auth, Broker, BrokerConfig, BrokerEvent, CommandOptions, ConnectionId, Dialog,
     DialogAnswer, Expected, Host, HostUid, Phase, QUIET_MS, Refusal, Registration, ReleaseFailure,
@@ -530,6 +530,7 @@ impl Harness {
         let (exited, exit) = mpsc::channel();
         let pty = PtyHandle::spawn(
             SpawnSpec {
+                purpose: Purpose::Connection,
                 program,
                 argv0: None,
                 args,

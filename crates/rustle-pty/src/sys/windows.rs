@@ -5,27 +5,27 @@ mod job;
 mod launch;
 
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Read};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use windows_sys::Win32::Foundation::{
     HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FlushFileBuffers, SYNCHRONIZE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FlushFileBuffers, ReadFile, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, GetExitCodeProcess, INFINITE, OpenProcess, TerminateProcess,
+    CREATE_NO_WINDOW, GetExitCodeProcess, GetProcessId, INFINITE, OpenProcess, TerminateProcess,
     WaitForSingleObject,
 };
 
-use crate::{Capture, PtyHandle, PtySize, SpawnSpec};
+use crate::{Capture, PtyHandle, PtySize, Purpose, SpawnSpec};
 use host::PseudoConsole;
 use job::{Job, Paused};
 use launch::{Attributes, Launch, Started, environment_block};
@@ -49,7 +49,7 @@ pub struct ProcessTree(Arc<Tree>);
 
 #[derive(Debug)]
 struct Tree {
-    job: Job,
+    job: Option<Job>,
     leader: OwnedHandle,
     console: Mutex<Option<PseudoConsole>>,
     paused: Mutex<Vec<Paused>>,
@@ -60,14 +60,25 @@ pub(crate) struct Console {
     host: ConsoleHost,
 }
 
+#[derive(Debug, Default)]
+struct Delivery {
+    steps: Mutex<u64>,
+    changed: Condvar,
+}
+
+pub(crate) struct Reader {
+    pipe: File,
+    delivery: Arc<Delivery>,
+}
+
 pub(crate) struct Child {
     process: OwnedHandle,
-    output: Option<File>,
+    output: Option<(File, Arc<Delivery>)>,
 }
 
 pub(crate) struct Spawned {
     pub(crate) console: Console,
-    pub(crate) reader: File,
+    pub(crate) reader: Reader,
     pub(crate) writer: File,
     pub(crate) child: Child,
     pub(crate) pid: u32,
@@ -94,13 +105,17 @@ impl ProcessTree {
     /// Gathers a started program and what it will start.
     ///
     /// # Arguments
-    /// * `job` - The job object the program is in.
+    /// * `job` - The job object the program is in; a pane's has none.
     /// * `started` - The program.
     /// * `console` - Its pseudoconsole, if it has one.
     ///
     /// # Errors
     /// Returns the Windows error when the process handle cannot be duplicated.
-    fn new(job: Job, started: &Started, console: Option<PseudoConsole>) -> io::Result<Self> {
+    fn new(
+        job: Option<Job>,
+        started: &Started,
+        console: Option<PseudoConsole>,
+    ) -> io::Result<Self> {
         Ok(Self(Arc::new(Tree {
             job,
             leader: started.process.try_clone()?,
@@ -112,9 +127,10 @@ impl ProcessTree {
     /// Stops every process of the tree until it is resumed or Rustle ends.
     ///
     /// # Errors
-    /// Returns `Unsupported` when this Windows cannot pause processes, else the Windows error.
+    /// Returns `Unsupported` for a pane and when this Windows cannot pause processes, else the Windows error.
     pub fn suspend(&self) -> io::Result<()> {
-        self.0.job.pause(&mut locked(&self.0.paused))
+        let job = self.0.job.as_ref().ok_or(io::ErrorKind::Unsupported)?;
+        job.pause(&mut locked(&self.0.paused))
     }
 
     /// Continues every process of the tree.
@@ -139,37 +155,43 @@ impl ProcessTree {
     /// Closes the tree's console, then ends its first program if it is still there after five seconds.
     ///
     /// # Errors
-    /// Returns the Windows error when the process handle cannot be duplicated.
+    /// Returns the Windows error when the thread that waits cannot start.
     pub fn hang_up(&self) -> io::Result<()> {
         self.terminate()?;
-        let leader = self.0.leader.try_clone()?;
-        if wait(&leader, 0) {
+        if wait(&self.0.leader, 0) {
             return Ok(());
         }
+        let tree = self.clone();
         thread::Builder::new()
             .name("rustle-pty-close".to_string())
             .spawn(move || {
-                if !wait(&leader, CLOSE_GRACE_MS) {
-                    unsafe { TerminateProcess(leader.as_raw_handle(), ENDED_BY_RUSTLE) };
+                if !wait(&tree.0.leader, CLOSE_GRACE_MS) {
+                    let _ = end(&tree.0.leader);
                 }
             })
             .map(|_| ())
     }
 
-    /// Ends every process of the tree at once.
+    /// Ends every process of the tree at once, of a pane only its first program.
     ///
     /// # Errors
     /// Returns the Windows error; a tree that is gone is not an error.
     pub fn kill(&self) -> io::Result<()> {
-        self.0.job.end(ENDED_BY_RUSTLE)
+        match &self.0.job {
+            Some(job) => job.end(ENDED_BY_RUSTLE),
+            None => end(&self.0.leader),
+        }
     }
 
-    /// Tells whether the tree still has a process.
+    /// Tells whether the tree still has a process, of a pane whether its first program runs.
     ///
     /// # Returns
     /// True while one is left.
     pub fn alive(&self) -> bool {
-        self.0.job.active()
+        match &self.0.job {
+            Some(job) => job.active(),
+            None => !wait(&self.0.leader, 0),
+        }
     }
 
     /// Tells whether a process belongs to the tree.
@@ -178,9 +200,12 @@ impl ProcessTree {
     /// * `pid` - The process.
     ///
     /// # Returns
-    /// True when it is in the tree's job object.
+    /// True when it is in the tree's job object or, in a pane, its first program.
     pub fn contains(&self, pid: u32) -> bool {
-        self.0.job.contains(pid)
+        match &self.0.job {
+            Some(job) => job.contains(pid),
+            None => pid == unsafe { GetProcessId(self.0.leader.as_raw_handle()) },
+        }
     }
 }
 
@@ -206,8 +231,57 @@ impl Drop for Console {
     }
 }
 
+impl Delivery {
+    /// Notes that output is about to leave the pipe.
+    fn begin(&self) {
+        *locked(&self.steps) |= 1;
+    }
+
+    /// Notes that everything read so far was delivered.
+    fn finish(&self) {
+        let mut steps = locked(&self.steps);
+        *steps += *steps % 2;
+        self.changed.notify_all();
+    }
+
+    /// Waits until the output that has left the pipe is delivered.
+    fn wait(&self) {
+        let mut steps = locked(&self.steps);
+        let now = *steps;
+        while *steps == now && now % 2 == 1 {
+            steps = self
+                .changed
+                .wait(steps)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl Read for Reader {
+    /// Reads output, which counts as delivered when the next read begins.
+    ///
+    /// # Arguments
+    /// * `buffer` - Where the output goes.
+    ///
+    /// # Returns
+    /// How many bytes came; 0 once every program and the host let go of the console.
+    ///
+    /// # Errors
+    /// Returns the Windows error.
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.delivery.finish();
+        wait_for_data(&self.pipe);
+        self.delivery.begin();
+        let count = self.pipe.read(buffer);
+        if !matches!(count, Ok(1..)) {
+            self.delivery.finish();
+        }
+        count
+    }
+}
+
 impl Child {
-    /// Waits for the program to end and for its output to be read.
+    /// Waits for the program to end and for its output to be delivered.
     ///
     /// # Returns
     /// Its exit code, negative for the codes Windows gives crashed programs, or -1 when unknown.
@@ -215,8 +289,9 @@ impl Child {
         if !wait(&self.process, INFINITE) {
             return UNKNOWN_EXIT;
         }
-        if let Some(output) = self.output.take() {
+        if let Some((output, delivery)) = self.output.take() {
             unsafe { FlushFileBuffers(output.as_raw_handle()) };
+            delivery.wait();
         }
         self.exit_code()
     }
@@ -245,10 +320,10 @@ impl Child {
     }
 }
 
-/// Starts a program on a new pseudoconsole, inside a job object of its own.
+/// Starts a program on a new pseudoconsole, inside a job object of its own unless it is a pane's.
 ///
 /// # Arguments
-/// * `spec` - Program, arguments, environment, working directory and initial size.
+/// * `spec` - What it is for, program, arguments, environment, working directory and initial size.
 ///
 /// # Returns
 /// The console, both directions of its stream, the program and its process tree.
@@ -268,7 +343,11 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
     let (reader, output) = pipe()?;
     let console = PseudoConsole::create(spec.size, &input, &output)?;
     drop(input);
-    let job = Job::create(false)?;
+    let job = match spec.purpose {
+        Purpose::Pane => None,
+        Purpose::JobStep => Some(Job::create(false)?),
+        Purpose::Connection => Some(Job::create(true)?),
+    };
     let started = Launch {
         program: &program,
         args: &spec.args,
@@ -279,23 +358,27 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
     }
     .start(&Attributes {
         console: Some(&console),
-        job: &job,
+        job: job.as_ref(),
         handles: &[],
     })?;
     console.release();
     let host = console.host();
     let tree = ProcessTree::new(job, &started, Some(console))?;
+    let delivery = Arc::new(Delivery::default());
     Ok(Spawned {
         console: Console {
             tree: tree.clone(),
             host,
         },
-        reader,
+        reader: Reader {
+            pipe: reader,
+            delivery: Arc::clone(&delivery),
+        },
         writer,
         pid: started.pid,
         child: Child {
             process: started.process,
-            output: Some(output),
+            output: Some((output, delivery)),
         },
         tree,
     })
@@ -348,12 +431,12 @@ pub(crate) fn spawn_hidden(request: &Capture<'_>) -> io::Result<Hidden> {
     }
     .start(&Attributes {
         console: None,
-        job: &job,
+        job: Some(&job),
         handles: &[nothing.as_raw_handle(), sink.as_raw_handle()],
     })?;
     Ok(Hidden {
         output,
-        tree: ProcessTree::new(job, &started, None)?,
+        tree: ProcessTree::new(Some(job), &started, None)?,
         child: Child {
             process: started.process,
             output: None,
@@ -405,6 +488,23 @@ fn pipe() -> io::Result<(File, File)> {
     Ok((File::from(owned(read)?), File::from(owned(write)?)))
 }
 
+/// Waits until a pipe has something to read or its other end is closed.
+///
+/// # Arguments
+/// * `pipe` - The pipe's reading end.
+fn wait_for_data(pipe: &File) {
+    let (mut nothing, mut count) = (0, 0);
+    unsafe {
+        ReadFile(
+            pipe.as_raw_handle(),
+            &mut nothing,
+            0,
+            &mut count,
+            ptr::null_mut(),
+        )
+    };
+}
+
 /// Lets the next program inherit a file.
 ///
 /// # Arguments
@@ -444,6 +544,23 @@ fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
         return Err(io::Error::last_os_error());
     }
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+}
+
+/// Ends one process at once.
+///
+/// # Arguments
+/// * `process` - The process.
+///
+/// # Errors
+/// Returns the Windows error; a process that has ended is not an error.
+fn end(process: &OwnedHandle) -> io::Result<()> {
+    let ended = wait(process, 0)
+        || unsafe { TerminateProcess(process.as_raw_handle(), ENDED_BY_RUSTLE) } != 0;
+    if ended {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// Waits for a process to end.

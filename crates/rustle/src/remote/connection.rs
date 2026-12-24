@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_term::{GridSize, Palette, SharedTerminal, Terminal};
 
 use crate::jobs::live::Notice;
@@ -367,6 +367,7 @@ impl Link {
             .lock()
             .begin_process_block(&attempt.title, &attempt.cwd.to_string_lossy());
         let spec = SpawnSpec {
+            purpose: Purpose::Connection,
             program: attempt.program.clone(),
             argv0: None,
             args: attempt.args,

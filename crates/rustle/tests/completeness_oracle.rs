@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_shell::{Dialect, analyze};
 
 const CORPUS: &str = include_str!("../../rustle-shell/tests/fixtures/completeness.txt");
@@ -66,6 +66,7 @@ fn complete_in(program: &str, text: &str, home: &Path) -> bool {
     let sink = Arc::clone(&output);
     let pty = PtyHandle::spawn(
         SpawnSpec {
+            purpose: Purpose::Pane,
             program: PathBuf::from(program),
             argv0: None,
             args: args.iter().map(|arg| arg.to_string()).collect(),
