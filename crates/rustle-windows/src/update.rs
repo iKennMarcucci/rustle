@@ -158,8 +158,19 @@ mod tests {
             Feed::new("", "", place).fetch(None).err(),
             Some(Problem::FeedUnreadable)
         );
+        let asset = Asset {
+            name: String::new(),
+            url: String::new(),
+            size: 0,
+            sha256: None,
+        };
+        assert_eq!(
+            Download.download(&asset, place, &AtomicBool::new(false)),
+            Err(Problem::DownloadFailed)
+        );
         assert_eq!(Download.received(place), 0);
         assert!(Verify::new("", place).is_none());
+        assert_eq!(Verify.image(place, &asset), Err(Problem::BadSignature));
         assert_eq!(
             Verify.stage(place, &version, &version, place),
             Err(Problem::BadSignature)
