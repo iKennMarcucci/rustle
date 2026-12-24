@@ -1040,10 +1040,7 @@ impl TerminalPane {
             .clone()
             .filter(|folder| folder.is_dir())
             .unwrap_or_else(home_dir);
-        let fresh = session_environment();
-        let clear_env = fresh.is_some();
-        let mut env = fresh.unwrap_or_default();
-        env.extend(session_env(&cwd));
+        let mut env = session_env(&cwd);
         if std::env::var_os(TEST_SHELL_VARIABLE).is_some_and(|value| value == "1") {
             shield_user_files(&mut shell, &mut env, &app_dirs().state);
         }
@@ -1060,7 +1057,7 @@ impl TerminalPane {
                 .chain(INTEGRATION_VARIABLES.iter())
                 .map(|name| name.to_string())
                 .collect(),
-            clear_env,
+            clear_env: false,
             size: pty_size(size),
         };
         if shell.kind.integrated() {
@@ -1090,9 +1087,14 @@ impl TerminalPane {
         self.status = PaneStatus::Running;
         self.command.shell_started();
         self.arm_grace(CommandLine::startup_grace(), cx);
-        let starting = cx
-            .background_executor()
-            .spawn(async move { PtyHandle::spawn(spec, callbacks) });
+        let starting = cx.background_executor().spawn(async move {
+            if let Some(mut fresh) = session_environment() {
+                fresh.append(&mut spec.env);
+                spec.env = fresh;
+                spec.clear_env = true;
+            }
+            PtyHandle::spawn(spec, callbacks)
+        });
         self.launch = Some(cx.spawn(async move |this, cx| {
             let started = starting.await;
             this.update(cx, |this, cx| this.launched(started, size, cx))

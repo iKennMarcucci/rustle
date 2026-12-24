@@ -14,7 +14,6 @@ use rustle_core::settings::LimitSettings;
 use rustle_session::{
     DeleteReport, SessionState, SessionSummary, SessionUid, StoreError, Tracker, Usage,
 };
-use rustle_shell::ShellCatalog;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
 use rustle_ui::input::TextInput;
@@ -30,7 +29,7 @@ use crate::platform::PLATFORM;
 use crate::purge;
 use crate::recorder::{Recorder, now_ms};
 use crate::settings::SettingsCenter;
-use crate::shells::{missing_entries, shell_catalog};
+use crate::shells::{Shells, missing_entries, shell_catalog};
 
 const RENAME_CONTEXT: &str = "SessionRename";
 const RELOAD_DELAY: Duration = Duration::from_millis(500);
@@ -66,7 +65,7 @@ pub(super) struct History {
     reload: Option<Task<()>>,
     reload_pending: bool,
     row_menu: Option<(RowRef, Point<Pixels>)>,
-    add_menu: Option<(Point<Pixels>, ShellCatalog)>,
+    add_menu: Option<Point<Pixels>>,
     renaming: Option<Rename>,
     confirm: Option<Confirm>,
     modal_focus: FocusHandle,
@@ -328,7 +327,8 @@ impl Workspace {
     /// * `position` - Where the menu opens, in window coordinates.
     /// * `cx` - The view's context.
     pub(super) fn open_add_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.history.add_menu = Some((position, shell_catalog(cx)));
+        Shells::refresh(cx);
+        self.history.add_menu = Some(position);
         cx.notify();
     }
 
@@ -627,7 +627,14 @@ impl Workspace {
                     Ok(Ok(Some(restored))) if restored.summary.host.is_some() => {
                         this.resume_link(restored, window, cx)
                     }
-                    Ok(Ok(Some(restored))) => this.resume_session(restored, window, cx),
+                    Ok(Ok(Some(restored))) => {
+                        Shells::refresh(cx);
+                        this.with_shells(
+                            move |this, window, cx| this.resume_session(restored, window, cx),
+                            window,
+                            cx,
+                        );
+                    }
                     _ => {
                         let message = cx.tr(Text::OpenFailed);
                         this.toasts
@@ -781,12 +788,12 @@ impl Workspace {
     /// Lists what the add button's menu offers: a session with each shell, and an incognito one.
     ///
     /// # Arguments
-    /// * `catalog` - The shells found when the menu opened.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The entries, with a shell that is not installed and where to get it.
-    fn add_entries(&self, catalog: &ShellCatalog, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+    fn add_entries(&self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+        let catalog = shell_catalog(cx);
         let mut entries = vec![MenuEntry::Action(
             MenuAction::new(cx.tr(Text::NewSession), |window, cx| {
                 window.dispatch_action(Box::new(NewSession), cx)
@@ -802,7 +809,7 @@ impl Workspace {
                 move |this, window, cx| this.open_session(shell.clone(), false, window, cx),
             )));
         }
-        entries.extend(missing_entries(catalog, cx));
+        entries.extend(missing_entries(&catalog, cx));
         entries.push(MenuEntry::Action(
             MenuAction::new(cx.tr(Text::NewIncognitoSession), |window, cx| {
                 window.dispatch_action(Box::new(NewIncognitoSession), cx)
@@ -838,9 +845,9 @@ impl Workspace {
                 .into_any_element(),
             );
         }
-        if let Some((position, catalog)) = &self.history.add_menu {
+        if let Some(position) = self.history.add_menu {
             let entity = cx.entity().downgrade();
-            let entries = self.add_entries(catalog, cx);
+            let entries = self.add_entries(cx);
             overlays.push(
                 PopoverMenu::new("session-add-menu", entries, move |_, cx| {
                     entity
@@ -850,7 +857,7 @@ impl Workspace {
                         })
                         .ok();
                 })
-                .at(*position)
+                .at(position)
                 .into_any_element(),
             );
         }

@@ -23,7 +23,6 @@ use rustle_core::metrics::{font_size, font_weight, spacing};
 use rustle_core::path_style;
 use rustle_core::settings::{CursorStyle, SettingChange};
 use rustle_core::theme::{Appearance, ThemeMode};
-use rustle_shell::ShellCatalog;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
 use rustle_ui::caption::CaptionButtons;
 use rustle_ui::icon::Icon;
@@ -40,7 +39,7 @@ use crate::actions::{
 use crate::chrome::{TITLEBAR_HEIGHT, drag_area, title_insets, traffic_light_position};
 use crate::platform::{PLATFORM, home_dir};
 use crate::settings::SettingsCenter;
-use crate::shells::shell_catalog;
+use crate::shells::Shells;
 use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
 
@@ -306,7 +305,6 @@ pub struct SettingsView {
     scroll: ScrollHandle,
     font_menu: Option<font::FontMenu>,
     theme_menu: Option<Appearance>,
-    shells: ShellCatalog,
     shell_menu: bool,
     editor: Option<theme_editor::ThemeEditor>,
     deleting: Option<StoredTheme>,
@@ -337,7 +335,7 @@ impl SettingsView {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     SettingsCenter::reread(cx);
-                    this.shells = shell_catalog(cx);
+                    Shells::refresh(cx);
                 } else {
                     this.stop_recording(cx);
                 }
@@ -349,11 +347,11 @@ impl SettingsView {
                 this.retitle_limit_fields(cx);
             }),
             cx.observe_global::<SettingsCenter>(|this, cx| {
-                this.shells = this.shells.prefer(&SettingsCenter::get(cx).shell.default);
                 this.sync_limit_fields(cx);
                 cx.notify();
             }),
             cx.observe_global::<UpdateCenter>(|_, cx| cx.notify()),
+            cx.observe_global::<Shells>(|_, cx| cx.notify()),
             cx.on_release(|_, cx| set_theme_preview(cx, None)),
         ];
         let focus = cx.focus_handle();
@@ -364,7 +362,6 @@ impl SettingsView {
             scroll: ScrollHandle::new(),
             font_menu: None,
             theme_menu: None,
-            shells: shell_catalog(cx),
             shell_menu: false,
             editor: None,
             deleting: None,

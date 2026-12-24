@@ -59,17 +59,6 @@ impl ShellCatalog {
         Self { shells, preferred }
     }
 
-    /// Changes the shell new sessions run.
-    ///
-    /// # Arguments
-    /// * `preferred` - The id chosen, as in `new`.
-    ///
-    /// # Returns
-    /// The same shells.
-    pub fn prefer(&self, preferred: &str) -> Self {
-        Self::new(self.shells.clone(), preferred)
-    }
-
     /// Returns every shell found.
     ///
     /// # Returns
@@ -141,7 +130,8 @@ mod tests {
             assert_eq!(ids(&first), ["cmd", "git-bash"]);
         }
         assert_eq!(chosen.shells(), shells);
-        assert_eq!(chosen.prefer("git-bash").preferred().id, "git-bash");
+        let changed = ShellCatalog::new(shells, "git-bash");
+        assert_eq!(changed.preferred().id, "git-bash");
     }
 
     #[test]
