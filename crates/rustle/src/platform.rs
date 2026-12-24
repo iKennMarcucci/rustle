@@ -41,6 +41,14 @@ mod system {
         AppDirs::macos(&rustle_pty::home_dir())
     }
 
+    /// Tells whether this copy runs with administrator rights, which macOS apps never do.
+    ///
+    /// # Returns
+    /// False.
+    pub fn is_elevated() -> bool {
+        false
+    }
+
     /// Lists the shells a session can run.
     ///
     /// # Returns
@@ -110,8 +118,8 @@ mod system {
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
         Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, app_dirs as system_dirs,
         askpass_helper, base_environment, choose_file, command_name, create_private_file,
-        create_private_folder, family_installed, host_name, monospaced_families, process_started,
-        random_bytes, run_as_helper, shells, system_name,
+        create_private_folder, family_installed, host_name, is_elevated, monospaced_families,
+        process_started, random_bytes, run_as_helper, shells, system_name,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;

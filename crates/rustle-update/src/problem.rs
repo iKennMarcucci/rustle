@@ -70,6 +70,7 @@ mod tests {
     use std::collections::HashSet;
 
     use rustle_core::i18n::{Language, text};
+    use rustle_core::platform::Platform;
 
     use super::*;
     use crate::eligibility::Reason;
@@ -82,7 +83,10 @@ mod tests {
             .chain(Reason::ALL.into_iter().map(Reason::text))
             .collect();
         for language in Language::ALL {
-            let shown: HashSet<&str> = keys.iter().map(|key| text(language, *key)).collect();
+            let shown: HashSet<&str> = keys
+                .iter()
+                .map(|key| text(Platform::MacOs, language, *key))
+                .collect();
             assert_eq!(shown.len(), keys.len(), "{language:?}");
         }
     }

@@ -5,6 +5,7 @@ use gpui::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, spacing, terminal_font};
+use rustle_core::platform::Platform;
 use rustle_core::secret::Secret;
 use rustle_remote::{
     Action, AskNote, ConnectionId, Dialog, DialogAnswer, Phase, ReleaseFailure, SecretKind,
@@ -17,6 +18,7 @@ use rustle_ui::switch::Switch;
 
 use super::Workspace;
 use super::remotes::{LinkKey, LinkState};
+use crate::platform::PLATFORM;
 use crate::remote::center::HostCenter;
 
 const DIALOG_CONTEXT: &str = "SshDialog";
@@ -52,6 +54,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 /// Says why a secret is asked although one is saved, or that the last answer failed.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `note` - The machine's note.
 /// * `release` - Why the saved secret could not be read, if that is why it asks.
@@ -59,21 +62,32 @@ pub fn bindings() -> Vec<KeyBinding> {
 /// # Returns
 /// The lines to show above the field, most specific first.
 pub(super) fn ask_notes(
+    platform: Platform,
     language: Language,
     note: AskNote,
     release: Option<ReleaseFailure>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     match release {
-        Some(ReleaseFailure::Missing) => lines.push(text(language, Text::SavedMissing).to_string()),
+        Some(ReleaseFailure::Missing) => {
+            lines.push(text(platform, language, Text::SavedMissing).to_string())
+        }
         Some(ReleaseFailure::Keychain(error)) => {
-            lines.push(format::keychain_failure(language, &error.message(language)));
+            lines.push(format::keychain_failure(
+                platform,
+                language,
+                &error.message(platform, language),
+            ));
         }
         None => {}
     }
     match note {
-        AskNote::SavedRejected => lines.push(text(language, Text::SavedNotAccepted).to_string()),
-        AskNote::TryAgain => lines.push(text(language, Text::AnswerNotAccepted).to_string()),
+        AskNote::SavedRejected => {
+            lines.push(text(platform, language, Text::SavedNotAccepted).to_string())
+        }
+        AskNote::TryAgain => {
+            lines.push(text(platform, language, Text::AnswerNotAccepted).to_string())
+        }
         AskNote::None => {}
     }
     lines
@@ -395,7 +409,7 @@ impl Workspace {
                     *kind == SecretKind::Passphrase,
                     &link.name_of(*host),
                 );
-                let notes = ask_notes(language, *note, pending.dialog.release);
+                let notes = ask_notes(PLATFORM, language, *note, pending.dialog.release);
                 let label = if *note == AskNote::SavedRejected {
                     Text::ReplaceSaved
                 } else {
@@ -601,9 +615,10 @@ mod tests {
 
     #[test]
     fn notes_say_why_a_saved_secret_was_not_used() {
-        assert!(ask_notes(Language::En, AskNote::None, None).is_empty());
+        assert!(ask_notes(Platform::MacOs, Language::En, AskNote::None, None).is_empty());
         assert_eq!(
             ask_notes(
+                Platform::MacOs,
                 Language::En,
                 AskNote::SavedRejected,
                 Some(ReleaseFailure::Keychain(SecretError::Denied))
@@ -615,6 +630,7 @@ mod tests {
         );
         assert_eq!(
             ask_notes(
+                Platform::MacOs,
                 Language::Es,
                 AskNote::TryAgain,
                 Some(ReleaseFailure::Missing)
@@ -623,6 +639,15 @@ mod tests {
                 "El secreto guardado ya no está en el Llavero".to_string(),
                 "No fue aceptado — inténtalo de nuevo".to_string()
             ]
+        );
+        assert_eq!(
+            ask_notes(
+                Platform::Windows,
+                Language::En,
+                AskNote::None,
+                Some(ReleaseFailure::Keychain(SecretError::Unavailable))
+            ),
+            ["Credential Manager: Credential Manager is not available"]
         );
         assert!(save_by_default(AskNote::None, true));
         assert!(save_by_default(AskNote::SavedRejected, false));

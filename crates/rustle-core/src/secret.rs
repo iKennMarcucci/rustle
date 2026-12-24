@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{Ordering, compiler_fence};
 
 use crate::i18n::Language;
+use crate::platform::Platform;
 use crate::ports::SecretStore;
 
 pub const MAX_SECRET_BYTES: usize = 4096;
@@ -227,20 +228,29 @@ impl SecretError {
     /// Explains the failure to the user.
     ///
     /// # Arguments
+    /// * `platform` - The system the text is shown on.
     /// * `language` - The display language.
     ///
     /// # Returns
     /// One short sentence.
-    pub fn message(self, language: Language) -> String {
+    pub fn message(self, platform: Platform, language: Language) -> String {
+        let (the_store, start, store) = match platform {
+            Platform::MacOs => ("the Keychain", "The Keychain", "Llavero"),
+            Platform::Windows => (
+                "Credential Manager",
+                "Credential Manager",
+                "Administrador de credenciales",
+            ),
+        };
         match (self, language) {
-            (SecretError::Denied, Language::En) => "Access to the Keychain was denied".into(),
-            (SecretError::Denied, Language::Es) => "Se negó el acceso al Llavero".into(),
-            (SecretError::Unavailable, Language::En) => "The Keychain is not available".into(),
-            (SecretError::Unavailable, Language::Es) => "El Llavero no está disponible".into(),
+            (SecretError::Denied, Language::En) => format!("Access to {the_store} was denied"),
+            (SecretError::Denied, Language::Es) => format!("Se negó el acceso al {store}"),
+            (SecretError::Unavailable, Language::En) => format!("{start} is not available"),
+            (SecretError::Unavailable, Language::Es) => format!("El {store} no está disponible"),
             (SecretError::Invalid, Language::En) => "The saved secret is damaged".into(),
             (SecretError::Invalid, Language::Es) => "El secreto guardado está dañado".into(),
-            (SecretError::Failed(code), Language::En) => format!("The Keychain failed ({code})"),
-            (SecretError::Failed(code), Language::Es) => format!("El Llavero falló ({code})"),
+            (SecretError::Failed(code), Language::En) => format!("{start} failed ({code})"),
+            (SecretError::Failed(code), Language::Es) => format!("El {store} falló ({code})"),
         }
     }
 }
@@ -254,7 +264,7 @@ impl fmt::Display for SecretError {
     /// # Errors
     /// Propagates formatter errors.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message(Language::En))
+        write!(f, "secret store: {self:?}")
     }
 }
 
@@ -496,12 +506,12 @@ mod tests {
                 SecretError::Invalid,
                 SecretError::Failed(-1),
             ] {
-                assert!(!error.message(language).is_empty());
+                assert!(!error.message(Platform::MacOs, language).is_empty());
             }
         }
         assert_ne!(
-            SecretError::Denied.message(Language::En),
-            SecretError::Denied.message(Language::Es)
+            SecretError::Denied.message(Platform::MacOs, Language::En),
+            SecretError::Denied.message(Platform::MacOs, Language::Es)
         );
     }
 }

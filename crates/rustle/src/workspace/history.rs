@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, AppContext, Context, Div, ElementId, Entity, FocusHandle, Focusable,
-    FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    Stateful, Styled, Subscription, Task, Window, actions, div, prelude::*, px, relative,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    Focusable, FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Point, Stateful, Styled, Subscription, Task, Window, actions, div, prelude::*, px,
+    relative,
 };
 use rustle_core::format;
 use rustle_core::i18n::Text;
@@ -25,6 +26,7 @@ use super::runs::AfterStop;
 use super::{Session, Workspace, recording_uid};
 use crate::actions::{NewIncognitoSession, NewSession};
 use crate::limits::session_retention;
+use crate::platform::PLATFORM;
 use crate::purge;
 use crate::recorder::{Recorder, now_ms};
 use crate::settings::SettingsCenter;
@@ -717,7 +719,7 @@ impl Workspace {
                     cx.quit();
                     return;
                 }
-                let message = purge::describe(cx.language(), &report).join("\n");
+                let message = purge::describe(PLATFORM, cx.language(), &report).join("\n");
                 this.toasts
                     .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));
                 cx.notify();
@@ -796,6 +798,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::SessionOptions))
                 .at(position)
                 .into_any_element(),
             );
@@ -827,6 +830,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::NewSessionOptions))
                 .at(position)
                 .into_any_element(),
             );
@@ -863,7 +867,7 @@ impl Workspace {
                 let (count, bytes) = closed_totals(&self.history.summaries);
                 (
                     Text::DeleteAllTitle,
-                    format::delete_all_body(language, count, bytes),
+                    format::delete_all_body(PLATFORM, language, count, bytes),
                     Text::Delete,
                 )
             }
@@ -1172,9 +1176,9 @@ impl Workspace {
     fn more_button(&self, id: ElementId, row: RowRef, cx: &Context<Self>) -> IconButton {
         IconButton::new(id, Icon::More, cx.tr(Text::SessionOptions))
             .size(ButtonSize::Small)
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_row_menu(row, window.mouse_position(), cx);
+                this.open_row_menu(row, event.position(), cx);
             }))
     }
 

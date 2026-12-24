@@ -17,16 +17,20 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Axis, Context, DragMoveEvent, Entity,
-    FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, ParentElement, Pixels, Render,
-    SharedString, Styled, Subscription, Task, Window, WindowBounds, div, prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent,
+    Entity, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent,
+    ParentElement, Pixels, Render, SharedString, Styled, Subscription, Task, Window, WindowBounds,
+    div, prelude::*, px, relative,
 };
 use rustle_alias::Alias;
 use rustle_core::config::{Frame, SavedWindow, WindowState};
 use rustle_core::format;
 use rustle_core::i18n::Text;
 use rustle_core::ids::{IdAllocator, SessionId};
-use rustle_core::metrics::{CubicBezier, Motion, font_size, font_weight, size, spacing};
+use rustle_core::metrics::{
+    CubicBezier, Motion, TitleInsets, font_size, font_weight, size, spacing,
+};
+use rustle_core::platform::Platform;
 use rustle_jobs::RunUid;
 use rustle_session::{
     Branch, CloseOutcome, Direction, PaneKey, PaneNode, PaneRecord, PaneTree, RESTORED_LINES,
@@ -36,23 +40,29 @@ use rustle_session::{
 use rustle_shell::runs_remote;
 use rustle_term::Block;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, PressKeepsFocus};
+use rustle_ui::caption::CaptionButtons;
 use rustle_ui::icon::Icon;
 use rustle_ui::input::{InputEvent, TextInput};
 use rustle_ui::layout::{ResizeDrag, ResizeHandle, clamp_panel};
 use rustle_ui::list::{EmptyState, Status, TabSpec, TabStrip};
-use rustle_ui::overlay::{ToastKind, ToastStack, toast_stack};
+use rustle_ui::overlay::{ToastKind, ToastStack, dialog_has_keyboard, toast_stack};
 use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appearance};
 use rustle_update::UpdateState;
 
 use crate::actions::{
-    ClosePane, CloseSession, CloseWindow, Minimize, NewIncognitoSession, NewSession, Quit,
-    ResetAllData, SelectPaneAbove, SelectPaneBelow, SelectPaneLeft, SelectPaneRight, ShowAlias,
-    ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleSidebar,
+    ClosePane, CloseSession, CloseWindow, Minimize, NewIncognitoSession, NewSession, OpenAppMenu,
+    Quit, ResetAllData, SelectPaneAbove, SelectPaneBelow, SelectPaneLeft, SelectPaneRight,
+    ShowAlias, ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleFullScreen,
+    ToggleSidebar,
 };
 use crate::aliases::AliasBook;
-use crate::chrome::{TITLEBAR_HEIGHT, drag_area};
+use crate::chrome::{
+    TITLEBAR_HEIGHT, administrator_mark, drag_area, sidebar_beside_captions, title_insets,
+    title_text,
+};
 use crate::jobs::center::JobCenter;
-use crate::platform::TITLE_INSETS;
+use crate::menu::MenuButton;
+use crate::platform::is_elevated;
 use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
@@ -77,6 +87,7 @@ const MIN_PANE_HEIGHT: f32 = 80.0;
 const INACTIVE_SCRIM: f32 = 0.35;
 const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(400);
 const WINDOW_SAVE_DELAY: Duration = Duration::from_millis(500);
+const MINIMIZED_X: f32 = -32_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
@@ -304,6 +315,7 @@ fn split_drag_id(path: &[Branch]) -> SharedString {
 
 pub struct Workspace {
     focus: FocusHandle,
+    sidebar_focus: FocusHandle,
     ids: IdAllocator,
     sessions: Vec<Session>,
     active: Option<SessionId>,
@@ -320,6 +332,8 @@ pub struct Workspace {
     links: Links,
     schedules: Schedules,
     toasts: Entity<ToastStack>,
+    menu: Option<Entity<MenuButton>>,
+    elevated: bool,
     window_state: WindowState,
     window_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -327,15 +341,18 @@ pub struct Workspace {
 
 /// Gives the fixed keys of the sidebar forms and dialogs.
 ///
+/// # Arguments
+/// * `platform` - The system.
+///
 /// # Returns
 /// The bindings, each active only in its form.
-pub fn bindings() -> Vec<KeyBinding> {
+pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
     [
         history::bindings(),
-        aliases::bindings(),
-        job_form::bindings(),
-        host_form::bindings(),
-        play::bindings(),
+        aliases::bindings(platform),
+        job_form::bindings(platform),
+        host_form::bindings(platform),
+        play::bindings(platform),
         connect::bindings(),
     ]
     .concat()
@@ -363,7 +380,7 @@ impl Workspace {
             window: saved_window(window, cx).or(saved.window),
             sidebar_width: saved.sidebar_width,
         };
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
             }),
@@ -417,10 +434,14 @@ impl Workspace {
                 }
             }),
         ];
+        if cx.platform() == Platform::Windows {
+            subscriptions.push(cx.on_focus_lost(window, Self::recover_focus));
+        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut workspace = Self {
             focus,
+            sidebar_focus: cx.focus_handle(),
             ids: IdAllocator::new(),
             sessions: Vec::new(),
             active: None,
@@ -437,6 +458,8 @@ impl Workspace {
             links: Links::new(cx.focus_handle()),
             schedules: Schedules::default(),
             toasts: toast_stack(cx),
+            menu: (cx.platform() == Platform::Windows).then(|| cx.new(|_| MenuButton::new())),
+            elevated: is_elevated(),
             window_state,
             window_save: None,
             _subscriptions: subscriptions,
@@ -963,24 +986,22 @@ impl Workspace {
         }
     }
 
-    /// Moves keyboard focus to the pane next to the focused one.
+    /// Moves keyboard focus to the pane next to the focused one; without one, Windows gives the key to the program.
     ///
     /// # Arguments
     /// * `direction` - Where to look.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn select_pane(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.active_session() else {
-            return;
-        };
-        let Some(pane) = session
-            .tree
-            .neighbor(session.focused, direction)
-            .and_then(|key| session.pane(key))
-        else {
-            return;
-        };
-        pane.focus_handle(cx).focus(window, cx);
+        let neighbor = self.active_session().and_then(|session| {
+            let key = session.tree.neighbor(session.focused, direction)?;
+            session.pane(key)
+        });
+        match neighbor {
+            Some(pane) => pane.focus_handle(cx).focus(window, cx),
+            None if cx.platform() == Platform::Windows => cx.propagate(),
+            None => {}
+        }
     }
 
     /// Moves a split divider of the visible session while it is dragged.
@@ -1120,11 +1141,23 @@ impl Workspace {
         }
     }
 
+    /// Opens or closes the sidebar; the terminal takes the keyboard from one that closes.
+    ///
+    /// # Arguments
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_open && self.sidebar_focus.contains_focused(window, cx) {
+            self.focus_active(window, cx);
+        }
+        self.slide_sidebar(cx);
+    }
+
     /// Opens or closes the sidebar with the slow motion step.
     ///
     /// # Arguments
     /// * `cx` - The view's context.
-    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+    fn slide_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_open = !self.sidebar_open;
         let duration = Motion::Slow.duration(cx.reduce_motion());
         self.sidebar_animating = !duration.is_zero();
@@ -1165,9 +1198,76 @@ impl Workspace {
             HostCenter::reload_config(cx);
         }
         if !self.sidebar_open {
-            self.toggle_sidebar(cx);
+            self.slide_sidebar(cx);
         }
         cx.notify();
+    }
+
+    /// Shows a tab as its shortcut asks; on Windows the keyboard goes there too, unless a dialog has it.
+    ///
+    /// # Arguments
+    /// * `tab` - The tab to show.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn show_tab_by_key(&mut self, tab: SidebarTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(tab, cx);
+        if cx.platform() == Platform::Windows && !dialog_has_keyboard(window) {
+            self.focus_tab(window, cx);
+        }
+    }
+
+    /// Puts the keyboard in the visible tab: on the first field of its open form, on its page or on the search.
+    ///
+    /// # Arguments
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn focus_tab(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = match self.tab {
+            SidebarTab::Sessions => None,
+            SidebarTab::Alias => self.aliases.name_focus(cx),
+            SidebarTab::Control => self.hosts.form.as_ref().map(|form| form.name_focus(cx)),
+            SidebarTab::Jobs => match (&self.jobs.form, self.jobs.detail) {
+                (Some(form), _) => Some(form.name_focus(cx)),
+                (None, Some(_)) => Some(self.sidebar_focus.clone()),
+                (None, None) => None,
+            },
+        };
+        page.unwrap_or_else(|| self.search.focus_handle(cx))
+            .focus(window, cx);
+    }
+
+    /// Moves the keyboard from a control that is gone to what was around it, so that no key is lost.
+    ///
+    /// # Arguments
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match window.focus_lost_restore_target(cx) {
+            Some(around) if around != self.focus => around.focus(window, cx),
+            _ => self.focus_active(window, cx),
+        }
+    }
+
+    /// Walks the sidebar with Tab and goes back to the terminal with Escape, on Windows.
+    ///
+    /// # Arguments
+    /// * `event` - A key that nothing inside the window took.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn walk(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let held = event.keystroke.modifiers;
+        if cx.platform() != Platform::Windows || held.control || held.alt || held.platform {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "tab" if held.shift => window.focus_prev(cx),
+            "tab" => window.focus_next(cx),
+            "escape" if self.sidebar_focus.contains_focused(window, cx) => {
+                self.focus_active(window, cx)
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     /// Runs the create action of the visible tab.
@@ -1243,8 +1343,8 @@ impl Workspace {
                             )
                             .size(ButtonSize::Small)
                             .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.open_add_menu(window.mouse_position(), cx)
+                                |this, event: &ClickEvent, _, cx| {
+                                    this.open_add_menu(event.position(), cx)
                                 },
                             )),
                         )
@@ -1306,11 +1406,17 @@ impl Workspace {
     ///
     /// # Arguments
     /// * `viewport` - The window's width.
+    /// * `insets` - The room the window buttons take in the titlebar.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The sidebar, animated while opening or closing.
-    fn render_sidebar(&mut self, viewport: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(
+        &mut self,
+        viewport: Pixels,
+        insets: TitleInsets,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let editing = match self.tab {
             SidebarTab::Jobs => self.jobs.form.is_some(),
@@ -1318,6 +1424,7 @@ impl Workspace {
             SidebarTab::Sessions | SidebarTab::Alias => false,
         };
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
+        let width = sidebar_beside_captions(width, viewport, insets);
         let tabs = SidebarTab::ALL
             .iter()
             .map(|tab| TabSpec {
@@ -1345,13 +1452,16 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .h(px(TITLEBAR_HEIGHT))
-                    .pl(px(TITLE_INSETS.left))
+                    .pl(px(insets.left.max(spacing::S8)))
                     .pr(px(spacing::S8))
+                    .children(self.menu.clone())
                     .child(drag_area("sidebar-titlebar"))
                     .child(
                         IconButton::new("hide-sidebar", Icon::Sidebar, cx.tr(Text::HideSidebar))
                             .size(ButtonSize::Small)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)),
+                            ),
                     ),
             )
             .child(
@@ -1376,6 +1486,9 @@ impl Workspace {
                     .child(self.render_tab_body(cx))
             });
         let outer = div()
+            .when(cx.platform() == Platform::Windows, |el| {
+                el.track_focus(&self.sidebar_focus).press_keeps_focus()
+            })
             .flex_none()
             .h_full()
             .overflow_hidden()
@@ -1521,11 +1634,16 @@ impl Workspace {
     /// Renders the title-bar button that shows an update is on offer, arriving or ready.
     ///
     /// # Arguments
+    /// * `insets` - The room the window buttons take in the titlebar.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The button at the bar's right edge, or `None` when there is nothing to show or this copy cannot update itself.
-    fn render_update_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_update_button(
+        &self,
+        insets: TitleInsets,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if UpdateCenter::refusal(cx).is_some() {
             return None;
         }
@@ -1555,10 +1673,11 @@ impl Workspace {
         };
         Some(
             div()
+                .when(cx.platform() == Platform::Windows, |el| el.occlude())
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .right(px(spacing::S8))
+                .right(px(spacing::S8 + insets.right))
                 .flex()
                 .items_center()
                 .child(button.size(ButtonSize::Small))
@@ -1569,11 +1688,12 @@ impl Workspace {
     /// Renders the pane area placeholder with its titlebar row.
     ///
     /// # Arguments
+    /// * `insets` - The room the window buttons take in the titlebar.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The pane area.
-    fn render_pane(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_pane(&mut self, insets: TitleInsets, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let collapsed = !self.sidebar_open && !self.sidebar_animating;
         let pane = self.active_pane().cloned();
@@ -1594,33 +1714,39 @@ impl Workspace {
                     .items_center()
                     .h(px(TITLEBAR_HEIGHT))
                     .pl(px(spacing::S8))
-                    .pr(px(spacing::S8 + TITLE_INSETS.right))
+                    .pr(px(spacing::S8 + insets.right))
                     .border_b_1()
                     .border_color(theme.border.subtle.hsla())
                     .when(collapsed, |el| {
-                        el.pl(px(TITLE_INSETS.left)).child(
-                            IconButton::new(
-                                "show-sidebar",
-                                Icon::Sidebar,
-                                cx.tr(Text::ShowSidebar),
+                        el.pl(px(insets.left.max(spacing::S8)))
+                            .children(self.menu.clone())
+                            .child(
+                                IconButton::new(
+                                    "show-sidebar",
+                                    Icon::Sidebar,
+                                    cx.tr(Text::ShowSidebar),
+                                )
+                                .size(ButtonSize::Small)
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.toggle_sidebar(window, cx),
+                                )),
                             )
-                            .size(ButtonSize::Small)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-                        )
                     })
                     .child(
                         drag_area("pane-titlebar")
                             .flex()
                             .items_center()
                             .justify_center()
+                            .gap(px(spacing::S8))
                             .min_w_0()
                             .text_size(px(font_size::SM))
                             .text_color(theme.text.tertiary.hsla())
-                            .child(div().truncate().child(title)),
+                            .children(self.elevated.then(|| administrator_mark(cx)))
+                            .child(title_text(title)),
                     )
                     .when(collapsed, |el| el.child(div().w(px(size::CONTROL_SM))))
                     .relative()
-                    .children(self.render_update_button(cx)),
+                    .children(self.render_update_button(insets, cx)),
             )
             .children(self.render_run_header(cx))
             .child(match self.render_tree(cx) {
@@ -1655,6 +1781,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let viewport = window.viewport_size().width;
+        let insets = title_insets(window);
         let show_sidebar = self.sidebar_open || self.sidebar_animating;
         let show_handle = self.sidebar_open && !self.sidebar_animating;
         div()
@@ -1662,19 +1789,22 @@ impl Render for Workspace {
             .key_context("Workspace")
             .track_focus(&self.focus)
             .press_keeps_focus()
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(
-                cx.listener(|this, _: &ShowSessions, _, cx| {
-                    this.show_tab(SidebarTab::Sessions, cx)
-                }),
+                cx.listener(|this, _: &ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)),
             )
-            .on_action(cx.listener(|this, _: &ShowJobs, _, cx| this.show_tab(SidebarTab::Jobs, cx)))
-            .on_action(
-                cx.listener(|this, _: &ShowControl, _, cx| this.show_tab(SidebarTab::Control, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &ShowAlias, _, cx| this.show_tab(SidebarTab::Alias, cx)),
-            )
+            .on_key_down(cx.listener(Self::walk))
+            .on_action(cx.listener(|this, _: &ShowSessions, window, cx| {
+                this.show_tab_by_key(SidebarTab::Sessions, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowJobs, window, cx| {
+                this.show_tab_by_key(SidebarTab::Jobs, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowControl, window, cx| {
+                this.show_tab_by_key(SidebarTab::Control, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowAlias, window, cx| {
+                this.show_tab_by_key(SidebarTab::Alias, window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &NewSession, window, cx| this.new_session(false, window, cx)),
             )
@@ -1709,6 +1839,12 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
+            .on_action(cx.listener(|this, _: &OpenAppMenu, window, cx| {
+                if let Some(menu) = this.menu.as_ref().filter(|_| !dialog_has_keyboard(window)) {
+                    menu.update(cx, |menu, cx| menu.show(window, cx));
+                }
+            }))
             .on_drag_move(cx.listener(Self::on_resize))
             .relative()
             .size_full()
@@ -1717,7 +1853,7 @@ impl Render for Workspace {
             .text_color(theme.text.primary.hsla())
             .text_size(px(font_size::BASE))
             .when(show_sidebar, |el| {
-                el.child(self.render_sidebar(viewport, cx))
+                el.child(self.render_sidebar(viewport, insets, cx))
             })
             .when(show_handle, |el| {
                 el.child(ResizeHandle::new(SIDEBAR_DRAG, Axis::Horizontal))
@@ -1730,9 +1866,10 @@ impl Render for Workspace {
                         .bg(theme.border.subtle.hsla()),
                 )
             })
-            .child(self.render_pane(cx))
+            .child(self.render_pane(insets, cx))
             .children(self.render_overlays(cx))
             .child(self.toasts.clone())
+            .child(CaptionButtons)
     }
 }
 
@@ -1787,8 +1924,11 @@ fn local_blocks(
 /// * `cx` - Application context.
 ///
 /// # Returns
-/// The windowed frame, the one before full screen or zoom included, and its display; `None` without a display.
+/// The windowed frame, the one before full screen or zoom included, and its display; `None` without a display or while minimised.
 fn saved_window(window: &Window, cx: &App) -> Option<SavedWindow> {
+    if window.bounds().origin.x.as_f32() * window.scale_factor() <= MINIMIZED_X {
+        return None;
+    }
     let bounds = match window.window_bounds() {
         WindowBounds::Windowed(bounds)
         | WindowBounds::Maximized(bounds)
@@ -1803,6 +1943,7 @@ fn saved_window(window: &Window, cx: &App) -> Option<SavedWindow> {
             height: bounds.size.height.as_f32(),
         },
         display: Some(display),
+        maximized: matches!(window.window_bounds(), WindowBounds::Maximized(_)),
     })
 }
 

@@ -28,6 +28,9 @@ pub mod radius {
 
 pub mod size {
     pub const HAIRLINE: f32 = 1.0;
+    pub const TITLEBAR: f32 = 38.0;
+    pub const CAPTION_BUTTON: f32 = 46.0;
+    pub const MENU_ITEM: f32 = 26.0;
     pub const FOCUS_RING: f32 = 2.0;
     pub const TAB_STRIP: f32 = 36.0;
     pub const LIST_ROW: f32 = 44.0;

@@ -22,6 +22,7 @@ pub struct Switch {
     id: ElementId,
     checked: bool,
     label: Option<SharedString>,
+    name: Option<SharedString>,
     disabled: bool,
     on_toggle: Option<ToggleHandler>,
 }
@@ -40,6 +41,7 @@ impl Switch {
             id: id.into(),
             checked,
             label: None,
+            name: None,
             disabled: false,
             on_toggle: None,
         }
@@ -54,6 +56,18 @@ impl Switch {
     /// The switch.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Names a switch that has no label of its own for screen readers.
+    ///
+    /// # Arguments
+    /// * `name` - What it turns on, usually the title beside it.
+    ///
+    /// # Returns
+    /// The switch.
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -112,7 +126,9 @@ impl RenderOnce for Switch {
             } else {
                 Toggled::False
             })
-            .when_some(self.label.clone(), |el, label| el.aria_label(label))
+            .when_some(self.name.or_else(|| self.label.clone()), |el, name| {
+                el.aria_label(name)
+            })
             .flex()
             .items_center()
             .gap(px(spacing::S8))

@@ -7,6 +7,7 @@ use std::time::Duration;
 use rustle_core::dirs::{AppDirs, DATA_ROOT_VARIABLE};
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
+use rustle_core::platform::Platform;
 use rustle_core::ports::{SecretStore, SystemPreferences};
 use rustle_core::secret::{KEYCHAIN_VARIABLE, SecretError, Service};
 use rustle_windows::{LOCK_FILE, Preferences, SecretVault, app_dirs, keep_out};
@@ -79,7 +80,7 @@ pub fn run() -> i32 {
     if report.lines.is_empty() {
         report
             .lines
-            .push(text(language, Text::NothingToRemove).to_string());
+            .push(text(Platform::Windows, language, Text::NothingToRemove).to_string());
     }
     for line in report.lines {
         println!("{line}");
@@ -113,8 +114,16 @@ fn purge(report: &mut Report, language: Language, dirs: &AppDirs, had_state: boo
     }
     match secrets {
         Ok(0) => {}
-        Ok(count) => report.lines.push(secrets_message(language, count)),
-        Err(_) => report.fail(secrets_left_message(language)),
+        Ok(count) => {
+            report
+                .lines
+                .push(format::keychain_removed(Platform::Windows, language, count));
+        }
+        Err(error) => report.fail(format::keychain_not_removed(
+            Platform::Windows,
+            language,
+            &error.message(Platform::Windows, language),
+        )),
     }
 }
 
@@ -247,40 +256,6 @@ fn running_message(language: Language) -> &'static str {
         Language::En => "Rustle is open. Close it and run this again; nothing was removed.",
         Language::Es => "Rustle está abierto. Ciérralo y repite; no se ha borrado nada.",
     }
-}
-
-/// Reports how many saved secrets went.
-///
-/// # Arguments
-/// * `language` - The display language.
-/// * `count` - How many.
-///
-/// # Returns
-/// The sentence.
-fn secrets_message(language: Language, count: usize) -> String {
-    match language {
-        Language::En => {
-            format!("Removed saved secrets from Windows Credential Manager: {count}")
-        }
-        Language::Es => {
-            format!("Secretos quitados del Administrador de credenciales de Windows: {count}")
-        }
-    }
-}
-
-/// Reports that saved secrets are left, and where to remove them by hand.
-///
-/// # Arguments
-/// * `language` - The display language.
-///
-/// # Returns
-/// The sentence.
-fn secrets_left_message(language: Language) -> String {
-    match language {
-        Language::En => "Saved secrets could not be removed. Remove them in Control Panel, Credential Manager, looking for Rustle.",
-        Language::Es => "No se pudieron quitar los secretos guardados. Quítalos en Panel de control, Administrador de credenciales, buscando Rustle.",
-    }
-    .to_string()
 }
 
 #[cfg(test)]

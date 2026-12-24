@@ -146,8 +146,24 @@ impl SettingsView {
                 asking: None,
                 _subscriptions: subscriptions,
             });
+            self.retitle_limit_fields(cx);
         }
         self.read_store_use(cx);
+    }
+
+    /// Names the fields after their rows in the display language.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    pub(super) fn retitle_limit_fields(&mut self, cx: &mut Context<Self>) {
+        let Some(fields) = self.limit_fields.as_ref() else {
+            return;
+        };
+        let rows = SESSION_ROWS.iter().chain(JOB_ROWS.iter());
+        for (row, (_, field)) in rows.zip(&fields.fields) {
+            let name = cx.tr(row.label);
+            field.update(cx, |field, cx| field.set_name(name, cx));
+        }
     }
 
     /// Reads how many sessions and runs are stored, after the store has applied any pending limit.

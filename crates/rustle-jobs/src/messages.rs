@@ -1,4 +1,5 @@
 use rustle_core::i18n::Language;
+use rustle_core::platform::Platform;
 
 use crate::cron::{CronError, CronField};
 use crate::model::{
@@ -28,11 +29,12 @@ impl Problem {
     /// Explains the problem to the user.
     ///
     /// # Arguments
+    /// * `platform` - The system the text is shown on.
     /// * `language` - The display language.
     ///
     /// # Returns
     /// One short sentence.
-    pub fn message(&self, language: Language) -> String {
+    pub fn message(&self, platform: Platform, language: Language) -> String {
         let (en, es) = match self {
             Problem::NameEmpty => (
                 "Give the job a name".into(),
@@ -122,10 +124,16 @@ impl Problem {
                 "A scheduled job needs a default for every variable".into(),
                 "Una tarea programada necesita un valor por defecto en cada variable".into(),
             ),
-            Problem::ScheduleWithSecret(_) => (
-                "Save this secret in the Keychain to schedule the job".into(),
-                "Guarda este secreto en el Llavero para programar la tarea".into(),
-            ),
+            Problem::ScheduleWithSecret(_) => match platform {
+                Platform::MacOs => (
+                    "Save this secret in the Keychain to schedule the job".into(),
+                    "Guarda este secreto en el Llavero para programar la tarea".into(),
+                ),
+                Platform::Windows => (
+                    "Save this secret to schedule the job".into(),
+                    "Guarda este secreto para programar la tarea".into(),
+                ),
+            },
         };
         pick(language, en, es)
     }

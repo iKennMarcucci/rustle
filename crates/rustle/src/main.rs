@@ -7,6 +7,7 @@ mod jobs;
 mod keymap;
 mod limits;
 mod logs;
+mod menu;
 mod platform;
 mod purge;
 mod recorder;
@@ -35,7 +36,7 @@ use rustle_core::theme::ThemeBase;
 use rustle_ui::state::{UiConfig, appearance_of};
 
 use crate::jobs::center::JobCenter;
-use crate::platform::{AskpassEndpoint, ClickPlayer, Preferences, SecretVault, app_dirs};
+use crate::platform::{AskpassEndpoint, ClickPlayer, PLATFORM, Preferences, SecretVault, app_dirs};
 use crate::recorder::Recorder;
 use crate::remote::center::Keychain;
 use crate::settings::SettingsCenter;
@@ -66,6 +67,7 @@ pub const HOOK_VARIABLES: [&str; 8] = [
 /// Window options at the saved frame when it still fits, else centered at the default size.
 fn main_window_options(cx: &App, focus: bool, saved: &WindowState) -> WindowOptions {
     let forced = chosen_display(cx);
+    let maximized = saved.window.as_ref().is_some_and(|saved| saved.maximized);
     let (display, bounds) = match restored_frame(cx, saved, forced) {
         Some((display, frame)) => (
             Some(display),
@@ -82,13 +84,17 @@ fn main_window_options(cx: &App, focus: bool, saved: &WindowState) -> WindowOpti
     WindowOptions {
         focus,
         display_id: display,
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(if maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        }),
         titlebar: Some(TitlebarOptions {
             title: Some("Rustle".into()),
             appears_transparent: true,
             traffic_light_position: Some(chrome::traffic_light_position()),
         }),
-        window_min_size: Some(size(px(560.0), px(360.0))),
+        window_min_size: Some(size(px(chrome::minimum_width(PLATFORM)), px(360.0))),
         inactive_frame_interval: None,
         ..Default::default()
     }
@@ -151,6 +157,7 @@ fn ui_config(settings: &Settings, [dark, light]: [ThemeBase; 2]) -> UiConfig {
     let player =
         ClickPlayer::new(&click_wav()).map(|player| Box::new(player) as Box<dyn UiSoundPlayer>);
     UiConfig {
+        platform: PLATFORM,
         theme_mode: settings.appearance.mode,
         dark_theme: dark,
         light_theme: light,
@@ -205,6 +212,7 @@ fn main() {
         aliases::init(cx);
         actions::register(cx);
         keymap::rebind(cx);
+        cx.on_keyboard_layout_change(keymap::rebind).detach();
         let (recorder, opened) = Recorder::start(
             dirs.state,
             limits::redactor(&settings),

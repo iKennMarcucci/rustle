@@ -1,6 +1,7 @@
 use gpui::{App, Global, Hsla, WindowAppearance};
 use rustle_core::color::Rgba;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
+use rustle_core::platform::Platform;
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
 use rustle_core::sound::ClickFeedback;
 use rustle_core::theme::{Appearance, Theme, ThemeBase, ThemeMode};
@@ -26,6 +27,7 @@ impl ToHsla for Rgba {
 }
 
 pub struct UiConfig {
+    pub platform: Platform,
     pub theme_mode: ThemeMode,
     pub dark_theme: ThemeBase,
     pub light_theme: ThemeBase,
@@ -36,6 +38,7 @@ pub struct UiConfig {
 }
 
 pub struct UiState {
+    platform: Platform,
     theme: Theme,
     dark: ThemeBase,
     light: ThemeBase,
@@ -73,6 +76,7 @@ impl UiState {
         system_appearance: Appearance,
     ) -> Self {
         let mut state = Self {
+            platform: config.platform,
             theme: Theme::builtin(Appearance::Dark),
             dark: config.dark_theme.clone(),
             light: config.light_theme.clone(),
@@ -124,6 +128,12 @@ pub fn install(cx: &mut App, config: UiConfig, system_appearance: Appearance) {
 }
 
 pub trait UiExt {
+    /// Returns the system whose keys, buttons and words the interface follows.
+    ///
+    /// # Returns
+    /// macOS or Windows.
+    fn platform(&self) -> Platform;
+
     /// Returns the active theme.
     ///
     /// # Returns
@@ -165,12 +175,16 @@ pub trait UiExt {
 }
 
 impl UiExt for App {
+    fn platform(&self) -> Platform {
+        self.global::<UiState>().platform
+    }
+
     fn theme(&self) -> &Theme {
         &self.global::<UiState>().theme
     }
 
     fn tr(&self, key: Text) -> &'static str {
-        text(self.global::<UiState>().language, key)
+        text(self.platform(), self.language(), key)
     }
 
     fn language(&self) -> Language {
@@ -307,6 +321,7 @@ mod tests {
         let mut paper = light_base();
         paper.name = "Paper".into();
         let mut state = UiState {
+            platform: Platform::MacOs,
             theme: Theme::builtin(Appearance::Dark),
             dark: nord,
             light: paper,

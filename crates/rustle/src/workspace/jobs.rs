@@ -1,7 +1,7 @@
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Point, SharedString, Styled, Window, div, prelude::*,
-    px,
+    AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, FontWeight, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, SharedString, Styled, Window, div,
+    prelude::*, px,
 };
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
@@ -24,6 +24,7 @@ use crate::jobs::center::{JobCenter, Load};
 use crate::jobs::secrets::{
     SecretChanges, before_writes, on_keychain, remove_secrets, write_secrets,
 };
+use crate::platform::PLATFORM;
 use crate::recorder::now_ms;
 use crate::remote::center::SecretChange;
 
@@ -164,7 +165,7 @@ pub(super) fn job_summary(language: Language, job: &Job) -> String {
     format!(
         "{} · {} · {}",
         format::steps(language, job.steps.len()),
-        text(language, mode),
+        text(PLATFORM, language, mode),
         describe(&job.schedule, language)
     )
 }
@@ -180,11 +181,11 @@ pub(super) fn job_summary(language: Language, job: &Job) -> String {
 pub(super) fn policy_note(language: Language, policy: Policy) -> Option<String> {
     match policy {
         Policy::Stop => None,
-        Policy::Continue => Some(text(language, Text::PolicyContinue).to_string()),
+        Policy::Continue => Some(text(PLATFORM, language, Text::PolicyContinue).to_string()),
         Policy::Retry(times) => Some(format!(
             "{} · {times} {}",
-            text(language, Text::PolicyRetry),
-            text(language, Text::RetryTimes)
+            text(PLATFORM, language, Text::PolicyRetry),
+            text(PLATFORM, language, Text::RetryTimes)
         )),
     }
 }
@@ -204,7 +205,7 @@ fn failure_banner(
     title: SharedString,
     detail: String,
     busy: bool,
-    on_retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme().clone();
@@ -467,7 +468,7 @@ impl Workspace {
             };
             this.update_in(cx, |this, window, cx| {
                 let result = match (error, marked) {
-                    (Some(error), _) => Err(error.message(cx.language())),
+                    (Some(error), _) => Err(error.message(PLATFORM, cx.language())),
                     (None, Err(message)) => Err(message),
                     (None, Ok(())) => Ok(()),
                 };
@@ -515,7 +516,7 @@ impl Workspace {
                     .detach();
                 }
                 Err(error) => {
-                    let message = error.message(cx.language());
+                    let message = error.message(PLATFORM, cx.language());
                     this.job_change_done(JobChange::Delete(uid), Err(message), window, cx)
                 }
             })
@@ -656,6 +657,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::JobOptions))
                 .at(position)
                 .into_any_element(),
             );
@@ -672,6 +674,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::RunOptions))
                 .at(menu.position)
                 .into_any_element(),
             );
@@ -717,7 +720,7 @@ impl Workspace {
                 let (count, bytes) = self.clearable_runs(job, cx);
                 (
                     Text::ClearRunsTitle,
-                    format::clear_runs_body(language, count, bytes, self.job_busy(job)),
+                    format::clear_runs_body(PLATFORM, language, count, bytes, self.job_busy(job)),
                     Text::Delete,
                 )
             }
@@ -905,9 +908,9 @@ impl Workspace {
                     .child(
                         IconButton::new(("job-more", index), Icon::More, cx.tr(Text::JobOptions))
                             .size(ButtonSize::Small)
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.open_job_menu(uid, window.mouse_position(), cx);
+                                this.open_job_menu(uid, event.position(), cx);
                             })),
                     ),
             );
@@ -1028,8 +1031,8 @@ impl Workspace {
                     .child(
                         IconButton::new("job-detail-more", Icon::More, cx.tr(Text::JobOptions))
                             .size(ButtonSize::Small)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_job_menu(remove, window.mouse_position(), cx)
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                this.open_job_menu(remove, event.position(), cx)
                             })),
                     ),
             )

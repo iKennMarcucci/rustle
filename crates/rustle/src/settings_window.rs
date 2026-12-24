@@ -20,9 +20,11 @@ use rustle_core::config_text::{file_name, file_problem};
 use rustle_core::i18n::{Language, LanguagePreference, Text};
 use rustle_core::metrics::{font_size, font_weight, spacing};
 use rustle_core::path_style;
+use rustle_core::platform::Platform;
 use rustle_core::settings::{CursorStyle, SettingChange};
 use rustle_core::theme::{Appearance, ThemeMode};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
+use rustle_ui::caption::CaptionButtons;
 use rustle_ui::icon::Icon;
 use rustle_ui::layout::{Banner, BannerTone, ScrollArea, SettingRow};
 use rustle_ui::list::{NavRow, Segmented};
@@ -34,13 +36,14 @@ use rustle_ui::switch::Switch;
 use crate::actions::{
     ClosePane, CloseWindow, Minimize, ResetAllData, use_click_sound, use_language, use_mode,
 };
-use crate::chrome::{TITLEBAR_HEIGHT, drag_area, traffic_light_position};
-use crate::platform::{PLATFORM, TITLE_INSETS, home_dir};
+use crate::chrome::{TITLEBAR_HEIGHT, drag_area, title_insets, traffic_light_position};
+use crate::platform::{PLATFORM, home_dir};
 use crate::settings::SettingsCenter;
 use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
 
 const CONTEXT: &str = "Settings";
+const OUTSIDE_DIALOGS: &str = "Settings && !Dialog";
 
 actions!(settings_window, [NextControl, PreviousControl]);
 
@@ -115,14 +118,14 @@ impl Section {
     }
 }
 
-/// Gives Tab and Shift-Tab to move between the Settings controls.
+/// Gives Tab and Shift-Tab to move between the Settings controls, unless a dialog keeps them.
 ///
 /// # Returns
 /// The bindings.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new("tab", NextControl, Some(CONTEXT)),
-        KeyBinding::new("shift-tab", PreviousControl, Some(CONTEXT)),
+        KeyBinding::new("tab", NextControl, Some(OUTSIDE_DIALOGS)),
+        KeyBinding::new("shift-tab", PreviousControl, Some(OUTSIDE_DIALOGS)),
     ]
 }
 
@@ -324,7 +327,7 @@ impl SettingsView {
     /// # Returns
     /// The view, showing General.
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
             }),
@@ -339,6 +342,7 @@ impl SettingsView {
                 window.set_window_title(cx.tr(Text::SettingsWindowTitle));
                 this.retitle_key_search(cx);
                 this.retitle_redact_input(cx);
+                this.retitle_limit_fields(cx);
             }),
             cx.observe_global::<SettingsCenter>(|this, cx| {
                 this.sync_limit_fields(cx);
@@ -347,6 +351,10 @@ impl SettingsView {
             cx.observe_global::<UpdateCenter>(|_, cx| cx.notify()),
             cx.on_release(|_, cx| set_theme_preview(cx, None)),
         ];
+        if cx.platform() == Platform::Windows {
+            subscriptions
+                .push(cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx)));
+        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
@@ -394,19 +402,21 @@ impl SettingsView {
     /// Renders the title bar.
     ///
     /// # Arguments
+    /// * `window` - The Settings window.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// A bar that moves the window and names it.
-    fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let insets = title_insets(window);
         div()
             .flex()
             .flex_none()
             .items_center()
             .h(px(TITLEBAR_HEIGHT))
-            .pl(px(TITLE_INSETS.left))
-            .pr(px(spacing::S16 + TITLE_INSETS.right))
+            .pl(px(insets.left.max(spacing::S16)))
+            .pr(px(spacing::S16 + insets.right))
             .border_b_1()
             .border_color(theme.border.subtle.hsla())
             .child(
@@ -465,7 +475,7 @@ impl SettingsView {
         let language = cx.language();
         let lines: Vec<String> = problems
             .iter()
-            .map(|problem| file_problem(language, problem))
+            .map(|problem| file_problem(PLATFORM, language, problem))
             .collect();
         let file = SettingsCenter::config_dir(cx).join(file_name(&ConfigFile::Settings));
         let mut banner = Banner::new(
@@ -523,6 +533,7 @@ impl SettingsView {
                         ],
                         selected,
                     )
+                    .named(cx.tr(Text::LanguageMenu))
                     .on_select(move |index, _, cx| use_language(cx, languages[*index])),
                 )
                 .into_any_element(),
@@ -530,6 +541,7 @@ impl SettingsView {
                 .description(cx.tr(Text::ClickSoundDescription))
                 .control(
                     Switch::new("settings-click-sound", general.click_sound)
+                        .named(cx.tr(Text::ClickSound))
                         .on_toggle(|on, _, cx| use_click_sound(cx, *on)),
                 )
                 .into_any_element(),
@@ -563,6 +575,7 @@ impl SettingsView {
                         ],
                         selected,
                     )
+                    .named(cx.tr(Text::AppearanceMode))
                     .on_select(move |index, _, cx| use_mode(cx, modes[*index])),
                 )
                 .into_any_element(),
@@ -571,35 +584,45 @@ impl SettingsView {
             SettingRow::new(cx.tr(Text::CompactBlocks))
                 .description(cx.tr(Text::CompactBlocksDescription))
                 .control(
-                    Switch::new("settings-compact", settings.appearance.compact_blocks).on_toggle(
-                        |on, _, cx| SettingsCenter::change(cx, SettingChange::CompactBlocks(*on)),
-                    ),
+                    Switch::new("settings-compact", settings.appearance.compact_blocks)
+                        .named(cx.tr(Text::CompactBlocks))
+                        .on_toggle(|on, _, cx| {
+                            SettingsCenter::change(cx, SettingChange::CompactBlocks(*on))
+                        }),
                 )
                 .into_any_element(),
             SettingRow::new(cx.tr(Text::TerminalCursor))
                 .description(cx.tr(Text::TerminalCursorDescription))
-                .control(cursor_choice(
-                    "settings-terminal-cursor",
-                    cursor.terminal,
-                    SettingChange::TerminalCursor,
-                    cx,
-                ))
+                .control(
+                    cursor_choice(
+                        "settings-terminal-cursor",
+                        cursor.terminal,
+                        SettingChange::TerminalCursor,
+                        cx,
+                    )
+                    .named(cx.tr(Text::TerminalCursor)),
+                )
                 .into_any_element(),
             SettingRow::new(cx.tr(Text::EditorCursor))
                 .description(cx.tr(Text::EditorCursorDescription))
-                .control(cursor_choice(
-                    "settings-editor-cursor",
-                    cursor.editor,
-                    SettingChange::EditorCursor,
-                    cx,
-                ))
+                .control(
+                    cursor_choice(
+                        "settings-editor-cursor",
+                        cursor.editor,
+                        SettingChange::EditorCursor,
+                        cx,
+                    )
+                    .named(cx.tr(Text::EditorCursor)),
+                )
                 .into_any_element(),
             SettingRow::new(cx.tr(Text::CursorBlink))
                 .description(cx.tr(Text::CursorBlinkDescription))
                 .control(
-                    Switch::new("settings-cursor-blink", cursor.blink).on_toggle(|on, _, cx| {
-                        SettingsCenter::change(cx, SettingChange::CursorBlink(*on))
-                    }),
+                    Switch::new("settings-cursor-blink", cursor.blink)
+                        .named(cx.tr(Text::CursorBlink))
+                        .on_toggle(|on, _, cx| {
+                            SettingsCenter::change(cx, SettingChange::CursorBlink(*on))
+                        }),
                 )
                 .into_any_element(),
         ];
@@ -687,7 +710,7 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         div()
             .id("settings")
@@ -698,13 +721,14 @@ impl Render for SettingsView {
             .on_action(|_: &ClosePane, window, _| window.remove_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .bg(theme.background.hsla())
             .text_color(theme.text.primary.hsla())
             .text_size(px(font_size::BASE))
-            .child(self.render_titlebar(cx))
+            .child(self.render_titlebar(window, cx))
             .child(
                 div()
                     .flex()
@@ -716,5 +740,29 @@ impl Render for SettingsView {
             .children(self.render_delete_theme(cx))
             .children(self.render_reset_keys(cx))
             .children(self.render_lowering(cx))
+            .child(CaptionButtons)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::KeyContext;
+    use rustle_ui::overlay::DIALOG_CONTEXT;
+
+    use super::*;
+
+    #[test]
+    fn a_dialog_keeps_tab_from_the_controls_it_covers() {
+        let stack = |names: &[&'static str]| -> Vec<KeyContext> {
+            names
+                .iter()
+                .map(|name| KeyContext::parse(name).unwrap())
+                .collect()
+        };
+        for binding in bindings() {
+            let predicate = binding.predicate().unwrap();
+            assert!(predicate.eval(&stack(&[CONTEXT])));
+            assert!(!predicate.eval(&stack(&[CONTEXT, DIALOG_CONTEXT])));
+        }
     }
 }

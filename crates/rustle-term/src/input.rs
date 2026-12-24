@@ -1,3 +1,5 @@
+use rustle_core::platform::Platform;
+
 const ESC: u8 = 0x1B;
 const DEL: u8 = 0x7F;
 const BS: u8 = 0x08;
@@ -57,32 +59,46 @@ pub struct KeyModes {
 /// Encodes a key press the way xterm does in its default (legacy) mode.
 ///
 /// # Arguments
+/// * `platform` - The system of the keyboard; on macOS ⌘ and ⌥ edit the line as users expect there.
 /// * `key` - The key that went down.
 /// * `modifiers` - Modifiers held with it.
 /// * `modes` - Terminal modes that change the encoding.
 ///
 /// # Returns
 /// The bytes for the program, or `None` when the key produces no input.
-pub fn encode_key(key: Key, modifiers: Modifiers, modes: KeyModes) -> Option<Vec<u8>> {
+pub fn encode_key(
+    platform: Platform,
+    key: Key,
+    modifiers: Modifiers,
+    modes: KeyModes,
+) -> Option<Vec<u8>> {
     match key {
-        Key::Named(named) => encode_named(named, modifiers, modes),
-        Key::Char(character) => encode_char(character, modifiers),
+        Key::Named(named) => encode_named(platform, named, modifiers, modes),
+        Key::Char(character) => encode_char(platform, character, modifiers),
     }
 }
 
 /// Encodes a non-printable key.
 ///
 /// # Arguments
+/// * `platform` - The system of the keyboard.
 /// * `key` - The named key.
 /// * `modifiers` - Modifiers held with it.
 /// * `modes` - Terminal modes that change the encoding.
 ///
 /// # Returns
 /// The bytes for the program, or `None` when the key produces no input.
-fn encode_named(key: NamedKey, modifiers: Modifiers, modes: KeyModes) -> Option<Vec<u8>> {
+fn encode_named(
+    platform: Platform,
+    key: NamedKey,
+    modifiers: Modifiers,
+    modes: KeyModes,
+) -> Option<Vec<u8>> {
+    let mac = platform == Platform::MacOs;
     if modifiers.command {
-        return encode_command_key(key);
+        return encode_command_key(key).filter(|_| mac);
     }
+    let word = mac && modifiers.alt && !modifiers.shift && !modifiers.control;
     let alt_prefixed = |bytes: &[u8]| {
         let mut output = if modifiers.alt { vec![ESC] } else { Vec::new() };
         output.extend_from_slice(bytes);
@@ -96,12 +112,8 @@ fn encode_named(key: NamedKey, modifiers: Modifiers, modes: KeyModes) -> Option<
         NamedKey::Backspace if modifiers.control => alt_prefixed(&[BS]),
         NamedKey::Backspace => alt_prefixed(&[DEL]),
         NamedKey::Escape => alt_prefixed(&[ESC]),
-        NamedKey::Left if modifiers.alt && !modifiers.shift && !modifiers.control => {
-            Some(b"\x1bb".to_vec())
-        }
-        NamedKey::Right if modifiers.alt && !modifiers.shift && !modifiers.control => {
-            Some(b"\x1bf".to_vec())
-        }
+        NamedKey::Left if word => Some(b"\x1bb".to_vec()),
+        NamedKey::Right if word => Some(b"\x1bf".to_vec()),
         NamedKey::Up => Some(cursor_key(b'A', modifiers, modes)),
         NamedKey::Down => Some(cursor_key(b'B', modifiers, modes)),
         NamedKey::Right => Some(cursor_key(b'C', modifiers, modes)),
@@ -189,15 +201,20 @@ fn function_key(number: u8, modifiers: Modifiers) -> Option<Vec<u8>> {
     }
 }
 
-/// Encodes a printable key pressed with Control (and optionally Option).
+/// Encodes a printable key pressed with Control, with Option too, or with Alt alone on Windows.
 ///
 /// # Arguments
+/// * `platform` - The system of the keyboard.
 /// * `character` - The base character of the key.
 /// * `modifiers` - Modifiers held with it.
 ///
 /// # Returns
-/// The control byte, ESC-prefixed with Option, or `None` without Control.
-fn encode_char(character: char, modifiers: Modifiers) -> Option<Vec<u8>> {
+/// The control byte or the character, ESC-prefixed with Option or Alt, or `None` when the key only types.
+fn encode_char(platform: Platform, character: char, modifiers: Modifiers) -> Option<Vec<u8>> {
+    let alone = modifiers.alt && !modifiers.control && !modifiers.command;
+    if platform == Platform::Windows && alone {
+        return Some(format!("\x1b{character}").into_bytes());
+    }
     if !modifiers.control || modifiers.command {
         return None;
     }
@@ -444,7 +461,7 @@ mod tests {
     };
 
     fn key(key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
-        encode_key(key, modifiers, KeyModes::default())
+        encode_key(Platform::MacOs, key, modifiers, KeyModes::default())
     }
 
     #[test]
@@ -455,7 +472,7 @@ mod tests {
         };
         assert_eq!(key(Key::Named(NamedKey::Up), NONE).unwrap(), b"\x1b[A");
         assert_eq!(
-            encode_key(Key::Named(NamedKey::Up), NONE, app).unwrap(),
+            encode_key(Platform::MacOs, Key::Named(NamedKey::Up), NONE, app).unwrap(),
             b"\x1bOA"
         );
         assert_eq!(key(Key::Named(NamedKey::Left), CTRL).unwrap(), b"\x1b[1;5D");
@@ -474,7 +491,7 @@ mod tests {
             line_feed_new_line: true,
         };
         assert_eq!(
-            encode_key(Key::Named(NamedKey::Enter), NONE, lnm).unwrap(),
+            encode_key(Platform::MacOs, Key::Named(NamedKey::Enter), NONE, lnm).unwrap(),
             b"\r\n"
         );
         assert_eq!(key(Key::Named(NamedKey::Tab), SHIFT).unwrap(), b"\x1b[Z");
@@ -510,6 +527,45 @@ mod tests {
             b"\x1b[34~"
         );
         assert!(key(Key::Named(NamedKey::Function(21)), NONE).is_none());
+    }
+
+    #[test]
+    fn windows_programs_get_xterm_codes_for_alt_and_control() {
+        let key = |key, modifiers| {
+            encode_key(Platform::Windows, key, modifiers, KeyModes::default())
+                .map(|bytes| String::from_utf8(bytes).unwrap())
+        };
+        let shift_alt = Modifiers { shift: true, ..ALT };
+        let ctrl_alt = Modifiers { alt: true, ..CTRL };
+        for (named, plain, alt, control) in [
+            (NamedKey::Left, "\x1b[D", "\x1b[1;3D", "\x1b[1;5D"),
+            (NamedKey::Right, "\x1b[C", "\x1b[1;3C", "\x1b[1;5C"),
+            (NamedKey::Up, "\x1b[A", "\x1b[1;3A", "\x1b[1;5A"),
+            (NamedKey::Down, "\x1b[B", "\x1b[1;3B", "\x1b[1;5B"),
+            (NamedKey::Backspace, "\x7f", "\x1b\x7f", "\x08"),
+            (NamedKey::Enter, "\r", "\x1b\r", "\r"),
+        ] {
+            assert_eq!(key(Key::Named(named), NONE).as_deref(), Some(plain));
+            assert_eq!(key(Key::Named(named), ALT).as_deref(), Some(alt));
+            assert_eq!(key(Key::Named(named), CTRL).as_deref(), Some(control));
+            assert_eq!(key(Key::Named(named), CMD), None);
+        }
+        assert_eq!(
+            key(Key::Named(NamedKey::Left), shift_alt).as_deref(),
+            Some("\x1b[1;4D")
+        );
+        assert_eq!(key(Key::Char('b'), ALT).as_deref(), Some("\x1bb"));
+        assert_eq!(key(Key::Char('B'), shift_alt).as_deref(), Some("\x1bB"));
+        assert_eq!(key(Key::Char('.'), ALT).as_deref(), Some("\x1b."));
+        assert_eq!(key(Key::Char('ñ'), ALT).as_deref(), Some("\x1bñ"));
+        assert_eq!(key(Key::Char('c'), CTRL).as_deref(), Some("\x03"));
+        assert_eq!(key(Key::Char('x'), ctrl_alt).as_deref(), Some("\x1b\x18"));
+        assert_eq!(key(Key::Char('x'), NONE), None);
+        assert_eq!(key(Key::Char('x'), CMD), None);
+        assert_eq!(
+            encode_key(Platform::MacOs, Key::Char('b'), ALT, KeyModes::default()),
+            None
+        );
     }
 
     #[test]

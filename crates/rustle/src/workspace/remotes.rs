@@ -36,7 +36,7 @@ use crate::jobs::environment::set_var;
 use crate::jobs::live::{NoticeReceiver, notices};
 use crate::jobs::runner::DEFAULT_SIZE;
 use crate::platform::{
-    AskpassEndpoint, askpass_helper, base_environment, home_dir, members_of, random_bytes,
+    AskpassEndpoint, PLATFORM, askpass_helper, base_environment, home_dir, members_of, random_bytes,
 };
 use crate::recorder::{Recorder, now_ms};
 use crate::remote::center::{HostCenter, Keychain};
@@ -190,7 +190,7 @@ pub(super) fn link_line(
     waiting: bool,
     connected_for: Option<Duration>,
 ) -> String {
-    let tr = |key| text(language, key).to_string();
+    let tr = |key| text(PLATFORM, language, key).to_string();
     match state {
         LinkState::Connecting if waiting => tr(Text::WaitingForYou),
         LinkState::Connecting => tr(Text::Connecting),
@@ -1033,8 +1033,8 @@ impl Workspace {
             return Ok(Arc::clone(broker));
         }
         let language = cx.language();
-        let worker =
-            Keychain::worker(cx).ok_or_else(|| SecretError::Unavailable.message(language))?;
+        let worker = Keychain::worker(cx)
+            .ok_or_else(|| SecretError::Unavailable.message(PLATFORM, language))?;
         let helper = askpass_helper().map_err(|error| error.to_string())?;
         let endpoint = random_bytes::<8>()
             .and_then(|bytes| AskpassEndpoint::bind(&encode_hex(&bytes)))
@@ -1109,13 +1109,17 @@ impl Workspace {
                         self.links.suspects.remove(&host);
                         (
                             ToastKind::Success,
-                            name.map(|name| format::secret_saved(language, &name)),
+                            name.map(|name| format::secret_saved(PLATFORM, language, &name)),
                         )
                     }
                     Err(error) => (
                         ToastKind::Error,
                         name.map(|name| {
-                            format::secret_not_saved(language, &name, &error.message(language))
+                            format::secret_not_saved(
+                                language,
+                                &name,
+                                &error.message(PLATFORM, language),
+                            )
                         }),
                     ),
                 };

@@ -13,7 +13,7 @@ use rustle_ui::state::UiExt;
 use super::live::{LogTexts, log_blocks};
 use super::scheduler::{SEEN_KEY, closed_gap, skipped_entry};
 use crate::limits::run_retention;
-use crate::platform::{LocalClock, random_bytes};
+use crate::platform::{LocalClock, PLATFORM, random_bytes};
 use crate::recorder::{Recorder, now_ms};
 
 type RunMap = HashMap<JobUid, Arc<[RunSummary]>>;
@@ -57,8 +57,8 @@ pub fn failure_text(error: &JobStoreError, language: Language) -> String {
         | JobStoreError::Database(message)
         | JobStoreError::Corrupt(message)
         | JobStoreError::Residue(message) => message.clone(),
-        JobStoreError::UnknownJob => text(language, Text::JobGone).to_string(),
-        JobStoreError::UnknownRun => text(language, Text::RunGone).to_string(),
+        JobStoreError::UnknownJob => text(PLATFORM, language, Text::JobGone).to_string(),
+        JobStoreError::UnknownRun => text(PLATFORM, language, Text::RunGone).to_string(),
     }
 }
 
@@ -70,7 +70,7 @@ pub fn failure_text(error: &JobStoreError, language: Language) -> String {
 /// # Returns
 /// The detail line.
 fn unavailable(language: Language) -> String {
-    text(language, Text::JobStoreUnavailable).to_string()
+    text(PLATFORM, language, Text::JobStoreUnavailable).to_string()
 }
 
 /// Sorts jobs as the list shows them.

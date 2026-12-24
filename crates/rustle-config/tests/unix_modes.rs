@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rustle_config::{DiskConfig, RealFs};
+use rustle_core::platform::Platform;
 use rustle_core::ports::SettingsRepo;
 use rustle_core::settings::SettingChange;
 
@@ -25,6 +26,7 @@ fn a_write_creates_the_folder_and_file_with_public_modes() {
     fs::create_dir_all(&path).unwrap();
     let scratch = Scratch(path);
     let config = DiskConfig::new(
+        Platform::MacOs,
         Arc::new(RealFs),
         scratch.0.join("config"),
         scratch.0.join("state"),

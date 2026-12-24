@@ -16,6 +16,7 @@ const CHEVRON: f32 = 14.0;
 pub struct Picker {
     id: ElementId,
     value: SharedString,
+    name: Option<SharedString>,
     icon: Option<Icon>,
     muted: bool,
     invalid: bool,
@@ -36,12 +37,25 @@ impl Picker {
         Self {
             id: id.into(),
             value: value.into(),
+            name: None,
             icon: None,
             muted: false,
             invalid: false,
             disabled: false,
             on_click: None,
         }
+    }
+
+    /// Names the choice for screen readers, which read the value after it.
+    ///
+    /// # Arguments
+    /// * `name` - What is chosen, usually the title beside it.
+    ///
+    /// # Returns
+    /// The picker.
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     /// Shows an icon before the value.
@@ -140,7 +154,8 @@ impl RenderOnce for Picker {
         div()
             .id(self.id)
             .role(Role::ComboBox)
-            .aria_label(self.value.clone())
+            .aria_label(self.name.unwrap_or_else(|| self.value.clone()))
+            .aria_value(self.value.clone())
             .flex()
             .items_center()
             .gap(px(spacing::S6))

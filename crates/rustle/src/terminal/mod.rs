@@ -14,13 +14,17 @@ mod sample;
 mod shell;
 mod wake;
 
-use gpui::{App, Global, KeyBinding, SharedString, actions};
+use std::rc::Rc;
+
+use gpui::{Action, App, Global, KeyBinding, KeyBindingContextPredicate, SharedString, actions};
 use rustle_core::metrics::terminal_font;
+use rustle_core::platform::Platform;
 use rustle_core::settings::{
     CursorSettings, CursorStyle, FONT_SIZE_MAX, FONT_SIZE_MIN, SettingChange, Settings,
 };
 use rustle_term::CursorShape;
 use rustle_ui::input as text_input;
+use rustle_ui::state::UiExt;
 
 use crate::platform;
 use crate::settings::SettingsCenter;
@@ -197,18 +201,56 @@ pub fn init(cx: &mut App, settings: &Settings) {
     });
 }
 
+/// Lists the keys that edit text in the terminal, whatever the keymap says.
+///
+/// # Arguments
+/// * `platform` - The system; on Windows a running program keeps Ctrl with letters unless something is selected.
+///
+/// # Returns
+/// Each shortcut with its action and key context, first the one menus show for that action.
+pub fn editing_keys(platform: Platform) -> Vec<(&'static str, Box<dyn Action>, &'static str)> {
+    const ALWAYS: &str = "Terminal";
+    const EDITING: &str = "Terminal && editor";
+    const SELECTED: &str = "Terminal && selection";
+    match platform {
+        Platform::MacOs => vec![
+            ("cmd-c", Box::new(text_input::Copy), ALWAYS),
+            ("cmd-v", Box::new(text_input::Paste), ALWAYS),
+            ("cmd-a", Box::new(text_input::SelectAll), ALWAYS),
+            ("cmd-x", Box::new(text_input::Cut), ALWAYS),
+            ("cmd-z", Box::new(text_input::Undo), ALWAYS),
+            ("cmd-shift-z", Box::new(text_input::Redo), ALWAYS),
+        ],
+        Platform::Windows => vec![
+            ("ctrl-shift-c", Box::new(text_input::Copy), ALWAYS),
+            ("ctrl-insert", Box::new(text_input::Copy), ALWAYS),
+            ("ctrl-c", Box::new(text_input::Copy), SELECTED),
+            ("ctrl-shift-v", Box::new(text_input::Paste), ALWAYS),
+            ("shift-insert", Box::new(text_input::Paste), ALWAYS),
+            ("ctrl-v", Box::new(text_input::Paste), EDITING),
+            ("ctrl-shift-a", Box::new(text_input::SelectAll), ALWAYS),
+            ("ctrl-a", Box::new(text_input::SelectAll), EDITING),
+            ("ctrl-x", Box::new(text_input::Cut), EDITING),
+            ("ctrl-z", Box::new(text_input::Undo), EDITING),
+            ("ctrl-y", Box::new(text_input::Redo), EDITING),
+            ("ctrl-shift-z", Box::new(text_input::Redo), EDITING),
+        ],
+    }
+}
+
 /// Gives the terminal's fixed keys: copy, paste and the other editing keys.
+///
+/// # Arguments
+/// * `cx` - Application context, for the system and its keyboard layout.
 ///
 /// # Returns
 /// The bindings, active while a terminal has focus.
-pub fn bindings() -> Vec<KeyBinding> {
-    let context = Some("Terminal");
-    vec![
-        KeyBinding::new("cmd-c", text_input::Copy, context),
-        KeyBinding::new("cmd-v", text_input::Paste, context),
-        KeyBinding::new("cmd-a", text_input::SelectAll, context),
-        KeyBinding::new("cmd-x", text_input::Cut, context),
-        KeyBinding::new("cmd-z", text_input::Undo, context),
-        KeyBinding::new("cmd-shift-z", text_input::Redo, context),
-    ]
+pub fn bindings(cx: &App) -> Vec<KeyBinding> {
+    editing_keys(cx.platform())
+        .into_iter()
+        .filter_map(|(keys, action, context)| {
+            let context = KeyBindingContextPredicate::parse(context).ok().map(Rc::new);
+            KeyBinding::load(keys, action, context, false, None, cx).ok()
+        })
+        .collect()
 }

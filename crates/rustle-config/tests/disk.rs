@@ -8,6 +8,7 @@ use std::sync::Arc;
 use rustle_config::{ConfigFs, DiskConfig, MemoryFs, RealFs};
 use rustle_core::config::{ConfigFile, FileIssue, Frame, SavedWindow, StoreError, WindowState};
 use rustle_core::keymap::{Keymap, Shortcut};
+use rustle_core::platform::Platform;
 use rustle_core::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
 use rustle_core::settings::{SettingChange, Settings};
 use rustle_core::theme::{ThemeProblem, dark_base, light_base};
@@ -25,6 +26,7 @@ impl Scratch {
 
     fn config(&self) -> DiskConfig {
         DiskConfig::new(
+            Platform::MacOs,
             Arc::new(RealFs),
             self.0.join("config"),
             self.0.join("state"),
@@ -64,6 +66,7 @@ fn collect(root: &Path, folder: &Path, found: &mut Vec<String>) {
 fn memory() -> (Arc<MemoryFs>, DiskConfig) {
     let fs = Arc::new(MemoryFs::new());
     let config = DiskConfig::new(
+        Platform::MacOs,
         fs.clone(),
         PathBuf::from("/home/.config/rustle"),
         PathBuf::from("/home/state"),
@@ -197,6 +200,43 @@ fn keymap_overrides_round_trip_through_the_file() {
 }
 
 #[test]
+fn windows_shortcuts_never_touch_the_file_of_a_mac_that_shares_the_folder() {
+    let folder = Path::new("/home/.config/rustle");
+    let mac = "# mine\n\"session.new\" = \"cmd-y\"\n";
+    let fs = Arc::new(MemoryFs::new());
+    fs.put(&folder.join("keymap.toml"), mac);
+    let on = |platform| {
+        DiskConfig::new(
+            platform,
+            fs.clone(),
+            folder.to_path_buf(),
+            PathBuf::from("/home/state"),
+        )
+    };
+    let windows = on(Platform::Windows);
+    let mut keymap = KeymapRepo::load(&windows).value;
+    assert_eq!(keymap, Keymap::new(Platform::Windows));
+    keymap.set(
+        "session.new",
+        vec![Shortcut::parse("ctrl-shift-y").unwrap()],
+    );
+    keymap.set("app.menu", Vec::new());
+    KeymapRepo::write(&windows, &keymap).unwrap();
+    assert_eq!(
+        fs.get(&folder.join("keymap.windows.toml")),
+        Some("\"session.new\" = \"ctrl-shift-y\"\n\"app.menu\" = \"\"\n".to_string())
+    );
+    assert_eq!(KeymapRepo::load(&windows).value, keymap);
+    KeymapRepo::write(&windows, &Keymap::new(Platform::Windows)).unwrap();
+    assert_eq!(fs.get(&folder.join("keymap.toml")), Some(mac.to_string()));
+    let own = KeymapRepo::load(&on(Platform::MacOs)).value;
+    assert_eq!(
+        own.shortcuts_of("session.new"),
+        vec![Shortcut::parse("cmd-y").unwrap()]
+    );
+}
+
+#[test]
 fn themes_round_trip_with_free_file_names() {
     let scratch = Scratch::new("themes");
     let config = scratch.config();
@@ -289,6 +329,7 @@ fn window_state_round_trips_and_is_clamped() {
                 height: 700.0,
             },
             display: Some("display-1".into()),
+            maximized: false,
         }),
         sidebar_width: Some(9999.0),
     };
@@ -329,7 +370,7 @@ fn every_file_lives_under_the_two_folders_purge_removes() {
     let (_, config) = memory();
     for file in [
         ConfigFile::Settings,
-        ConfigFile::Keymap,
+        ConfigFile::Keymap(Platform::MacOs),
         ConfigFile::Theme("nord".into()),
     ] {
         assert!(

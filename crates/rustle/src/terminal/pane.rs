@@ -16,6 +16,7 @@ use rustle_alias::aliases_path;
 use rustle_core::i18n::Text;
 use rustle_core::metrics::{font_size, radius, spacing};
 use rustle_core::path_style;
+use rustle_core::platform::Platform;
 use rustle_core::ports::SystemPreferences;
 use rustle_core::settings::CursorStyle;
 use rustle_core::shell::{MarkerKind, ShellMarker};
@@ -51,7 +52,9 @@ use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels
 use super::command::{CommandLine, SearchView, clean};
 use super::element::TerminalElement;
 use super::generators;
-use super::keys::{EditKey, editor_key, modifiers, pressed_key};
+use super::keys::{
+    EditKey, context, copied_text, editor_key, ends_with_eof, modifiers, opens_links, pressed_key,
+};
 use super::metrics::{FrameStats, PaneLayout};
 use super::open::open_link;
 use super::shell::{install_integration, nonce, read_history, write_run_file};
@@ -1471,7 +1474,7 @@ impl TerminalPane {
             if self.command.input().marked().is_some() {
                 return;
             }
-            if let Some(key) = editor_key(&event.keystroke) {
+            if let Some(key) = editor_key(PLATFORM, event) {
                 self.menu = None;
                 self.edit(key, cx);
                 cx.stop_propagation();
@@ -1481,10 +1484,10 @@ impl TerminalPane {
         if self.ime.is_some() {
             return;
         }
-        let Some((key, held)) = pressed_key(event) else {
+        let Some((key, held)) = pressed_key(PLATFORM, event) else {
             return;
         };
-        let bytes = self.terminal.lock().encode_key(key, held);
+        let bytes = self.terminal.lock().encode_key(PLATFORM, key, held);
         if let Some(bytes) = bytes {
             self.menu = None;
             self.send_input(bytes, cx);
@@ -1528,7 +1531,9 @@ impl TerminalPane {
             }
             EditKey::Search(true) => self.command.open_search(),
             EditKey::EndOfInput if buffer.is_empty() => {
-                self.send_input(vec![EOF], cx);
+                if ends_with_eof(PLATFORM, self.command.kind()) {
+                    self.send_input(vec![EOF], cx);
+                }
                 return;
             }
             EditKey::EndOfInput => buffer.delete(Motion::Right),
@@ -1951,14 +1956,31 @@ impl TerminalPane {
         Some(byte_to_utf16(self.command.buffer().text(), offset))
     }
 
+    /// Tells whether copying would put something on the clipboard.
+    ///
+    /// # Returns
+    /// True with text selected.
+    fn copyable(&self) -> bool {
+        if self.editor_active() && !self.command.input().selection().is_empty() {
+            return true;
+        }
+        let terminal = self.terminal.lock();
+        if blocks::active(&terminal) {
+            self.view.has_selection()
+        } else {
+            terminal.has_selection()
+        }
+    }
+
     /// Copies the selection to the clipboard.
     ///
     /// # Arguments
     /// * `cx` - The pane's context.
     fn copy(&mut self, cx: &mut Context<Self>) {
         if self.editor_active() && !self.command.input().selection().is_empty() {
-            let text = self.command.input().selected_text().to_string();
+            let text = copied_text(PLATFORM, self.command.input_mut());
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.notify();
             return;
         }
         let text = {
@@ -1976,6 +1998,11 @@ impl TerminalPane {
         };
         if let Some(text) = text {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        if PLATFORM == Platform::Windows {
+            self.terminal.lock().clear_selection();
+            self.view.clear_selection();
+            cx.notify();
         }
     }
 
@@ -2005,8 +2032,9 @@ impl TerminalPane {
         if !self.editor_active() || self.command.input().selection().is_empty() {
             return;
         }
-        self.copy(cx);
-        self.command.input_mut().delete(Motion::Left);
+        let input = self.command.input_mut();
+        cx.write_to_clipboard(ClipboardItem::new_string(input.selected_text().to_string()));
+        input.delete(Motion::Left);
         cx.notify();
     }
 
@@ -2174,7 +2202,7 @@ impl TerminalPane {
             self.block_mouse_down(event, button, cell, modes, cx);
             return;
         }
-        if button == TermButton::Left && event.modifiers.platform {
+        if button == TermButton::Left && opens_links(PLATFORM, &event.modifiers) {
             let link = self.terminal.lock().link_at(cell);
             if let Some(link) = link {
                 open_link(&link.target, cx);
@@ -2219,7 +2247,7 @@ impl TerminalPane {
             .view
             .link_at(&mut self.terminal.lock(), cell.row, cell.column);
         if button == TermButton::Left
-            && event.modifiers.platform
+            && opens_links(PLATFORM, &event.modifiers)
             && let Some(link) = &link
         {
             open_link(link.target(), cx);
@@ -2471,7 +2499,7 @@ impl TerminalPane {
             {
                 self.report_mouse(MouseAction::Motion, None, cell, &event.modifiers, modes);
             }
-            self.update_hover(event.modifiers.platform, cx);
+            self.update_hover(opens_links(PLATFORM, &event.modifiers), cx);
         }
     }
 
@@ -2583,7 +2611,7 @@ impl TerminalPane {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.update_hover(event.modifiers.platform, cx);
+        self.update_hover(opens_links(PLATFORM, &event.modifiers), cx);
     }
 
     /// Highlights the link under the mouse while ⌘ is held.
@@ -3178,6 +3206,7 @@ impl TerminalPane {
                     })
                     .ok();
             })
+            .label(cx.tr(Text::MenuTerminal))
             .at(position)
             .into_any_element(),
         )
@@ -3194,7 +3223,7 @@ impl Render for TerminalPane {
         let menu = self.render_menu(cx);
         div()
             .id("terminal-pane")
-            .key_context("Terminal")
+            .key_context(context(self.editor_active(), self.copyable()))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))

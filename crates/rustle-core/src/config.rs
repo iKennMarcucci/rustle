@@ -2,6 +2,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::keymap::{Keymap, KeymapProblem};
 use crate::metrics::size::{SIDEBAR_MAX, SIDEBAR_MIN};
+use crate::platform::Platform;
 use crate::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
 use crate::settings::{SettingChange, SettingProblem, Settings};
 use crate::theme::{Appearance, ThemeBase, ThemeProblem, unique_slug};
@@ -15,7 +16,7 @@ pub const MAX_WINDOW_SIDE: f32 = 16384.0;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ConfigFile {
     Settings,
-    Keymap,
+    Keymap(Platform),
     Theme(String),
     WindowState,
     UpdateMemory,
@@ -121,6 +122,7 @@ impl Frame {
 pub struct SavedWindow {
     pub frame: Frame,
     pub display: Option<String>,
+    pub maximized: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -353,7 +355,7 @@ impl KeymapRepo for MemoryConfig {
     /// # Errors
     /// The forced failure, or `Broken`.
     fn write(&self, keymap: &Keymap) -> Result<(), StoreError> {
-        self.writing(ConfigFile::Keymap)?.keymap = keymap.clone();
+        self.writing(ConfigFile::Keymap(keymap.platform()))?.keymap = keymap.clone();
         Ok(())
     }
 
@@ -485,6 +487,7 @@ mod tests {
             window: Some(SavedWindow {
                 frame,
                 display: display.map(String::from),
+                maximized: false,
             }),
             sidebar_width: None,
         }
@@ -588,6 +591,7 @@ mod tests {
             window: Some(SavedWindow {
                 frame: frame(0.0, 0.0, 100.0, 100.0),
                 display: None,
+                maximized: false,
             }),
             sidebar_width: Some(9000.0),
         }
@@ -598,6 +602,7 @@ mod tests {
             window: Some(SavedWindow {
                 frame: frame(f32::NAN, 0.0, 800.0, 600.0),
                 display: None,
+                maximized: false,
             }),
             sidebar_width: Some(10.0),
         }

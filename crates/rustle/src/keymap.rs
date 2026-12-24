@@ -1,14 +1,17 @@
 use std::rc::Rc;
 
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate};
-use rustle_core::keymap::{Keymap, Shortcut};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, SharedString};
+use rustle_core::keymap::{Keymap, Shortcut, commands};
+use rustle_core::platform::Platform;
 use rustle_ui::input;
+use rustle_ui::state::UiExt;
 
 use crate::actions::{
     self, ClosePane, CloseSession, CloseWindow, Minimize, NewIncognitoSession, NewSession,
-    OpenGallery, OpenSettings, SelectPaneAbove, SelectPaneBelow, SelectPaneLeft, SelectPaneRight,
-    ShowAlias, ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleSidebar,
-    UseDarkAppearance, UseLightAppearance, UseSystemAppearance, rebuild_menus,
+    OpenAppMenu, OpenGallery, OpenSettings, SelectPaneAbove, SelectPaneBelow, SelectPaneLeft,
+    SelectPaneRight, ShowAlias, ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight,
+    ToggleFullScreen, ToggleSidebar, UseDarkAppearance, UseLightAppearance, UseSystemAppearance,
+    rebuild_menus,
 };
 use crate::settings::SettingsCenter;
 use crate::settings_window;
@@ -51,7 +54,7 @@ fn in_terminal(action: impl Action) -> Option<(Box<dyn Action>, Option<&'static 
 ///
 /// # Returns
 /// The action and context, or `None` for an unknown id.
-fn command_action(id: &str) -> Option<(Box<dyn Action>, Option<&'static str>)> {
+pub fn command_action(id: &str) -> Option<(Box<dyn Action>, Option<&'static str>)> {
     match id {
         "app.settings" => anywhere(OpenSettings),
         "app.gallery" => anywhere(OpenGallery),
@@ -84,6 +87,8 @@ fn command_action(id: &str) -> Option<(Box<dyn Action>, Option<&'static str>)> {
         "view.light" => anywhere(UseLightAppearance),
         "window.close" => anywhere(CloseWindow),
         "window.minimize" => anywhere(Minimize),
+        "window.full_screen" => anywhere(ToggleFullScreen),
+        "app.menu" => anywhere(OpenAppMenu),
         _ => None,
     }
 }
@@ -127,18 +132,56 @@ fn command_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
         .collect()
 }
 
+/// Gives the key that saves a form or runs a job from any of its fields.
+///
+/// # Arguments
+/// * `platform` - The system.
+///
+/// # Returns
+/// The key in GPUI's notation.
+pub fn submit_key(platform: Platform) -> &'static str {
+    match platform {
+        Platform::MacOs => "cmd-enter",
+        Platform::Windows => "ctrl-enter",
+    }
+}
+
+/// Writes the shortcut that runs an action, as the user has it now.
+///
+/// # Arguments
+/// * `cx` - Application context.
+/// * `action` - The action.
+///
+/// # Returns
+/// The label, or `None` when no shortcut runs it.
+pub fn action_label(cx: &App, action: &dyn Action) -> Option<SharedString> {
+    let platform = cx.platform();
+    let command = commands(platform)
+        .find(|command| command_action(command.id).is_some_and(|(own, _)| own.partial_eq(action)));
+    if let Some(command) = command {
+        return SettingsCenter::shortcut_label(cx, command.id);
+    }
+    terminal::editing_keys(platform)
+        .into_iter()
+        .find(|(_, own, _)| own.partial_eq(action))
+        .and_then(|(keys, ..)| Shortcut::parse(keys).ok())
+        .map(|shortcut| shortcut.label(platform).into())
+}
+
 /// Binds the fixed keys and the keymap's shortcuts again, then rebuilds the menus and redraws the labels.
 ///
 /// # Arguments
 /// * `cx` - Application context.
 pub fn rebind(cx: &mut App) {
+    let platform = cx.platform();
     let commands = command_bindings(SettingsCenter::keymap(cx), cx);
+    let terminal = terminal::bindings(cx);
     cx.clear_key_bindings();
-    cx.bind_keys(input::bindings());
-    cx.bind_keys(terminal::bindings());
+    cx.bind_keys(input::bindings(platform));
+    cx.bind_keys(terminal);
     cx.bind_keys(commands);
-    cx.bind_keys(actions::bindings());
-    cx.bind_keys(workspace::bindings());
+    cx.bind_keys(actions::bindings(platform));
+    cx.bind_keys(workspace::bindings(platform));
     cx.bind_keys(settings_window::bindings());
     rebuild_menus(cx);
     cx.refresh_windows();
@@ -146,7 +189,7 @@ pub fn rebind(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use rustle_core::keymap::COMMANDS;
+    use rustle_core::keymap::{Taken, fixed_or_reserved};
 
     use super::*;
 
@@ -196,7 +239,7 @@ mod tests {
 
     #[test]
     fn every_command_runs_an_action() {
-        for command in &COMMANDS {
+        for command in Platform::ALL.into_iter().flat_map(commands) {
             assert!(command_action(command.id).is_some(), "{}", command.id);
         }
         assert!(command_action("app.nothing").is_none());
@@ -225,5 +268,67 @@ mod tests {
             })
             .collect();
         assert_eq!(sorted(bound), sorted(shipped));
+    }
+    #[test]
+    fn windows_binds_every_command_of_its_table_without_the_windows_key() {
+        let bound: Vec<(String, &str)> = planned(&Keymap::new(Platform::Windows))
+            .into_iter()
+            .map(|(shortcut, action, _)| (shortcut.notation(), action.name()))
+            .collect();
+        for (keys, action) in [
+            ("ctrl-,", "rustle::OpenSettings"),
+            ("ctrl-shift-t", "rustle::NewSession"),
+            ("ctrl-shift-w", "rustle::ClosePane"),
+            ("alt-left", "rustle::SelectPaneLeft"),
+            ("ctrl-1", "rustle::ShowSessions"),
+            ("ctrl-shift-home", "terminal::ScrollToTop"),
+            ("ctrl--", "terminal::ZoomOut"),
+            ("f11", "rustle::ToggleFullScreen"),
+            ("ctrl-shift-space", "rustle::OpenAppMenu"),
+        ] {
+            assert!(bound.contains(&(keys.to_string(), action)), "{keys}");
+        }
+        assert!(bound.iter().all(|(keys, _)| !keys.contains("cmd")));
+    }
+
+    #[test]
+    fn fixed_keys_belong_to_their_system() {
+        for platform in Platform::ALL {
+            let quits = actions::bindings(platform).len();
+            assert_eq!(quits, usize::from(platform == Platform::MacOs));
+            let submit = Shortcut::parse(submit_key(platform)).unwrap();
+            assert_eq!(
+                fixed_or_reserved(platform, &submit),
+                Some(Taken::Fixed),
+                "{platform:?}"
+            );
+            for (keys, action, context) in terminal::editing_keys(platform) {
+                assert!(KeyBindingContextPredicate::parse(context).is_ok());
+                if let Ok(shortcut) = Shortcut::parse(keys) {
+                    assert_eq!(
+                        fixed_or_reserved(platform, &shortcut),
+                        Some(Taken::Fixed),
+                        "{keys} for {}",
+                        action.name()
+                    );
+                }
+            }
+        }
+        let copies = |platform| {
+            terminal::editing_keys(platform)
+                .into_iter()
+                .filter(|(_, action, _)| action.partial_eq(&input::Copy))
+                .map(|(keys, _, context)| (keys, context))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(copies(Platform::MacOs), [("cmd-c", TERMINAL)]);
+        assert_eq!(
+            copies(Platform::Windows),
+            [
+                ("ctrl-shift-c", TERMINAL),
+                ("ctrl-insert", TERMINAL),
+                ("ctrl-c", "Terminal && selection"),
+            ]
+        );
     }
 }
