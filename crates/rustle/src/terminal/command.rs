@@ -1144,7 +1144,7 @@ impl CommandLine {
     ///
     /// # Returns
     /// True within the grace period after a command ended.
-    pub fn in_grace(&self) -> bool {
+    fn in_grace(&self) -> bool {
         self.idle_since
             .is_some_and(|since| since.elapsed() < self.grace())
     }
