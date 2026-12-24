@@ -31,6 +31,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo xtask fetch-conpty
       - run: cargo test --locked -p rustle-pty --test cmd -- --nocapture --test-threads=4
+      - run: for i in 1 2 3 4; do cargo test --locked -p rustle-pty --test powershell -- the_script_loads_under_every_execution_policy || exit 1; done
 
   app:
     name: Command Prompt in the app
@@ -65,6 +66,10 @@ jobs:
           suite cmd-macros "$program" target/live/pictures
           suite plain "$program" target/live/pictures
           suite no-host target/live/no-host/rustle.exe target/live/pictures
+          suite shells "$program" target/live/pictures
+          suite idle "$program"
+          suite idle "$program"
+          suite idle "$program"
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
