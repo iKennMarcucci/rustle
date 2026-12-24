@@ -7,8 +7,9 @@ use rustle_core::i18n::{Language, Text, text};
 use rustle_core::platform::Platform;
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{KEYCHAIN_VARIABLE, Service};
+use rustle_store::{FILE_HEADER, RUNS_DIR, decode_frame};
 use rustle_windows::SecretVault;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_RETURN, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_CONTROL, VK_RETURN, VK_TAB};
 
 use super::desktop::{Control, Desktop, click, point_at, strike, wait_for};
 use super::hands::{wheel, write};
@@ -24,6 +25,8 @@ const MOST_TURNS: usize = 25;
 const TABS_TO_COMMAND: usize = 3;
 const EVERY_MINUTE: &str = "* * * * *";
 const SECRET: &str = "Zq7-suite-secret-ñ€";
+const HIDDEN: &str = "it is ••••••";
+const FRAME_HEADER: usize = 13;
 
 struct Board<'a> {
     desktop: &'a Desktop,
@@ -84,11 +87,15 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     board.button("Clicked", Text::ResumeRun)?;
     board.grows(&ticks)?;
     println!("jobs: a run in the background paused and went on");
+    let mut family = board.beyond(&quiet)?;
+    if family.is_empty() {
+        return Err("the job runs without a program of its own".to_string());
+    }
+    let running = family.len();
     board.stop("Clicked", &ticks)?;
-    let mut family: Vec<Process> = board.session.app.family()?;
-    family.retain(|process| !quiet.contains(process));
+    family.extend(board.beyond(&quiet)?);
     all_gone(&family)?;
-    println!("jobs: Stop left nothing running");
+    println!("jobs: Stop ended the {running} programs of the job");
 
     let kept = board.file("kept.txt");
     board.press(Text::NewJob)?;
@@ -162,27 +169,30 @@ fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
     let length = board.file("length.txt");
     board.press(Text::NewJob)?;
     write("Vault")?;
-    board.command(&format!(
-        "\"{{{{token}}}}\".Length | Out-File '{}'; \"it is {{{{token}}}}\"",
-        length.display()
-    ))?;
+    let command = |name: &str| {
+        let file = length.display();
+        format!("\"{{{{{name}}}}}\".Length | Out-File '{file}'; \"it is {{{{{name}}}}}\"")
+    };
+    board.command(&command("token"))?;
     board.reach(Text::SecretVariable)?;
     board.reach(Text::SaveInKeychain)?;
     write(SECRET)?;
     board.session.picture("job-secret-form")?;
     board.reach(Text::ModeBackground)?;
     strike(&[VK_CONTROL, VK_RETURN])?;
-    let expected = SECRET.chars().count().to_string();
     for _ in 0..2 {
-        fs::remove_file(&length).ok();
-        board.play("Vault")?;
-        let said = board.reads(&length, FIRST_RUN)?;
-        if said != expected {
-            return Err(format!("the step got {said} characters, not {expected}"));
-        }
-        board.beside("Vault", Text::RunJob)?;
+        board.gets_the_secret(&length)?;
     }
     println!("job-secret: the step got the whole secret without a question");
+    board.button("Vault", Text::JobOptions)?;
+    board.press(Text::Edit)?;
+    board.press(Text::StepPlaceholder)?;
+    strike(&[VK_CONTROL, VK_A])?;
+    write(&command("TOKEN"))?;
+    board.session.picture("job-secret-renamed")?;
+    strike(&[VK_CONTROL, VK_RETURN])?;
+    board.gets_the_secret(&length)?;
+    println!("job-secret: the secret followed its variable from token to TOKEN");
     thread::sleep(MOMENT);
     board.press_named("Vault")?;
     board.session.picture("job-secret-history")?;
@@ -193,7 +203,12 @@ fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
     if !files.is_empty() {
         return Err(format!("the secret is in {files:?}"));
     }
-    println!("job-secret: no file of Rustle holds the secret");
+    let mut masked = holding(board.session.app.root(), &[HIDDEN.as_bytes()])?;
+    masked.retain(|file| file.iter().any(|part| part == RUNS_DIR));
+    if masked.is_empty() {
+        return Err("the search does not see the saved output of the runs".to_string());
+    }
+    println!("job-secret: no file of Rustle holds the secret, its saved output included");
     board.press(Text::Back)?;
     board.button("Vault", Text::JobOptions)?;
     board.press(Text::Delete)?;
@@ -413,6 +428,41 @@ impl<'a> Board<'a> {
         self.button(job, Text::RunJob)
     }
 
+    /// Runs the job of `secret` and checks that its step gets the whole secret with no question.
+    ///
+    /// # Arguments
+    /// * `length` - The file where the step writes how many characters it got.
+    ///
+    /// # Errors
+    /// Returns an error when it gets anything else.
+    fn gets_the_secret(&self, length: &Path) -> XResult<()> {
+        let expected = SECRET.chars().count().to_string();
+        fs::remove_file(length).ok();
+        self.play("Vault")?;
+        let said = self.reads(length, FIRST_RUN)?;
+        if said != expected {
+            return Err(format!("the step got {said} characters, not {expected}"));
+        }
+        self.beside("Vault", Text::RunJob)?;
+        Ok(())
+    }
+
+    /// Lists the programs of Rustle that were not there before.
+    ///
+    /// # Arguments
+    /// * `before` - The ones that were.
+    ///
+    /// # Returns
+    /// The new ones.
+    ///
+    /// # Errors
+    /// Returns an error when Windows does not list the processes.
+    fn beyond(&self, before: &[Process]) -> XResult<Vec<Process>> {
+        let mut family = self.session.app.family()?;
+        family.retain(|process| !before.contains(process));
+        Ok(family)
+    }
+
     /// Stops a job from its row and checks that its program writes no more.
     ///
     /// # Arguments
@@ -534,7 +584,33 @@ fn size(file: &Path) -> u64 {
     fs::metadata(file).map_or(0, |found| found.len())
 }
 
-/// Finds the files under a folder that hold any of some bytes.
+/// Reads what the frames of a saved output hold, which is compressed in the file.
+///
+/// # Arguments
+/// * `bytes` - A file of Rustle.
+///
+/// # Returns
+/// The content of each frame, nothing for a file of another kind.
+///
+/// # Errors
+/// Returns an error when a frame cannot be read.
+fn saved(bytes: &[u8]) -> XResult<Vec<Vec<u8>>> {
+    let mut rest = bytes.strip_prefix(FILE_HEADER).unwrap_or_default();
+    let mut found = Vec::new();
+    while !rest.is_empty() {
+        let frame = rest
+            .first_chunk()
+            .map(|length| u32::from_le_bytes(*length) as usize + FRAME_HEADER)
+            .and_then(|length| rest.split_at_checked(length))
+            .and_then(|(frame, after)| Some((decode_frame(frame)?, after)));
+        let (content, after) = frame.ok_or("a frame of saved output cannot be read")?;
+        found.push(content);
+        rest = after;
+    }
+    Ok(found)
+}
+
+/// Finds the files under a folder that hold any of some bytes, as they are or in saved output.
 ///
 /// # Arguments
 /// * `folder` - The folder.
@@ -544,7 +620,7 @@ fn size(file: &Path) -> u64 {
 /// The files.
 ///
 /// # Errors
-/// Returns an error when the folder cannot be listed.
+/// Returns an error when the folder cannot be listed or a saved output cannot be read.
 fn holding(folder: &Path, needles: &[&[u8]]) -> XResult<Vec<PathBuf>> {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder).map_err(io_context("list Rustle's files"))? {
@@ -557,10 +633,43 @@ fn holding(folder: &Path, needles: &[&[u8]]) -> XResult<Vec<PathBuf>> {
             println!("job-secret: could not read {}: {error}", path.display());
             Vec::new()
         });
-        let holds = |needle: &&[u8]| bytes.windows(needle.len()).any(|part| part == *needle);
+        let mut parts = saved(&bytes)?;
+        parts.push(bytes);
+        let holds = |needle: &&[u8]| {
+            let mut windows = parts.iter().flat_map(|part| part.windows(needle.len()));
+            windows.any(|window| window == *needle)
+        };
         if needles.iter().any(holds) {
             found.push(path);
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustle_store::encode_frame;
+
+    #[test]
+    fn a_text_is_found_in_the_compressed_frames_of_a_saved_output() {
+        let folder = std::env::temp_dir().join(format!("rustle-frames-{}", std::process::id()));
+        let inner = folder.join(RUNS_DIR);
+        fs::create_dir_all(&inner).unwrap();
+        let mut bytes = FILE_HEADER.to_vec();
+        bytes.extend(encode_frame(b"first"));
+        bytes.extend(encode_frame(
+            format!("{}{SECRET}", "again ".repeat(99)).as_bytes(),
+        ));
+        assert!(!bytes.windows(3).any(|part| part == b"Zq7"));
+        let file = inner.join("seg-000001.bin");
+        fs::write(&file, &bytes).unwrap();
+        let found = holding(&folder, &[SECRET.as_bytes()]).unwrap();
+        assert_eq!(found, vec![file.clone()]);
+        assert!(holding(&folder, &[b"nowhere"]).unwrap().is_empty());
+        bytes.pop();
+        fs::write(&file, &bytes).unwrap();
+        assert!(holding(&folder, &[b"nowhere"]).is_err());
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }
