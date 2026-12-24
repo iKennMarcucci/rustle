@@ -172,34 +172,6 @@ pub fn check_held(folder: &Path, programs: &[&str]) -> XResult<()> {
     complete(missing)
 }
 
-/// Holds a key with output with each way of watching the machine in turns.
-///
-/// # Arguments
-/// * `folder` - Where the traces go.
-/// * `rounds` - How often.
-/// * `program` - The copy of Rustle.
-///
-/// # Errors
-/// Returns an error when Rustle does not do what it is asked.
-pub fn check_levels(folder: &Path, rounds: usize, program: &str) -> XResult<()> {
-    let desktop = Desktop::connect()?;
-    for round in 1..=rounds {
-        let level = round % 3;
-        super::pulse::LEVEL.store(level, std::sync::atomic::Ordering::Relaxed);
-        let bench = Bench::open(Path::new(program), SHELL, &desktop, folder)?;
-        let figures = bench.held_with_output()?;
-        for figure in figures {
-            println!(
-                "level {level} round {round}: {}: {}",
-                figure.name,
-                figure.text()
-            );
-        }
-        bench.session.close()?;
-    }
-    Ok(())
-}
-
 /// Turns figures that are missing into an error.
 ///
 /// # Arguments
