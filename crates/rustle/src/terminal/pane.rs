@@ -53,6 +53,7 @@ use crate::shells::wants_blocks;
 use crate::trace;
 use crate::{HOOK_VARIABLES, TEST_SHELL_VARIABLE};
 
+use super::ahead::Typed;
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
 use super::element::TerminalElement;
@@ -101,7 +102,7 @@ pub(crate) const REMOVED_ENV: [&str; 11] = [
 const INTEGRATION_VARIABLES: [&str; 3] = [USER_ZDOTDIR_VARIABLE, ALIASES_VARIABLE, NONCE_VARIABLE];
 pub(crate) const LOCALE_VARIABLES: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 const EOF: u8 = 0x04;
-const INTERRUPT: u8 = 0x03;
+pub const INTERRUPT: u8 = 0x03;
 const SEARCH_ROWS: usize = 8;
 const SEARCH_MAX_WIDTH: f32 = 720.0;
 const SEARCH_ICON: f32 = 14.0;
@@ -378,6 +379,21 @@ impl Channel {
             }
             Channel::Run(run) => run.resize(size),
             Channel::Remote(remote) => remote.resize(size),
+        }
+    }
+
+    /// Tells whether the program is reading a line without showing it.
+    ///
+    /// # Returns
+    /// True for a password question of a local program.
+    fn hides_input(&self) -> bool {
+        matches!(self, Channel::Pty(pty) if pty.hides_input())
+    }
+
+    /// Drops what a local program left unread, before its terminal shows it with the next key.
+    fn drop_unread(&self) {
+        if let Channel::Pty(pty) = self {
+            pty.drop_unread();
         }
     }
 
@@ -958,9 +974,9 @@ impl TerminalPane {
     /// Tells whether the command editor is shown and takes the keys.
     ///
     /// # Returns
-    /// True while the shell waits for a command.
+    /// True while the shell waits for a command and has given back what was typed before its prompt.
     pub(super) fn editor_active(&self) -> bool {
-        self.editor_visible(&self.terminal.lock())
+        !self.command.sent_keys() && self.editor_visible(&self.terminal.lock())
     }
 
     /// Returns the frame statistics recorder.
@@ -1322,10 +1338,12 @@ impl TerminalPane {
                 MarkerKind::CommandStart | MarkerKind::LateStart => {
                     trace::frame("command");
                     self.command.command_started();
+                    self.send_waiting(cx);
                 }
                 MarkerKind::EditorReady => {
                     trace::start("prompt");
                     self.command.editor_ready();
+                    self.command.give_back(&marker.payload);
                     ready = true;
                     rescan = true;
                 }
@@ -1341,19 +1359,20 @@ impl TerminalPane {
                     rescan = true;
                 }
                 MarkerKind::Refused => self.go_plain(cx),
-                MarkerKind::State | MarkerKind::Clear => {}
+                MarkerKind::State | MarkerKind::Clear | MarkerKind::Unread => {}
             }
         }
         if ready && let Some(text) = self.typed_later.take() {
             self.replace_editor_text(&text, cx);
         }
-        if ready && let Some(text) = self.command.take_queued() {
-            if self.deliver_submission(&text, cx) {
-                let keys = self.command.take_held();
-                self.send_input(keys, cx);
-            } else {
-                self.command.queue(text);
-            }
+        if ready
+            && let Some(text) = self.command.take_queued()
+            && !self.deliver_submission(&text, cx)
+        {
+            self.command.queue(text);
+        }
+        if ready {
+            self.type_waiting(cx);
         }
         if rescan {
             self.refresh_index(cx);
@@ -1384,6 +1403,7 @@ impl TerminalPane {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
                 this.grace_timer = None;
+                this.send_waiting(cx);
                 cx.notify();
             })
             .ok();
@@ -1565,7 +1585,36 @@ impl TerminalPane {
         }));
     }
 
-    /// Sends bytes to the shell, or keeps them behind a submission it has not taken yet, and shows the live screen.
+    /// Types the keys that waited for the prompt into the editor, running each line that Enter finished.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    fn type_waiting(&mut self, cx: &mut Context<Self>) {
+        while self.editor_active()
+            && let Some(typed) = self.command.next_typed()
+        {
+            match typed {
+                Typed::Text(text) => self.editor_replace(None, &text, cx),
+                Typed::Key(key) => self.apply(key, cx),
+            }
+        }
+        if self.editor_active()
+            && let Some(ime) = self.ime.take()
+        {
+            self.editor_mark(None, &ime.text, Some(ime.selection), cx);
+        }
+    }
+
+    /// Sends the keys that waited for a command to start, or for a prompt that is late.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    fn send_waiting(&mut self, cx: &mut Context<Self>) {
+        let keys = self.command.release();
+        self.send_input(keys, cx);
+    }
+
+    /// Sends bytes to the shell, or keeps them behind what it has not taken yet, and shows the live screen.
     ///
     /// # Arguments
     /// * `bytes` - The input bytes.
@@ -1574,17 +1623,29 @@ impl TerminalPane {
         if self.status != PaneStatus::Running || bytes.is_empty() {
             return;
         }
-        {
-            let mut terminal = self.terminal.lock();
-            if bytes != [INTERRUPT] && self.command.holds_keys(&terminal) {
-                self.command.hold(&bytes);
-                return;
+        let terminal = self.terminal.clone();
+        let mut terminal = terminal.lock();
+        let secret = self.channel.as_ref().is_some_and(Channel::hides_input);
+        let ended = !secret && self.command.sent_secret();
+        if let Some(bytes) = self.command.route(bytes, secret, &terminal) {
+            if ended && let Some(channel) = &self.channel {
+                channel.drop_unread();
             }
-            terminal.keys_sent(&bytes);
-            if terminal.display_offset() > 0 {
-                terminal.scroll(ScrollTarget::Bottom);
-                cx.notify();
-            }
+            self.send_now(bytes, &mut terminal, cx);
+        }
+    }
+
+    /// Sends bytes to the shell while the terminal is locked, so that its question for unread keys comes after them.
+    ///
+    /// # Arguments
+    /// * `bytes` - The input bytes.
+    /// * `terminal` - The locked terminal.
+    /// * `cx` - The pane's context.
+    fn send_now(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, cx: &mut Context<Self>) {
+        terminal.keys_sent(&bytes);
+        if terminal.display_offset() > 0 {
+            terminal.scroll(ScrollTarget::Bottom);
+            cx.notify();
         }
         if !self.view.following() {
             self.view.scroll_to_bottom();
@@ -1669,13 +1730,22 @@ impl TerminalPane {
     /// * `key` - The action.
     /// * `cx` - The pane's context.
     fn edit(&mut self, key: EditKey, cx: &mut Context<Self>) {
-        if self.command.searching() {
-            self.search_key(key, cx);
-            return;
-        }
-        if self.menu_key(key, cx) || self.ghost_key(key) {
+        if !self.command.searching() && (self.menu_key(key, cx) || self.ghost_key(key)) {
             self.view.scroll_to_bottom();
             cx.notify();
+            return;
+        }
+        self.apply(key, cx);
+    }
+
+    /// Applies an editing key to the text, leaving out the suggestions that only a user who sees them can take.
+    ///
+    /// # Arguments
+    /// * `key` - The action.
+    /// * `cx` - The pane's context.
+    fn apply(&mut self, key: EditKey, cx: &mut Context<Self>) {
+        if self.command.searching() {
+            self.search_key(key, cx);
             return;
         }
         let buffer = self.command.buffer_mut();
@@ -1700,7 +1770,8 @@ impl TerminalPane {
             EditKey::Search(true) => self.command.open_search(),
             EditKey::EndOfInput if buffer.is_empty() => {
                 if ends_with_eof(PLATFORM, self.command.kind()) {
-                    self.send_input(vec![EOF], cx);
+                    let terminal = self.terminal.clone();
+                    self.send_now(vec![EOF], &mut terminal.lock(), cx);
                 }
                 return;
             }
@@ -1919,14 +1990,16 @@ impl TerminalPane {
                 )
             }
         };
-        if !self.terminal.lock().submit(text) {
+        let terminal = self.terminal.clone();
+        let mut terminal = terminal.lock();
+        if !terminal.submit(text) {
             if let Some(path) = file {
                 fs::remove_file(path).ok();
             }
             return false;
         }
-        self.command.submitted();
-        self.send_input(bytes, cx);
+        let bytes = self.command.submission(bytes);
+        self.send_now(bytes, &mut terminal, cx);
         trace::frame("submit");
         true
     }

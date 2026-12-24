@@ -5,15 +5,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustle_core::shell::MarkerKind;
+use rustle_core::shell::{MarkerKind, UNREAD_END};
 use rustle_core::theme::{Appearance, Theme};
 use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_shell::{Delivery, LaunchRequest, ShellKind, deliver, launch, run_file, sanitize};
 use rustle_term::{GridSize, OutputFeed, Phase, SharedTerminal, Terminal};
 
 use crate::platform::SCREEN_OWNER;
+use crate::terminal::ahead::Typed;
 use crate::terminal::blocks;
 use crate::terminal::command::CommandLine;
+use crate::terminal::keys::EditKey;
 use crate::terminal::pane::palette;
 use crate::terminal::shell::{install_integration, write_run_file};
 
@@ -26,6 +28,7 @@ const NONCE: &str = "5ca1ab1e0ddba11c0ffee00d15ea5e01";
 const COLUMNS: u16 = 100;
 const ROWS: u16 = 30;
 const CELL: (u16, u16) = (8, 16);
+const LIMIT: Duration = Duration::from_secs(40);
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +39,8 @@ pub enum Start {
     PowerShell,
     WindowsPowerShell,
 }
+
+pub type Ran = (String, Vec<String>);
 
 pub struct Rig {
     pub command: CommandLine,
@@ -54,7 +59,7 @@ impl Start {
         }
     }
 
-    fn program(self) -> PathBuf {
+    pub fn program(self) -> PathBuf {
         let under = |name: &str, path: &str| {
             PathBuf::from(std::env::var_os(name).unwrap_or_default()).join(path)
         };
@@ -81,8 +86,19 @@ pub fn wait_for_gate(kind: ShellKind, folder: &Path) -> String {
     }
 }
 
+pub fn say(kind: ShellKind, text: &str) -> String {
+    match kind {
+        ShellKind::PowerShell => format!("Write-Host '{text}'"),
+        _ => format!("echo '{text}'"),
+    }
+}
+
 impl Rig {
     pub fn launch(start: Start, profile: impl Fn(&Path) -> String) -> Self {
+        Self::open(start, profile, true)
+    }
+
+    pub fn open(start: Start, profile: impl Fn(&Path) -> String, answers: bool) -> Self {
         #[cfg(windows)]
         super::console_host::bring_console_host();
         let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
@@ -159,7 +175,10 @@ impl Rig {
         let mut feed = OutputFeed::new(terminal.clone());
         let callbacks = PtyCallbacks {
             output: Box::new(move |bytes, writer| {
-                writer.write(feed.feed(bytes));
+                let replies = feed.feed(bytes);
+                if answers || replies != UNREAD_END {
+                    writer.write(replies);
+                }
             }),
             closed: Box::new(|| {}),
             exited: Box::new(|_| {}),
@@ -191,10 +210,46 @@ impl Rig {
         fs::write(self.folder.join("gate"), "").unwrap();
     }
 
-    pub fn commands(&self) -> Vec<String> {
+    pub fn close_gate(&self) {
+        fs::remove_file(self.folder.join("gate")).ok();
+    }
+
+    pub fn blocks(&self) -> Vec<Ran> {
         let terminal = self.terminal.lock();
         let blocks = terminal.blocks().iter();
-        blocks.map(|block| block.info.command.clone()).collect()
+        blocks
+            .map(|block| {
+                let lines = block.lines.iter().map(|line| line.text().to_string());
+                (block.info.command.clone(), lines.collect())
+            })
+            .collect()
+    }
+
+    pub fn hides_input(&self) -> bool {
+        self.pty.hides_input()
+    }
+
+    pub fn runs(&self, text: &str) -> bool {
+        let terminal = self.terminal.lock();
+        let running = terminal.running_block();
+        running.is_some_and(|(info, _)| info.command == text)
+    }
+
+    pub fn history(&mut self) -> Vec<String> {
+        let draft = self.command.buffer().text().to_string();
+        let mut entries: Vec<String> = Vec::new();
+        loop {
+            self.command.up(false);
+            let text = self.command.buffer().text().to_string();
+            if entries.last().unwrap_or(&draft) == &text {
+                break;
+            }
+            entries.push(text);
+        }
+        while self.command.buffer().text() != draft {
+            self.command.down(false);
+        }
+        entries
     }
 
     pub fn settle(&mut self, limit: Duration, done: impl Fn(&Self) -> bool) -> bool {
@@ -207,6 +262,30 @@ impl Rig {
             thread::sleep(Duration::from_millis(1));
         }
         false
+    }
+
+    pub fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let came = self.settle(LIMIT, done);
+        let (blocks, terminal) = (self.blocks(), self.terminal());
+        assert!(
+            came,
+            "{what} did not come: {:?} {:?} {blocks:#?}",
+            terminal.phase(),
+            terminal.live_lines(),
+        );
+    }
+
+    pub fn see_prompt(&self) {
+        let began = Instant::now();
+        while began.elapsed() < LIMIT && !self.terminal().editing() {
+            thread::sleep(Duration::from_micros(100));
+        }
+    }
+
+    pub fn enter_line(&mut self, text: &str) {
+        for key in text.chars().chain(['\r']) {
+            self.press(&key.to_string());
+        }
     }
 
     pub fn press(&mut self, key: &str) {
@@ -226,6 +305,7 @@ impl Rig {
                 && terminal.live_lines().is_empty()
         };
         !self.command.awaiting()
+            && !self.command.sent_keys()
             && match terminal.phase() {
                 Some(Phase::Idle) => {
                     blocks::active(&terminal) && (terminal.editing() || self.command.in_grace())
@@ -235,15 +315,24 @@ impl Rig {
             }
     }
 
-    fn send(&mut self, bytes: &[u8]) {
+    pub fn send(&mut self, bytes: &[u8]) {
         let mut terminal = self.terminal.lock();
-        if self.command.holds_keys(&terminal) {
-            self.command.hold(bytes);
-            return;
+        let secret = self.pty.hides_input();
+        let ended = !secret && self.command.sent_secret();
+        if !bytes.is_empty()
+            && let Some(bytes) = self.command.route(bytes.to_vec(), secret, &terminal)
+        {
+            if ended {
+                self.pty.drop_unread();
+            }
+            terminal.keys_sent(&bytes);
+            self.pty.write(bytes);
         }
-        terminal.keys_sent(bytes);
-        drop(terminal);
-        self.pty.write(bytes.to_vec());
+    }
+
+    fn send_waiting(&mut self) {
+        let keys = self.command.release();
+        self.send(&keys);
     }
 
     fn deliver(&mut self, text: &str) -> bool {
@@ -259,9 +348,21 @@ impl Rig {
             }
         };
         assert!(self.terminal.lock().submit(text));
-        self.command.submitted();
-        self.send(&bytes);
+        self.pty.write(self.command.submission(bytes));
         true
+    }
+
+    fn apply(&mut self, key: EditKey) {
+        let buffer = self.command.buffer_mut();
+        match key {
+            EditKey::Enter => self.enter(),
+            EditKey::Newline => self.command.insert("\n"),
+            EditKey::Delete(motion) => buffer.delete(motion),
+            EditKey::Move(motion, extend) => buffer.move_to(motion, extend),
+            EditKey::Up(extend) => self.command.up(extend),
+            EditKey::Down(extend) => self.command.down(extend),
+            _ => panic!("the test typed {key:?}"),
+        }
     }
 
     fn enter(&mut self) {
@@ -286,20 +387,31 @@ impl Rig {
         for marker in markers {
             match marker.kind {
                 MarkerKind::Ready | MarkerKind::CommandEnd => self.command.went_idle(),
-                MarkerKind::CommandStart | MarkerKind::LateStart => self.command.command_started(),
+                MarkerKind::CommandStart | MarkerKind::LateStart => {
+                    self.command.command_started();
+                    self.send_waiting();
+                }
                 MarkerKind::EditorReady => {
                     self.command.editor_ready();
+                    self.command.give_back(&marker.payload);
                     ready = true;
                 }
                 _ => {}
             }
         }
-        if ready && let Some(text) = self.command.take_queued() {
-            if self.deliver(&text) {
-                let keys = self.command.take_held();
-                self.send(&keys);
-            } else {
-                self.command.queue(text);
+        if ready
+            && let Some(text) = self.command.take_queued()
+            && !self.deliver(&text)
+        {
+            self.command.queue(text);
+        }
+        while ready
+            && self.visible()
+            && let Some(typed) = self.command.next_typed()
+        {
+            match typed {
+                Typed::Text(text) => self.command.insert(&text),
+                Typed::Key(key) => self.apply(key),
             }
         }
     }

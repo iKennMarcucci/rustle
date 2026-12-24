@@ -3,121 +3,407 @@
 mod console_host;
 mod rig;
 
+use std::fs;
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use rustle_term::Phase;
+use rustle_shell::ShellKind;
 
-use rig::{Rig, SHELLS, Start};
+use super::*;
+use rig::{Ran, Rig, SHELLS, Start, say, wait_for_gate};
 
-const LINE: &str = "echo hi";
-const PROMPT: Duration = Duration::from_secs(40);
-const RUN: Duration = Duration::from_secs(3);
+const SLOW: Duration = Duration::from_secs(40);
+const BEAT: Duration = Duration::from_millis(30);
+const SESSIONS: usize = 40;
+const LINES: usize = 4;
+const SECRET: &str = "hunter2";
 
-#[derive(Debug, Clone, Copy)]
-enum Prompt {
-    OfASilentProfile,
-    OfAProfileThatPrints,
-    AfterACommand,
+fn everywhere(check: impl Fn(Start) + Sync) {
+    thread::scope(|scope| {
+        for start in SHELLS {
+            let check = &check;
+            scope.spawn(move || check(start));
+        }
+    });
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Pace {
-    AtOnce,
-    AfterThePrompt,
-    AfterMilliseconds(u64),
-}
-
-fn gated(prompt: Prompt, start: Start) -> Rig {
+fn waiting(start: Start, prints: bool) -> Rig {
     let kind = start.kind();
-    let gate = |rig: &std::path::Path| rig::wait_for_gate(kind, rig);
-    match prompt {
-        Prompt::OfASilentProfile => Rig::launch(start, gate),
-        Prompt::OfAProfileThatPrints => {
-            Rig::launch(start, |folder| format!("echo loading; {}", gate(folder)))
+    let mut rig = Rig::launch(start, |folder| {
+        let gate = wait_for_gate(kind, folder);
+        if prints {
+            format!("{}; {gate}", say(kind, "loading"))
+        } else {
+            gate
         }
-        Prompt::AfterACommand => {
-            let mut rig = Rig::launch(start, |_| String::new());
-            assert!(rig.settle(PROMPT, |rig| rig.terminal().editing()));
-            let text = gate(rig.folder());
-            rig.press(&text);
-            rig.press("\r");
-            assert!(rig.settle(PROMPT, |rig| {
-                rig.terminal().phase() == Some(Phase::Running)
-            }));
-            rig
-        }
+    });
+    if prints {
+        rig.until("the profile's text", |rig| {
+            rig.terminal().live_lines() == ["loading"]
+        });
     }
+    rig
 }
 
-fn typed_across(rig: &mut Rig, line: &str, at: usize, pace: Pace) -> Vec<String> {
+fn open(start: Start, profile: &str) -> Rig {
+    let mut rig = Rig::launch(start, |_| profile.to_string());
+    rig.until("the first prompt", |rig| rig.terminal().editing());
+    rig
+}
+
+fn busy(rig: &mut Rig) -> String {
+    rig.close_gate();
+    let text = wait_for_gate(rig.kind(), rig.folder());
+    rig.enter_line(&text);
+    rig.until("a busy shell", |rig| rig.runs(&text));
+    text
+}
+
+fn type_across(rig: &mut Rig, line: &str, at: usize, pace: usize) {
     let keys: Vec<String> = line.chars().chain(['\r']).map(String::from).collect();
-    let before = rig.commands().len();
     for index in 0..=keys.len() {
         if index == at {
-            thread::sleep(Duration::from_millis(30));
+            thread::sleep(BEAT);
             rig.open_gate();
-            match pace {
-                Pace::AtOnce => {}
-                Pace::AfterThePrompt => assert!(rig.settle(PROMPT, |rig| {
-                    rig.terminal().editing() || rig.commands().iter().any(|text| text == line)
-                })),
-                Pace::AfterMilliseconds(wait) => thread::sleep(Duration::from_millis(wait)),
+            match pace % 4 {
+                0 => {}
+                1 => rig.until("the prompt", |rig| {
+                    rig.terminal().editing() || at == keys.len()
+                }),
+                2 => rig.see_prompt(),
+                more => thread::sleep(Duration::from_millis(more as u64)),
             }
         }
         if let Some(key) = keys.get(index) {
             rig.press(key);
         }
     }
-    rig.settle(PROMPT, |rig| {
-        rig.terminal().editing() || rig.terminal().phase() == Some(Phase::Running)
+}
+
+fn question(start: Start, hidden: bool) -> String {
+    let text = match (start.kind(), hidden) {
+        (ShellKind::PowerShell, false) => "$x = Read-Host; \"<$x>\"",
+        (ShellKind::PowerShell, true) => "$x = Read-Host -AsSecureString; \"<$($x.Length)>\"",
+        (_, false) => "read x; echo \"<$x>\"",
+        (_, true) => "read -s x; echo \"<${#x}>\"",
+    };
+    text.to_string()
+}
+
+fn given_up_question(start: Start) -> String {
+    match start.kind() {
+        ShellKind::PowerShell => format!(
+            "$p = Start-Process '{}' -NoNewWindow -PassThru -ArgumentList '-NoProfile','-Command','Read-Host -AsSecureString'; Start-Sleep 6; Stop-Process $p; Write-Host 'gave up'",
+            start.program().display()
+        ),
+        _ => "read -s -t 1 x; echo 'gave up'".to_string(),
+    }
+}
+
+fn profiles(start: Start) -> [&'static str; 2] {
+    match start {
+        Start::Zsh => [
+            "bindkey -v; PS1='%~ > '; RPS1=right; KEYTIMEOUT=1",
+            "bindkey '^[[23;8~' kill-word; bindkey -s '^[[5999~x' y; precmd() { echo; }; PS1=$'a\\nb '",
+        ],
+        Start::Bash => [
+            "set -o vi; PS1='\\w > '",
+            "bind '\"\\e[23;8~\": \"garbage\"'; PROMPT_COMMAND='true; false'; PS1='a\\nb '",
+        ],
+        Start::PowerShell | Start::WindowsPowerShell => [
+            "Set-PSReadLineOption -EditMode Vi; function prompt { \"here`n> \" }",
+            "Set-PSReadLineKeyHandler -Chord 'Ctrl+Alt+Shift+F11' -Function KillWord; function prompt { Start-Sleep -Milliseconds 20; '> ' }",
+        ],
+    }
+}
+
+fn ran(command: &str, output: &[&str]) -> Ran {
+    (
+        command.to_string(),
+        output.iter().map(|line| line.to_string()).collect(),
+    )
+}
+
+fn mentions(folder: &Path, text: &str) -> bool {
+    fs::read_dir(folder).unwrap().flatten().any(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            return mentions(&path, text);
+        }
+        fs::read(&path).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(text))
+    })
+}
+
+fn assert_unseen(rig: &mut Rig, secret: &str) {
+    let blocks = rig.blocks();
+    let shown = |(command, lines): &Ran| {
+        command.contains(secret) || lines.iter().any(|line| line.contains(secret))
+    };
+    assert!(!blocks.iter().any(shown), "{blocks:?}");
+    assert!(!rig.command.buffer().text().contains(secret));
+    assert!(!rig.terminal().live_lines().concat().contains(secret));
+    let history = rig.history();
+    assert!(!history.concat().contains(secret), "{history:?}");
+    assert!(!mentions(rig.folder(), secret));
+}
+
+fn assert_blocks(rig: &Rig, expected: &[Ran], what: &str) {
+    let blocks = rig.blocks();
+    let fits = |(right, block): (&Ran, &Ran)| {
+        let echoed = cfg!(unix) && !right.0.starts_with("echo");
+        right == block || (echoed && right.0 == block.0 && block.1.starts_with(&right.1))
+    };
+    assert!(
+        blocks.len() == expected.len() && expected.iter().zip(&blocks).all(fits),
+        "{what}: {blocks:#?} instead of {expected:#?}, left {:?}, {:?}",
+        rig.command.buffer().text(),
+        rig.terminal().live_lines()
+    );
+}
+
+fn finished(rig: &mut Rig, count: usize) {
+    rig.settle(SLOW, |rig| {
+        rig.terminal().editing() && rig.blocks().len() >= count
     });
-    rig.settle(RUN, |rig| {
-        rig.commands().iter().any(|text| text == line) && rig.terminal().editing()
-    });
-    let gate = rig::wait_for_gate(rig.kind(), rig.folder());
-    let ran = rig.commands().split_off(before).into_iter();
-    ran.filter(|text| !text.is_empty() && *text != gate)
-        .collect()
 }
 
 #[test]
-fn a_line_typed_across_the_prompt_runs_once_and_whole() {
-    let survey = |start: Start| {
-        let mut wrong = Vec::new();
-        for prompt in [
-            Prompt::OfASilentProfile,
-            Prompt::OfAProfileThatPrints,
-            Prompt::AfterACommand,
-        ] {
-            for at in [0, 1, 5, 7, 8] {
-                for pace in [
-                    Pace::AtOnce,
-                    Pace::AfterThePrompt,
-                    Pace::AfterMilliseconds(3),
-                ] {
-                    let mut rig = gated(prompt, start);
-                    let ran = typed_across(&mut rig, LINE, at, pace);
-                    if ran != [LINE] {
-                        let left = rig.command.buffer().text().to_string();
-                        wrong.push(format!(
-                            "{start:?} {prompt:?} prompt at {at} {pace:?}: ran {ran:?}, left {left:?}"
-                        ));
-                    }
+fn lines_typed_across_the_prompt_run_once_whole_and_in_order() {
+    everywhere(|start| {
+        let mut turn = 0;
+        for session in 0..SESSIONS {
+            let prints = session % 2 == 1;
+            let mut rig = waiting(start, prints);
+            let mut expected = Vec::new();
+            if prints {
+                expected.push(ran("", &["loading"]));
+            }
+            for number in 0..=LINES {
+                if number > 0 {
+                    expected.push(ran(&busy(&mut rig), &[]));
                 }
+                let output = format!("ñ {session}.{number} 😀");
+                let line = format!("echo '{output}'");
+                expected.push(ran(&line, &[&output]));
+                let (at, pace) = (turn % (line.chars().count() + 2), turn / 3);
+                type_across(&mut rig, &line, at, pace);
+                finished(&mut rig, expected.len());
+                assert_blocks(&rig, &expected, &format!("{start:?} at {at}, pace {pace}"));
+                assert_eq!(rig.command.buffer().text(), "");
+                turn += 1;
             }
         }
-        wrong
-    };
-    let wrong: Vec<String> = thread::scope(|scope| {
-        let runs = SHELLS.map(|start| scope.spawn(move || survey(start)));
-        runs.into_iter()
-            .flat_map(|run| run.join().unwrap())
-            .collect()
+        println!("{start:?}: {turn} lines typed across a prompt");
     });
-    assert!(
-        wrong.is_empty(),
-        "{} lines went wrong: {wrong:#?}",
-        wrong.len()
+}
+
+#[test]
+fn whole_lines_finished_before_the_prompt_run_in_order() {
+    everywhere(|start| {
+        for prints in [false, true] {
+            let mut rig = waiting(start, prints);
+            let mut expected = Vec::new();
+            if prints {
+                expected.push(ran("", &["loading"]));
+            }
+            for round in 0..3 {
+                if round > 0 {
+                    expected.push(ran(&busy(&mut rig), &[]));
+                }
+                for name in ["one", "two", "three"] {
+                    rig.enter_line(&format!("echo {name}"));
+                    expected.push(ran(&format!("echo {name}"), &[name]));
+                }
+                type_across(&mut rig, "echo four", 5, round);
+                expected.push(ran("echo four", &["four"]));
+                finished(&mut rig, expected.len());
+                assert_blocks(&rig, &expected, &format!("{start:?} round {round}"));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_program_gets_what_was_typed_for_it_and_the_rest_comes_back() {
+    everywhere(|start| {
+        let mut rig = open(start, "");
+        let question = question(start, false);
+        busy(&mut rig);
+        rig.enter_line(&question);
+        rig.enter_line("for the program");
+        rig.enter_line("echo after");
+        rig.press("echo");
+        rig.press(" left");
+        rig.open_gate();
+        rig.until("the text that is left", |rig| {
+            rig.command.buffer().text() == "echo left"
+        });
+        let blocks = rig.blocks();
+        assert_eq!(blocks.len(), 3, "{start:?} {blocks:#?}");
+        assert_eq!(blocks[1].0, question);
+        assert!(blocks[1].1.concat().contains("<for the program>"));
+        assert_eq!(blocks[2], ran("echo after", &["after"]));
+        rig.press("\r");
+        finished(&mut rig, 4);
+        assert_eq!(rig.blocks()[3], ran("echo left", &["left"]));
+        assert!(!rig.history().concat().contains("for the program"));
+    });
+}
+
+#[test]
+fn a_password_is_never_shown_or_kept() {
+    everywhere(|start| {
+        let mut rig = open(start, "");
+        let question = question(start, true);
+        rig.enter_line(&question);
+        rig.until("the question", |rig| rig.runs(&question));
+        thread::sleep(BEAT * 10);
+        assert_eq!(rig.hides_input(), cfg!(unix));
+        rig.enter_line(SECRET);
+        rig.until("the end of the question", |rig| !rig.hides_input());
+        rig.press("echo ");
+        rig.press("next");
+        rig.until("the text after the password", |rig| {
+            rig.command.buffer().text() == "echo next"
+        });
+        assert!(rig.blocks()[0].1.concat().contains("<7>"));
+        assert_unseen(&mut rig, SECRET);
+        rig.command.buffer_mut().take();
+        let gate = wait_for_gate(start.kind(), rig.folder());
+        let given_up = format!("{}; {gate}", given_up_question(start));
+        rig.enter_line(&given_up);
+        rig.until("the question", |rig| rig.runs(&given_up));
+        thread::sleep(BEAT * 10);
+        rig.press(SECRET);
+        rig.until("the end of the question", |rig| {
+            rig.terminal().live_lines().contains(&"gave up".to_string())
+        });
+        rig.press("echo");
+        rig.press(" next");
+        rig.open_gate();
+        rig.until("the text after the password", |rig| {
+            rig.command.buffer().text() == "echo next"
+        });
+        assert_unseen(&mut rig, SECRET);
+    });
+}
+
+#[test]
+fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
+    let cases: [(&[&str], &str); 7] = [
+        (&["echo á ñ ü", " 日本語"], "echo á ñ ü 日本語"),
+        (&["echo 😀", "👩‍👧 e\u{301}"], "echo 😀👩‍👧 e\u{301}"),
+        (&["echo ab~c", "\x7f", "~d"], "echo ab~~d"),
+        (&["echo ñ", "\x7f", "n"], "echo n"),
+        (&["cho ac", "\x1b[D", "b", "\x1b[H", "e"], "echo abc"),
+        (
+            &["echo c", "\x1bOD", "a b ", "\x1bOF", " d"],
+            "echo a b c d",
+        ),
+        (&["echo x yz", "\x1b[1;5D", "\x1b[3~", "w"], "echo x wz"),
+    ];
+    everywhere(|start| {
+        let mut rig = open(start, "");
+        for (keys, text) in cases {
+            busy(&mut rig);
+            for key in keys {
+                rig.press(key);
+            }
+            thread::sleep(BEAT);
+            rig.open_gate();
+            rig.until("the text", |rig| {
+                rig.terminal().editing() && !rig.command.buffer().is_empty()
+            });
+            assert_eq!(rig.command.buffer().text(), text, "{start:?}");
+            rig.command.buffer_mut().take();
+        }
+        rig.enter_line("echo again");
+        rig.until("the output", |rig| {
+            rig.blocks().last() == Some(&ran("echo again", &["again"]))
+        });
+        let count = rig.blocks().len();
+        busy(&mut rig);
+        rig.press("\x1b[A");
+        rig.press("\x1b[A");
+        rig.press("\r");
+        rig.open_gate();
+        finished(&mut rig, count + 2);
+        assert_eq!(rig.blocks()[count + 1], ran("echo again", &["again"]));
+    });
+}
+
+#[test]
+#[cfg(unix)]
+fn a_bracketed_paste_stays_one_command() {
+    everywhere(|start| {
+        let mut rig = open(start, "");
+        busy(&mut rig);
+        rig.send(b"\x1b[200~echo one\recho two\x1b[201~\r");
+        rig.open_gate();
+        finished(&mut rig, 2);
+        assert_eq!(rig.blocks()[1], ran("echo one\necho two", &["one", "two"]));
+    });
+}
+
+#[test]
+fn vi_mode_a_changed_prompt_and_own_keys_work_as_before() {
+    everywhere(|start| {
+        for profile in profiles(start) {
+            let mut rig = open(start, profile);
+            for (round, at) in [0, 1, 5, 7, 8].into_iter().enumerate() {
+                busy(&mut rig);
+                type_across(&mut rig, "echo hi", at, round);
+                finished(&mut rig, 2 * round + 2);
+                let blocks = rig.blocks();
+                assert_eq!(
+                    blocks.len(),
+                    2 * round + 2,
+                    "{start:?} {profile}: {blocks:#?}"
+                );
+                assert_eq!(blocks[2 * round + 1], ran("echo hi", &["hi"]), "{profile}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_shell_that_gets_no_answer_goes_on_without_one() {
+    everywhere(|start| {
+        let mut rig = Rig::open(start, |_| String::new(), false);
+        rig.until("the first prompt", |rig| rig.terminal().editing());
+        for number in 1..=2 {
+            rig.enter_line("echo hi");
+            finished(&mut rig, number);
+            assert_eq!(rig.blocks()[number - 1], ran("echo hi", &["hi"]));
+        }
+    });
+}
+
+#[test]
+fn keys_are_read_as_the_terminal_writes_them() {
+    let mut keys: &[u8] =
+        b"ls\t-l\r\x01\x15\x12\x1b[5~\x1b[<0;1;2M\x1bb\x1b\x7f\x1b[200~a\rb\x1b[201~\x1b[";
+    let mut found = Vec::new();
+    while let Some((typed, length)) = first_typed(keys) {
+        found.push(typed);
+        keys = &keys[length..];
+    }
+    let text = |text: &str| Typed::Text(text.to_string());
+    assert_eq!(
+        found,
+        [
+            text("ls\t-l"),
+            Typed::Key(EditKey::Enter),
+            Typed::Key(EditKey::Move(Motion::LineStart, false)),
+            Typed::Key(EditKey::Clear),
+            Typed::Key(EditKey::Ignore),
+            Typed::Key(EditKey::Ignore),
+            Typed::Key(EditKey::Ignore),
+            Typed::Key(EditKey::Move(Motion::WordLeft, false)),
+            Typed::Key(EditKey::Delete(Motion::WordLeft)),
+            text("a\rb"),
+            Typed::Key(EditKey::Ignore),
+        ]
     );
 }

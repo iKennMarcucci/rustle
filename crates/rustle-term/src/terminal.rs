@@ -12,7 +12,7 @@ use alacritty_terminal::vte::ansi::{
 };
 use rustle_core::color::Rgba;
 use rustle_core::platform::Platform;
-use rustle_core::shell::{MarkerKind, ShellMarker};
+use rustle_core::shell::{MarkerKind, ShellMarker, UNREAD_END};
 
 use crate::blocks::{Block, BlockEngine, BlockId, BlockInfo, Limits, Phase, UNBOUNDED_HISTORY};
 use crate::frozen::{self, FrozenLine};
@@ -28,6 +28,7 @@ use crate::utf8::{self, Utf8Carry};
 
 const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
 const ANSWER_LIMIT: Duration = Duration::from_millis(400);
+const UNREAD_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LiveExtent {
@@ -137,6 +138,7 @@ pub struct Terminal {
     carry: Utf8Carry,
     scanner: Option<MarkerScanner>,
     markers: Vec<ShellMarker>,
+    unread: Option<Instant>,
     engine: Option<BlockEngine>,
     replies: Vec<u8>,
     notices: Vec<TerminalEvent>,
@@ -172,6 +174,7 @@ impl Terminal {
             carry: Utf8Carry::default(),
             scanner: None,
             markers: Vec::new(),
+            unread: None,
             engine: None,
             replies: Vec::new(),
             notices: Vec::new(),
@@ -217,9 +220,23 @@ impl Terminal {
             term,
             scanner,
             markers,
+            unread,
             engine,
             ..
         } = self;
+        let mut asked = false;
+        let mut keep = |marker: ShellMarker| match marker.kind {
+            MarkerKind::Unread => {
+                *unread = Some(Instant::now());
+                asked = true;
+            }
+            kind => {
+                if matches!(kind, MarkerKind::EditorReady | MarkerKind::CommandStart) {
+                    *unread = None;
+                }
+                markers.push(marker);
+            }
+        };
         let mut refused = false;
         let mut cleared = false;
         carry.split(bytes, |chunk| match engine {
@@ -232,7 +249,7 @@ impl Terminal {
                                 && engine.phase() == Phase::Starting;
                             cleared |= marker.kind == MarkerKind::Clear;
                             engine.apply(&marker, term, parser);
-                            markers.push(marker);
+                            keep(marker);
                         }
                         Some(Stop::Alternate) => engine.before_alternate(term, parser),
                         None => {}
@@ -243,7 +260,7 @@ impl Terminal {
             None => scan(scanner, chunk, |piece, stop| {
                 parser.advance(term, piece);
                 if let Some(Stop::Marker(marker)) = stop {
-                    markers.push(marker);
+                    keep(marker);
                 }
             }),
         });
@@ -255,6 +272,9 @@ impl Terminal {
         }
         self.dirty |= self.parser.sync_bytes_count() < bytes.len();
         self.answer(self.owner == ScreenOwner::Host && arrived.elapsed() > ANSWER_LIMIT);
+        if asked {
+            self.replies.extend_from_slice(UNREAD_END);
+        }
         self.raise_live_floor();
     }
 
@@ -522,6 +542,15 @@ impl Terminal {
     /// True while the shell waits at its prompt.
     pub fn editing(&self) -> bool {
         self.engine.as_ref().is_some_and(BlockEngine::editing)
+    }
+
+    /// Tells whether the shell is taking back what was typed before its prompt.
+    ///
+    /// # Returns
+    /// True from its question until the prompt that brings the text, for a short time at most.
+    pub fn reads_ahead(&self) -> bool {
+        self.unread
+            .is_some_and(|since| since.elapsed() < UNREAD_LIMIT)
     }
 
     /// Records the exit status of a program shown as a process block.

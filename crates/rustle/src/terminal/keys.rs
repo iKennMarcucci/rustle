@@ -316,7 +316,7 @@ fn mac_editor_key(keystroke: &Keystroke) -> Option<EditKey> {
 ///
 /// # Returns
 /// The action; unknown combinations are swallowed.
-fn control_key(key: &str) -> Option<EditKey> {
+pub fn control_key(key: &str) -> Option<EditKey> {
     let action = match key {
         "a" => EditKey::Move(Motion::LineStart, false),
         "e" => EditKey::Move(Motion::LineEnd, false),

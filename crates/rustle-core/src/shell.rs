@@ -1,6 +1,7 @@
 pub const MARKER_CODE: &str = "7777";
 pub const NONCE_VARIABLE: &str = "RUSTLE_NONCE";
 pub const NONCE_BYTES: usize = 16;
+pub const UNREAD_END: &[u8] = b"\x1b[23;8~";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MarkerKind {
@@ -9,18 +10,20 @@ pub enum MarkerKind {
     CommandStart,
     LateStart,
     CommandEnd,
+    Unread,
     State,
     Metadata,
     Clear,
     Refused,
 }
 
-const CODES: [(MarkerKind, u8); 9] = [
+const CODES: [(MarkerKind, u8); 10] = [
     (MarkerKind::Ready, b'R'),
     (MarkerKind::EditorReady, b'B'),
     (MarkerKind::CommandStart, b'C'),
     (MarkerKind::LateStart, b'E'),
     (MarkerKind::CommandEnd, b'D'),
+    (MarkerKind::Unread, b'U'),
     (MarkerKind::State, b'P'),
     (MarkerKind::Metadata, b'M'),
     (MarkerKind::Clear, b'L'),

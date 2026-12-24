@@ -19,6 +19,10 @@ if ($env:RUSTLE_NONCE) {
     Busy    = $false
     Names   = $null
     History = $null
+    Moves   = @{
+      UpArrow = '1;{0}A'; DownArrow = '1;{0}B'; RightArrow = '1;{0}C'; LeftArrow = '1;{0}D'
+      Home = '1;{0}H'; End = '1;{0}F'; Delete = '3;{0}~'
+    }
     Submit  = {
       $state = $Global:__Rustle
       if ([IO.File]::Exists($state.RunFile)) {
@@ -78,10 +82,37 @@ if ($env:RUSTLE_NONCE) {
     }
   }
 
+  function Global:__Rustle-Typed($Key) {
+    $held = [int]$Key.Modifiers
+    $move = $Global:__Rustle.Moves["$($Key.Key)"]
+    if ($move) {
+      $number = 1 + ($held -band 4) + 2 * ($held -band 1) + [int](($held -band 2) -ne 0)
+      return [char]27 + '[' + ($move -f $number)
+    }
+    if ($Key.Key -eq 'Backspace') { return [char]$(if ($held -band 4) { 23 } else { 127 }) }
+    if ([int]$Key.KeyChar -and ($held -band 5) -ne 1) { return $Key.KeyChar }
+  }
+
+  function Global:__Rustle-Unread {
+    $text = [System.Text.StringBuilder]::new()
+    __Rustle-Send (__Rustle-Mark 'U' '')
+    while ($true) {
+      $asked = [System.Diagnostics.Stopwatch]::StartNew()
+      while (-not [Console]::KeyAvailable) {
+        if ($asked.ElapsedMilliseconds -gt 1000) { return $text.ToString() }
+        [System.Threading.Thread]::Sleep(0)
+      }
+      $key = [Console]::ReadKey($true)
+      if ($key.Key -eq 'F11' -and [int]$key.Modifiers -eq 7) { return $text.ToString() }
+      [void]$text.Append((__Rustle-Typed $key))
+    }
+  }
+
   function Global:__Rustle-Ready {
     $state = $Global:__Rustle
+    $unread = if ($state.Ready) { '' } else { __Rustle-Unread }
     $state.Ready = $true
-    __Rustle-Send ((__Rustle-Mark 'B' '') + $state.Clear)
+    __Rustle-Send ((__Rustle-Mark 'B' $unread) + $state.Clear)
   }
 
   function Global:__Rustle-Names {

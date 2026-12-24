@@ -19,8 +19,10 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::platform::PLATFORM;
 
+use super::ahead::{Typed, first_typed};
 use super::completion::{AppSources, FileCache};
 use super::generators::Outputs;
+use super::pane::INTERRUPT;
 use super::paths::PathCache;
 
 const READY_GRACE: Duration = Duration::from_millis(150);
@@ -162,6 +164,9 @@ pub struct CommandLine {
     layout: Layout,
     queued: Option<(String, Instant)>,
     held: Vec<u8>,
+    sent: bool,
+    secret: bool,
+    on_its_way: Option<Instant>,
     awaiting: bool,
     idle_since: Option<Instant>,
     started_at: Option<Instant>,
@@ -197,6 +202,9 @@ impl CommandLine {
             layout: Layout::default(),
             queued: None,
             held: Vec::new(),
+            sent: false,
+            secret: false,
+            on_its_way: None,
             awaiting: false,
             idle_since: None,
             started_at: None,
@@ -230,6 +238,9 @@ impl CommandLine {
         self.generation += 1;
         self.queued = None;
         self.held.clear();
+        self.sent = false;
+        self.secret = false;
+        self.on_its_way = None;
         self.awaiting = false;
         self.idle_since = None;
         self.started_at = None;
@@ -955,7 +966,7 @@ impl CommandLine {
         self.queued.take().map(|(text, _)| text)
     }
 
-    /// Tells whether keys wait behind a held submission, so that the shell gets everything in the order it was typed.
+    /// Tells whether keys wait behind a held submission or for the prompt, so that everything runs in the order it was typed.
     ///
     /// # Arguments
     /// * `terminal` - The locked terminal.
@@ -963,15 +974,117 @@ impl CommandLine {
     /// # Returns
     /// False once the wait is long, and for a program that asks something while the shell loads.
     pub fn holds_keys(&self, terminal: &Terminal) -> bool {
-        let recent = |(_, since): &(String, Instant)| since.elapsed() < self.startup_grace();
-        self.queued.as_ref().is_some_and(recent)
+        let recent = |since: &Instant| since.elapsed() < self.startup_grace();
+        let behind = self.queued.as_ref().is_some_and(|(_, since)| recent(since))
             && match terminal.phase() {
                 Some(Phase::Starting) => {
                     !terminal.modes().alt_screen && terminal.cursor_position().column == 0
                 }
                 Some(Phase::Running) => false,
                 Some(Phase::Idle) | None => true,
-            }
+            };
+        let at_prompt = terminal.phase() == Some(Phase::Idle)
+            && !terminal.modes().alt_screen
+            && (terminal.editing() || (self.sent && self.in_grace()));
+        behind
+            || at_prompt
+            || terminal.reads_ahead()
+            || self.on_its_way.as_ref().is_some_and(recent)
+    }
+
+    /// Decides where keys go: to the shell, after those that waited, or behind what it has not taken yet.
+    ///
+    /// # Arguments
+    /// * `keys` - The bytes for the shell.
+    /// * `secret` - True while a program asks for something without showing it.
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// The bytes to send now, or `None` when they wait; an interrupt never does and drops the waiting ones.
+    pub fn route(&mut self, keys: Vec<u8>, secret: bool, terminal: &Terminal) -> Option<Vec<u8>> {
+        let interrupts = keys == [INTERRUPT] && !terminal.reads_ahead();
+        if !interrupts && self.holds_keys(terminal) {
+            self.hold(&keys);
+            return None;
+        }
+        let mut waited = self.release();
+        if interrupts {
+            waited.clear();
+        }
+        waited.extend(keys);
+        self.sent = true;
+        self.secret = secret;
+        Some(waited)
+    }
+
+    /// Tells whether keys went to the shell or its programs since the last prompt and may come back.
+    ///
+    /// # Returns
+    /// True until the next prompt, when what nobody read is typed into the editor.
+    pub fn sent_keys(&self) -> bool {
+        self.sent
+    }
+
+    /// Tells whether the last keys answered a question that hides them, so that no part of them may show up later.
+    ///
+    /// # Returns
+    /// True until other keys or the next prompt.
+    pub fn sent_secret(&self) -> bool {
+        self.secret
+    }
+
+    /// Puts what the shell gave back in front of the keys that wait for its prompt, unless it is the rest of a password.
+    ///
+    /// # Arguments
+    /// * `unread` - The bytes no program read, where a line break stands for Enter.
+    pub fn give_back(&mut self, unread: &[u8]) {
+        self.sent = false;
+        if !std::mem::take(&mut self.secret) {
+            let typed = unread
+                .iter()
+                .map(|byte| if *byte == b'\n' { b'\r' } else { *byte });
+            self.held.splice(0..0, typed);
+        }
+    }
+
+    /// Takes the next waiting key, or the text up to it, to type it into the editor.
+    ///
+    /// # Returns
+    /// What was typed, or `None` when nothing waits.
+    pub fn next_typed(&mut self) -> Option<Typed> {
+        let (typed, length) = first_typed(&self.held)?;
+        self.held.drain(..length);
+        Some(typed)
+    }
+
+    /// Records that a submission goes to the shell and adds the keys that were typed after it.
+    ///
+    /// # Arguments
+    /// * `keys` - The keys of the submission.
+    ///
+    /// # Returns
+    /// The bytes to send at once; PowerShell's line editor would swallow the others, so there they wait for the command.
+    pub fn submission(&mut self, mut keys: Vec<u8>) -> Vec<u8> {
+        self.submitted();
+        if self.kind == ShellKind::PowerShell {
+            self.on_its_way = Some(Instant::now());
+            return keys;
+        }
+        let waited = self.release();
+        self.sent |= !waited.is_empty();
+        keys.extend(waited);
+        keys
+    }
+
+    /// Takes the keys that wait, unless a submission goes before them.
+    ///
+    /// # Returns
+    /// The bytes for the shell.
+    pub fn release(&mut self) -> Vec<u8> {
+        match self.queued {
+            Some(_) => Vec::new(),
+            None => self.take_held(),
+        }
     }
 
     /// Keeps keys behind the held submission.
@@ -1013,12 +1126,14 @@ impl CommandLine {
     /// Records that a command started.
     pub fn command_started(&mut self) {
         self.awaiting = false;
+        self.on_its_way = None;
         self.idle_since = None;
     }
 
     /// Records that the shell's line editor is ready again.
     pub fn editor_ready(&mut self) {
         self.awaiting = false;
+        self.on_its_way = None;
         self.idle_since = None;
     }
 

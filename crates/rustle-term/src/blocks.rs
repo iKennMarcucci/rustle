@@ -298,7 +298,7 @@ impl BlockEngine {
                 }
             }
             MarkerKind::Clear => self.clear(term, parser),
-            MarkerKind::Metadata | MarkerKind::Refused => {}
+            MarkerKind::Metadata | MarkerKind::Refused | MarkerKind::Unread => {}
         }
     }
 
