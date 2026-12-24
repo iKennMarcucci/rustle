@@ -294,6 +294,35 @@ fn a_file_held_while_the_old_ones_come_back_is_put_back_once_it_is_free() {
 }
 
 #[test]
+fn a_new_swap_waits_for_the_old_files_of_an_unfinished_one() {
+    let copy = Copy::new("unfinished");
+    let before = copy.listing();
+    let updated = copy.updated(&before);
+    copy.stop_after(copy.steps() - 1, NEVER);
+    let held = copy.hold(HELPER);
+    assert_eq!(copy.swap(FROM), Err(Problem::FilesInUse));
+    drop(held);
+    assert_eq!(copy.settle(FROM), Some(Problem::FilesInUse));
+    assert_eq!(copy.listing(), before);
+    assert_eq!(copy.swap(FROM), Ok(()));
+    assert_eq!(copy.listing(), updated);
+}
+
+#[test]
+fn a_discarded_update_leaves_the_old_files_of_an_unfinished_swap() {
+    let copy = Copy::new("discarded");
+    let before = copy.listing();
+    copy.stop_after(copy.steps() - 1, NEVER);
+    installer(FROM).discard(&copy.staging);
+    assert_eq!(copy.waiting(), None);
+    assert_ne!(copy.listing(), before);
+    assert_eq!(copy.settle(FROM), None);
+    assert_eq!(copy.listing(), before);
+    installer(FROM).discard(&copy.staging);
+    assert!(!copy.staging.exists());
+}
+
+#[test]
 fn a_release_that_changed_while_it_waited_is_not_installed() {
     let copy = Copy::new("changed");
     let before = copy.listing();

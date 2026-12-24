@@ -112,8 +112,9 @@ impl Place<'_> {
     /// The journal: every file but those of a console host that is already there.
     ///
     /// # Errors
-    /// Returns the I/O error, also when no whole release waits or an earlier one is still in use.
+    /// Returns the I/O error, also when an earlier swap is not undone yet, no whole release waits or an old file is in use.
     fn begin(&self, running: &Version) -> io::Result<Journal> {
+        self.repair(running)?;
         let release = Release::waiting(self.staging)
             .filter(|release| release.is_whole(self.staging))
             .ok_or(io::ErrorKind::InvalidData)?;
@@ -416,7 +417,11 @@ impl Installer for Install {
     }
 
     fn discard(&self, path: &Path) {
-        clear(path);
+        if path.join(JOURNAL).exists() {
+            Release::forget(path);
+        } else {
+            clear(path);
+        }
     }
 
     fn relaunch(&self, bundle: &Path, _leftover: &Path) -> Result<(), Problem> {
