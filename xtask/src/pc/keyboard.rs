@@ -30,7 +30,7 @@ pub struct Layout(HKL);
 /// * `keys` - The keys, modifiers first.
 ///
 /// # Errors
-/// Returns an error when Windows does not take the events.
+/// Returns an error when Windows does not take the events, with every key released.
 pub fn stroke(keys: &[VIRTUAL_KEY]) -> XResult<()> {
     let event = |key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| {
         let place = unsafe { MapVirtualKeyW(u32::from(key.0), MAPVK_VK_TO_VSC) };
@@ -51,15 +51,21 @@ pub fn stroke(keys: &[VIRTUAL_KEY]) -> XResult<()> {
             },
         }
     };
+    let mut down = Vec::new();
+    let mut done = Ok(());
     for key in keys {
-        send(&[event(*key, KEYBD_EVENT_FLAGS(0))])?;
+        done = send(&[event(*key, KEYBD_EVENT_FLAGS(0))]);
+        if done.is_err() {
+            break;
+        }
+        down.push(*key);
         thread::sleep(STROKE);
     }
-    for key in keys.iter().rev() {
-        send(&[event(*key, KEYEVENTF_KEYUP)])?;
+    for key in down.into_iter().rev() {
+        done = done.and(send(&[event(key, KEYEVENTF_KEYUP)]));
         thread::sleep(STROKE);
     }
-    Ok(())
+    done
 }
 
 /// Reads the text of the clipboard.

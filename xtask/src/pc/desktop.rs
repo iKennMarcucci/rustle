@@ -1,10 +1,11 @@
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
@@ -20,12 +21,13 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, SendInput,
-    VIRTUAL_KEY,
+    MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
-    IsWindowVisible, IsZoomed, SWP_NOZORDER, SetCursorPos, SetForegroundWindow, SetWindowPos,
+    EnumWindows, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, IsZoomed, SWP_NOZORDER, SetCursorPos,
+    SetForegroundWindow, SetWindowPos, WindowFromPoint,
 };
 use windows::core::{BOOL, Error};
 
@@ -33,6 +35,9 @@ use crate::util::XResult;
 
 const POLL: Duration = Duration::from_millis(100);
 const SETTLE: Duration = Duration::from_millis(500);
+const ANYONE: u32 = 0;
+
+static TARGET: AtomicU32 = AtomicU32::new(ANYONE);
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Shown(HWND);
@@ -74,12 +79,23 @@ pub fn failed(call: &str) -> impl Fn(Error) -> String {
 /// Always true, to see every window.
 unsafe extern "system" fn collect(window: HWND, search: LPARAM) -> BOOL {
     let search = unsafe { &mut *(search.0 as *mut Search) };
-    let mut process = 0;
-    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
-    if process == search.process && unsafe { IsWindowVisible(window) }.as_bool() {
+    if owner(window) == search.process && unsafe { IsWindowVisible(window) }.as_bool() {
         search.found.push(window);
     }
     true.into()
+}
+
+/// Finds the process a window belongs to.
+///
+/// # Arguments
+/// * `window` - The window.
+///
+/// # Returns
+/// The process id, 0 when there is no such window.
+fn owner(window: HWND) -> u32 {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    process
 }
 
 /// Reads what a screen reader says of an element.
@@ -286,14 +302,60 @@ pub fn capture(area: RECT) -> XResult<(usize, Vec<u8>)> {
     }
 }
 
+/// Keeps every key, click and turn of the wheel for the windows of one process from now on.
+///
+/// # Arguments
+/// * `process` - The process id.
+pub fn only_into(process: u32) {
+    TARGET.store(process, Ordering::Relaxed);
+}
+
+/// Checks that an event would reach the process it is meant for, or this program's own window under the pointer.
+///
+/// # Arguments
+/// * `event` - The event; letting go of a key or a button is always right.
+///
+/// # Errors
+/// Returns an error when another program would get it.
+fn check_target(event: &INPUT) -> XResult<()> {
+    let target = TARGET.load(Ordering::Relaxed);
+    if target == ANYONE {
+        return Ok(());
+    }
+    if event.r#type == INPUT_KEYBOARD {
+        let released = unsafe { event.Anonymous.ki }
+            .dwFlags
+            .contains(KEYEVENTF_KEYUP);
+        let front = unsafe { GetForegroundWindow() };
+        return if released || owner(front) == target {
+            Ok(())
+        } else {
+            Err("Rustle is no longer in front, so no key was sent".to_string())
+        };
+    }
+    let flags = unsafe { event.Anonymous.mi }.dwFlags;
+    if !flags.contains(MOUSEEVENTF_LEFTDOWN) && !flags.contains(MOUSEEVENTF_WHEEL) {
+        return Ok(());
+    }
+    let mut pointer = POINT::default();
+    unsafe { GetCursorPos(&mut pointer) }.map_err(failed("find the pointer"))?;
+    let under = owner(unsafe { WindowFromPoint(pointer) });
+    if under == target || under == std::process::id() {
+        Ok(())
+    } else {
+        Err("another window is under the pointer, so nothing was clicked".to_string())
+    }
+}
+
 /// Sends events as if they came from the mouse or the keyboard.
 ///
 /// # Arguments
 /// * `events` - The events.
 ///
 /// # Errors
-/// Returns an error when Windows does not take them all.
+/// Returns an error when another program would get one or Windows does not take them all.
 pub fn send(events: &[INPUT]) -> XResult<()> {
+    events.iter().try_for_each(check_target)?;
     let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
     if sent as usize == events.len() {
         Ok(())
@@ -415,5 +477,27 @@ impl Desktop {
     /// The control, or `None` while there is none.
     pub fn focused(&self) -> Option<Control> {
         describe(&unsafe { self.automation.GetFocusedElement() }.ok()?).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_F24;
+
+    use super::*;
+
+    #[test]
+    fn keys_and_clicks_for_a_program_that_is_gone_are_never_sent() {
+        only_into(u32::MAX);
+        let (typed, clicked) = (strike(&[VK_F24]), click());
+        only_into(ANYONE);
+        assert_eq!(
+            typed.unwrap_err(),
+            "Rustle is no longer in front, so no key was sent"
+        );
+        assert_eq!(
+            clicked.unwrap_err(),
+            "another window is under the pointer, so nothing was clicked"
+        );
     }
 }

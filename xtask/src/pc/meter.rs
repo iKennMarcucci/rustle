@@ -15,14 +15,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
 };
 
-use super::desktop::{Shown, capture, failed, send};
+use super::desktop::{Shown, capture, failed, only_into, send};
 use super::hands::is_in_front;
+use super::live::App;
 use super::processes::{Process, created, cycles};
 use crate::util::XResult;
 
 const REPEAT: Duration = Duration::from_millis(33);
 const MINUTE: f64 = 60.0;
 
+#[derive(Clone, Copy)]
 pub struct Clock(SystemTime);
 
 pub struct Effort {
@@ -32,18 +34,21 @@ pub struct Effort {
 }
 
 impl Clock {
-    /// Takes the clock Rustle writes its traces with.
+    /// Takes the clock a copy of Rustle writes its traces with, and keeps every key and click for that copy.
     ///
     /// # Arguments
-    /// * `process` - Rustle.
+    /// * `app` - The copy.
     ///
     /// # Returns
     /// The clock, which starts with the process.
     ///
     /// # Errors
     /// Returns an error when Rustle is gone.
-    pub fn of(process: u32) -> XResult<Self> {
-        created(process).map(Self)
+    pub fn of(app: &App) -> XResult<Self> {
+        let family = app.family()?;
+        let own = family.first().ok_or("Rustle ended")?;
+        only_into(own.id);
+        created(own.id).map(Self)
     }
 
     /// Reads the clock.

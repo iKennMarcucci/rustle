@@ -16,6 +16,7 @@ use super::live::{Session, label};
 use super::load::{DONE, KEY, LOUD, QUIET, READY, SIZE};
 use super::measure;
 use super::meter::{Clock, Effort, colours, drawn_area, hold, set_size, tap};
+use super::sight::Sight;
 use crate::measure::write_step_summary;
 use crate::util::{XResult, io_context};
 
@@ -40,7 +41,18 @@ const LONGEST_GAP: f64 = 100.0;
 const TWO_REFRESHES: f64 = 33.3;
 const STEP: Duration = Duration::from_millis(12);
 const STEPS_PER_LOOK: i32 = 5;
-const SETTLED_SIZES: i32 = 10;
+const SETTLED_SIZES: [[i32; 2]; 10] = [
+    [660, 440],
+    [830, 440],
+    [830, 560],
+    [660, 560],
+    [660, 440],
+    [900, 600],
+    [700, 480],
+    [966, 656],
+    [660, 440],
+    [800, 560],
+];
 const RESIZED_SECONDS: usize = 5;
 const MOST_RESIZES: usize = 30 * RESIZED_SECONDS + 1;
 const MAIN_AREA: [i32; 4] = [10, 10, 1000, 700];
@@ -49,10 +61,23 @@ const TITLE: i32 = 60;
 const CORNER: i32 = 24;
 const INSET: i32 = 3;
 const BESIDE: i32 = 20;
+const TEXT_LEFT: i32 = 340;
+const TEXT_WIDTH: i32 = 160;
+const TEXT_HEIGHT: i32 = 80;
+
+type Taking = fn(&Path, &Desktop, &Path, &str) -> XResult<Vec<Figure>>;
 
 struct Bench<'a> {
     session: Session<'a>,
+    folder: &'a Path,
     clock: Clock,
+}
+
+struct Held {
+    before: f64,
+    from: f64,
+    to: f64,
+    sent: Vec<f64>,
 }
 
 /// Measures how each program rests, draws while a key is held, follows a resize and wakes up.
@@ -64,21 +89,76 @@ struct Bench<'a> {
 /// # Errors
 /// Returns an error when a figure could not be taken or a window stayed asleep.
 pub fn check(folder: &Path, programs: &[&str]) -> XResult<()> {
+    for program in programs {
+        println!("frames: {}", name_of(Path::new(program)));
+        measure::start(Path::new(program))?;
+        measure::memory(Path::new(program))?;
+    }
+    let missing = compare(folder, programs, measure_all)?;
+    for program in programs {
+        let program = Path::new(program);
+        let name = name_of(program);
+        println!("frames: {name}: waking up");
+        awake::check(program, &folder.join(name))?;
+    }
+    complete(missing)
+}
+
+/// Measures only how each program draws while a key is held with output in the pane.
+///
+/// # Arguments
+/// * `folder` - Where the traces go.
+/// * `programs` - Copies of Rustle to compare, each in a folder that names it.
+///
+/// # Errors
+/// Returns an error when a figure could not be taken.
+pub fn check_held(folder: &Path, programs: &[&str]) -> XResult<()> {
+    let missing = compare(folder, programs, |program, desktop, folder, title| {
+        let bench = Bench::open(program, SHELL, desktop, folder)?;
+        let figures = bench.held_with_output()?;
+        bench.keep_trace(title)?;
+        bench.session.close()?;
+        Ok(figures)
+    })?;
+    complete(missing)
+}
+
+/// Turns figures that are missing into an error.
+///
+/// # Arguments
+/// * `missing` - How many could not be taken.
+///
+/// # Errors
+/// Returns an error unless there are none.
+fn complete(missing: usize) -> XResult<()> {
+    if missing == 0 {
+        Ok(())
+    } else {
+        Err(format!("{missing} figures were not measured"))
+    }
+}
+
+/// Takes the same figures of every program in turns and shows them side by side.
+///
+/// # Arguments
+/// * `folder` - Where pictures and traces go.
+/// * `programs` - The copies of Rustle.
+/// * `take` - Takes the figures of one program.
+///
+/// # Returns
+/// How many figures could not be taken.
+///
+/// # Errors
+/// Returns an error when a program does not do what it is asked or loses the keyboard.
+fn compare(folder: &Path, programs: &[&str], take: Taking) -> XResult<usize> {
     let desktop = Desktop::connect()?;
-    let programs: Vec<(String, &Path)> = programs
-        .iter()
-        .map(|program| (name_of(Path::new(program)), Path::new(program)))
-        .collect();
     let mut runs = Vec::new();
     for round in 1..=ROUNDS {
-        for (name, program) in &programs {
-            let title = format!("{name} {round}");
+        for program in programs {
+            let program = Path::new(program);
+            let title = format!("{} {round}", name_of(program));
             println!("frames: {title}");
-            if round == 1 {
-                measure::start(program)?;
-                measure::memory(program)?;
-            }
-            let figures = measure_all(program, &desktop, folder, &title)?;
+            let figures = take(program, &desktop, folder, &title)?;
             for figure in &figures {
                 println!("frames: {title}: {}: {}", figure.name, figure.text());
             }
@@ -88,20 +168,11 @@ pub fn check(folder: &Path, programs: &[&str]) -> XResult<()> {
     let table = table(&runs);
     println!("{table}");
     write_step_summary("Rustle's frames", &table)?;
-    for (name, program) in &programs {
-        println!("frames: {name}: waking up");
-        awake::check(program, &folder.join(name))?;
-    }
-    let missing = runs
+    Ok(runs
         .iter()
         .flat_map(|(_, figures)| figures)
         .filter(|figure| figure.verdict == Verdict::Unmeasured)
-        .count();
-    if missing == 0 {
-        Ok(())
-    } else {
-        Err(format!("{missing} figures were not measured"))
-    }
+        .count())
 }
 
 /// Names a copy of Rustle after its folder.
@@ -141,11 +212,11 @@ fn measure_all(
     figures.push(bench.keys_at_rest()?);
     figures.extend(bench.held_with_output()?);
     bench.session.press(label(Text::Search))?;
-    figures.extend(bench.held("in the search field", KEY)?);
+    let held = bench.hold()?;
+    figures.extend(bench.judge("in the search field", KEY, &held));
     bench.leave_search()?;
     figures.extend(bench.resize()?);
-    let trace = bench.session.app.root().join("frames.txt");
-    fs::copy(trace, folder.join(format!("{title}.txt"))).map_err(io_context("keep the trace"))?;
+    bench.keep_trace(title)?;
     bench.session.close()?;
     let bench = Bench::open(program, "", desktop, folder)?;
     figures.extend(bench.held_in_editor()?);
@@ -169,10 +240,12 @@ impl<'a> Bench<'a> {
     /// Returns an error when the window does not open.
     fn open(program: &Path, shell: &str, desktop: &'a Desktop, folder: &'a Path) -> XResult<Self> {
         let session = Session::open(program, shell, desktop, folder)?;
-        let family = session.app.family()?;
-        let own = family.first().ok_or("Rustle ended")?;
-        let clock = Clock::of(own.id)?;
-        let bench = Self { session, clock };
+        let clock = Clock::of(&session.app)?;
+        let bench = Self {
+            session,
+            folder,
+            clock,
+        };
         bench.leave_pointer()?;
         thread::sleep(REST);
         Ok(bench)
@@ -185,6 +258,20 @@ impl<'a> Bench<'a> {
     fn leave_pointer(&self) -> XResult<()> {
         let area = self.session.window.area()?;
         point_at(area.right + 4, area.bottom + 4)
+    }
+
+    /// Copies Rustle's frame trace out of the folders that go with it.
+    ///
+    /// # Arguments
+    /// * `title` - The copy's name.
+    ///
+    /// # Errors
+    /// Returns an error when it cannot be copied.
+    fn keep_trace(&self, title: &str) -> XResult<()> {
+        let trace = self.session.app.root().join("frames.txt");
+        fs::copy(trace, self.folder.join(format!("{title}.txt")))
+            .map(|_| ())
+            .map_err(io_context("keep the trace"))
     }
 
     /// Lists when something happened, as Rustle's frame trace tells it.
@@ -375,59 +462,77 @@ impl<'a> Bench<'a> {
         )
     }
 
-    /// Holds a key for 15 s and looks for the longest time without a frame.
-    ///
-    /// # Arguments
-    /// * `place` - Where the key goes.
-    /// * `answer` - The event after which the next frame shows a key.
+    /// Holds a key for 15 s and waits until its frames are over.
     ///
     /// # Returns
-    /// The gap and how long the keys took, not measured unless enough keys were sent and all arrived.
+    /// When each repetition was sent.
     ///
     /// # Errors
     /// Returns an error when the window loses the keyboard.
-    fn held(&self, place: &str, answer: &str) -> XResult<Vec<Figure>> {
+    fn hold(&self) -> XResult<Held> {
         let before = self.clock.now();
         thread::sleep(MOMENT);
         let from = self.clock.now();
         let sent = hold(self.session.window, VK_A, HELD, &self.clock)?;
         let to = self.clock.now();
         thread::sleep(WARM_UP);
-        let name = gap_in(place);
-        let arrived = self.times(KEY, before).len();
-        let frames = self.times("frame ", before);
-        let gap = if sent.len() < FEWEST_KEYS || arrived != sent.len() {
-            Figure::unmeasured(
-                &name,
-                format!("{} keys sent, {arrived} arrived", sent.len()),
-            )
-        } else {
-            let gap = longest_gap(from, to, &frames);
-            let shown = frames.iter().filter(|at| (from..to).contains(at)).count();
-            let text = format!("{gap:.1} ms; {} keys, {shown} frames", sent.len());
-            Figure::judged(&name, text, gap <= LONGEST_GAP)
-        };
-        Ok(vec![
-            gap,
-            self.keys(&format!("held {place}"), &sent, answer, before),
-        ])
+        Ok(Held {
+            before,
+            from,
+            to,
+            sent,
+        })
     }
 
-    /// Holds a key while the program in the pane prints without rest.
+    /// Looks for the longest time without a presented frame while a key was held.
+    ///
+    /// # Arguments
+    /// * `place` - Where the key went.
+    /// * `answer` - The event after which the next frame shows a key.
+    /// * `held` - When it was held.
     ///
     /// # Returns
-    /// The longest gap, the time to a frame and the time until the program got each key.
+    /// The gap and how long the keys took, not measured unless enough keys were sent and all arrived.
+    fn judge(&self, place: &str, answer: &str, held: &Held) -> Vec<Figure> {
+        let name = gap_in(place);
+        let arrived = self.times(KEY, held.before).len();
+        let sent = held.sent.len();
+        let gap = if sent < FEWEST_KEYS || arrived != sent {
+            Figure::unmeasured(&name, format!("{sent} keys sent, {arrived} arrived"))
+        } else {
+            let gap = longest_gap(held.from, held.to, &self.times("frame ", held.before));
+            let count = |event| within(&self.times(event, held.from), held);
+            let text = format!(
+                "{gap:.1} ms; {sent} keys, {} frames presented, {} drawn and not presented",
+                count("frame "),
+                count("unseen frame ")
+            );
+            Figure::judged(&name, text, gap <= LONGEST_GAP)
+        };
+        vec![
+            gap,
+            self.keys(&format!("held {place}"), &held.sent, answer, held.before),
+        ]
+    }
+
+    /// Holds a key while the program in the pane prints without rest, and watches the text on the screen.
+    ///
+    /// # Returns
+    /// The longest gap between frames and on the screen, the time to a frame and the time until the program got each key.
     ///
     /// # Errors
     /// Returns an error when the program does not run or the window loses the keyboard.
     fn held_with_output(&self) -> XResult<Vec<Figure>> {
         let notes = self.load(LOUD, LOUD_SECONDS)?;
+        let sight = Sight::on(self.text()?, self.clock);
         thread::sleep(WARM_UP);
-        let from = self.clock.now();
-        let mut figures = self.held("with output", "title")?;
-        let reached = self.times(KEY, from);
+        let held = self.hold()?;
+        let changes = sight.end()?;
+        let mut figures = self.judge("with output", "title", &held);
+        figures.insert(1, stillness(&changes, &held));
+        let reached = self.times(KEY, held.before);
         let notes = self.finished(&notes)?;
-        let got = since(&notes, KEY, from);
+        let got = since(&notes, KEY, held.before);
         let printed: f64 = notes
             .iter()
             .find_map(|(_, note)| note.strip_prefix(DONE)?.parse().ok())
@@ -449,6 +554,25 @@ impl<'a> Bench<'a> {
         Ok(figures)
     }
 
+    /// Finds a part of the pane that is full of text once a program has printed enough.
+    ///
+    /// # Returns
+    /// The part, some rows high.
+    ///
+    /// # Errors
+    /// Returns an error when the window is gone.
+    fn text(&self) -> XResult<RECT> {
+        let area = drawn_area(self.session.window)?;
+        let scaled = |length: i32| length * scale(self.session.window).cast_signed() / 100;
+        let (left, top) = (area.left + scaled(TEXT_LEFT), (area.top + area.bottom) / 2);
+        Ok(RECT {
+            left,
+            top,
+            right: left + scaled(TEXT_WIDTH),
+            bottom: top + scaled(TEXT_HEIGHT),
+        })
+    }
+
     /// Holds a key in the command editor when the shell announces one.
     ///
     /// # Returns
@@ -466,7 +590,7 @@ impl<'a> Bench<'a> {
                 .then_some(())
         });
         if announced.is_ok() {
-            return self.held(place, KEY);
+            return Ok(self.judge(place, KEY, &self.hold()?));
         }
         let missing = "no shell of this build has the command editor";
         Ok(vec![
@@ -594,44 +718,48 @@ impl<'a> Bench<'a> {
         })
     }
 
-    /// Gives the window several sizes with a rest after each and counts the console resizes.
+    /// Makes the window larger and smaller with a rest after each size and counts the console resizes.
     ///
     /// # Arguments
     /// * `notes` - The notes of the program in the pane.
     ///
     /// # Returns
-    /// The resizes Rustle made for each size, beside those the program saw.
+    /// The resizes Rustle made for each size, beside the sizes the program was told.
     ///
     /// # Errors
     /// Returns an error when the window cannot change or the program does not end.
     fn settled_sizes(&self, notes: &Path) -> XResult<Figure> {
         let mut starts = Vec::new();
-        for step in 0..SETTLED_SIZES {
+        for [width, height] in SETTLED_SIZES {
             starts.push(self.clock.now());
-            set_size(self.session.window, 660 + step * 34, 440 + step * 24)?;
+            set_size(self.session.window, width, height)?;
             thread::sleep(MOMENT);
         }
-        let made = self.times("resize ", starts.first().copied().unwrap_or_default());
-        let seen = self.finished(notes)?;
-        let seen = since(&seen, SIZE, starts.first().copied().unwrap_or_default());
-        let per_size = |events: &[f64]| -> Vec<usize> {
+        let told = self.finished(notes)?;
+        let trace = self.session.app.trace("frames.txt");
+        let per_size = |events: &[(f64, String)], event: &str| -> Vec<String> {
             let ends = starts.iter().skip(1).copied().chain([f64::INFINITY]);
-            starts
-                .iter()
-                .zip(ends)
-                .map(|(start, end)| {
-                    events
-                        .iter()
-                        .filter(|at| (*start..end).contains(at))
-                        .count()
-                })
-                .collect()
+            let named = |(start, end): (&f64, f64)| {
+                let sizes = events
+                    .iter()
+                    .filter(|(at, _)| (*start..end).contains(at))
+                    .filter_map(|(_, name)| name.strip_prefix(event));
+                sizes.collect::<Vec<_>>().join(" and ")
+            };
+            starts.iter().zip(ends).map(named).collect()
         };
-        let (made, seen) = (per_size(&made), per_size(&seen));
+        let made = per_size(&trace, "resize ");
+        let one_each = made
+            .iter()
+            .all(|sizes| !sizes.is_empty() && !sizes.contains(' '));
         Ok(Figure::judged(
             "settled size: one console resize each",
-            format!("{made:?} for {SETTLED_SIZES} sizes; the program saw {seen:?}"),
-            made.iter().all(|count| *count == 1),
+            format!(
+                "Rustle made {}; the program was told {}",
+                made.join(", "),
+                per_size(&told, SIZE).join(", ")
+            ),
+            one_each,
         ))
     }
 
@@ -663,6 +791,38 @@ impl<'a> Bench<'a> {
             },
         ])
     }
+}
+
+/// Counts what happened while a key was held.
+///
+/// # Arguments
+/// * `times` - The moments.
+/// * `held` - When it was held.
+///
+/// # Returns
+/// How many fall in that time.
+fn within(times: &[f64], held: &Held) -> usize {
+    let during = held.from..held.to;
+    times.iter().filter(|at| during.contains(at)).count()
+}
+
+/// Looks for the longest time the text on the screen stood still while a key was held.
+///
+/// # Arguments
+/// * `changes` - When the screen was seen to change, from before the key on.
+/// * `held` - When the key was held.
+///
+/// # Returns
+/// The time, not measured when nothing moved even before the key.
+fn stillness(changes: &[f64], held: &Held) -> Figure {
+    let name = "key held 15 s with output: the text on the screen stands still for 100 ms at most";
+    if !changes.iter().any(|at| *at < held.from) {
+        let blind = "no change was seen before the key was held";
+        return Figure::unmeasured(name, blind.to_string());
+    }
+    let still = longest_gap(held.from, held.to, changes);
+    let text = format!("{still:.1} ms; {} changes seen", within(changes, held));
+    Figure::judged(name, text, still <= LONGEST_GAP)
 }
 
 /// Names the figure of the longest gap with a key held.
@@ -702,4 +862,36 @@ fn since(events: &[(f64, String)], event: &str, from: f64) -> Vec<f64> {
         .filter(|(at, name)| *at >= from && name.starts_with(event))
         .map(|(at, _)| *at)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_that_stands_still_while_a_key_is_held_is_a_miss() {
+        let held = Held {
+            before: 0.0,
+            from: 500.0,
+            to: 900.0,
+            sent: Vec::new(),
+        };
+        let judged = |changes: &[f64]| {
+            let figure = stillness(changes, &held);
+            (figure.found, figure.verdict)
+        };
+        assert_eq!(
+            judged(&[400.0, 550.0, 640.0, 730.0, 820.0]),
+            ("90.0 ms; 4 changes seen".to_string(), Verdict::Met)
+        );
+        assert_eq!(
+            judged(&[400.0, 550.0, 860.0]),
+            ("310.0 ms; 2 changes seen".to_string(), Verdict::Missed)
+        );
+        assert_eq!(
+            judged(&[400.0]),
+            ("400.0 ms; 0 changes seen".to_string(), Verdict::Missed)
+        );
+        assert_eq!(judged(&[550.0, 640.0]).1, Verdict::Unmeasured);
+    }
 }

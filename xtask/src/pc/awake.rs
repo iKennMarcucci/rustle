@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustle_core::dirs::CONFIG_DIR;
 use rustle_core::i18n::Text;
@@ -36,12 +36,17 @@ use crate::util::{XResult, io_context};
 const SHELL: &str = "cmd";
 const LIMIT: Duration = Duration::from_secs(15);
 const SOON: Duration = Duration::from_secs(2);
+const LATEST: f64 = 250.0;
+const OWN_LOOK: Duration = Duration::from_millis(500);
+const KEYS_LATER: u32 = 4;
+const INSTANT: Duration = Duration::from_millis(10);
 const STILL: Duration = Duration::from_secs(1);
 const MOMENT: Duration = Duration::from_millis(500);
 const BLINKING: Duration = Duration::from_secs(10);
 const FEWEST_BLINKS: usize = 15;
 const MOST_BLINKS: usize = 25;
 const FEWEST_PIXELS: usize = 60;
+const DIALOG_TRACES: usize = 20;
 const MAIN_AREA: [i32; 4] = [10, 10, 740, 560];
 const COVERING_AREA: [i32; 4] = [0, 0, 780, 600];
 const ASIDE_AREA: [i32; 4] = [770, 10, 220, 160];
@@ -119,7 +124,7 @@ impl<'a> Watch<'a> {
     /// Returns an error when the window does not open.
     fn open(program: &'a Path, desktop: &'a Desktop, folder: &'a Path) -> XResult<Self> {
         let session = Session::open(program, SHELL, desktop, folder)?;
-        let clock = Clock::of(session.app.family()?.first().ok_or("Rustle ended")?.id)?;
+        let clock = Clock::of(&session.app)?;
         session.window.place(MAIN_AREA)?;
         Ok(Self {
             program,
@@ -175,6 +180,26 @@ impl<'a> Watch<'a> {
             .map_err(|_| format!("{case}: the window stayed asleep"))
     }
 
+    /// Waits for a frame that answers something and refuses one that only the window's own look every 500 ms brings.
+    ///
+    /// # Arguments
+    /// * `name` - The window's name in the trace.
+    /// * `from` - When it happened, on Rustle's clock.
+    /// * `case` - What happened, for the error.
+    ///
+    /// # Returns
+    /// The milliseconds until the frame.
+    ///
+    /// # Errors
+    /// Returns an error when the frame comes late or never.
+    fn wakes(&self, name: &str, from: f64, case: &str) -> XResult<f64> {
+        let delay = self.draws(name, from, case)?;
+        if delay > LATEST {
+            return Err(format!("{case}: the frame came only after {delay:.0} ms"));
+        }
+        Ok(delay)
+    }
+
     /// Types a command that prints something three seconds later.
     ///
     /// # Arguments
@@ -205,18 +230,18 @@ impl<'a> Watch<'a> {
     /// # Errors
     /// Returns an error when it does not come.
     fn printed(&self, proof: &Path) -> XResult<f64> {
-        let mut before = self.clock.now();
-        wait_for("printing in the pane", LIMIT, || {
-            let now = self.clock.now();
+        let start = Instant::now();
+        while start.elapsed() < LIMIT {
+            let before = self.clock.now();
+            thread::sleep(INSTANT);
             if proof.is_file() {
-                return Some(before);
+                return Ok(before - INSTANT.as_secs_f64() * 1000.0);
             }
-            before = now;
-            None
-        })
+        }
+        Err("nothing was printed in the pane".to_string())
     }
 
-    /// Checks that the window answers a key after a situation, and that its picture changed meanwhile.
+    /// Checks that the window's picture changed and that it answers keys wherever they fall between its own looks.
     ///
     /// # Arguments
     /// * `case` - The situation.
@@ -234,13 +259,17 @@ impl<'a> Watch<'a> {
         }
         self.rests()?;
         self.session.window.place(MAIN_AREA)?;
-        self.rests()?;
-        let pressed = tap(self.session.window, VK_SPACE, &self.clock)?;
-        let answered = self.draws("frame ", pressed, case)?;
+        let mut slowest: f64 = 0.0;
+        for key in 0..KEYS_LATER {
+            self.rests()?;
+            thread::sleep(OWN_LOOK / KEYS_LATER * key);
+            let pressed = tap(self.session.window, VK_SPACE, &self.clock)?;
+            slowest = slowest.max(self.wakes("frame ", pressed, case)?);
+        }
         stroke(&[VK_RETURN])?;
         self.rests()?;
         println!(
-            "awake: {case}: {changed} pixels changed, a key later drew after {answered:.0} ms"
+            "awake: {case}: {changed} pixels changed, {KEYS_LATER} keys later drew within {slowest:.0} ms"
         );
         Ok(())
     }
@@ -290,7 +319,7 @@ impl<'a> Watch<'a> {
             return Err("covered: the other window does not cover Rustle".to_string());
         }
         let printed = self.printed(&proof)?;
-        let drawn = self.draws("frame ", printed, "covered")?;
+        let drawn = self.wakes("frame ", printed, "covered")?;
         println!("awake: covered: a frame within {drawn:.0} ms of the text");
         drop(other);
         self.lives_on("covered", &before)
@@ -306,8 +335,11 @@ impl<'a> Watch<'a> {
         let before = self.session.picture("awake-behind-before")?;
         let other = Other::open(ASIDE_AREA)?;
         other.take_keyboard()?;
+        if stroke(&[VK_SPACE]).is_ok() {
+            return Err("behind: a key meant for Rustle went to the other window".to_string());
+        }
         let printed = self.printed(&proof)?;
-        let drawn = self.draws("frame ", printed, "behind")?;
+        let drawn = self.wakes("frame ", printed, "behind")?;
         if !other.has_keyboard() {
             return Err("behind: the other window did not keep the keyboard".to_string());
         }
@@ -334,7 +366,7 @@ impl<'a> Watch<'a> {
         let settings = self.session.app.window_titled(title)?;
         let opened = self.draws("settings ", from, "settings")?;
         let printed = self.printed(&proof)?;
-        let drawn = self.draws("frame ", printed, "settings")?;
+        let drawn = self.wakes("frame ", printed, "settings")?;
         settings.place(SETTINGS_AREA)?;
         self.rests()?;
         let area = wait_for("settings: showing a section", LIMIT, || {
@@ -347,7 +379,7 @@ impl<'a> Watch<'a> {
         self.rests()?;
         let from = self.clock.now();
         click()?;
-        let answered = self.draws("settings ", from, "settings")?;
+        let answered = self.wakes("settings ", from, "settings")?;
         self.session.picture("awake-settings-open")?;
         println!(
             "awake: settings: its first frame after {opened:.0} ms, the pane behind it within {drawn:.0} ms of the text, a click within {answered:.0} ms"
@@ -382,11 +414,19 @@ impl<'a> Watch<'a> {
         self.rests()?;
         let from = self.clock.now();
         stroke(&[VK_ESCAPE])?;
-        let closed = self.draws("frame ", from, "dialog")?;
+        let closed = self.wakes("frame ", from, "dialog")?;
+        self.rests()?;
+        let after = self.session.picture("awake-dialog-closed")?;
+        let left = changed_pixels(&before, &after);
+        if left > changed / DIALOG_TRACES {
+            return Err(format!(
+                "dialog: {left} of {changed} pixels still show it after Escape"
+            ));
+        }
         println!(
-            "awake: dialog: {shown} frames and {changed} pixels to open, closed after {closed:.0} ms"
+            "awake: dialog: {shown} frames and {changed} pixels to open, closed after {closed:.0} ms with {left} pixels left"
         );
-        self.rests()
+        Ok(())
     }
 
     /// Turns the blinking cursor on and counts its frames while nobody touches anything.
@@ -407,8 +447,7 @@ impl<'a> Watch<'a> {
         fs::remove_file(self.session.app.root().join("frames.txt"))
             .map_err(io_context("remove the trace"))?;
         self.session.restart(self.program)?;
-        let family = self.session.app.family()?;
-        self.clock = Clock::of(family.first().ok_or("Rustle ended")?.id)?;
+        self.clock = Clock::of(&self.session.app)?;
         thread::sleep(LIMIT / 3);
         let from = self.clock.now();
         thread::sleep(BLINKING);

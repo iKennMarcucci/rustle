@@ -18,6 +18,7 @@ mod quit;
 mod runner;
 mod sessions;
 mod shells;
+mod sight;
 mod typing;
 
 use std::path::Path;
@@ -38,6 +39,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   idle <rustle.exe>                measures the processor time of a quiet session
   memory <rustle.exe>              measures the memory of a quiet session
   frames <folder> <rustle.exe>...  compares copies of Rustle: rest, held key, resize and waking up
+  held <folder> <rustle.exe>...    compares only how they draw while a key is held with output
   awake <rustle.exe> <folder>      hides, covers and leaves the window and checks that it draws again
   load <file> <seconds> <manner>   runs inside a pane for the suite frames, loud or quiet
   shells <rustle.exe> <folder>     types a command in every shell and closes them
@@ -61,7 +63,9 @@ these change the PC, so they only run on a CI runner:
 pub fn run(args: &[String]) -> XResult<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let patience = match words.as_slice() {
-        ["frames", _, programs @ ..] => PATIENCE * (frames::ROUNDS * programs.len()) as u32,
+        ["frames" | "held", _, programs @ ..] => {
+            PATIENCE * (frames::ROUNDS * programs.len()) as u32
+        }
         _ => PATIENCE,
     };
     thread::spawn(move || give_up(patience));
@@ -74,6 +78,9 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["memory", program] => measure::memory(Path::new(program)),
         ["frames", folder, programs @ ..] if !programs.is_empty() => {
             frames::check(Path::new(folder), programs)
+        }
+        ["held", folder, programs @ ..] if !programs.is_empty() => {
+            frames::check_held(Path::new(folder), programs)
         }
         ["awake", program, folder] => awake::check(Path::new(program), Path::new(folder)),
         ["load", notes, seconds, manner] => load::run(Path::new(notes), seconds, manner),
