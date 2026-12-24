@@ -61,6 +61,14 @@ impl App {
         Ok(Self { child, root })
     }
 
+    /// Returns the id of the process.
+    ///
+    /// # Returns
+    /// The id.
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Waits for the main window.
     ///
     /// # Returns

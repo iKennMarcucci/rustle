@@ -131,6 +131,7 @@ jobs:
           mkdir -p target/live/no-host && cp target/live/program/*.exe target/live/no-host/
           suite window target/live/no-host/rustle.exe target/live/pictures/no-host
           suite panes "$program" target/live/pictures
+          suite no-display "$program"
           suite start "$program"
           suite memory "$program"
           suite idle "$program"
