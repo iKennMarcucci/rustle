@@ -230,6 +230,7 @@ fn captured(argv: &[&str], timeout: Duration, limit: usize) -> (Option<Vec<u8>>,
         argv: &argv,
         cwd: std::path::Path::new("/tmp"),
         env: &env,
+        clear_env: false,
         timeout,
         limit,
     });
@@ -259,6 +260,19 @@ fn captures_output_in_the_folder_with_the_extra_environment() {
     assert!(failed.is_none(), "a failed run gives nothing");
     let (missing, _) = captured(&["/nonexistent/tool"], Duration::from_secs(5), 1024);
     assert!(missing.is_none());
+}
+
+#[test]
+fn a_whole_environment_leaves_out_the_variables_of_this_process() {
+    let output = capture(&Capture {
+        argv: &["/usr/bin/env".to_string()],
+        cwd: std::path::Path::new("/tmp"),
+        env: &[("ONLY".to_string(), "this".to_string())],
+        clear_env: true,
+        timeout: TIMEOUT,
+        limit: 1024,
+    });
+    assert_eq!(output.unwrap(), b"ONLY=this\n");
 }
 
 #[test]

@@ -320,6 +320,21 @@ impl Child {
     }
 }
 
+/// Gives the variables a program starts from before its own are added.
+///
+/// # Arguments
+/// * `clear` - True when the ones added are all it may have.
+///
+/// # Returns
+/// Rustle's own variables, or none.
+fn inherited_environment(clear: bool) -> Vec<(String, String)> {
+    if clear {
+        Vec::new()
+    } else {
+        launch::own_environment()
+    }
+}
+
 /// Starts a program on a new pseudoconsole, inside a job object of its own unless it is a pane's.
 ///
 /// # Arguments
@@ -331,11 +346,7 @@ impl Child {
 /// # Errors
 /// Returns the Windows error when the console cannot be opened or the program cannot start.
 pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
-    let inherited: Vec<(String, String)> = if spec.clear_env {
-        Vec::new()
-    } else {
-        launch::own_environment()
-    };
+    let inherited = inherited_environment(spec.clear_env);
     let environment = environment_block(&inherited, &spec.env_remove, &spec.env)?;
     let program = launch::find_program(&spec.program, &spec.cwd, &inherited, &spec.env)?;
     let _launching = locked(&LAUNCHING);
@@ -387,7 +398,7 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
 /// Starts a program without a window, reading its output through a pipe; it ends with Rustle.
 ///
 /// # Arguments
-/// * `request` - The command line, folder and extra environment.
+/// * `request` - The command line, folder and environment.
 ///
 /// # Returns
 /// The program, its output and its process tree.
@@ -405,7 +416,7 @@ pub(crate) fn spawn_hidden(request: &Capture<'_>) -> io::Result<Hidden> {
             format!("`{name}` may start Linux, so it needs a full path"),
         ));
     }
-    let inherited = launch::own_environment();
+    let inherited = inherited_environment(request.clear_env);
     let environment = environment_block(&inherited, &[], request.env)?;
     let program = launch::find_program(Path::new(name), request.cwd, &inherited, request.env)?;
     let _launching = locked(&LAUNCHING);

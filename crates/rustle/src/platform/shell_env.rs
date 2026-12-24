@@ -59,7 +59,7 @@ impl BaseEnvironment for ShellEnvironment {
         shell_stamps(self.shell, &self.program)
     }
 
-    /// Starts the shell with its variables and asks for the ones it leaves.
+    /// Starts the shell with its variables alone, not with Rustle's own, and asks for the ones it leaves.
     ///
     /// # Returns
     /// The variables, or `None` when the shell failed, took too long or did not reach the helper.
@@ -68,6 +68,7 @@ impl BaseEnvironment for ShellEnvironment {
             argv: &self.command_line()?,
             cwd: &self.home,
             env: &self.variables,
+            clear_env: true,
             timeout: CAPTURE_TIMEOUT,
             limit: CAPTURE_LIMIT,
         })?;

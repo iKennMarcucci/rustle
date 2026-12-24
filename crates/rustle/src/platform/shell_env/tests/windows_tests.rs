@@ -7,6 +7,7 @@ use rustle_windows::fresh_environment;
 use super::super::ShellEnvironment;
 
 const HELPER: &str = "rustle-helper.exe";
+const ONLY_HERE: &str = "CARGO_PKG_NAME";
 
 struct Home(PathBuf);
 
@@ -91,6 +92,22 @@ fn git_bash_hands_over_what_its_startup_files_set() {
     let path = value(&variables, "Path").to_lowercase();
     assert!(path.starts_with(&tools), "{path}");
     assert!(path.contains("system32"), "{path}");
+}
+
+#[test]
+fn what_only_rustle_has_is_not_handed_over() {
+    assert!(std::env::var_os(ONLY_HERE).is_some());
+    let home = Home::new("own");
+    for shell in [
+        StepShell::PowerShell,
+        StepShell::WindowsPowerShell,
+        StepShell::GitBash,
+    ] {
+        let source = home.source(shell);
+        assert_eq!(value(&source.variables, ONLY_HERE), "");
+        let variables = source.read().unwrap();
+        assert_eq!(value(&variables, ONLY_HERE), "", "{shell:?}");
+    }
 }
 
 #[test]

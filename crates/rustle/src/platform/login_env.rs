@@ -148,6 +148,7 @@ impl BaseEnvironment for EnvSource {
             argv: &argv,
             cwd: &self.home,
             env: &self.extra,
+            clear_env: false,
             timeout: self.timeout,
             limit: CAPTURE_LIMIT,
         })?;

@@ -252,14 +252,14 @@ mod system {
     pub fn step_environment(shell: &ShellProfile) -> Box<dyn BaseEnvironment> {
         let asked = StepShell::from_id(&shell.id)
             .filter(|_| std::env::var_os(TEST_SHELL_VARIABLE).is_none());
-        match (asked, askpass_helper()) {
-            (Some(kind), Ok(helper)) if kind != StepShell::CommandPrompt => {
+        match (asked, askpass_helper(), base_environment().read()) {
+            (Some(kind), Ok(helper), Some(variables)) if kind != StepShell::CommandPrompt => {
                 Box::new(ShellEnvironment {
                     shell: kind,
                     program: shell.program.clone(),
                     helper,
                     home: super::home_dir(),
-                    variables: base_environment().read().unwrap_or_default(),
+                    variables,
                 })
             }
             _ => Box::new(base_environment()),

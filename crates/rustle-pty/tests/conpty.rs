@@ -705,6 +705,7 @@ fn captured_with(
         argv,
         cwd: &std::env::temp_dir(),
         env,
+        clear_env: false,
         timeout,
         limit,
     });
