@@ -94,8 +94,9 @@ if ($env:RUSTLE_NONCE) {
   }
 
   function Global:__Rustle-Unread {
-    $text = [System.Text.StringBuilder]::new()
     __Rustle-Send (__Rustle-Mark 'U' '')
+    $text = [System.Text.StringBuilder]::new()
+    $end = [int][ConsoleKey]::F11
     while ($true) {
       $asked = [System.Diagnostics.Stopwatch]::StartNew()
       while (-not [Console]::KeyAvailable) {
@@ -103,7 +104,7 @@ if ($env:RUSTLE_NONCE) {
         [System.Threading.Thread]::Sleep(0)
       }
       $key = [Console]::ReadKey($true)
-      if ($key.Key -eq 'F11' -and [int]$key.Modifiers -eq 7) { return $text.ToString() }
+      if ([int]$key.Key -eq $end -and [int]$key.Modifiers -eq 7) { return $text.ToString() }
       [void]$text.Append((__Rustle-Typed $key))
     }
   }
