@@ -77,3 +77,46 @@ jobs:
             dist/*.dmg
             dist/*.sha256
           retention-days: 14
+
+  windows-package:
+    name: Windows zip and size gate
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTLE_BUILD_VERSION: 0.6.0-dev.${{ github.run_number }}
+      CARGO_PROFILE_RELEASE_STRIP: none
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+      - run: cargo xtask package-windows
+      - name: Check the program's icon and version details
+        shell: pwsh
+        run: |
+          $details = (Get-Item dist/rustle-windows/rustle.exe).VersionInfo
+          $details | Format-List
+          if ($details.ProductVersion -ne $env:RUSTLE_BUILD_VERSION) { throw 'the version details are wrong' }
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path dist/rustle-windows/rustle.exe))
+          if (-not $icon) { throw 'the program has no icon' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rustle-windows
+          path: |
+            dist/rustle-windows-*.zip
+            dist/rustle-windows-*.sha256
+            target/debug/xtask.exe
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rustle-windows-symbols
+          path: target/release/rustle.pdb
+          retention-days: 14
