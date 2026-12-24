@@ -1,0 +1,77 @@
+name: Windows letters
+
+on:
+  push:
+    branches: [feature/windows-window]
+
+concurrency:
+  group: windows-letters-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTLE_BUILD_VERSION: 0.6.0-dev.${{ github.run_number }}
+  CARGO_PROFILE_RELEASE_STRIP: none
+  CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+
+jobs:
+  windows-package:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: false
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+      - run: cargo xtask package-windows
+      - run: |
+          mkdir -p target/letters
+          cp -r dist/rustle-windows target/letters/program
+          cp target/release/rustle.pdb target/letters/program/
+          cp target/debug/xtask.exe target/letters/
+          git checkout -q f7b3d4c6ddd777175d9f1ac160d1aeb949c3bbee -- crates vendor
+          cargo build --release --locked -p rustle -p rustle-helper
+          cp -r dist/rustle-windows target/letters/before
+          cp target/release/rustle.exe target/letters/before/
+          find target/letters/before -name rustle-helper.exe -exec cp target/release/rustle-helper.exe {} \;
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: letters-program
+          path: target/letters
+          retention-days: 7
+
+  type:
+    needs: windows-package
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: letters-program
+          path: letters
+      - run: letters/xtask.exe pc letters letters/program/rustle.exe letters/records pwsh-new,cmd-new,pwsh-new,powershell-new,git-bash-new 14
+      - run: letters/xtask.exe pc letters letters/before/rustle.exe letters/records/before pwsh-new,cmd-new,pwsh-new,powershell-new,git-bash-new 9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: letters-records-${{ matrix.machine }}
+          path: letters/records
+          retention-days: 7
