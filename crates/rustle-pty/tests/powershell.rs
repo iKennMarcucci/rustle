@@ -566,31 +566,15 @@ fn random_sizes_lose_repeat_and_mix_no_line_of_any_length() {
             let before = pane.count();
             pane.submit("1..300 | ForEach-Object { \"line $_ $('- ' * ($_ * 7 % 60))\"; Start-Sleep -Milliseconds 2 }");
             pane.running();
-            let first = pane.reads.lock().unwrap().len();
-            let began = pane.terminal.lock().size();
-            let mut story = Vec::new();
             for _ in 0..SIZES {
                 thread::sleep(Duration::from_millis(random.below(50)));
-                let size = (random.between(20..=160), random.between(4..=50));
-                pane.resize(size);
-                story.push((pane.reads.lock().unwrap().len(), size));
+                pane.resize((random.between(20..=160), random.between(4..=50)));
             }
             let blocks = pane.finish(before);
             let wanted: Vec<String> = (1..=300)
                 .map(|line| long(line).trim_end().to_string())
                 .collect();
             let shown: Vec<&str> = texts(&blocks[0]).into_iter().map(str::trim_end).collect();
-            if shown != wanted {
-                let reads = pane.reads.lock().unwrap()[first..].to_vec();
-                println!("STORY {edition:?} {round} from {first} at {began:?} {story:?}");
-                for (index, read) in reads.iter().enumerate() {
-                    println!(
-                        "READ {} {}",
-                        first + index,
-                        String::from_utf8_lossy(read).escape_default()
-                    );
-                }
-            }
             assert_eq!(shown, wanted, "{edition:?} {round}");
             assert_eq!(blocks.len(), 1, "{edition:?} {round}");
             pane.resize((random.between(20..=160), random.between(4..=50)));
