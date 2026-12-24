@@ -35,80 +35,66 @@ jobs:
       - run: cargo xtask fetch-conpty
       - shell: python
         run: |
-          import os, re, subprocess
+          import re, subprocess
+          forms = {
+              "nothing": "$null",
+              "int key": "[int]$k.Key -eq 122",
+              "name key": "$k.Key -eq 'F11'",
+              "enum key": "$k.Key -eq [ConsoleKey]::F11",
+              "equals": "$k.Equals($f)",
+              "modifiers": "[int]$k.Modifiers -eq 7",
+              "both ints": "[int]$k.Key -eq 122 -and [int]$k.Modifiers -eq 7",
+              "sleep 0": "[Threading.Thread]::Sleep(0)",
+              "watch": "$w = [Diagnostics.Stopwatch]::StartNew(); $w.ElapsedMilliseconds -gt 1000",
+              "ticks": "$w = [Environment]::TickCount; [Environment]::TickCount - $w -gt 1000",
+              "builder": "$t = [Text.StringBuilder]::new(); $t.ToString()",
+              "string": "$t = ''; $t",
+              "available": "[Console]::KeyAvailable",
+          }
+          setup = "$k = New-Object ConsoleKeyInfo ([char]0), 'F11', $true, $true, $true; $f = New-Object ConsoleKeyInfo ([char]0), 'F11', $true, $true, $true; $s = New-Object Diagnostics.Stopwatch; $s.Start(); $s.Stop(); $s.Reset(); function t { $s.Start(); $null = %s; $s.Stop() }; t; $s.Elapsed.TotalMilliseconds"
+          setup = setup.replace("$null = %s", "%s | Out-Null") if False else setup
+          for shell in ["pwsh", "powershell"]:
+              for name, form in forms.items():
+                  times = []
+                  for _ in range(7):
+                      script = setup.replace("$null = %s", "$null = . { " + form + " }")
+                      out = subprocess.run([shell, "-NoLogo", "-NoProfile", "-Command", script], capture_output=True, text=True)
+                      times.append(float((out.stdout.strip().splitlines() or ["nan"])[-1].replace(",", ".")) if out.stdout.strip() else float("nan"))
+                  print(f"FORM {shell:10} {name:10} {sorted(times)[3]:6.2f} ms", flush=True)
           path = "crates/rustle-shell/scripts/rustle.ps1"
           new = open(path, encoding="utf-8", newline="").read()
           old = subprocess.run(["git", "show", "afa33e58f8613ad6f7a21f4be3817d1494360f3d:" + path], capture_output=True).stdout.decode("utf-8")
+          start = new.index("  function Global:__Rustle-Unread {")
+          end = new.index("  function Global:__Rustle-Ready {")
+          def unread(body):
+              return new[:start] + "  function Global:__Rustle-Unread {\n" + body + "  }\n\n" + new[end:]
+          silent = unread("    ''\n")
+          only_ask = unread("    __Rustle-Send (__Rustle-Mark 'U' '')\n    ''\n")
+          block = unread("    __Rustle-Send (__Rustle-Mark 'U' '')\n    $null = [Console]::ReadKey($true)\n    ''\n")
+          plain = unread("""    __Rustle-Send (__Rustle-Mark 'U' '')
+              $text = ''
+              for ($left = 1000; $left; $left--) {
+                if ([Console]::KeyAvailable) {
+                  $key = [Console]::ReadKey($true)
+                  if ([int]$key.Modifiers -eq 7 -and [int]$key.Key -eq 122) { break }
+                  $text += __Rustle-Typed $key
+                  $left = 1000
+                } else {
+                  [Threading.Thread]::Sleep(1)
+                }
+              }
+              $text
+          """)
+          variants = [("old", old), ("silent", silent), ("only_ask", only_ask), ("block", block), ("plain", plain), ("new", new)]
+          added = {}
           for turn in range(4):
-              for name, text in [("old", old), ("new", new)]:
+              for name, text in variants:
                   open(path, "w", encoding="utf-8", newline="").write(text)
                   run = subprocess.run(["cargo", "test", "--locked", "-p", "rustle-pty", "--test", "powershell_start", "--", "--nocapture"], capture_output=True)
                   out = (run.stdout + run.stderr).decode("utf-8", "replace")
-                  for line in dict.fromkeys(re.findall(r"(?:Seven|Windows): first prompt [^\r\n]*", out)):
-                      print(turn, name, line, flush=True)
-
-  load:
-    name: Lines typed across the prompt under load
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: typed-ahead
-      - run: cargo xtask fetch-conpty
-      - run: |
-          cargo test --locked -p rustle --bin rustle --no-run
-          for k in 1 2 3 4; do pwsh -NoProfile -Command 'while ($true) {}' & done
-          for turn in 1 2 3 4 5; do
-            cargo test --locked -p rustle --bin rustle ahead -- --nocapture || failed="$failed $turn"
-          done
-          kill $(jobs -p)
-          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
-      - run: cargo test --locked -p rustle-pty --no-fail-fast -- --nocapture
-        if: ${{ !cancelled() }}
-
-  blocks:
-    name: The blocks suite, five times
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [pwsh, powershell]
-    runs-on: windows-2025
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-    env:
-      RUSTLE_BUILD_VERSION: 0.6.0-dev.1
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: typed-ahead-release
-      - run: cargo build --release --locked -p rustle -p rustle-helper
-      - run: cargo xtask package-windows
-      - run: |
-          for turn in 1 2 3 4 5; do
-            echo "== turn $turn"
-            cargo xtask pc blocks dist/rustle-windows/rustle.exe "target/live/$turn" ${{ matrix.shell }} || failed="$failed $turn"
-          done
-          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ !cancelled() }}
-        with:
-          name: typed-ahead-${{ matrix.shell }}
-          path: target/live
-          retention-days: 3
+                  seen = dict(re.findall(r"(Seven|Windows): first prompt ([^\r\n]*)", out))
+                  for edition, line in seen.items():
+                      first, bare = map(float, re.findall(r"([0-9.]+)ms", line))
+                      added.setdefault((edition, name), []).append(round(first - bare, 1))
+          for (edition, name), values in sorted(added.items()):
+              print(f"ADDED {edition:8} {name:9} {values} mean {sum(values) / len(values):.1f} ms", flush=True)
