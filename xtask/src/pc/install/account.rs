@@ -5,12 +5,18 @@ use std::path::Path;
 use std::process::Command;
 
 use rustle_windows::random_bytes;
-use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-use windows::Win32::System::Threading::{
-    CreateProcessWithLogonW, GetExitCodeProcess, LOGON_WITH_PROFILE, PROCESS_CREATION_FLAGS,
-    PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject,
 };
-use windows::core::{HSTRING, PCWSTR, PWSTR};
+use windows::Win32::System::Threading::{
+    CREATE_SUSPENDED, CreateProcessWithLogonW, GetExitCodeProcess, LOGON_WITH_PROFILE,
+    PROCESS_INFORMATION, ResumeThread, STARTF_USESHOWWINDOW, STARTUPINFOW, TerminateProcess,
+    WaitForSingleObject,
+};
+use windows::core::{HSTRING, Owned, PCWSTR, PWSTR};
 
 use crate::conpty::system_tool;
 use crate::pc::desktop::failed;
@@ -85,7 +91,31 @@ fn net(args: &[&str]) -> XResult<bool> {
         .map_err(io_context("start net.exe"))
 }
 
-/// Signs the user in and runs a command line with their profile, on this desktop.
+/// Creates a job object whose processes all end when it is dropped.
+///
+/// # Returns
+/// The job, still empty.
+///
+/// # Errors
+/// Returns the Windows error.
+fn job() -> XResult<Owned<HANDLE>> {
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    unsafe {
+        let job =
+            Owned::new(CreateJobObjectW(None, PCWSTR::null()).map_err(failed("create a job"))?);
+        SetInformationJobObject(
+            *job,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of_val(&limits) as u32,
+        )
+        .map_err(failed("limit a job"))?;
+        Ok(job)
+    }
+}
+
+/// Signs the user in, runs a command line with their profile on this desktop and ends whatever it leaves running.
 ///
 /// # Arguments
 /// * `password` - Their password.
@@ -103,7 +133,8 @@ fn sign_in_and_run(password: &str, line: &str) -> XResult<u32> {
         dwFlags: STARTF_USESHOWWINDOW,
         ..Default::default()
     };
-    let mut process = PROCESS_INFORMATION::default();
+    let mut started = PROCESS_INFORMATION::default();
+    let job = job()?;
     unsafe {
         CreateProcessWithLogonW(
             &HSTRING::from(NAME),
@@ -112,25 +143,59 @@ fn sign_in_and_run(password: &str, line: &str) -> XResult<u32> {
             LOGON_WITH_PROFILE,
             PCWSTR::null(),
             Some(PWSTR(line.as_mut_ptr())),
-            PROCESS_CREATION_FLAGS(0),
+            CREATE_SUSPENDED,
             None,
             &HSTRING::from(r"C:\Users\Public"),
             &startup,
-            &mut process,
+            &mut started,
         )
         .map_err(failed("sign the user in"))?;
-        let waited = WaitForSingleObject(process.hProcess, LIMIT_MS);
-        let mut code = 0;
-        let read = GetExitCodeProcess(process.hProcess, &mut code);
-        if waited != WAIT_OBJECT_0 {
-            let _ = TerminateProcess(process.hProcess, 1);
+        let (process, thread) = (Owned::new(started.hProcess), Owned::new(started.hThread));
+        if let Err(error) = AssignProcessToJobObject(*job, *process) {
+            let _ = TerminateProcess(*process, 1);
+            return Err(failed("hold the suite in a job")(error));
         }
-        let _ = CloseHandle(process.hThread);
-        let _ = CloseHandle(process.hProcess);
-        if waited != WAIT_OBJECT_0 {
+        ResumeThread(*thread);
+        if WaitForSingleObject(*process, LIMIT_MS) != WAIT_OBJECT_0 {
             return Err("the suite took too long".to_string());
         }
-        read.map_err(failed("read the exit code"))?;
+        let mut code = 0;
+        GetExitCodeProcess(*process, &mut code).map_err(failed("read the exit code"))?;
         Ok(code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::pc::desktop::wait_for;
+    use crate::pc::processes::{family, left};
+
+    #[test]
+    fn everything_a_suite_started_ends_with_its_job() {
+        let job = job().unwrap();
+        let mut suite = Command::new(system_tool("cmd.exe"))
+            .args(["/C", "pause > nul & ping -n 60 127.0.0.1"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        unsafe { AssignProcessToJobObject(*job, HANDLE(suite.as_raw_handle())) }.unwrap();
+        drop(suite.stdin.take());
+        let limit = Duration::from_secs(20);
+        let started = wait_for("starting the child", limit, || {
+            family(suite.id()).ok().filter(|found| found.len() > 1)
+        })
+        .unwrap();
+        drop(job);
+        wait_for("ending both", limit, || {
+            left(&started).ok()?.is_empty().then_some(())
+        })
+        .unwrap();
+        suite.wait().unwrap();
     }
 }
