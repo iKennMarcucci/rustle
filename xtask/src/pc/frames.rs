@@ -9,7 +9,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_BACK, VK_CONTROL, VK_
 
 use super::awake;
 use super::desktop::{Desktop, click, point_at, wait_for};
-use super::figures::{Figure, Verdict, longest_gap, middle_and_late, table, waits};
+use super::figures::{Figure, Verdict, delays, longest_gap, next_frames, table};
 use super::hands::scale;
 use super::keyboard::stroke;
 use super::live::{Session, label};
@@ -78,7 +78,7 @@ pub fn check(folder: &Path, programs: &[&str]) -> XResult<()> {
                 measure::start(program)?;
                 measure::memory(program)?;
             }
-            let figures = measure_all(program, &desktop, folder)?;
+            let figures = measure_all(program, &desktop, folder, &title)?;
             for figure in &figures {
                 println!("frames: {title}: {}: {}", figure.name, figure.text());
             }
@@ -122,14 +122,20 @@ fn name_of(program: &Path) -> String {
 /// # Arguments
 /// * `program` - The program.
 /// * `desktop` - The connection to UI Automation.
-/// * `folder` - Where pictures go.
+/// * `folder` - Where the trace goes.
+/// * `title` - The trace's name.
 ///
 /// # Returns
 /// The figures, always in the same order.
 ///
 /// # Errors
 /// Returns an error when the program does not do what it is asked.
-fn measure_all(program: &Path, desktop: &Desktop, folder: &Path) -> XResult<Vec<Figure>> {
+fn measure_all(
+    program: &Path,
+    desktop: &Desktop,
+    folder: &Path,
+    title: &str,
+) -> XResult<Vec<Figure>> {
     let bench = Bench::open(program, SHELL, desktop, folder)?;
     let mut figures = bench.idle()?;
     figures.push(bench.keys_at_rest()?);
@@ -138,6 +144,8 @@ fn measure_all(program: &Path, desktop: &Desktop, folder: &Path) -> XResult<Vec<
     figures.extend(bench.held("in the search field", KEY)?);
     bench.leave_search()?;
     figures.extend(bench.resize()?);
+    let trace = bench.session.app.root().join("frames.txt");
+    fs::copy(trace, folder.join(format!("{title}.txt"))).map_err(io_context("keep the trace"))?;
     bench.session.close()?;
     let bench = Bench::open(program, "", desktop, folder)?;
     figures.extend(bench.held_in_editor()?);
@@ -338,17 +346,28 @@ impl<'a> Bench<'a> {
     /// The figure, not measured unless every key was answered.
     fn keys(&self, case: &str, sent: &[f64], answer: &str, from: f64) -> Figure {
         let name = key_to_frame(case);
-        let answers = self.times(answer, from);
+        let (arrived, answers) = (self.times(KEY, from), self.times(answer, from));
         let frames = self.times("frame ", from);
-        let Some(waits) = waits(sent, &answers, &frames) else {
-            let counts = format!("{} keys sent, {} answered", sent.len(), answers.len());
-            return Figure::unmeasured(&name, counts);
+        let shown = next_frames(&answers, &frames).unwrap_or_default();
+        let times = (|| {
+            Some((
+                delays(sent, &arrived)?,
+                delays(sent, &answers)?,
+                delays(sent, &shown)?,
+            ))
+        })();
+        let Some(((_, arrival), (_, effect), (middle, late))) = times else {
+            let counts = [arrived.len(), answers.len(), shown.len()];
+            let text = format!(
+                "{} keys sent; arrived, answered, shown: {counts:?}",
+                sent.len()
+            );
+            return Figure::unmeasured(&name, text);
         };
-        let (middle, late) = middle_and_late(&waits);
         Figure::judged(
             &name,
             format!(
-                "{late:.1} ms, median {middle:.1}; {} keys, {} frames",
+                "{late:.1} ms, median {middle:.1} (95 % arrive within {arrival:.1} and are answered within {effect:.1}); {} keys, {} frames",
                 sent.len(),
                 frames.len()
             ),
@@ -368,14 +387,15 @@ impl<'a> Bench<'a> {
     /// # Errors
     /// Returns an error when the window loses the keyboard.
     fn held(&self, place: &str, answer: &str) -> XResult<Vec<Figure>> {
+        let before = self.clock.now();
         thread::sleep(MOMENT);
         let from = self.clock.now();
         let sent = hold(self.session.window, VK_A, HELD, &self.clock)?;
         let to = self.clock.now();
         thread::sleep(WARM_UP);
         let name = gap_in(place);
-        let arrived = self.times(KEY, from).len();
-        let frames = self.times("frame ", from);
+        let arrived = self.times(KEY, before).len();
+        let frames = self.times("frame ", before);
         let gap = if sent.len() < FEWEST_KEYS || arrived != sent.len() {
             Figure::unmeasured(
                 &name,
@@ -383,13 +403,13 @@ impl<'a> Bench<'a> {
             )
         } else {
             let gap = longest_gap(from, to, &frames);
-            let shown = frames.iter().filter(|at| **at < to).count();
+            let shown = frames.iter().filter(|at| (from..to).contains(at)).count();
             let text = format!("{gap:.1} ms; {} keys, {shown} frames", sent.len());
             Figure::judged(&name, text, gap <= LONGEST_GAP)
         };
         Ok(vec![
             gap,
-            self.keys(&format!("held {place}"), &sent, answer, from),
+            self.keys(&format!("held {place}"), &sent, answer, before),
         ])
     }
 
@@ -419,14 +439,12 @@ impl<'a> Bench<'a> {
             got.len(),
             reached.len()
         );
-        figures.push(if got.len() == reached.len() && printed >= LEAST_OUTPUT {
-            let mut late: Vec<f64> = got.iter().zip(&reached).map(|(got, at)| got - at).collect();
-            late.sort_by(f64::total_cmp);
-            let (middle, late) = middle_and_late(&late);
-            let text = format!("{counts}; {middle:.1} ms after Rustle, 95 % {late:.1}");
-            Figure::plain(name, text)
-        } else {
-            Figure::unmeasured(name, counts)
+        figures.push(match delays(&reached, &got) {
+            Some((middle, late)) if printed >= LEAST_OUTPUT => {
+                let text = format!("{counts}; {middle:.1} ms after Rustle, 95 % {late:.1}");
+                Figure::plain(name, text)
+            }
+            _ => Figure::unmeasured(name, counts),
         });
         Ok(figures)
     }

@@ -337,10 +337,12 @@ impl<'a> Watch<'a> {
         let drawn = self.draws("frame ", printed, "settings")?;
         settings.place(SETTINGS_AREA)?;
         self.rests()?;
-        let section = label(Text::Appearance);
-        let controls = self.desktop.controls(settings)?;
-        let section = controls.iter().find(|control| control.name == section);
-        let area = section.ok_or("settings: a section is missing")?.area;
+        let area = wait_for("settings: showing a section", LIMIT, || {
+            let controls = self.desktop.controls(settings).ok()?;
+            let section = label(Text::Appearance);
+            let section = controls.iter().find(|control| control.name == section)?;
+            Some(section.area)
+        })?;
         point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
         self.rests()?;
         let from = self.clock.now();

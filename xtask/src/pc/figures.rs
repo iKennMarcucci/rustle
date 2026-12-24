@@ -145,29 +145,38 @@ pub fn longest_gap(from: f64, to: f64, frames: &[f64]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// Finds how long each key took to reach the screen.
+/// Finds the frame that shows each key.
 ///
 /// # Arguments
-/// * `sent` - When each key was sent, in milliseconds.
-/// * `arrived` - When Rustle got each of them.
+/// * `answered` - When each key had its effect, in milliseconds.
 /// * `frames` - When each frame was presented, in order.
 ///
 /// # Returns
-/// The time from sending a key to the first frame drawn after it arrived, in order of size, or `None` unless every key arrived and was followed by a frame.
-pub fn waits(sent: &[f64], arrived: &[f64], frames: &[f64]) -> Option<Vec<f64>> {
-    if sent.is_empty() || sent.len() != arrived.len() {
+/// The first frame after each, or `None` unless all are followed by one.
+pub fn next_frames(answered: &[f64], frames: &[f64]) -> Option<Vec<f64>> {
+    let next = |at: &f64| frames.get(frames.partition_point(|frame| frame <= at));
+    answered.iter().map(|at| next(at).copied()).collect()
+}
+
+/// Measures how long something took each time.
+///
+/// # Arguments
+/// * `starts` - When it started, in milliseconds.
+/// * `ends` - When it ended, in the same order.
+///
+/// # Returns
+/// The middle time and the one that 95 of 100 do not pass, or `None` unless every start has its end.
+pub fn delays(starts: &[f64], ends: &[f64]) -> Option<(f64, f64)> {
+    if starts.is_empty() || starts.len() != ends.len() {
         return None;
     }
-    let mut waits = sent
+    let mut delays: Vec<f64> = starts
         .iter()
-        .zip(arrived)
-        .map(|(sent, arrived)| {
-            let next = frames.partition_point(|frame| frame <= arrived);
-            frames.get(next).map(|frame| frame - sent)
-        })
-        .collect::<Option<Vec<f64>>>()?;
-    waits.sort_by(f64::total_cmp);
-    Some(waits)
+        .zip(ends)
+        .map(|(start, end)| end - start)
+        .collect();
+    delays.sort_by(f64::total_cmp);
+    Some(middle_and_late(&delays))
 }
 
 /// Picks the middle value and the one that 95 of 100 do not pass.
@@ -177,7 +186,7 @@ pub fn waits(sent: &[f64], arrived: &[f64], frames: &[f64]) -> Option<Vec<f64>> 
 ///
 /// # Returns
 /// Both.
-pub fn middle_and_late(sorted: &[f64]) -> (f64, f64) {
+fn middle_and_late(sorted: &[f64]) -> (f64, f64) {
     let last = sorted.len().saturating_sub(1);
     let at = |place: usize| sorted.get(place.min(last)).copied().unwrap_or_default();
     let late = (sorted.len() as f64 * LATE).ceil() as usize;
@@ -202,13 +211,16 @@ mod tests {
     #[test]
     fn a_key_waits_for_the_first_frame_after_it_arrived() {
         let frames = [5.0, 12.0, 30.0];
-        assert_eq!(
-            waits(&[1.0, 10.0], &[6.0, 11.0], &frames),
-            Some(vec![2.0, 11.0])
-        );
-        assert_eq!(waits(&[1.0, 10.0], &[6.0], &frames), None);
-        assert_eq!(waits(&[1.0], &[30.0], &frames), None);
-        assert_eq!(waits(&[], &[], &frames), None);
+        assert_eq!(next_frames(&[6.0, 11.0], &frames), Some(vec![12.0, 12.0]));
+        assert_eq!(next_frames(&[6.0, 12.0], &frames), Some(vec![12.0, 30.0]));
+        assert_eq!(next_frames(&[6.0, 30.0], &frames), None);
+    }
+
+    #[test]
+    fn a_delay_needs_an_end_for_every_start() {
+        assert_eq!(delays(&[1.0, 10.0], &[12.0, 12.0]), Some((11.0, 11.0)));
+        assert_eq!(delays(&[1.0, 10.0], &[12.0]), None);
+        assert_eq!(delays(&[], &[]), None);
     }
 
     #[test]
