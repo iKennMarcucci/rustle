@@ -239,10 +239,10 @@ impl RunHandle {
     /// Returns the OS error when the thread cannot be created.
     pub fn start(spec: RunSpec, observer: RunObserver) -> io::Result<Self> {
         let terminal = SharedTerminal::new(Terminal::new(spec.size, spec.palette, HISTORY_LINES));
-        let program = spec.shell.clone();
         let (sender, receiver) = mpsc::channel();
         let runner_terminal = terminal.clone();
         let runner_sender = sender.clone();
+        let program = spec.shell.clone();
         thread::Builder::new()
             .name("rustle-job-run".to_string())
             .spawn(move || {
