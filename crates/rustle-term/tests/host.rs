@@ -384,6 +384,24 @@ fn a_program_killed_in_full_screen_leaves_no_mode_and_keeps_its_rows() {
 }
 
 #[test]
+fn text_after_a_full_screen_program_goes_behind_a_full_row_at_any_size() {
+    for text in ["漢漢", "abcd"] {
+        for sizes in [[(3, 4), (24, 6)], [(24, 6), (3, 4)], [(2, 2), (4, 7)]] {
+            let mut term = started(4, 7);
+            term.submit("menu");
+            term.feed(format!("{}{text}\x1b[?1049h", begin("menu")).as_bytes());
+            for (columns, rows) in sizes {
+                term.resize(grid(columns, rows));
+            }
+            term.feed(b"\x1b[?1049l-tail\r\n");
+            term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+            let whole = format!("{text}-tail");
+            assert_eq!(texts(&term.blocks()[0]), [whole], "{sizes:?}");
+        }
+    }
+}
+
+#[test]
 fn only_the_host_keeps_the_focus_reports_it_asked_for() {
     for (owner, kept) in [(ScreenOwner::Host, true), (ScreenOwner::Rustle, false)] {
         let mut term = terminal(20, 4).with_owner(owner);

@@ -394,7 +394,7 @@ fn lay_out(
     }
     let mut next = Place {
         row: row_index(screen.cursor.point.line),
-        column: grid.columns(),
+        column: screen.cursor.point.column.0 + 1,
     };
     let full = blocks && screen.cursor.input_needs_wrap;
     if full {
