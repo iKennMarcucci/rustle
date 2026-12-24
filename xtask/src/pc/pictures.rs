@@ -1,0 +1,321 @@
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::Duration;
+
+use rustle_core::dirs::{CONFIG_DIR, DATA_ROOT_VARIABLE};
+use rustle_core::i18n::{Language, Text, text};
+use rustle_core::secret::KEYCHAIN_VARIABLE;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+
+use super::desktop::{Control, Desktop, Shown, capture, click, point_at, strike, wait_for};
+use super::png;
+use crate::util::{XResult, io_context};
+
+const MAIN_AREA: [i32; 4] = [10, 10, 980, 700];
+const SETTINGS_AREA: [i32; 4] = [120, 80, 800, 600];
+const START: Duration = Duration::from_secs(30);
+const REPLY: Duration = Duration::from_secs(10);
+const SECRETS: &str = "rustle-pictures";
+const SUBMENUS: [Text; 6] = [
+    Text::MenuFile,
+    Text::MenuEdit,
+    Text::MenuView,
+    Text::Appearance,
+    Text::LanguageMenu,
+    Text::MenuWindow,
+];
+const SECTIONS: [Text; 9] = [
+    Text::SectionGeneral,
+    Text::Appearance,
+    Text::SectionThemes,
+    Text::SectionFont,
+    Text::SectionKeyboard,
+    Text::SectionLimits,
+    Text::SectionPrivacy,
+    Text::UpdatesSection,
+    Text::SectionData,
+];
+
+struct App {
+    child: Child,
+    root: PathBuf,
+}
+
+struct Tour<'a> {
+    desktop: &'a Desktop,
+    folder: &'a Path,
+    language: Language,
+    names: RefCell<String>,
+}
+
+impl App {
+    /// Starts Rustle on empty folders of its own.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    /// * `language` - The language of its texts.
+    ///
+    /// # Returns
+    /// The running program, stopped and cleaned up when dropped.
+    ///
+    /// # Errors
+    /// Returns an error when the folders or the program fail.
+    fn start(program: &Path, language: Language) -> XResult<Self> {
+        let root = std::env::temp_dir().join(format!(
+            "rustle-pictures-{}-{}",
+            std::process::id(),
+            code(language)
+        ));
+        let settings = root.join(CONFIG_DIR);
+        fs::create_dir_all(&settings).map_err(io_context("create the settings folder"))?;
+        fs::write(
+            settings.join("config.toml"),
+            format!("[general]\nlanguage = \"{}\"\n", code(language)),
+        )
+        .map_err(io_context("write the settings"))?;
+        let child = Command::new(program)
+            .env(DATA_ROOT_VARIABLE, &root)
+            .env(KEYCHAIN_VARIABLE, SECRETS)
+            .spawn()
+            .map_err(io_context("start Rustle"))?;
+        Ok(Self { child, root })
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Names a language as the settings file does.
+///
+/// # Arguments
+/// * `language` - The language.
+///
+/// # Returns
+/// Its two letters.
+fn code(language: Language) -> &'static str {
+    match language {
+        Language::En => "en",
+        Language::Es => "es",
+    }
+}
+
+/// Opens Rustle in each language, uses its window with the mouse and keeps pictures of it.
+///
+/// # Arguments
+/// * `program` - The program.
+/// * `folder` - Where the pictures and the names of the controls go.
+///
+/// # Errors
+/// Returns the first thing that did not work, after a picture of the screen.
+pub fn take(program: &Path, folder: &Path) -> XResult<()> {
+    fs::create_dir_all(folder).map_err(io_context("create the picture folder"))?;
+    let desktop = Desktop::connect()?;
+    for language in Language::ALL {
+        let tour = Tour {
+            desktop: &desktop,
+            folder,
+            language,
+            names: RefCell::default(),
+        };
+        let done = tour.run(program);
+        if done.is_err() {
+            let screen = RECT {
+                left: 0,
+                top: 0,
+                right: 1024,
+                bottom: 768,
+            };
+            tour.keep("failed", screen)?;
+        }
+        fs::write(
+            folder.join(format!("{}-names.txt", code(language))),
+            tour.names.take(),
+        )
+        .map_err(io_context("write the names"))?;
+        done.map_err(|error| format!("{}: {error}", code(language)))?;
+    }
+    Ok(())
+}
+
+impl Tour<'_> {
+    /// Walks through the windows, clicking what a user would click.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    ///
+    /// # Errors
+    /// Returns the first thing that did not work.
+    fn run(&self, program: &Path) -> XResult<()> {
+        let mut app = App::start(program, self.language)?;
+        let process = app.child.id();
+        let main = wait_for("the main window", START, || Shown::find(process, "Rustle"))?;
+        main.place(MAIN_AREA)?;
+        self.control(main, Text::AppMenu)?;
+        self.picture("main", main)?;
+        self.menus(main)?;
+        self.choose(main, Text::Settings)?;
+        let settings = wait_for("the Settings window", REPLY, || {
+            Shown::find(process, text(self.language, Text::SettingsWindowTitle))
+        })?;
+        settings.place(SETTINGS_AREA)?;
+        for section in SECTIONS {
+            self.press(settings, section)?;
+            self.picture(&format!("settings-{section:?}"), settings)?;
+        }
+        self.press(settings, Text::Close)?;
+        wait_for("closing Settings", REPLY, || {
+            (!settings.is_open()).then_some(())
+        })?;
+        main.place(MAIN_AREA)?;
+        self.dialog(main)?;
+        wait_for("leaving", REPLY, || app.child.try_wait().ok().flatten()).map(|_| ())
+    }
+
+    /// Opens the application menu and each of its submenus.
+    ///
+    /// # Arguments
+    /// * `main` - The main window.
+    ///
+    /// # Errors
+    /// Returns an error when one does not open.
+    fn menus(&self, main: Shown) -> XResult<()> {
+        self.press(main, Text::AppMenu)?;
+        self.control(main, Text::Quit)?;
+        self.picture("menu", main)?;
+        for submenu in SUBMENUS {
+            let row = self.control(main, submenu)?;
+            aim(&row)?;
+            self.picture(&format!("menu-{submenu:?}"), main)?;
+        }
+        strike(&[VK_ESCAPE])
+    }
+
+    /// Chooses an entry of the application menu itself.
+    ///
+    /// # Arguments
+    /// * `main` - The main window.
+    /// * `entry` - The entry.
+    ///
+    /// # Errors
+    /// Returns an error when it cannot be found.
+    fn choose(&self, main: Shown, entry: Text) -> XResult<()> {
+        self.press(main, Text::AppMenu)?;
+        self.press(main, entry)
+    }
+
+    /// Uses the window buttons while a dialog covers the window; the last one closes it.
+    ///
+    /// # Arguments
+    /// * `main` - The main window.
+    ///
+    /// # Errors
+    /// Returns an error when a button does nothing.
+    fn dialog(&self, main: Shown) -> XResult<()> {
+        self.choose(main, Text::ResetAllData)?;
+        self.control(main, Text::Cancel)?;
+        self.picture("dialog", main)?;
+        aim(&self.control(main, Text::Close)?)?;
+        self.picture("dialog-close-hovered", main)?;
+        self.press(main, Text::MaximizeWindow)?;
+        wait_for("maximising under a dialog", REPLY, || {
+            main.is_maximized().then_some(())
+        })?;
+        self.picture("dialog-maximised", main)?;
+        self.press(main, Text::RestoreWindow)?;
+        wait_for("restoring under a dialog", REPLY, || {
+            (!main.is_maximized()).then_some(())
+        })?;
+        self.press(main, Text::Close)?;
+        wait_for("closing under a dialog", REPLY, || {
+            (!main.is_open()).then_some(())
+        })
+    }
+
+    /// Finds a control by the name screen readers get, the highest on the right when several share it.
+    ///
+    /// # Arguments
+    /// * `window` - The window it is in.
+    /// * `name` - Its text.
+    ///
+    /// # Returns
+    /// The control.
+    ///
+    /// # Errors
+    /// Returns an error when it does not appear.
+    fn control(&self, window: Shown, name: Text) -> XResult<Control> {
+        let name = text(self.language, name);
+        wait_for(&format!("showing \"{name}\""), REPLY, || {
+            self.desktop
+                .controls(window)
+                .ok()?
+                .into_iter()
+                .filter(|control| control.name == name && control.area.right > control.area.left)
+                .min_by_key(|control| (control.area.top, -control.area.left))
+        })
+    }
+
+    /// Clicks a control.
+    ///
+    /// # Arguments
+    /// * `window` - The window it is in.
+    /// * `name` - Its text.
+    ///
+    /// # Errors
+    /// Returns an error when it does not appear.
+    fn press(&self, window: Shown, name: Text) -> XResult<()> {
+        aim(&self.control(window, name)?)?;
+        click()
+    }
+
+    /// Keeps a picture of a window and the names of what it shows.
+    ///
+    /// # Arguments
+    /// * `name` - The picture's name.
+    /// * `window` - The window.
+    ///
+    /// # Errors
+    /// Returns an error when the picture cannot be taken or written.
+    fn picture(&self, name: &str, window: Shown) -> XResult<()> {
+        let mut names = self.names.borrow_mut();
+        names.push_str(&format!("== {name}\n"));
+        for control in self.desktop.controls(window)? {
+            names.push_str(&format!("{} {}\n", control.kind.0, control.name));
+        }
+        self.keep(name, window.area()?)
+    }
+
+    /// Writes a picture of part of the screen.
+    ///
+    /// # Arguments
+    /// * `name` - The picture's name.
+    /// * `area` - The part.
+    ///
+    /// # Errors
+    /// Returns an error when it cannot be taken or written.
+    fn keep(&self, name: &str, area: RECT) -> XResult<()> {
+        let (width, pixels) = capture(area)?;
+        let file = format!("{}-{name}.png", code(self.language));
+        fs::write(self.folder.join(file), png::encode(width, &pixels))
+            .map_err(io_context("write a picture"))
+    }
+}
+
+/// Moves the pointer to the middle of a control.
+///
+/// # Arguments
+/// * `control` - The control.
+///
+/// # Errors
+/// Returns an error when the pointer cannot be moved.
+fn aim(control: &Control) -> XResult<()> {
+    let area = control.area;
+    point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)
+}
