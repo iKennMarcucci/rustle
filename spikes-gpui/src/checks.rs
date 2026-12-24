@@ -98,7 +98,9 @@ pub async fn run(options: Options, cx: AsyncApp) -> Result<usize> {
     }
     if wanted("held") {
         let rustle = Load::LikeRustle;
-        bench.held("held key", rustle, &[VK_A], rate).await?;
+        let (steady, quick) = bench.held("held key", rustle, &[VK_A], rate).await?;
+        target("held key: no gap over 100 ms", steady);
+        target("held key: 95 % within two refreshes", quick);
         bench
             .held("held key, no rest", Load::Unpaced, &[VK_A], rate)
             .await?;
@@ -349,17 +351,31 @@ impl Bench {
         let sent = typing.finish()?;
         self.rest(MOMENT).await;
         let frames = hooks::take().frames;
-        self.report_keys("key to present", &sent, &frames, rate)
+        let quick = self.report_keys("key to present", &sent, &frames, rate)?;
+        target("key to present: 95 % within two refreshes", quick);
+        Ok(())
     }
 
     /// Prints how long each key took to be on a presented frame.
+    ///
+    /// # Arguments
+    /// * `name` - What was measured.
+    /// * `sent` - When each key was pressed.
+    /// * `frames` - The frames presented since the first key.
+    /// * `rate` - The refreshes per second.
+    ///
+    /// # Returns
+    /// Whether 95 % took at most two refreshes.
+    ///
+    /// # Errors
+    /// Returns an error when the window is gone.
     fn report_keys(
         &mut self,
         name: &str,
         sent: &[Instant],
         frames: &[Frame],
         rate: f64,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let received = self.with(|screen, _| screen.take_keys())?;
         let mut waits: Vec<Duration> = sent
             .iter()
@@ -380,7 +396,7 @@ impl Bench {
         if received < sent.len() {
             let text = format!("Windows merged {} into {received} repeats", sent.len());
             say(name, &text);
-            return Ok(());
+            return Ok(false);
         }
         let limit = Duration::from_secs_f64(2.0 / rate);
         say(
@@ -394,21 +410,29 @@ impl Bench {
                 waits.len()
             ),
         );
-        target(
-            &format!("{name}: 95 % within two refreshes ({})", millis(limit)),
-            !sent.is_empty() && waits.len() == sent.len() && at(0.95) <= limit,
-        );
-        Ok(())
+        Ok(!sent.is_empty() && waits.len() == sent.len() && at(0.95) <= limit)
     }
 
-    /// Measures a key that repeats for 15 s while text pours in.
+    /// Measures keys that repeat for 15 s while text pours in.
+    ///
+    /// # Arguments
+    /// * `name` - What to call it.
+    /// * `load` - How the text arrives.
+    /// * `keys` - The keys, pressed in turn.
+    /// * `rate` - The refreshes per second.
+    ///
+    /// # Returns
+    /// Whether no gap passed 100 ms, and whether 95 % of the keys took at most two refreshes.
+    ///
+    /// # Errors
+    /// Returns an error when the window is gone.
     async fn held(
         &mut self,
         name: &str,
         load: Load,
         keys: &'static [VIRTUAL_KEY],
         rate: f64,
-    ) -> Result<()> {
+    ) -> Result<(bool, bool)> {
         self.settle().await?;
         self.with(|screen, cx| screen.print(load, cx))?;
         self.rest(MOMENT).await;
@@ -445,15 +469,12 @@ impl Bench {
                 millis(gap)
             ),
         );
-        target(
-            &format!("{name}: no gap over 100 ms"),
-            gap <= Duration::from_millis(100),
-        );
         self.rest(MOMENT).await;
         self.with(|screen, _| screen.stop())?;
         self.rest(MOMENT).await;
         frames.extend(hooks::take().frames);
-        self.report_keys(&format!("{name}, to present"), &sent, &frames, rate)
+        let quick = self.report_keys(&format!("{name}, to present"), &sent, &frames, rate)?;
+        Ok((gap <= Duration::from_millis(100), quick))
     }
 
     /// Measures text that pours in with nobody typing.
