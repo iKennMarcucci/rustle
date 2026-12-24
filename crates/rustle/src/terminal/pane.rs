@@ -103,6 +103,7 @@ pub(crate) const REMOVED_ENV: [&str; 11] = [
 const INTEGRATION_VARIABLES: [&str; 3] = [USER_ZDOTDIR_VARIABLE, ALIASES_VARIABLE, NONCE_VARIABLE];
 pub(crate) const LOCALE_VARIABLES: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 const EOF: u8 = 0x04;
+const GIT_BASH: &str = "git-bash";
 const INTERRUPT: u8 = 0x03;
 const SEARCH_ROWS: usize = 8;
 const SEARCH_MAX_WIDTH: f32 = 720.0;
@@ -1704,25 +1705,19 @@ impl TerminalPane {
     /// # Arguments
     /// * `bytes` - The bytes.
     fn transmit(&mut self, bytes: Vec<u8>) {
-        if bytes == [INTERRUPT] {
-            self.typed_early.clear();
-        }
-        let interrupts = bytes == [INTERRUPT];
         self.typed_early.extend(bytes);
-        if interrupts && let Some(channel) = &self.channel {
-            channel.write(std::mem::take(&mut self.typed_early));
-            return;
-        }
         self.send_early();
     }
 
     /// Writes what was typed before the shell could take it, unless it still cannot.
     fn send_early(&mut self) {
-        let loads = PLATFORM == Platform::Windows
-            && self.shell.id == "git-bash"
+        if self.typed_early.is_empty() {
+            return;
+        }
+        let waits = self.shell.id == GIT_BASH
             && self.command.starting()
-            && self.terminal.lock().live_lines().is_empty();
-        if !loads && let Some(channel) = &self.channel {
+            && loads_unseen(&self.typed_early, &self.terminal.lock());
+        if !waits && let Some(channel) = &self.channel {
             if self.typed_early.len() > 1 {
                 key_record::note(format_args!("flush {}", self.typed_early.len()));
             }
@@ -3607,11 +3602,34 @@ impl Render for TerminalPane {
     }
 }
 
+/// Tells whether a shell that starts has to show something before it gets what was typed.
+///
+/// # Arguments
+/// * `typed` - The bytes that wait.
+/// * `terminal` - The locked terminal.
+///
+/// # Returns
+/// True on an empty screen, because Git Bash mixes up the keys it finds waiting while it loads; an interrupt lets them go.
+fn loads_unseen(typed: &[u8], terminal: &Terminal) -> bool {
+    typed.last() != Some(&INTERRUPT) && terminal.live_lines().is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use rustle_core::theme::Appearance;
 
     use super::*;
+
+    #[test]
+    fn keys_wait_until_a_loading_shell_shows_something_or_is_interrupted() {
+        let palette = palette(&Theme::builtin(Appearance::Dark));
+        let mut terminal = Terminal::new(INITIAL_GRID, palette, 0);
+        terminal.feed(b"\x1b[2J\x1b[H\x1b]0;Git Bash\x07");
+        assert!(loads_unseen(b"ls", &terminal));
+        assert!(!loads_unseen(b"ls\x03", &terminal));
+        terminal.feed(b"\r\nuser@pc ~\r\n$ ");
+        assert!(!loads_unseen(b"ls", &terminal));
+    }
 
     #[test]
     fn every_applied_size_reaches_the_grid_and_the_frame_trace() {
