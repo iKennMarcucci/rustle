@@ -359,7 +359,7 @@ impl<'a> Watch<'a> {
         self.lives_on("settings", &before)
     }
 
-    /// Opens a dialog from the menu and closes it with Escape.
+    /// Opens a harmless dialog from the session's menu and closes it with Escape.
     ///
     /// # Errors
     /// Returns an error when the window does not draw it or its end.
@@ -367,12 +367,12 @@ impl<'a> Watch<'a> {
         self.rests()?;
         let before = self.session.picture("awake-dialog-before")?;
         let from = self.clock.now();
-        self.session.press(label(Text::AppMenu))?;
+        self.session.press(label(Text::SessionOptions))?;
         self.draws("frame ", from, "dialog")?;
-        self.session.named(label(Text::ResetAllData))?;
+        self.session.named(label(Text::IncognitoOn))?;
         self.rests()?;
         let from = self.clock.now();
-        self.session.press(label(Text::ResetAllData))?;
+        self.session.press(label(Text::IncognitoOn))?;
         let shown = self.frames("frame ", from).len();
         let dialog = self.session.picture("awake-dialog-open")?;
         let changed = changed_pixels(&before, &dialog);
