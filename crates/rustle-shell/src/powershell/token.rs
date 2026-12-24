@@ -138,7 +138,9 @@ impl Lexer<'_> {
         while let Some(character) = self.peek() {
             match character {
                 '\n' if self.ends_here_string(quote) => {
-                    self.pos += 1 + quote.len_utf8() + 1;
+                    self.pos += 1;
+                    self.skip();
+                    self.pos += 1;
                     self.push(SpanKind::String, segment..self.pos);
                     return;
                 }
@@ -336,7 +338,13 @@ pub(super) fn number_length(text: &str) -> usize {
         .filter(|sign| *sign == '+' || is_dash(*sign))
         .map_or(0, char::len_utf8);
     let body = &text[sign..];
-    let lower = body.to_ascii_lowercase();
+    if !body.starts_with(|first: char| first.is_ascii_digit() || first == '.') {
+        return 0;
+    }
+    let token = body
+        .find(|c: char| !(c.is_ascii_alphanumeric() || ".+-".contains(c)))
+        .unwrap_or(body.len());
+    let lower = body[..token].to_ascii_lowercase();
     let digits = |from: usize, test: fn(&char) -> bool| {
         lower[from.min(lower.len())..]
             .chars()

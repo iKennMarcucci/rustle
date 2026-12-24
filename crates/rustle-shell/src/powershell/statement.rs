@@ -19,6 +19,8 @@ impl Lexer<'_> {
         self.lines();
         if self.declaration_ahead(&["param"]) {
             self.attributes();
+        }
+        if self.declaration_ahead(&["param"]) && self.peek() != Some('[') {
             self.take(SpanKind::Keyword, "param".len());
             self.lines();
             self.parameters();

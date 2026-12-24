@@ -97,6 +97,51 @@ fn any_input_gives_ordered_spans_on_character_boundaries() {
         "?",
         ":",
         "*",
+        "param(",
+        "[a",
+        "-a:",
+        "$env:x",
+        "begin ",
+        "using ",
+        "data ",
+        "enum E",
+        "while ",
+        "do {",
+        "trap ",
+        "1..",
+        ".5",
+        "@x",
+        "if exist ",
+        "usebackq",
+        "not ",
+        "== ",
+        "%~$P:i",
+        "-",
+        "+",
+        "0x",
+        "e5",
+        "kb",
+        "“",
+        "’",
+        "—",
+        "u{",
+        "${a}",
+        "$é",
+        "é-",
+        "-é",
+        "[é]",
+        "@é",
+        "foreach ($x in ",
+        "finally",
+        "-split",
+        "-file ",
+        ":a ",
+        "static ",
+        "?.",
+        "??=",
+        "!",
+        "~/",
+        "\u{a0}",
     ];
     let mut seed = 0x2545_f491_u64;
     let mut next = || {
@@ -105,8 +150,8 @@ fn any_input_gives_ordered_spans_on_character_boundaries() {
             .wrapping_add(1_442_695_040_888_963_407);
         (seed >> 33) as usize
     };
-    for _ in 0..20_000 {
-        let length = next() % 24;
+    for _ in 0..30_000 {
+        let length = next() % 30;
         let text: String = (0..length).map(|_| pieces[next() % pieces.len()]).collect();
         for (language, kind) in [
             (Language::PowerShell, ShellKind::PowerShell),
@@ -138,4 +183,7 @@ fn deep_and_long_input_ends() {
         analyze(&text, Language::PowerShell);
         analyze(&text, Language::Cmd);
     }
+    let script = "echo a 1.5 %b% | foreach { $_ + 1 } # c\n".repeat(10_000);
+    assert!(analyze(&script, Language::PowerShell).complete);
+    assert!(analyze(&script, Language::Cmd).complete);
 }
