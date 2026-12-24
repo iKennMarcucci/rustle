@@ -422,7 +422,8 @@ pub(crate) fn spawn_hidden(request: &Capture<'_>) -> io::Result<Hidden> {
     }
     let inherited = inherited_environment(request.clear_env);
     let environment = environment_block(&inherited, &[], request.env)?;
-    let program = launch::find_program(Path::new(name), request.cwd, &inherited, request.env)?;
+    let (program, args) =
+        launch::hidden_command(Path::new(name), args, request.cwd, &inherited, request.env)?;
     let _launching = locked(&LAUNCHING);
     let (output, sink) = pipe()?;
     let nothing = OpenOptions::new()
@@ -434,7 +435,7 @@ pub(crate) fn spawn_hidden(request: &Capture<'_>) -> io::Result<Hidden> {
     let job = Job::create(true)?;
     let started = Launch {
         program: &program,
-        args,
+        args: &args,
         folder: request.cwd,
         environment: &environment,
         streams: Some([

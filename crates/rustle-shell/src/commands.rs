@@ -18,6 +18,18 @@ pub trait PathScanner {
     /// File names, empty when the directory cannot be read.
     fn executables(&self, directory: &Path) -> Vec<String>;
 
+    /// Looks for a file in the shell's own directory.
+    ///
+    /// # Arguments
+    /// * `directory` - An absolute directory.
+    /// * `wanted` - Tells whether a file name is the one.
+    ///
+    /// # Returns
+    /// True when it is there, and while nobody knows what the directory holds.
+    fn may_hold(&self, directory: &Path, wanted: &dyn Fn(&str) -> bool) -> bool {
+        self.executables(directory).iter().any(|file| wanted(file))
+    }
+
     /// Tells whether a path names a directory.
     ///
     /// # Arguments
@@ -107,12 +119,7 @@ impl CommandIndex {
             .chain(builtins.iter().copied())
             .map(str::to_lowercase)
             .collect();
-        let mut seen = HashSet::new();
-        let executables = metadata
-            .path
-            .split(';')
-            .map(|directory| directory.trim().trim_matches('"'))
-            .filter(|directory| rooted(directory) && seen.insert(directory.to_lowercase()))
+        let executables = search_folders(&metadata.path)
             .flat_map(|directory| scanner.executables(Path::new(directory)))
             .flat_map(|file| {
                 let command = endings.command(&file).map(str::to_lowercase);
@@ -189,26 +196,41 @@ impl CommandIndex {
     /// * `scanner` - Checks directories for `autocd`.
     ///
     /// # Returns
-    /// True for paths, known names, directories with `autocd`, and in cmd the files of its own folder.
+    /// True for paths, known names, directories with `autocd`, and in cmd the files of its own folder, or while nobody knows them.
     fn runs(&self, name: &str, cwd: Option<&Path>, scanner: &dyn PathScanner) -> bool {
         if let Some((kind, endings)) = &self.windows {
-            let here = |folder: &Path| {
-                scanner.executables(folder).iter().any(|file| {
-                    (file.contains('.') && file.eq_ignore_ascii_case(name))
+            let runs_it = |file: &str| {
+                let starts = file.get(..name.len());
+                starts.is_some_and(|start| start.eq_ignore_ascii_case(name))
+                    && ((file.len() == name.len() && file.contains('.'))
                         || endings
                             .command(file)
-                            .is_some_and(|command| command.eq_ignore_ascii_case(name))
-                })
+                            .is_some_and(|command| command.len() == name.len()))
             };
             return name.contains(['/', '\\', ':'])
                 || self.knows(name)
-                || (*kind == ShellKind::Cmd && cwd.is_some_and(here));
+                || (*kind == ShellKind::Cmd
+                    && cwd.is_some_and(|folder| scanner.may_hold(folder, &runs_it)));
         }
         name.contains('/')
             || self.knows(name)
             || (self.auto_cd
                 && (name == "~" || cwd.is_some_and(|cwd| scanner.is_directory(&cwd.join(name)))))
     }
+}
+
+/// Lists the folders of a `PATH` of Windows that say where they are.
+///
+/// # Arguments
+/// * `path` - The value, split by `;`.
+///
+/// # Returns
+/// Each folder once, without quotes; relative ones depend on the current folder and are left out.
+pub fn search_folders(path: &str) -> impl Iterator<Item = &str> {
+    let mut seen = HashSet::new();
+    path.split(';')
+        .map(|directory| directory.trim().trim_matches('"'))
+        .filter(move |directory| rooted(directory) && seen.insert(directory.to_lowercase()))
 }
 
 /// Tells whether a `PATH` entry of Windows names a folder from its root.

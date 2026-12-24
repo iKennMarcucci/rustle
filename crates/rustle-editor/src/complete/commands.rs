@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rustle_shell::{PathScanner, ShellMetadata};
+use rustle_shell::{PathExt, PathScanner, ShellKind, ShellMetadata, search_folders};
 
 use super::Kind;
+
+const WINDOWS_POWERSHELL: &str = "5.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandEntry {
@@ -13,8 +15,15 @@ pub struct CommandEntry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rules {
+    endings: Option<PathExt>,
+    loses_last_backslash: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Commands {
     entries: Vec<CommandEntry>,
+    rules: Rules,
 }
 
 impl Commands {
@@ -37,25 +46,65 @@ impl Commands {
                 found.entry(name).or_insert((Kind::Command, None));
             }
         }
-        let defined = [
-            (Kind::Keyword, &metadata.reserved),
-            (Kind::Builtin, &metadata.builtins),
-            (Kind::Function, &metadata.functions),
-        ];
-        for (kind, names) in defined {
-            for name in names {
-                found.insert(name.clone(), (kind, None));
-            }
-        }
-        for (name, value) in &metadata.aliases {
-            found.insert(name.clone(), (Kind::Alias, Some(value.clone())));
+        for (name, kind, detail) in defined(metadata) {
+            found.insert(name.clone(), (kind, detail.cloned()));
         }
         Self {
             entries: found
                 .into_iter()
                 .map(|(name, (kind, detail))| CommandEntry { name, kind, detail })
                 .collect(),
+            rules: Rules::default(),
         }
+    }
+
+    /// Collects the names PowerShell or cmd can run, each once whatever its case.
+    ///
+    /// # Arguments
+    /// * `kind` - PowerShell or cmd.
+    /// * `metadata` - The latest metadata from the shell, with a `PATH` split by `;`.
+    /// * `endings` - The endings `PATHEXT` lists.
+    /// * `scanner` - Lists every file of the `PATH` directories.
+    ///
+    /// # Returns
+    /// The names the shell reported and the programs without their endings, sorted by name.
+    pub fn windows(
+        kind: ShellKind,
+        metadata: &ShellMetadata,
+        endings: PathExt,
+        scanner: &dyn PathScanner,
+    ) -> Self {
+        let endings = match kind {
+            ShellKind::PowerShell => endings.with_powershell_scripts(),
+            _ => endings,
+        };
+        let mut found: BTreeMap<String, CommandEntry> = BTreeMap::new();
+        for directory in search_folders(&metadata.path) {
+            for file in scanner.executables(Path::new(directory)) {
+                if let Some(name) = endings.command(&file) {
+                    found
+                        .entry(name.to_lowercase())
+                        .or_insert_with(|| CommandEntry {
+                            name: name.to_string(),
+                            kind: Kind::Command,
+                            detail: None,
+                        });
+                }
+            }
+        }
+        for (name, kind, detail) in defined(metadata) {
+            let entry = CommandEntry {
+                name: name.clone(),
+                kind,
+                detail: detail.cloned(),
+            };
+            found.insert(name.to_lowercase(), entry);
+        }
+        let old = metadata.version.starts_with(WINDOWS_POWERSHELL);
+        Self::from_entries(found.into_values().collect()).with_rules(Rules {
+            endings: Some(endings),
+            loses_last_backslash: kind == ShellKind::PowerShell && old,
+        })
     }
 
     /// Builds a set from explicit entries.
@@ -68,7 +117,64 @@ impl Commands {
     pub fn from_entries(mut entries: Vec<CommandEntry>) -> Self {
         entries.sort_by(|left, right| left.name.cmp(&right.name));
         entries.dedup_by(|later, earlier| later.name == earlier.name);
-        Self { entries }
+        Self {
+            entries,
+            rules: Rules::default(),
+        }
+    }
+
+    /// Returns what the shell does with files and arguments.
+    ///
+    /// # Returns
+    /// The rules.
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    /// Gives the names the rules of a shell.
+    ///
+    /// # Arguments
+    /// * `rules` - The rules.
+    ///
+    /// # Returns
+    /// The set.
+    pub fn with_rules(self, rules: Rules) -> Self {
+        Self { rules, ..self }
+    }
+
+    /// Tells whether a program gets a last `\` wrongly, together with what follows, when the argument has a blank.
+    ///
+    /// # Returns
+    /// True for Windows PowerShell.
+    pub fn loses_last_backslash(&self) -> bool {
+        self.rules.loses_last_backslash
+    }
+
+    /// Tells whether a file is one the shell runs.
+    ///
+    /// # Arguments
+    /// * `file` - The file name.
+    ///
+    /// # Returns
+    /// True on Windows for an ending of `PATHEXT`.
+    pub fn runs(&self, file: &str) -> bool {
+        self.rules
+            .endings
+            .as_ref()
+            .is_some_and(|endings| endings.command(file).is_some())
+    }
+
+    /// Finds a name, whatever its case.
+    ///
+    /// # Arguments
+    /// * `name` - The name.
+    ///
+    /// # Returns
+    /// The entry, or `None` for a name the shell did not report.
+    pub fn named(&self, name: &str) -> Option<&CommandEntry> {
+        self.entries
+            .iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(name))
     }
 
     /// Returns every entry in name order.
@@ -94,4 +200,28 @@ impl Commands {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+}
+
+/// Lists the names the shell reported, the one it picks last at the end.
+///
+/// # Arguments
+/// * `metadata` - The latest metadata from the shell.
+///
+/// # Returns
+/// Reserved words, builtins, functions and aliases, these with their value.
+fn defined(metadata: &ShellMetadata) -> impl Iterator<Item = (&String, Kind, Option<&String>)> {
+    let named = [
+        (Kind::Keyword, &metadata.reserved),
+        (Kind::Builtin, &metadata.builtins),
+        (Kind::Function, &metadata.functions),
+    ];
+    named
+        .into_iter()
+        .flat_map(|(kind, names)| names.iter().map(move |name| (name, kind, None)))
+        .chain(
+            metadata
+                .aliases
+                .iter()
+                .map(|(name, value)| (name, Kind::Alias, Some(value))),
+        )
 }

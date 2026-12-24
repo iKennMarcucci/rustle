@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures::StreamExt;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
     FontWeight, HighlightStyle, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
@@ -64,6 +65,7 @@ use super::keys::{
 use super::metrics::{FrameStats, PaneLayout};
 use super::names::CommandNames;
 use super::open::open_link;
+use super::paths::{folder_of_disk, local_folders};
 use super::shell::{
     install_integration, nonce, read_history, readable_title, run_path, shield_user_files,
     terminal_variables, write_run_file,
@@ -615,20 +617,54 @@ impl TerminalPane {
             .lock()
             .set_default_cursor(cursor_shape(settings.cursor.terminal));
         pane.arm_stats_refresh(cx);
+        pane.follow_folders(cx);
         pane
     }
 
-    /// Returns the folder the shell is in, as last reported, or the folder it started in.
+    /// Refreshes the suggestions and the marks of unknown commands when a folder that took long was read.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    fn follow_folders(&mut self, cx: &mut Context<Self>) {
+        let mut arrivals = self.command.read_folders_aside();
+        cx.spawn(async move |this, cx| {
+            while let Some(changed) = arrivals.next().await {
+                let followed = this.update(cx, |this, cx| {
+                    let waiting = this.command.folder_arrived(changed);
+                    if let Some(explicit) = waiting {
+                        this.suggest(explicit, cx);
+                    }
+                    if changed || waiting.is_some() {
+                        cx.notify();
+                    }
+                });
+                if followed.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Returns the folder the shell is in, or the last one it was in, or the folder it started in.
     ///
     /// # Returns
     /// The path, or `None` before the shell reports one for a pane started at home.
     pub fn cwd(&self) -> Option<PathBuf> {
         let reported = self.terminal.lock().cwd().to_string();
-        if reported.is_empty() {
-            self.start_cwd.clone()
-        } else {
-            Some(PathBuf::from(path_style::native(PLATFORM, &reported)))
+        folder_of_disk(PLATFORM, &reported).or_else(|| self.start_cwd.clone())
+    }
+
+    /// Returns where the relative paths of a line start.
+    ///
+    /// # Returns
+    /// The shell's folder; an empty path while PowerShell is somewhere that is no folder, such as the registry.
+    fn paths_start(&self) -> PathBuf {
+        let reported = self.terminal.lock().cwd().to_string();
+        if !reported.is_empty() && folder_of_disk(PLATFORM, &reported).is_none() {
+            return PathBuf::new();
         }
+        self.cwd().unwrap_or_else(|| PathBuf::from(&self.home))
     }
 
     /// Returns the shell the pane runs.
@@ -920,7 +956,7 @@ impl TerminalPane {
             let folder = cwd.clone();
             let branch = cx
                 .background_executor()
-                .spawn(async move { git_branch(Path::new(&folder)) })
+                .spawn(async move { git_branch(&folder_of_disk(PLATFORM, &folder)?) })
                 .await;
             this.update(cx, |this, cx| {
                 if this.view.set_branch(&cwd, branch) {
@@ -1374,10 +1410,12 @@ impl TerminalPane {
                     self.arm_grace(self.command.grace(), cx);
                 }
                 MarkerKind::Refused => self.go_plain(cx),
-                MarkerKind::State
-                | MarkerKind::Clear
-                | MarkerKind::PromptStart
-                | MarkerKind::PromptEnd => {}
+                MarkerKind::State => {
+                    if let Some(folder) = folder_of_disk(PLATFORM, &marker.text()) {
+                        self.start_cwd = Some(folder);
+                    }
+                }
+                MarkerKind::Clear | MarkerKind::PromptStart | MarkerKind::PromptEnd => {}
             }
         }
         if ready && let Some(text) = self.typed_later.take() {
@@ -1486,31 +1524,30 @@ impl TerminalPane {
                 .background_executor()
                 .spawn(async move {
                     let mut metadata = with_managed(&metadata, &managed, kind);
-                    let index = match (kind, names) {
-                        (ShellKind::PowerShell, None) => None,
-                        (ShellKind::PowerShell, Some(names)) => {
-                            metadata.builtins.extend_from_slice(&names);
+                    let path = local_folders(kind, &metadata.path);
+                    let mut complete = path == metadata.path;
+                    metadata.path = path;
+                    let (index, commands) =
+                        if matches!(kind, ShellKind::PowerShell | ShellKind::Cmd) {
+                            complete &= kind == ShellKind::Cmd || names.is_some();
+                            metadata
+                                .builtins
+                                .extend(names.iter().flat_map(|names| names.iter().cloned()));
                             let endings = PathExt::parse(&metadata.endings);
-                            Some(CommandIndex::windows(
-                                kind,
-                                &metadata,
-                                endings,
-                                paths.as_ref(),
-                            ))
-                        }
-                        (ShellKind::Cmd, _) => {
-                            let endings = PathExt::parse(&metadata.endings);
-                            Some(CommandIndex::windows(
-                                kind,
-                                &metadata,
-                                endings,
-                                paths.as_ref(),
-                            ))
-                        }
-                        _ => Some(CommandIndex::new(&metadata, paths.as_ref())),
-                    };
-                    let commands = Commands::new(&metadata, paths.as_ref());
-                    (index, described(commands, &managed, kind))
+                            let scanner = paths.as_ref();
+                            let commands =
+                                Commands::windows(kind, &metadata, endings.clone(), scanner);
+                            let index = CommandIndex::windows(kind, &metadata, endings, scanner);
+                            (index, commands)
+                        } else {
+                            (
+                                CommandIndex::new(&metadata, paths.as_ref()),
+                                Commands::new(&metadata, paths.as_ref()),
+                            )
+                        };
+                    let rules = commands.rules().clone();
+                    let commands = described(commands, &managed, kind).with_rules(rules);
+                    (complete.then_some(index), commands)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -1859,7 +1896,7 @@ impl TerminalPane {
             return;
         }
         let home = PathBuf::from(&self.home);
-        let cwd = self.cwd().unwrap_or_else(|| home.clone());
+        let cwd = self.paths_start();
         let scripts = self.command.suggest(&cwd, &home, explicit);
         for script in scripts {
             self.run_generator(script, cwd.clone(), cx);
@@ -1876,13 +1913,11 @@ impl TerminalPane {
         if self.generator_tasks.contains_key(&script) {
             return;
         }
-        let buffer = self.command.buffer();
-        let (text, cursor) = (buffer.text().to_string(), buffer.cursor());
         let home = PathBuf::from(&self.home);
         let path = self
             .command
             .metadata()
-            .map(|metadata| metadata.path.clone());
+            .map(|metadata| local_folders(self.command.kind(), &metadata.path));
         let key = script.clone();
         let task = cx.spawn(async move |this, cx| {
             let (script, cwd, output) = cx
@@ -1895,8 +1930,7 @@ impl TerminalPane {
             this.update(cx, |this, cx| {
                 this.generator_tasks.remove(&script);
                 let changed = this.command.store_output(&cwd, &script, output);
-                let same_folder = this.cwd().is_none_or(|current| current == cwd);
-                if changed && same_folder && this.command.wants_refresh(&text, cursor) {
+                if changed && this.paths_start() == cwd && this.command.is_as_suggested() {
                     this.suggest(false, cx);
                     cx.notify();
                 }

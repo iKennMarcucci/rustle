@@ -91,9 +91,8 @@ if ($env:RUSTLE_NONCE) {
   }
 
   function Global:__Rustle-Place {
-    if ($PWD.Provider.Name -eq 'FileSystem') {
-      __Rustle-Send (__Rustle-Mark 'P' $PWD.ProviderPath)
-    }
+    $place = if ($PWD.Provider.Name -eq 'FileSystem') { $PWD.ProviderPath } else { $PWD.Path }
+    __Rustle-Send (__Rustle-Mark 'P' $place)
   }
 
   function Global:__Rustle-Ready {

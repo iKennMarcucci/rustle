@@ -755,6 +755,9 @@ impl Lexer<'_> {
             self.value();
             None
         };
+        if self.peek().is_some_and(|next| matches!(next, '\\' | '/')) {
+            self.generic(SpanKind::Command);
+        }
         let member = self.members(true);
         self.name(start, name.filter(|_| !member));
         typed(start, self.pos)

@@ -1,62 +1,14 @@
-use std::collections::HashMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::path::Path;
+use std::sync::{Arc, LazyLock};
 
-use rustle_editor::complete::{Commands, FileEntry, Sources};
+use rustle_editor::complete::{Commands, FileEntry, Listing, Sources};
 use rustle_editor::specs::{Spec, SpecPack, inflate};
 
+use super::folders::FileCache;
 use super::generators::Outputs;
 
 const PACK: &[u8] = include_bytes!("../../../../assets/specs/specs.bin");
-const MAX_ENTRIES: usize = 10_000;
-const MAX_FOLDERS: usize = 64;
-
 static SPECS: LazyLock<Option<SpecPack>> = LazyLock::new(|| SpecPack::open(PACK, inflate));
-
-struct Listing {
-    modified: SystemTime,
-    entries: Arc<Vec<FileEntry>>,
-}
-
-#[derive(Default)]
-pub struct FileCache {
-    listings: Mutex<HashMap<PathBuf, Listing>>,
-}
-
-impl FileCache {
-    /// Lists a folder, reusing the last listing while the folder is unchanged.
-    ///
-    /// # Arguments
-    /// * `folder` - An absolute folder.
-    ///
-    /// # Returns
-    /// Up to ten thousand entries; empty when the folder cannot be read.
-    pub fn list(&self, folder: &Path) -> Arc<Vec<FileEntry>> {
-        let Ok(modified) = fs::metadata(folder).and_then(|metadata| metadata.modified()) else {
-            return Arc::default();
-        };
-        let mut listings = self.listings.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(listing) = listings.get(folder)
-            && listing.modified == modified
-        {
-            return Arc::clone(&listing.entries);
-        }
-        let entries = Arc::new(read_folder(folder));
-        if listings.len() >= MAX_FOLDERS {
-            listings.clear();
-        }
-        listings.insert(
-            folder.to_path_buf(),
-            Listing {
-                modified,
-                entries: Arc::clone(&entries),
-            },
-        );
-        entries
-    }
-}
 
 pub struct AppSources<'a> {
     pub commands: &'a Commands,
@@ -79,37 +31,20 @@ impl Sources for AppSources<'_> {
     }
 
     fn files(&self, folder: &Path) -> Vec<FileEntry> {
-        self.files.list(folder).as_ref().clone()
+        self.listing(folder).to_vec()
+    }
+
+    fn listing(&self, folder: &Path) -> Arc<Listing> {
+        self.files.list(folder)
+    }
+
+    fn variable(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok()
     }
 
     fn output(&self, script: &[String]) -> Option<Arc<str>> {
         self.outputs.get(self.cwd, script)
     }
-}
-
-/// Reads a folder's entries, following symbolic links to tell folders apart.
-///
-/// # Arguments
-/// * `folder` - The folder.
-///
-/// # Returns
-/// Names with whether each is a folder.
-fn read_folder(folder: &Path) -> Vec<FileEntry> {
-    fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .take(MAX_ENTRIES)
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let folder = match entry.file_type() {
-                Ok(kind) if kind.is_symlink() => entry.path().is_dir(),
-                Ok(kind) => kind.is_dir(),
-                Err(_) => false,
-            };
-            Some(FileEntry { name, folder })
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -120,6 +55,7 @@ mod tests {
     use super::*;
     use rustle_editor::complete::{Kind, Request, complete};
     use rustle_shell::{PathScanner, ShellMetadata};
+    use std::fs;
     use std::time::{Duration, Instant};
 
     #[test]

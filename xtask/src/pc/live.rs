@@ -450,6 +450,16 @@ impl<'a> Session<'a> {
         self.press(label(Text::Pin))
     }
 
+    /// Changes the language of the window from English to Spanish.
+    ///
+    /// # Errors
+    /// Returns an error when the menu does not open.
+    pub fn in_spanish(&self) -> XResult<()> {
+        self.press(label(Text::AppMenu))?;
+        self.press(label(Text::LanguageMenu))?;
+        self.press(Language::Es.native_name())
+    }
+
     /// Closes the window and starts Rustle again on the same folders the moment the window is gone.
     ///
     /// # Arguments

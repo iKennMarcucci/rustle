@@ -24,7 +24,13 @@ use super::{ENDED_BY_RUSTLE, owned};
 const MAX_ATTRIBUTES: u32 = 3;
 const COMMAND_PROMPT: &str = "cmd";
 const PROGRAM_EXTENSIONS: [&str; 2] = ["exe", "com"];
+const BATCH_EXTENSIONS: [&str; 2] = ["bat", "cmd"];
 const PATH_VARIABLE: &str = "PATH";
+const ENDINGS_VARIABLE: &str = "PATHEXT";
+const DEFAULT_ENDINGS: &str = ".COM;.EXE;.BAT;.CMD";
+const SYSTEM_VARIABLE: &str = "SystemRoot";
+const PROMPT_PROGRAM: &str = r"System32\cmd.exe";
+const UNSAFE_IN_BATCH: &str = "\"%\r\n\0";
 const VERBATIM: &str = r"\\?\";
 const SKIPS_OWN_FOLDER: &str = "NoDefaultCurrentDirectoryInExePath";
 
@@ -352,24 +358,81 @@ pub fn find_program(
     if program.components().count() > 1 {
         return Ok(folder.join(program));
     }
-    let search = added
+    let endings = [PROGRAM_EXTENSIONS[0].to_string()];
+    search(program, inherited, added, &endings)
+}
+
+/// Reads a variable, whatever the case of its name.
+///
+/// # Arguments
+/// * `name` - The name.
+/// * `inherited` - The variables the program inherits.
+/// * `added` - Variables set on top of them.
+///
+/// # Returns
+/// Its value, empty when it is not set.
+fn variable<'a>(
+    name: &str,
+    inherited: &'a [(String, String)],
+    added: &'a [(String, String)],
+) -> &'a str {
+    added
         .iter()
         .chain(inherited)
-        .find(|(name, _)| name.eq_ignore_ascii_case(PATH_VARIABLE))
-        .map_or("", |(_, value)| value.as_str());
-    let complete = program.extension().is_some_and(|extension| {
-        PROGRAM_EXTENSIONS
+        .find(|(known, _)| known.eq_ignore_ascii_case(name))
+        .map_or("", |(_, value)| value.as_str())
+}
+
+/// Tells whether a file has one of some endings.
+///
+/// # Arguments
+/// * `file` - The file.
+/// * `endings` - The endings, without their dot.
+///
+/// # Returns
+/// True in any case.
+fn ends_in(file: &Path, endings: &[&str]) -> bool {
+    file.extension().is_some_and(|extension| {
+        endings
             .iter()
             .any(|known| extension.eq_ignore_ascii_case(known))
-    });
-    let file = if complete {
-        program.to_path_buf()
+    })
+}
+
+/// Looks for a bare name in the folders of the search path that say where they are.
+///
+/// # Arguments
+/// * `program` - The name.
+/// * `inherited` - The variables the program inherits.
+/// * `added` - Variables set on top of them.
+/// * `endings` - The endings to try in each folder, best first, for a name that has none.
+///
+/// # Returns
+/// The program's full path.
+///
+/// # Errors
+/// Returns `NotFound` when there is no such program.
+fn search(
+    program: &Path,
+    inherited: &[(String, String)],
+    added: &[(String, String)],
+    endings: &[String],
+) -> io::Result<PathBuf> {
+    let complete = ends_in(program, &PROGRAM_EXTENSIONS)
+        || endings
+            .iter()
+            .any(|ending| ends_in(program, &[ending.as_str()]));
+    let files: Vec<PathBuf> = if complete {
+        vec![program.to_path_buf()]
     } else {
-        program.with_added_extension(PROGRAM_EXTENSIONS[0])
+        endings
+            .iter()
+            .map(|ending| program.with_added_extension(ending))
+            .collect()
     };
-    std::env::split_paths(search)
+    std::env::split_paths(variable(PATH_VARIABLE, inherited, added))
         .filter(|place| place.is_absolute())
-        .map(|place| place.join(&file))
+        .flat_map(|place| files.iter().map(move |file| place.join(file)))
         .find(|path| path.is_file())
         .ok_or_else(|| {
             io::Error::new(
@@ -377,6 +440,68 @@ pub fn find_program(
                 format!("`{}` was not found", program.display()),
             )
         })
+}
+
+/// Finds what a hidden command runs, as a shell would by `PATHEXT` but never in the current folder.
+///
+/// # Arguments
+/// * `program` - The path or name.
+/// * `args` - Its arguments.
+/// * `folder` - What a relative path starts from.
+/// * `inherited` - The variables the program inherits.
+/// * `added` - Variables set on top of them.
+///
+/// # Returns
+/// The program and its arguments; a batch file runs in Command Prompt.
+///
+/// # Errors
+/// Returns `NotFound` when there is no such program, `InvalidInput` for text that Command Prompt could take for something else.
+pub fn hidden_command(
+    program: &Path,
+    args: &[String],
+    folder: &Path,
+    inherited: &[(String, String)],
+    added: &[(String, String)],
+) -> io::Result<(PathBuf, Vec<String>)> {
+    let found = if program.components().count() > 1 {
+        find_program(program, folder, inherited, added)?
+    } else {
+        let listed = Some(variable(ENDINGS_VARIABLE, inherited, added))
+            .filter(|value| !value.is_empty())
+            .unwrap_or(DEFAULT_ENDINGS);
+        let endings: Vec<String> = listed
+            .split(';')
+            .map(|ending| ending.trim().trim_start_matches('.').to_ascii_lowercase())
+            .filter(|ending| {
+                PROGRAM_EXTENSIONS
+                    .iter()
+                    .chain(&BATCH_EXTENSIONS)
+                    .any(|known| known == ending)
+            })
+            .collect();
+        search(program, inherited, added, &endings)?
+    };
+    if !ends_in(&found, &BATCH_EXTENSIONS) {
+        return Ok((found, args.to_vec()));
+    }
+    let mut line = format!("\"\"{}\"", found.display());
+    for arg in args {
+        line.push_str(&format!(" \"{arg}\""));
+    }
+    line.push('"');
+    let texts = args.iter().map(String::as_str).chain(found.to_str());
+    if texts
+        .into_iter()
+        .any(|text| text.contains(|letter| UNSAFE_IN_BATCH.contains(letter)))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let prompt = Path::new(variable(SYSTEM_VARIABLE, inherited, added)).join(PROMPT_PROGRAM);
+    if !prompt.is_absolute() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let options = ["/d", "/s", "/c"].map(str::to_string);
+    Ok((prompt, options.into_iter().chain([line]).collect()))
 }
 
 /// Builds the one command line a Windows program gets.
@@ -525,6 +650,56 @@ mod tests {
                 .kind(),
             io::ErrorKind::NotFound
         );
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn hidden_commands_follow_the_endings_of_pathext_and_batch_files_run_in_cmd() {
+        let folder = std::env::temp_dir().join(format!("rustle-hidden-{}", std::process::id()));
+        let (first, second) = (folder.join("first"), folder.join("second"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        for file in [
+            folder.join("here.cmd"),
+            first.join("npm"),
+            first.join("npm.cmd"),
+            first.join("npm.ps1"),
+            second.join("npm.exe"),
+            second.join("script.js"),
+            second.join("both.exe"),
+            second.join("both.com"),
+        ] {
+            std::fs::write(file, "").unwrap();
+        }
+        let path = format!(".;{};{}", first.display(), second.display());
+        let find = |name: &str, args: &[&str], endings: &str| {
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            let variables = [
+                pair("Path", &path),
+                pair("PathExt", endings),
+                pair("SystemRoot", r"C:\Windows"),
+            ];
+            hidden_command(Path::new(name), &args, &folder, &variables, &[])
+        };
+        let all = ".COM;.EXE;.BAT;.CMD;.JS";
+        let (program, args) = find("npm", &["run", "a b&c"], all).unwrap();
+        assert_eq!(program, Path::new(r"C:\Windows\System32\cmd.exe"));
+        let line = format!(r#"""{}" "run" "a b&c"""#, first.join("npm.cmd").display());
+        assert_eq!(args, ["/d", "/s", "/c", &line]);
+        assert_eq!(find("npm", &[], ".EXE").unwrap().0, second.join("npm.exe"));
+        assert_eq!(find("both", &[], "").unwrap().0, second.join("both.com"));
+        assert_eq!(
+            find("both.exe", &[], all).unwrap().0,
+            second.join("both.exe")
+        );
+        for missing in ["here", "here.cmd", "script"] {
+            let error = find(missing, &[], all).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::NotFound, "{missing}");
+        }
+        for unsafe_text in ["%PATH%", "say \"hi\"", "two\nlines"] {
+            let error = find("npm", &[unsafe_text], all).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{unsafe_text}");
+        }
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

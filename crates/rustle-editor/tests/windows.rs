@@ -63,6 +63,9 @@ impl Sources for Fake {
                 ("Big Tools", true),
                 ("[id]", true),
                 ("[1].txt", false),
+                ("-dash.txt", false),
+                ("\u{2013}long.txt", false),
+                ("-in side", true),
             ],
             "/work/Big Tools" => &[("run me.cmd", false), ("sub dir", true)],
             "/work/[id]" => &[("page.tsx", false), ("a b.tsx", false)],
@@ -274,13 +277,13 @@ fn an_accepted_folder_leaves_a_line_that_runs_and_can_go_on() {
     for (kind, folder, file) in [
         (
             ShellKind::PowerShell,
-            "git status Big` Tools/",
-            "git status 'Big Tools/run me.cmd' ",
+            "git status Big` Tools\\",
+            "git status 'Big Tools\\run me.cmd' ",
         ),
         (
             ShellKind::Cmd,
-            "git status \"Big Tools/\"",
-            "git status \"Big Tools/run me.cmd\" ",
+            "git status \"Big Tools\\\\\"",
+            "git status \"Big Tools\\run me.cmd\" ",
         ),
     ] {
         assert_eq!(applied(kind, "git status B"), [folder]);
@@ -297,7 +300,7 @@ fn an_accepted_folder_leaves_a_line_that_runs_and_can_go_on() {
     for kind in [ShellKind::PowerShell, ShellKind::Cmd] {
         assert_eq!(
             applied(kind, "git status \"B"),
-            ["git status \"Big Tools/"],
+            ["git status \"Big Tools\\"],
             "the user's own quote stays open"
         );
     }
@@ -308,22 +311,46 @@ fn cmdlets_get_brackets_that_are_no_wildcards() {
     let powershell = |text: &str| applied(ShellKind::PowerShell, text);
     for (typed, done) in [
         ("cd [1", "cd '`[1`].txt' "),
-        ("get-item [i", "get-item ``[id``]/"),
+        ("get-item [i", "get-item ``[id``]\\"),
+        ("get-item ``[id``]\\p", "get-item '`[id`]\\page.tsx' "),
         ("cd ``[id``]/p", "cd '`[id`]/page.tsx' "),
         ("cd '`[id`]/p", "cd '`[id`]/page.tsx' "),
         ("cd \"[1", "cd \"``[1``].txt\" "),
         ("cd \"``[id``]/a", "cd \"``[id``]/a b.tsx\" "),
         ("cd -LiteralPath [1", "cd -LiteralPath [1].txt "),
         ("git status [1", "git status [1].txt "),
-        ("st [i", "st [id]/"),
+        ("st [i", "st [id]\\"),
         ("cd > [1", "cd > '`[1`].txt' "),
         ("git status > [1", "git status > '`[1`].txt' "),
-        ("git status > [i", "git status > ``[id``]/"),
+        ("git status > [i", "git status > ``[id``]\\"),
         ("cd pl", "cd plain.txt "),
+        ("copy-item [1", "copy-item '`[1`].txt' "),
+        ("copy-item a.txt [i", "copy-item a.txt [id]\\"),
+        ("Move-Item -Force [i", "Move-Item -Force ``[id``]\\"),
+        ("Move-Item -Destination [i", "Move-Item -Destination [id]\\"),
+        ("New-Item [id]\\p", "New-Item [id]\\page.tsx "),
+        ("Start-Process [1", "Start-Process [1].txt "),
     ] {
         assert_eq!(powershell(typed), [done], "{typed}");
     }
-    assert_eq!(applied(ShellKind::Cmd, "cd [i"), ["cd [id]/"]);
+    assert_eq!(applied(ShellKind::Cmd, "cd [i"), ["cd [id]\\"]);
+}
+
+#[test]
+fn powershell_takes_no_name_for_a_parameter() {
+    for (typed, done) in [
+        ("cd -da", "cd '-dash.txt' "),
+        ("cd \"-da", "cd \"-dash.txt\" "),
+        ("cd -in", "cd `-in` side\\"),
+        ("cd \u{2013}", "cd '\u{2013}long.txt' "),
+        ("cd .\\-da", "cd .\\-dash.txt "),
+        ("st -da", "st '-dash.txt' "),
+        ("git status --sh", "git status --short "),
+        ("git status > -da", "git status > '-dash.txt' "),
+    ] {
+        assert_eq!(applied(ShellKind::PowerShell, typed), [done], "{typed}");
+    }
+    assert_eq!(applied(ShellKind::Cmd, "cd -da"), ["cd -dash.txt "]);
 }
 
 #[test]
@@ -352,7 +379,7 @@ fn a_quoted_powershell_command_gets_the_call_operator_once() {
         applied(ShellKind::PowerShell, "ls && ./it"),
         ["ls && & './it''s.txt' "]
     );
-    assert_eq!(applied(ShellKind::Cmd, "\"./it"), ["\"./it's.txt\" "]);
+    assert_eq!(applied(ShellKind::Cmd, "\"./it"), ["\".\\it's.txt\" "]);
 }
 
 #[test]
@@ -375,6 +402,7 @@ fn quoting_keeps_the_home_folder_and_odd_characters() {
     assert_eq!(cmd("C:\\my dir\\"), "\"C:\\my dir\\\\\"");
     assert_eq!(cmd("say \"hi\""), "\"say \"\"hi\"\"\"");
     assert_eq!(cmd("a,b"), "\"a,b\"");
+    assert_eq!(cmd("a+b"), "\"a+b\"");
     assert_eq!(quote(ShellKind::Cmd, "a b/", None, false), "\"a b/\"");
     assert_eq!(cmd("100%"), "100%");
     assert_eq!(quote(ShellKind::Bash, "a b", None, true), "a\\ b");

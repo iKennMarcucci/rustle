@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::Sources;
+use rustle_shell::ShellKind;
+
 use super::words::Word;
+use super::{Sources, windows};
 use crate::specs::{Arg, Opt, Spec};
 
 const MAX_LOADS: usize = 8;
@@ -89,6 +91,7 @@ pub enum Context {
 }
 
 struct Walker<'a> {
+    kind: ShellKind,
     sources: &'a dyn Sources,
     node: Node,
     arg_index: usize,
@@ -121,12 +124,19 @@ fn is_assignment(word: &str) -> bool {
 /// Finds the spec for a command word.
 ///
 /// # Arguments
+/// * `kind` - The shell family; PowerShell and cmd run some of these names themselves.
 /// * `sources` - Where specs come from.
 /// * `word` - The command word, possibly a path.
 ///
 /// # Returns
 /// The spec, or `None`.
-pub fn spec_for(sources: &dyn Sources, word: &str) -> Option<Arc<Spec>> {
+fn spec_for(kind: ShellKind, sources: &dyn Sources, word: &str) -> Option<Arc<Spec>> {
+    if matches!(kind, ShellKind::PowerShell | ShellKind::Cmd) {
+        let name = windows::spec_name(word, sources.commands())?;
+        return sources
+            .spec(&name)
+            .or_else(|| sources.spec(&name.to_lowercase()));
+    }
     let name = word.rsplit('/').next().unwrap_or(word);
     (!name.is_empty()).then(|| sources.spec(name)).flatten()
 }
@@ -134,13 +144,14 @@ pub fn spec_for(sources: &dyn Sources, word: &str) -> Option<Arc<Spec>> {
 /// Works out what the word under the cursor completes.
 ///
 /// # Arguments
+/// * `kind` - The shell family.
 /// * `words` - The finished words of the current command.
 /// * `current` - The word under the cursor.
 /// * `sources` - Where specs come from.
 ///
 /// # Returns
 /// The context.
-pub fn context(words: &[Word], current: &Word, sources: &dyn Sources) -> Context {
+pub fn context(kind: ShellKind, words: &[Word], current: &Word, sources: &dyn Sources) -> Context {
     if current.redirect {
         return Context::Files;
     }
@@ -154,10 +165,11 @@ pub fn context(words: &[Word], current: &Word, sources: &dyn Sources) -> Context
     let Some(command) = words.next() else {
         return Context::Command;
     };
-    let Some(root) = spec_for(sources, &command.text) else {
+    let Some(root) = spec_for(kind, sources, &command.text) else {
         return Context::Files;
     };
     let mut walker = Walker {
+        kind,
         sources,
         node: Node::new(root),
         arg_index: 0,
@@ -168,7 +180,8 @@ pub fn context(words: &[Word], current: &Word, sources: &dyn Sources) -> Context
         double_dash: false,
         loads: 0,
     };
-    for word in words {
+    let options = |word: &&Word| kind == ShellKind::Cmd && word.text.starts_with('/');
+    for word in words.filter(|word| !options(word)) {
         if let Some(next) = walker.step(&word.text) {
             return next;
         }
@@ -360,7 +373,7 @@ impl Walker<'_> {
             self.arg_index += 1;
         }
         if arg.command {
-            return match spec_for(self.sources, word) {
+            return match spec_for(self.kind, self.sources, word) {
                 Some(root) => {
                     self.persistent.clear();
                     self.used.clear();

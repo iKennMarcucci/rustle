@@ -2,6 +2,7 @@ mod blocks;
 mod command;
 mod completion;
 mod element;
+mod folders;
 mod generators;
 mod glyphs;
 mod input;
