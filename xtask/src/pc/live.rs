@@ -354,9 +354,23 @@ impl<'a> Session<'a> {
     ///
     /// # Errors
     /// Returns an error when Rustle or one of its programs stays.
-    pub fn close(mut self) -> XResult<usize> {
+    pub fn close(self) -> XResult<usize> {
+        self.close_in(Language::En)
+    }
+
+    /// Closes the window like `close` when its texts are in another language.
+    ///
+    /// # Arguments
+    /// * `language` - The language.
+    ///
+    /// # Returns
+    /// How many processes ended.
+    ///
+    /// # Errors
+    /// Returns an error when Rustle or one of its programs stays.
+    pub fn close_in(mut self, language: Language) -> XResult<usize> {
         let family = self.app.family()?;
-        let top = self.named(label(Text::Close))?;
+        let top = self.named(text(Platform::Windows, language, Text::Close))?;
         let area = top.first().map(|control| control.area).unwrap_or_default();
         point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
         click()?;

@@ -97,9 +97,11 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
         "1..900 | ForEach-Object {{ \"tick $_\"; Add-Content '{}' $_; Start-Sleep -Milliseconds 100 }}",
         kept.display()
     ))?;
+    board.reach(Text::ModeBackground)?;
     board.press(Text::Save)?;
     board.play("Kept")?;
     board.grows(&kept)?;
+    board.running("Kept")?;
     board.session.picture("jobs-kept-run")?;
     board.press(Text::TabSessions)?;
     board.session.press(label(Text::CloseSession))?;
@@ -168,18 +170,23 @@ fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
     board.reach(Text::SaveInKeychain)?;
     write(SECRET)?;
     board.session.picture("job-secret-form")?;
+    board.reach(Text::ModeBackground)?;
     strike(&[VK_CONTROL, VK_RETURN])?;
-    board.play("Vault")?;
-    let said = board.reads(&length, FIRST_RUN)?;
     let expected = SECRET.chars().count().to_string();
-    if said != expected {
-        return Err(format!("the step got {said} characters, not {expected}"));
+    for _ in 0..2 {
+        fs::remove_file(&length).ok();
+        board.play("Vault")?;
+        let said = board.reads(&length, FIRST_RUN)?;
+        if said != expected {
+            return Err(format!("the step got {said} characters, not {expected}"));
+        }
+        board.beside("Vault", Text::RunJob)?;
     }
     println!("job-secret: the step got the whole secret without a question");
     thread::sleep(MOMENT);
     board.press_named("Vault")?;
     board.session.picture("job-secret-history")?;
-    board.newest_run()?;
+    board.oldest_run()?;
     board.session.picture("job-secret-log")?;
     let wide: Vec<u8> = SECRET.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let files = holding(board.session.app.root(), &[SECRET.as_bytes(), &wide])?;
@@ -214,7 +221,10 @@ pub fn clock(program: &Path, folder: &Path) -> XResult<()> {
     write("Reloj")?;
     board.press(Text::JobShell)?;
     board.session.press("Command Prompt")?;
-    board.command(&format!("echo %TIME% ñ > \"{}\"", clock.display()))?;
+    board.command(&format!(
+        "echo %TIME% > \"{}\" & echo mañana",
+        clock.display()
+    ))?;
     board.session.picture("es-jobs-form")?;
     board.reach(Text::ModeBackground)?;
     board.reach(Text::ScheduleCron)?;
@@ -226,11 +236,11 @@ pub fn clock(program: &Path, folder: &Path) -> XResult<()> {
     println!("job-clock: the schedule ran the job at {at:?}");
     board.press_named("Reloj")?;
     board.session.picture("es-jobs-history")?;
-    board.newest_run()?;
+    board.oldest_run()?;
     board.session.picture("es-jobs-log")?;
     board.press(Text::RunAgain)?;
     board.session.picture("es-jobs-run")?;
-    board.session.close()?;
+    board.session.close_in(Language::Es)?;
     Ok(())
 }
 
@@ -417,11 +427,26 @@ impl<'a> Board<'a> {
         self.stands_still(proof)
     }
 
-    /// Opens the newest run of the job whose page shows.
+    /// Opens the session of a run from the list of those going on, above the jobs.
+    ///
+    /// # Arguments
+    /// * `job` - The job's name.
+    ///
+    /// # Errors
+    /// Returns an error when the job is not running.
+    fn running(&self, job: &str) -> XResult<()> {
+        let rows = self.find(job)?;
+        match rows.as_slice() {
+            [going, _, ..] => center(going).and_then(|()| click()),
+            _ => Err(format!("{job} is not among the running ones")),
+        }
+    }
+
+    /// Opens the oldest run of the job whose page shows, which Rustle reads from its store.
     ///
     /// # Errors
     /// Returns an error when it has none.
-    fn newest_run(&self) -> XResult<()> {
+    fn oldest_run(&self) -> XResult<()> {
         let done = text(Platform::Windows, self.language, Text::Succeeded);
         let runs = wait_for("showing a run", REPLY, || {
             let mut runs = self.desktop.controls(self.session.window).ok()?;
@@ -429,7 +454,7 @@ impl<'a> Board<'a> {
             runs.sort_by_key(|control| control.area.top);
             (!runs.is_empty()).then_some(runs)
         })?;
-        center(&runs[0])?;
+        center(&runs[runs.len() - 1])?;
         click()
     }
 
