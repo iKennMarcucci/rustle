@@ -30,6 +30,7 @@ use crate::platform::PLATFORM;
 use crate::purge;
 use crate::recorder::{Recorder, now_ms};
 use crate::settings::SettingsCenter;
+use crate::shells::{Shells, missing_entries, shell_catalog};
 
 const RENAME_CONTEXT: &str = "SessionRename";
 const RELOAD_DELAY: Duration = Duration::from_millis(500);
@@ -327,6 +328,7 @@ impl Workspace {
     /// * `position` - Where the menu opens, in window coordinates.
     /// * `cx` - The view's context.
     pub(super) fn open_add_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        Shells::refresh(cx);
         self.history.add_menu = Some(position);
         cx.notify();
     }
@@ -626,7 +628,14 @@ impl Workspace {
                     Ok(Ok(Some(restored))) if restored.summary.host.is_some() => {
                         this.resume_link(restored, window, cx)
                     }
-                    Ok(Ok(Some(restored))) => this.resume_session(restored, window, cx),
+                    Ok(Ok(Some(restored))) => {
+                        Shells::refresh(cx);
+                        this.with_shells(
+                            move |this, window, cx| this.resume_session(restored, window, cx),
+                            window,
+                            cx,
+                        );
+                    }
                     _ => {
                         let message = cx.tr(Text::OpenFailed);
                         this.toasts
@@ -777,6 +786,41 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Lists what the add button's menu offers: a session with each shell, and an incognito one.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The entries, with a shell that is not installed and where to get it.
+    fn add_entries(&self, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+        let catalog = shell_catalog(cx);
+        let mut entries = vec![MenuEntry::Action(
+            MenuAction::new(cx.tr(Text::NewSession), |window, cx| {
+                window.dispatch_action(Box::new(NewSession), cx)
+            })
+            .icon(Icon::Terminal)
+            .shortcut(SettingsCenter::shortcut_label(cx, "session.new")),
+        )];
+        for shell in catalog.others().cloned() {
+            entries.push(MenuEntry::Action(self.menu_action(
+                &shell.name.clone(),
+                Icon::Terminal,
+                cx,
+                move |this, window, cx| this.open_session(shell.clone(), false, window, cx),
+            )));
+        }
+        entries.extend(missing_entries(&catalog, cx));
+        entries.push(MenuEntry::Action(
+            MenuAction::new(cx.tr(Text::NewIncognitoSession), |window, cx| {
+                window.dispatch_action(Box::new(NewIncognitoSession), cx)
+            })
+            .icon(Icon::Incognito)
+            .shortcut(SettingsCenter::shortcut_label(cx, "session.new_incognito")),
+        ));
+        entries
+    }
+
     /// Renders the open menus and the confirmation over the window.
     ///
     /// # Arguments
@@ -805,22 +849,7 @@ impl Workspace {
         }
         if let Some(position) = self.history.add_menu {
             let entity = cx.entity().downgrade();
-            let entries = vec![
-                MenuEntry::Action(
-                    MenuAction::new(cx.tr(Text::NewSession), |window, cx| {
-                        window.dispatch_action(Box::new(NewSession), cx)
-                    })
-                    .icon(Icon::Terminal)
-                    .shortcut(SettingsCenter::shortcut_label(cx, "session.new")),
-                ),
-                MenuEntry::Action(
-                    MenuAction::new(cx.tr(Text::NewIncognitoSession), |window, cx| {
-                        window.dispatch_action(Box::new(NewIncognitoSession), cx)
-                    })
-                    .icon(Icon::Incognito)
-                    .shortcut(SettingsCenter::shortcut_label(cx, "session.new_incognito")),
-                ),
-            ];
+            let entries = self.add_entries(cx);
             overlays.push(
                 PopoverMenu::new("session-add-menu", entries, move |_, cx| {
                     entity

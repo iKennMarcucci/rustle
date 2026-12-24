@@ -37,6 +37,7 @@ use crate::limits::run_retention;
 use crate::platform::{PLATFORM, app_dirs, base_environment, home_dir, random_bytes};
 use crate::recorder::{Recorder, now_ms};
 use crate::remote::center::SecretChange;
+use crate::settings::SettingsCenter;
 use crate::terminal::{TerminalPane, palette};
 
 pub(super) const FRAME: Duration = Duration::from_micros(3_333);
@@ -1352,14 +1353,12 @@ impl Workspace {
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() == 0 {
+        if self.window_should_close(window, cx) {
             window.remove_window();
-        } else {
-            self.ask_run(RunConfirm::Quit, window, cx);
         }
     }
 
-    /// Lets the window close when no job runs; otherwise asks first.
+    /// Lets the window close when no job runs, saving its place; otherwise asks first.
     ///
     /// # Arguments
     /// * `window` - The main window.
@@ -1373,6 +1372,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.busy() == 0 {
+            SettingsCenter::save_window(cx, self.window_state.clone());
             return true;
         }
         self.ask_run(RunConfirm::Quit, window, cx);

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,15 +20,15 @@ use rustle_core::path_style;
 use rustle_core::platform::Platform;
 use rustle_core::ports::SystemPreferences;
 use rustle_core::settings::CursorStyle;
-use rustle_core::shell::{MarkerKind, ShellMarker};
+use rustle_core::shell::{MarkerKind, NONCE_VARIABLE, ShellMarker};
 use rustle_core::theme::Theme;
 use rustle_editor::complete::{Commands, Kind};
 use rustle_editor::{Motion, byte_to_utf16, utf16_to_byte, width};
 use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, login_argv0};
 use rustle_session::recordable;
 use rustle_shell::{
-    CommandIndex, Delivery, LaunchRequest, ShellKind, ShellMetadata, deliver, launch, run_file,
-    sanitize,
+    ALIASES_VARIABLE, CommandIndex, Delivery, LaunchRequest, ShellKind, ShellMetadata,
+    ShellProfile, USER_ZDOTDIR_VARIABLE, deliver, launch, run_file, sanitize,
 };
 use rustle_term::{
     Block, BlockId, GridSize, Link, Modes, MouseAction, MouseButton as TermButton, MouseEvent,
@@ -40,13 +41,15 @@ use rustle_ui::input;
 use rustle_ui::overlay::{MenuAction, MenuEntry, PopoverMenu};
 use rustle_ui::state::{ToHsla, UiExt, UiState};
 
-use crate::HOOK_VARIABLES;
 use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
 use crate::logs;
-use crate::platform::{PLATFORM, Preferences, app_dirs, home_dir, login_shell};
+use crate::platform::{
+    PLATFORM, Preferences, app_dirs, has_own_console, home_dir, session_environment,
+};
 use crate::remote::connection::ConnectionHandle;
 use crate::trace;
+use crate::{HOOK_VARIABLES, TEST_SHELL_VARIABLE};
 
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
@@ -57,7 +60,10 @@ use super::keys::{
 };
 use super::metrics::{FrameStats, PaneLayout};
 use super::open::open_link;
-use super::shell::{install_integration, nonce, read_history, write_run_file};
+use super::shell::{
+    install_integration, nonce, read_history, readable_title, shield_user_files,
+    terminal_variables, write_run_file,
+};
 use super::wake::{self, Wake};
 use super::{
     ClearBuffer, ScrollPageDown, ScrollPageUp, ScrollToBottom, ScrollToTop, TerminalSettings,
@@ -89,6 +95,7 @@ pub(crate) const REMOVED_ENV: [&str; 11] = [
     "VTE_VERSION",
     "WINDOWID",
 ];
+const INTEGRATION_VARIABLES: [&str; 3] = [USER_ZDOTDIR_VARIABLE, ALIASES_VARIABLE, NONCE_VARIABLE];
 pub(crate) const LOCALE_VARIABLES: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 const EOF: u8 = 0x04;
 const SEARCH_ROWS: usize = 8;
@@ -116,6 +123,7 @@ pub enum PaneEvent {
     StatusChanged,
     Focused,
     BlocksFinished,
+    ForeignConsole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,7 +168,7 @@ pub struct TerminalPane {
     channel: Option<Channel>,
     run: bool,
     focus: FocusHandle,
-    shell: String,
+    shell: ShellProfile,
     title: Option<String>,
     status: PaneStatus,
     ime: Option<ImeState>,
@@ -193,6 +201,8 @@ pub struct TerminalPane {
     finished: Vec<(Block, Option<String>)>,
     restored: Option<Vec<Block>>,
     typed_later: Option<String>,
+    typed_early: Vec<u8>,
+    launch: Option<Task<()>>,
     io: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -289,21 +299,17 @@ pub(crate) fn default_locale() -> String {
 
 /// Builds the environment added to every shell.
 ///
+/// # Arguments
+/// * `folder` - The folder the shell starts in.
+///
 /// # Returns
-/// Terminal identification variables plus a locale when none is inherited.
-fn session_env() -> Vec<(String, String)> {
-    let mut env = vec![
-        ("TERM".to_string(), "xterm-256color".to_string()),
-        ("COLORTERM".to_string(), "truecolor".to_string()),
-        ("TERM_PROGRAM".to_string(), "Rustle".to_string()),
-        (
-            "TERM_PROGRAM_VERSION".to_string(),
-            crate::version::VERSION.to_string(),
-        ),
-    ];
-    if LOCALE_VARIABLES
-        .iter()
-        .all(|name| std::env::var_os(name).is_none_or(|value| value.is_empty()))
+/// Terminal identification variables plus, on macOS, a locale when none is inherited.
+fn session_env(folder: &Path) -> Vec<(String, String)> {
+    let mut env = terminal_variables(PLATFORM, folder);
+    if PLATFORM == Platform::MacOs
+        && LOCALE_VARIABLES
+            .iter()
+            .all(|name| std::env::var_os(name).is_none_or(|value| value.is_empty()))
     {
         env.push(("LANG".to_string(), default_locale()));
     }
@@ -378,19 +384,28 @@ impl TerminalPane {
     /// Creates a pane; the shell starts once the first layout gives it a size.
     ///
     /// # Arguments
+    /// * `shell` - The shell it runs.
     /// * `cwd` - The folder the shell starts in; home when absent or gone.
     /// * `window` - The window hosting the pane.
     /// * `cx` - The pane's context.
     ///
     /// # Returns
     /// The pane.
-    pub fn new(cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        shell: ShellProfile,
+        cwd: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let terminal = SharedTerminal::new(Terminal::new(
             INITIAL_GRID,
             palette(cx.theme()),
             HISTORY_LINES,
         ));
-        Self::build(terminal, cwd, window, cx)
+        let mut pane = Self::build(terminal, &shell.name, window, cx);
+        pane.shell = shell;
+        pane.start_cwd = cwd;
+        pane
     }
 
     /// Creates a pane that shows a job run and sends the keys to its running step.
@@ -409,11 +424,10 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut pane = Self::build(run.terminal(), None, window, cx);
+        let mut pane = Self::build(run.terminal(), name, window, cx);
         pane.channel = Some(Channel::Run(run));
         pane.run = true;
         pane.status = PaneStatus::Running;
-        pane.shell = name.to_string();
         pane
     }
 
@@ -433,11 +447,10 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut pane = Self::build(remote.terminal(), None, window, cx);
+        let mut pane = Self::build(remote.terminal(), name, window, cx);
         pane.channel = Some(Channel::Remote(remote));
         pane.run = true;
         pane.status = PaneStatus::Running;
-        pane.shell = name.to_string();
         pane
     }
 
@@ -457,10 +470,9 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut pane = Self::build(terminal, None, window, cx);
+        let mut pane = Self::build(terminal, name, window, cx);
         pane.run = true;
         pane.status = PaneStatus::Exited(0);
-        pane.shell = name.to_string();
         pane
     }
 
@@ -468,7 +480,7 @@ impl TerminalPane {
     ///
     /// # Arguments
     /// * `terminal` - The terminal it shows.
-    /// * `cwd` - The folder a shell would start in.
+    /// * `name` - The pane's title while the program sets none.
     /// * `window` - The window hosting the pane.
     /// * `cx` - The pane's context.
     ///
@@ -476,7 +488,7 @@ impl TerminalPane {
     /// The pane, not started.
     fn build(
         terminal: SharedTerminal,
-        cwd: Option<PathBuf>,
+        name: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -506,7 +518,13 @@ impl TerminalPane {
                 this.focus_changed(focused, cx);
             }),
         ];
-        let shell = login_shell().name;
+        let shell = ShellProfile {
+            id: name.to_string(),
+            kind: ShellKind::Other,
+            program: PathBuf::new(),
+            args: Vec::new(),
+            name: name.to_string(),
+        };
         let mut pane = Self {
             terminal,
             channel: None,
@@ -539,12 +557,14 @@ impl TerminalPane {
             completions_above: true,
             search_anchor: None,
             command: CommandLine::new(ShellKind::Other),
-            start_cwd: cwd,
+            start_cwd: None,
             recording: false,
             recorded_through: 0,
             finished: Vec::new(),
             restored: None,
             typed_later: None,
+            typed_early: Vec::new(),
+            launch: None,
             io: None,
             _subscriptions: subscriptions,
         };
@@ -568,11 +588,11 @@ impl TerminalPane {
         }
     }
 
-    /// Returns the name of the shell the pane runs.
+    /// Returns the shell the pane runs.
     ///
     /// # Returns
-    /// The shell's file name, such as `zsh`.
-    pub fn shell(&self) -> &str {
+    /// The shell; only its name says something for a job run or a connection.
+    pub fn shell(&self) -> &ShellProfile {
         &self.shell
     }
 
@@ -749,9 +769,12 @@ impl TerminalPane {
     /// The program-set title, or the shell name.
     pub fn title(&self) -> String {
         self.title
-            .clone()
+            .as_deref()
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| self.shell.clone())
+            .map_or_else(
+                || self.shell.name.clone(),
+                |title| readable_title(title, &self.shell),
+            )
     }
 
     /// Returns the shell's lifecycle state.
@@ -1004,20 +1027,22 @@ impl TerminalPane {
         }
     }
 
-    /// Starts the login shell and the task that turns PTY output into redraws.
+    /// Starts the shell away from the main thread and the task that turns its output into redraws.
     ///
     /// # Arguments
     /// * `size` - The initial grid size.
     /// * `cx` - The pane's context.
     fn spawn(&mut self, size: GridSize, cx: &mut Context<Self>) {
-        let shell = login_shell();
+        let mut shell = self.shell.clone();
         let cwd = self
             .start_cwd
             .clone()
             .filter(|folder| folder.is_dir())
             .unwrap_or_else(home_dir);
-        let mut env = session_env();
-        env.push(("PWD".to_string(), cwd.to_string_lossy().into_owned()));
+        let mut env = session_env(&cwd);
+        if std::env::var_os(TEST_SHELL_VARIABLE).is_some_and(|value| value == "1") {
+            shield_user_files(&mut shell, &mut env, &app_dirs().state);
+        }
         let mut spec = SpawnSpec {
             purpose: Purpose::Pane,
             argv0: Some(login_argv0(&shell.program)),
@@ -1028,12 +1053,15 @@ impl TerminalPane {
             env_remove: REMOVED_ENV
                 .iter()
                 .chain(HOOK_VARIABLES.iter())
+                .chain(INTEGRATION_VARIABLES.iter())
                 .map(|name| name.to_string())
                 .collect(),
             clear_env: false,
             size: pty_size(size),
         };
-        self.integrate(&mut spec);
+        if shell.kind.integrated() {
+            self.integrate(&mut spec);
+        }
         let (sender, mut receiver) = wake::channel();
         let output_terminal = self.terminal.clone();
         let output_sender = sender.clone();
@@ -1055,18 +1083,22 @@ impl TerminalPane {
             }),
             exited: Box::new(move |code| sender.exited(code)),
         };
-        match PtyHandle::spawn(spec, callbacks) {
-            Ok(pty) => {
-                self.channel = Some(Channel::Pty(pty));
-                self.status = PaneStatus::Running;
-                self.command.shell_started();
-                self.arm_grace(CommandLine::startup_grace(), cx);
+        self.status = PaneStatus::Running;
+        self.command.shell_started();
+        self.arm_grace(CommandLine::startup_grace(), cx);
+        let starting = cx.background_executor().spawn(async move {
+            if let Some(mut fresh) = session_environment() {
+                fresh.append(&mut spec.env);
+                spec.env = fresh;
+                spec.clear_env = true;
             }
-            Err(error) => {
-                logs::note(format_args!("a shell could not start: {error}"));
-                self.status = PaneStatus::Failed;
-            }
-        }
+            PtyHandle::spawn(spec, callbacks)
+        });
+        self.launch = Some(cx.spawn(async move |this, cx| {
+            let started = starting.await;
+            this.update(cx, |this, cx| this.launched(started, size, cx))
+                .ok();
+        }));
         cx.emit(PaneEvent::StatusChanged);
         self.io = Some(cx.spawn(async move |this, cx| {
             let mut last = Instant::now() - MIN_FRAME_INTERVAL;
@@ -1087,6 +1119,35 @@ impl TerminalPane {
                 }
             }
         }));
+    }
+
+    /// Connects the pane to the shell that started, with what was typed and resized meanwhile, or says that it could not start.
+    ///
+    /// # Arguments
+    /// * `started` - The shell, or why it did not start.
+    /// * `size` - The size it started with.
+    /// * `cx` - The pane's context.
+    fn launched(&mut self, started: io::Result<PtyHandle>, size: GridSize, cx: &mut Context<Self>) {
+        match started {
+            Ok(pty) => {
+                if !has_own_console(&pty) {
+                    logs::note("Rustle's console host is missing or was blocked");
+                    cx.emit(PaneEvent::ForeignConsole);
+                }
+                let channel = Channel::Pty(pty);
+                channel.write(std::mem::take(&mut self.typed_early));
+                if let Some(current) = self.resize.applied.filter(|current| *current != size) {
+                    channel.resize(current);
+                }
+                self.channel = Some(channel);
+            }
+            Err(error) => {
+                logs::note(format_args!("{} could not start: {error}", self.shell.name));
+                self.status = PaneStatus::Failed;
+                cx.emit(PaneEvent::StatusChanged);
+                cx.notify();
+            }
+        }
     }
 
     /// Adds Rustle's shell integration to a spawn spec and turns on blocks when the shell has one.
@@ -1427,8 +1488,9 @@ impl TerminalPane {
             self.view.scroll_to_bottom();
             cx.notify();
         }
-        if let Some(channel) = &self.channel {
-            channel.write(bytes);
+        match &self.channel {
+            Some(channel) => channel.write(bytes),
+            None => self.typed_early.extend(bytes),
         }
     }
 
@@ -2117,6 +2179,8 @@ impl TerminalPane {
             SharedTerminal::new(Terminal::new(size, palette(cx.theme()), HISTORY_LINES));
         self.recorded_through = 0;
         self.channel = None;
+        self.launch = None;
+        self.typed_early.clear();
         self.io = None;
         self.title = None;
         self.hovered_link = None;

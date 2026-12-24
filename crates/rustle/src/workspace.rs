@@ -37,7 +37,7 @@ use rustle_session::{
     RestoredSession, SessionState, SessionUid, Snapshot, SplitAxis, StoreError, Tracker,
     pane_blocks, without_output,
 };
-use rustle_shell::runs_remote;
+use rustle_shell::{ShellProfile, runs_remote};
 use rustle_term::Block;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, PressKeepsFocus};
 use rustle_ui::caption::CaptionButtons;
@@ -67,6 +67,7 @@ use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
 use crate::settings_window;
+use crate::shells::{Shells, shell_catalog};
 use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
 use crate::update::{ToastAction, UpdateCenter};
 
@@ -98,12 +99,24 @@ pub enum SidebarTab {
 }
 
 impl SidebarTab {
-    const ALL: [SidebarTab; 4] = [
-        SidebarTab::Sessions,
-        SidebarTab::Jobs,
-        SidebarTab::Control,
-        SidebarTab::Alias,
-    ];
+    /// Lists the tabs that work on a system, in the strip's order.
+    ///
+    /// # Arguments
+    /// * `platform` - The system.
+    ///
+    /// # Returns
+    /// The tabs; the rest reach Windows with jobs, hosts and aliases.
+    fn shown(platform: Platform) -> &'static [SidebarTab] {
+        match platform {
+            Platform::MacOs => &[
+                SidebarTab::Sessions,
+                SidebarTab::Jobs,
+                SidebarTab::Control,
+                SidebarTab::Alias,
+            ],
+            Platform::Windows => &[SidebarTab::Sessions],
+        }
+    }
 
     /// Returns the tab icon.
     ///
@@ -164,20 +177,18 @@ impl SidebarTab {
             SidebarTab::Alias => (Text::AliasEmptyTitle, Text::AliasEmptyBody, Text::NewAlias),
         }
     }
-
-    /// Returns the index of the tab in the strip.
-    ///
-    /// # Returns
-    /// 0 to 3.
-    fn index(self) -> usize {
-        Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
-    }
 }
 
 struct PaneSlot {
     key: PaneKey,
     view: Entity<TerminalPane>,
     _subscription: Subscription,
+}
+
+struct PaneStart {
+    shell: ShellProfile,
+    cwd: Option<PathBuf>,
+    record: bool,
 }
 
 struct Session {
@@ -229,7 +240,7 @@ impl Session {
                         .cwd()
                         .map(|cwd| cwd.to_string_lossy().into_owned())
                         .unwrap_or_default(),
-                    shell: pane.shell().to_string(),
+                    shell: pane.shell().id.clone(),
                     suggestions: pane.suggestions(),
                 }
             })
@@ -313,6 +324,8 @@ fn split_drag_id(path: &[Branch]) -> SharedString {
     format!("{SPLIT_DRAG_PREFIX}{digits}").into()
 }
 
+type Work = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
+
 pub struct Workspace {
     focus: FocusHandle,
     sidebar_focus: FocusHandle,
@@ -333,6 +346,8 @@ pub struct Workspace {
     schedules: Schedules,
     toasts: Entity<ToastStack>,
     menu: Option<Entity<MenuButton>>,
+    console_warned: bool,
+    waiting: Vec<Work>,
     elevated: bool,
     window_state: WindowState,
     window_save: Option<Task<()>>,
@@ -418,6 +433,12 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe_global::<HostCenter>(|_, cx| cx.notify()),
+            cx.observe_global_in::<Shells>(window, |this: &mut Self, window, cx| {
+                for work in std::mem::take(&mut this.waiting) {
+                    work(this, window, cx);
+                }
+                cx.notify();
+            }),
             cx.on_app_quit(|this: &mut Self, cx| {
                 this.seal_link_records(cx);
                 this.links.stop_broker();
@@ -459,6 +480,8 @@ impl Workspace {
             schedules: Schedules::default(),
             toasts: toast_stack(cx),
             menu: (cx.platform() == Platform::Windows).then(|| cx.new(|_| MenuButton::new())),
+            console_warned: false,
+            waiting: Vec::new(),
             elevated: is_elevated(),
             window_state,
             window_save: None,
@@ -479,7 +502,7 @@ impl Workspace {
         }
         workspace.watch_store(opened, cx);
         JobCenter::start(cx);
-        workspace.new_session(false, window, cx);
+        workspace.open_preferred(false, window, cx);
         let entity = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             entity
@@ -567,18 +590,76 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens a session with a fresh login shell and focuses it.
+    /// Does something that needs the shells, at once or when the first search for them ends.
+    ///
+    /// # Arguments
+    /// * `work` - What to do.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn with_shells(
+        &mut self,
+        work: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if Shells::known(cx) {
+            work(self, window, cx);
+        } else {
+            self.waiting.push(Box::new(work));
+        }
+    }
+
+    /// Opens a session with the preferred shell among those installed now and focuses it.
     ///
     /// # Arguments
     /// * `incognito` - True to keep the session out of the store.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn new_session(&mut self, incognito: bool, window: &mut Window, cx: &mut Context<Self>) {
+        Shells::refresh(cx);
+        self.open_preferred(incognito, window, cx);
+    }
+
+    /// Opens a session with the preferred shell among those known and focuses it.
+    ///
+    /// # Arguments
+    /// * `incognito` - True to keep the session out of the store.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn open_preferred(&mut self, incognito: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_shells(
+            move |this, window, cx| {
+                this.open_session(shell_catalog(cx).preferred(), incognito, window, cx)
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Opens a session with a shell and focuses it.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell.
+    /// * `incognito` - True to keep the session out of the store.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn open_session(
+        &mut self,
+        shell: ShellProfile,
+        incognito: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.ids.next_session();
         let tree = PaneTree::new();
         let key = tree.leaves()[0];
         let uid = if incognito { None } else { recording_uid(cx) };
-        let slot = self.make_pane(id, key, None, uid.is_some(), window, cx);
+        let start = PaneStart {
+            shell,
+            cwd: None,
+            record: uid.is_some(),
+        };
+        let slot = self.make_pane(id, key, start, window, cx);
         self.sessions.push(Session {
             id,
             tree,
@@ -598,7 +679,7 @@ impl Workspace {
         self.activate(id, window, cx);
     }
 
-    /// Opens a stored session again: its layout, its blocks read-only and new shells in each pane's last folder.
+    /// Opens a stored session again: its layout, its blocks read-only and each pane's shell in its last folder.
     ///
     /// # Arguments
     /// * `restored` - The stored session.
@@ -618,6 +699,8 @@ impl Workspace {
             history,
         } = restored;
         let id = self.ids.next_session();
+        let catalog = shell_catalog(cx);
+        let mut stand_in = None;
         let mut slots = Vec::new();
         for (key, blocks) in pane_blocks(&tree, blocks, RESTORED_LINES) {
             let record = panes.iter().find(|pane| pane.key == key);
@@ -625,7 +708,16 @@ impl Workspace {
                 .filter(|pane| !pane.cwd.is_empty())
                 .map(|pane| PathBuf::from(&pane.cwd));
             let suggestions = record.is_none_or(|pane| pane.suggestions);
-            let slot = self.make_pane(id, key, cwd, true, window, cx);
+            let (shell, replaced) = catalog.reopen(record.map_or("", |pane| &pane.shell));
+            if replaced {
+                stand_in = Some(shell.name.clone());
+            }
+            let start = PaneStart {
+                shell,
+                cwd,
+                record: true,
+            };
+            let slot = self.make_pane(id, key, start, window, cx);
             let commands = history.clone();
             slot.view.update(cx, |pane, cx| {
                 pane.restore(blocks, commands);
@@ -636,6 +728,10 @@ impl Workspace {
         let Some(focused) = slots.first().map(|slot| slot.key) else {
             return;
         };
+        if let Some(name) = stand_in {
+            let notice = format::shell_replaced(cx.language(), &name);
+            self.toast(ToastKind::Info, notice, cx);
+        }
         let uid = summary.uid;
         self.sessions.push(Session {
             id,
@@ -782,8 +878,7 @@ impl Workspace {
     /// # Arguments
     /// * `session` - The session that owns the pane.
     /// * `key` - The pane's key in the session tree.
-    /// * `cwd` - The folder its shell starts in.
-    /// * `record` - True when its finished blocks are stored.
+    /// * `start` - Its shell, the folder it starts in and whether it is recorded.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     ///
@@ -793,8 +888,7 @@ impl Workspace {
         &mut self,
         session: SessionId,
         key: PaneKey,
-        cwd: Option<PathBuf>,
-        record: bool,
+        start: PaneStart,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PaneSlot {
@@ -802,8 +896,8 @@ impl Workspace {
             session,
             key,
             move |window, cx| {
-                let mut pane = TerminalPane::new(cwd, window, cx);
-                pane.set_recording(record);
+                let mut pane = TerminalPane::new(start.shell, start.cwd, window, cx);
+                pane.set_recording(start.record);
                 pane
             },
             window,
@@ -841,6 +935,7 @@ impl Workspace {
                     this.sync_record(session, cx)
                 }
                 PaneEvent::BlocksFinished => this.record_blocks(session, key, &view, cx),
+                PaneEvent::ForeignConsole => this.warn_of_console(cx),
                 PaneEvent::StatusChanged => {}
             }
             cx.notify();
@@ -849,6 +944,16 @@ impl Workspace {
             key,
             view,
             _subscription: subscription,
+        }
+    }
+
+    /// Says once that shells run on the console host of Windows instead of Rustle's.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    fn warn_of_console(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.console_warned, true) {
+            self.toast(ToastKind::Error, cx.tr(Text::ForeignConsole), cx);
         }
     }
 
@@ -914,7 +1019,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Splits the focused pane of the visible session, starting the new shell in the same folder.
+    /// Splits the focused pane of the visible session, starting the same shell in the same folder.
     ///
     /// # Arguments
     /// * `axis` - `Horizontal` puts the new pane on the right, `Vertical` below.
@@ -936,7 +1041,11 @@ impl Workspace {
             SplitAxis::Horizontal => f32::from(bounds.size.width) >= MIN_PANE_WIDTH * 2.0,
             SplitAxis::Vertical => f32::from(bounds.size.height) >= MIN_PANE_HEIGHT * 2.0,
         });
-        let cwd = pane.cwd();
+        let start = PaneStart {
+            shell: pane.shell().clone(),
+            cwd: pane.cwd(),
+            record,
+        };
         if !roomy {
             return;
         }
@@ -946,7 +1055,7 @@ impl Workspace {
         else {
             return;
         };
-        let slot = self.make_pane(id, key, cwd, record, window, cx);
+        let slot = self.make_pane(id, key, start, window, cx);
         let focus = slot.view.focus_handle(cx);
         if let Some(session) = self.session_mut(id) {
             session.panes.push(slot);
@@ -1179,12 +1288,15 @@ impl Workspace {
         }
     }
 
-    /// Shows a tab, opening the sidebar if needed.
+    /// Shows a tab this system has, opening the sidebar if needed.
     ///
     /// # Arguments
     /// * `tab` - The tab to show.
     /// * `cx` - The view's context.
     fn show_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
+        if !SidebarTab::shown(cx.platform()).contains(&tab) {
+            return;
+        }
         self.tab = tab;
         if tab == SidebarTab::Alias {
             AliasBook::reload(cx);
@@ -1425,7 +1537,8 @@ impl Workspace {
         };
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let width = sidebar_beside_captions(width, viewport, insets);
-        let tabs = SidebarTab::ALL
+        let shown = SidebarTab::shown(cx.platform());
+        let tabs = shown
             .iter()
             .map(|tab| TabSpec {
                 icon: tab.icon(),
@@ -1464,16 +1577,18 @@ impl Workspace {
                             ),
                     ),
             )
-            .child(
-                TabStrip::new("sidebar-tabs", tabs, self.tab.index()).on_select({
-                    let entity = entity.clone();
-                    move |index, _, cx| {
-                        entity
-                            .update(cx, |this, cx| this.show_tab(SidebarTab::ALL[*index], cx))
-                            .ok();
-                    }
-                }),
-            )
+            .when(shown.len() > 1, |el| {
+                let selected = shown.iter().position(|tab| *tab == self.tab);
+                el.child(
+                    TabStrip::new("sidebar-tabs", tabs, selected.unwrap_or(0)).on_select(
+                        move |index, _, cx| {
+                            entity
+                                .update(cx, |this, cx| this.show_tab(shown[*index], cx))
+                                .ok();
+                        },
+                    ),
+                )
+            })
             .children(page)
             .when(!form_open, |el| {
                 el.child(self.render_sidebar_header(action, cx))

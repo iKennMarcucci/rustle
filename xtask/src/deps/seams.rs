@@ -5,7 +5,7 @@ use crate::util::{XResult, workspace_root};
 
 const SOURCE_FOLDERS: [&str; 2] = ["crates", "xtask"];
 const BUILD_FOLDER: &str = "target";
-const PLATFORM_FILES: [&str; 10] = [
+const PLATFORM_FILES: [&str; 11] = [
     "crates/rustle-macos/",
     "crates/rustle-windows/",
     "crates/rustle-helper/src/main.rs",
@@ -15,6 +15,7 @@ const PLATFORM_FILES: [&str; 10] = [
     "crates/rustle-config/src/platform.rs",
     "crates/rustle-config/src/platform/",
     FACADE,
+    "crates/rustle/build.rs",
     "xtask/",
 ];
 const FACADE: &str = "crates/rustle/src/platform.rs";

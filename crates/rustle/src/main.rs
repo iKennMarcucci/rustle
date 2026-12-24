@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod actions;
 mod aliases;
 mod chrome;
@@ -14,19 +16,25 @@ mod recorder;
 mod remote;
 mod settings;
 mod settings_window;
+mod shells;
 mod terminal;
 mod trace;
 mod update;
 mod version;
 mod workspace;
 
+use std::rc::Rc;
+
+use futures::StreamExt;
+use futures::channel::mpsc;
 use gpui::{
-    App, AppContext, Bounds, DisplayId, TitlebarOptions, WindowBounds, WindowOptions, point, px,
-    size,
+    App, AppContext, Bounds, DisplayId, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions,
+    point, px, size,
 };
 use gpui_platform::application;
 use rustle_core::config::{DisplayArea, Frame, WindowState};
 use rustle_core::dirs::DATA_ROOT_VARIABLE;
+use rustle_core::platform::Platform;
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
 use rustle_core::secret::KEYCHAIN_VARIABLE;
 use rustle_core::secret_worker::SecretWorker;
@@ -40,16 +48,19 @@ use crate::platform::{AskpassEndpoint, ClickPlayer, PLATFORM, Preferences, Secre
 use crate::recorder::Recorder;
 use crate::remote::center::Keychain;
 use crate::settings::SettingsCenter;
+use crate::shells::Shells;
 use crate::workspace::Workspace;
 
 pub const NO_ACTIVATE_VARIABLE: &str = "RUSTLE_NO_ACTIVATE";
 pub const DISPLAY_VARIABLE: &str = "RUSTLE_DISPLAY";
 pub const SSH_CONFIG_VARIABLE: &str = "RUSTLE_SSH_CONFIG";
-pub const HOOK_VARIABLES: [&str; 8] = [
+pub const TEST_SHELL_VARIABLE: &str = "RUSTLE_TEST_SHELL";
+pub const HOOK_VARIABLES: [&str; 9] = [
     NO_ACTIVATE_VARIABLE,
     DISPLAY_VARIABLE,
     KEYCHAIN_VARIABLE,
     SSH_CONFIG_VARIABLE,
+    TEST_SHELL_VARIABLE,
     update::FEED_VARIABLE,
     DATA_ROOT_VARIABLE,
     trace::START_VARIABLE,
@@ -188,17 +199,66 @@ fn starts_in_background() -> bool {
     std::env::var_os(NO_ACTIVATE_VARIABLE).is_some_and(|value| value == "1")
 }
 
+/// Finds the main window.
+///
+/// # Arguments
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The window, or `None` before it opens and once it is closed.
+fn main_window(cx: &App) -> Option<WindowHandle<Workspace>> {
+    cx.windows()
+        .into_iter()
+        .find_map(|handle| handle.downcast::<Workspace>())
+}
+
+/// Tells whether Rustle ends after a window closed.
+///
+/// # Arguments
+/// * `cx` - Application context.
+///
+/// # Returns
+/// True without windows; on Windows, where nothing else could open the main one again, also without that one.
+fn is_over(cx: &App) -> bool {
+    match PLATFORM {
+        Platform::MacOs => cx.windows().is_empty(),
+        Platform::Windows => main_window(cx).is_none(),
+    }
+}
+
+/// Puts the main window in front, as a later copy asks before it ends.
+///
+/// # Arguments
+/// * `cx` - Application context.
+fn bring_forward(cx: &mut App) {
+    if let Some(main) = main_window(cx) {
+        main.update(cx, |_, window, _| window.activate_window())
+            .ok();
+    }
+}
+
 /// Starts the application and opens the main window.
 fn main() {
     if let Some(code) = platform::run_as_helper() {
         std::process::exit(code);
     }
     if std::env::args().skip(1).any(|arg| arg == purge::FLAG) {
+        platform::attach_console();
         std::process::exit(purge::run_cli());
     }
     let dirs = app_dirs();
+    let (later_copy, mut later_copies) = mpsc::unbounded();
+    let Some(instance) = platform::sole_instance(&dirs.state, move || {
+        later_copy.unbounded_send(()).ok();
+    }) else {
+        return;
+    };
+    let instance = Rc::new(instance);
+    let leaving = Rc::clone(&instance);
     logs::start(&dirs.logs);
-    application().run(|cx: &mut App| {
+    logs::starting(true);
+    application().run(move |cx: &mut App| {
+        let search = Shells::search(cx);
         cx.set_reduce_motion(Preferences.reduce_motion());
         let appearance = appearance_of(cx.window_appearance());
         let center = SettingsCenter::load(&dirs);
@@ -226,13 +286,17 @@ fn main() {
             .spawn(async { AskpassEndpoint::sweep() })
             .detach();
         update::UpdateCenter::start(cx);
-        cx.on_app_quit(|cx| {
+        Shells::start(cx, search);
+        cx.on_app_quit(move |cx| {
+            leaving.leave();
             logs::note("quit");
             JobCenter::note_quit(cx);
             let flushed = cx.global::<Recorder>().query(|_| ());
+            let saved = SettingsCenter::flush(cx);
             let settled = update::UpdateCenter::on_quit(cx);
             async move {
                 flushed.await.ok();
+                saved.await.ok();
                 if let Some(settled) = settled {
                     settled.await;
                 }
@@ -240,7 +304,7 @@ fn main() {
         })
         .detach();
         cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
+            if is_over(cx) {
                 cx.quit();
             }
         })
@@ -255,9 +319,16 @@ fn main() {
                 cx.new(|cx| Workspace::new(window, cx, opened))
             },
         );
-        cx.spawn(async move |_| {
-            if let Err(error) = opening.await {
+        cx.spawn(async move |cx| {
+            let opened = opening.await;
+            logs::starting(false);
+            if let Err(error) = opened {
                 logs::note(format_args!("the window could not open: {error}"));
+                logs::explain_failed_start(&error.to_string(), &dirs.logs);
+                cx.update(|cx| cx.quit());
+            }
+            while later_copies.next().await.is_some() {
+                cx.update(bring_forward);
             }
         })
         .detach();

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use crate::i18n::Language;
 use crate::platform::Platform;
 use crate::secret::SecretError;
@@ -928,6 +930,61 @@ pub fn rc_line_not_removed(language: Language, path: &str, reason: &str) -> Stri
     match language {
         Language::En => format!("Couldn't remove Rustle's line from {path}: {reason}"),
         Language::Es => format!("No se pudo quitar la línea de Rustle de {path}: {reason}"),
+    }
+}
+
+/// Explains why the app could not start.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `reason` - What failed, as the system says it.
+/// * `folder` - Where the details are.
+///
+/// # Returns
+/// Three short paragraphs.
+pub fn start_failed(language: Language, reason: &str, folder: &Path) -> String {
+    let folder = folder.display();
+    match language {
+        Language::En => format!(
+            "Rustle could not start.\n\n{reason}\n\nIf this is about graphics, updating the graphics driver usually fixes it. The details are in {folder}"
+        ),
+        Language::Es => format!(
+            "Rustle no pudo iniciarse.\n\n{reason}\n\nSi se trata de los gráficos, actualizar el controlador de la tarjeta gráfica suele resolverlo. Los detalles están en {folder}"
+        ),
+    }
+}
+
+/// Names the entry that leads to a program's download page.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The program.
+///
+/// # Returns
+/// Text such as `Install Git Bash…`.
+pub fn install(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("Install {name}…"),
+        Language::Es => format!("Instalar {name}…"),
+    }
+}
+
+/// Tells that a session reopened with another shell.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The shell it runs now.
+///
+/// # Returns
+/// The notice.
+pub fn shell_replaced(language: Language, name: &str) -> String {
+    match language {
+        Language::En => {
+            format!("The shell this session used is not installed any more. It opened with {name}.")
+        }
+        Language::Es => {
+            format!("El shell que usaba esta sesión ya no está instalado. Se abrió con {name}.")
+        }
     }
 }
 

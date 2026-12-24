@@ -11,7 +11,7 @@ mod login_env;
 #[cfg(target_os = "macos")]
 mod system {
     use std::io;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
     use rustle_core::dirs::AppDirs;
@@ -20,6 +20,7 @@ mod system {
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
 
+    use super::MissingShell;
     use super::login_env::{EnvSource, PRINT_ENV_FLAG, print_env};
 
     pub use rustle_macos::{
@@ -33,12 +34,71 @@ mod system {
 
     pub const PLATFORM: Platform = Platform::MacOs;
 
+    pub struct Instance;
+
+    impl Instance {
+        /// Does nothing: macOS never sends a later copy here.
+        pub fn leave(&self) {}
+    }
+
+    /// Lets the app start: macOS already keeps one copy of an app running.
+    ///
+    /// # Arguments
+    /// * `_state` - The state folder.
+    /// * `_show` - Never called.
+    ///
+    /// # Returns
+    /// A place nobody disputes.
+    pub fn sole_instance(_state: &Path, _show: impl Fn() + Send + 'static) -> Option<Instance> {
+        Some(Instance)
+    }
+
+    /// Lets a purge go on: on macOS it has never looked whether Rustle is open.
+    ///
+    /// # Arguments
+    /// * `_state` - The state folder.
+    ///
+    /// # Returns
+    /// Nothing to hold.
+    ///
+    /// # Errors
+    /// Never.
+    pub fn keep_closed(_state: &Path) -> io::Result<Option<()>> {
+        Ok(Some(()))
+    }
+
+    /// Does nothing: programs started from a terminal already print to it.
+    pub fn attach_console() {}
+
+    /// Does nothing: macOS writes its own report of a crash that is not a panic.
+    ///
+    /// # Arguments
+    /// * `_report` - Never called.
+    pub fn on_native_crash(_report: impl Fn(&str, &str) + Send + Sync + 'static) {}
+
+    /// Does nothing: macOS tells the user when an app could not start.
+    ///
+    /// # Arguments
+    /// * `_text` - What happened.
+    pub fn alert(_text: &str) {}
+
     /// Returns where Rustle keeps its files on this system.
     ///
     /// # Returns
     /// The user's folders.
     pub fn system_dirs() -> AppDirs {
         AppDirs::macos(&rustle_pty::home_dir())
+    }
+
+    /// Tells whether a shell runs on the terminal device Rustle expects.
+    ///
+    /// # Arguments
+    /// * `_shell` - The shell.
+    ///
+    /// # Returns
+    /// True: macOS has one kind.
+    pub fn has_own_console(_shell: &PtyHandle) -> bool {
+        true
     }
 
     /// Tells whether this copy runs with administrator rights, which macOS apps never do.
@@ -55,6 +115,25 @@ mod system {
     /// The user's login shell.
     pub fn shells() -> Vec<ShellProfile> {
         vec![ShellProfile::login(rustle_pty::user_shell())]
+    }
+
+    /// Tells what the user could install to have one more shell.
+    ///
+    /// # Arguments
+    /// * `_found` - The shells found.
+    ///
+    /// # Returns
+    /// Nothing: macOS offers the login shell alone.
+    pub fn missing_shell(_found: &[ShellProfile]) -> Option<MissingShell> {
+        None
+    }
+
+    /// Returns the variables a new session starts from.
+    ///
+    /// # Returns
+    /// `None`: sessions inherit Rustle's own, and the login shell adds the rest.
+    pub fn session_environment() -> Option<Vec<(String, String)>> {
+        None
     }
 
     /// Returns where jobs and connections take their environment from.
@@ -107,22 +186,116 @@ mod system {
 
 #[cfg(windows)]
 mod system {
+    use std::fs::File;
+    use std::io;
     use std::path::Path;
     use std::sync::Arc;
 
+    use rustle_core::format;
+    use rustle_core::i18n::{LanguagePreference, Text, text};
     use rustle_core::platform::Platform;
-    use rustle_pty::PtyHandle;
+    use rustle_core::ports::SystemPreferences;
+    use rustle_jobs::BaseEnvironment;
+    use rustle_pty::{ConsoleHost, PtyHandle};
     use rustle_remote::Members;
+    use rustle_shell::ShellProfile;
+    use rustle_windows::{Instance, Launch};
+
+    use super::MissingShell;
 
     pub use rustle_windows::{
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
         Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, app_dirs as system_dirs,
         askpass_helper, base_environment, choose_file, command_name, create_private_file,
         create_private_folder, family_installed, host_name, is_elevated, monospaced_families,
-        process_started, random_bytes, run_as_helper, shells, system_name,
+        on_native_crash, process_started, random_bytes, run_as_helper, shells, system_name,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
+    const GIT_BASH: MissingShell = MissingShell {
+        id: "git-bash",
+        name: "Git Bash",
+        url: "https://git-scm.com/downloads/win",
+    };
+
+    /// Tells whether a shell runs on the console host that comes with Rustle.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell.
+    ///
+    /// # Returns
+    /// False when that host was missing or blocked and Windows used its own.
+    pub fn has_own_console(shell: &PtyHandle) -> bool {
+        shell.console_host() == ConsoleHost::Bundled
+    }
+
+    /// Tells what the user could install to have one more shell.
+    ///
+    /// # Arguments
+    /// * `found` - The shells found.
+    ///
+    /// # Returns
+    /// Git Bash when it is not there.
+    pub fn missing_shell(found: &[ShellProfile]) -> Option<MissingShell> {
+        (!found.iter().any(|shell| shell.id == GIT_BASH.id)).then_some(GIT_BASH)
+    }
+
+    /// Returns the variables a new session starts from.
+    ///
+    /// # Returns
+    /// The user's variables as they are now, or `None` to inherit Rustle's own when Windows does not give them.
+    pub fn session_environment() -> Option<Vec<(String, String)>> {
+        base_environment().read()
+    }
+
+    /// Makes this process the only Rustle using a state folder.
+    ///
+    /// # Arguments
+    /// * `state` - The state folder.
+    /// * `show` - Called on a thread of its own each time a later copy starts.
+    ///
+    /// # Returns
+    /// What to keep while the app runs, or `None` when this copy must end: another one came forward or the user was told why.
+    pub fn sole_instance(state: &Path, show: impl Fn() + Send + 'static) -> Option<Instance> {
+        let language = LanguagePreference::System.resolve(&Preferences.preferred_languages());
+        match rustle_windows::claim(state, show) {
+            Ok(Launch::First(instance)) => return Some(instance),
+            Ok(Launch::Activated) => {}
+            Ok(Launch::Unreachable) => alert(text(PLATFORM, language, Text::OtherCopyUnreachable)),
+            Err(error) => alert(&format::start_failed(language, &error.to_string(), state)),
+        }
+        None
+    }
+
+    /// Keeps every Rustle from starting while its files are removed.
+    ///
+    /// # Arguments
+    /// * `state` - The state folder.
+    ///
+    /// # Returns
+    /// The lock to hold meanwhile, not needed without the folder, or `None` while Rustle is open.
+    ///
+    /// # Errors
+    /// Returns the I/O error when the lock cannot be read.
+    pub fn keep_closed(state: &Path) -> io::Result<Option<Option<File>>> {
+        if !state.exists() {
+            return Ok(Some(None));
+        }
+        Ok(rustle_windows::keep_out(state)?.map(Some))
+    }
+
+    /// Lets a command-line mode print to the console Rustle was started from.
+    pub fn attach_console() {
+        rustle_windows::attach_parent_console();
+    }
+
+    /// Tells the user something in a message box, for when no window can be drawn.
+    ///
+    /// # Arguments
+    /// * `text` - What happened.
+    pub fn alert(text: &str) {
+        rustle_windows::alert("Rustle", text);
+    }
 
     /// Tells the processes of a connection, which askpass helpers must be among.
     ///
@@ -146,6 +319,13 @@ mod system {
     pub fn runs_when_opened(path: &Path) -> bool {
         command_name(path).is_some()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingShell {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub url: &'static str,
 }
 
 /// Returns where Rustle keeps its files, all under `RUSTLE_DATA_ROOT` when an isolated run sets it.

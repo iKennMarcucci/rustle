@@ -796,9 +796,12 @@ impl Workspace {
             return;
         }
         self.new_session(false, window, cx);
-        if let Some(pane) = self.active_pane().cloned() {
-            pane.update(cx, |pane, _| pane.type_when_ready(&text));
-        }
+        let type_it = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if let Some(pane) = this.active_pane().cloned() {
+                pane.update(cx, |pane, _| pane.type_when_ready(&text));
+            }
+        };
+        self.with_shells(type_it, window, cx);
     }
 
     /// Copies a command to the clipboard.
