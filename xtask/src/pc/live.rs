@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -52,25 +53,9 @@ impl App {
     /// # Errors
     /// Returns an error when the folders or the program fail.
     pub fn start(program: &Path, shell: &str) -> XResult<Self> {
-        let root = std::env::temp_dir().join(format!("rustle-suite-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let settings = root.join(CONFIG_DIR);
-        fs::create_dir_all(&settings).map_err(io_context("create the settings folder"))?;
-        fs::write(
-            settings.join("config.toml"),
-            format!("[general]\nlanguage = \"en\"\n\n[shell]\ndefault = \"{shell}\"\n"),
-        )
-        .map_err(io_context("write the settings"))?;
+        let root = folders(shell)?;
         let child = launch(program, &root)?;
         Ok(Self { child, root })
-    }
-
-    /// Returns the id of the process.
-    ///
-    /// # Returns
-    /// The id.
-    pub fn id(&self) -> u32 {
-        self.child.id()
     }
 
     /// Waits for the main window.
@@ -179,6 +164,46 @@ pub fn label(key: Text) -> &'static str {
     text(Platform::Windows, Language::En, key)
 }
 
+/// Makes the folders of a copy of Rustle, with its settings.
+///
+/// # Arguments
+/// * `shell` - The id of the default shell, empty for the best one.
+///
+/// # Returns
+/// The folder that holds them.
+///
+/// # Errors
+/// Returns an error when a folder or the settings cannot be written.
+pub fn folders(shell: &str) -> XResult<PathBuf> {
+    let root = std::env::temp_dir().join(format!("rustle-suite-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let settings = root.join(CONFIG_DIR);
+    fs::create_dir_all(&settings).map_err(io_context("create the settings folder"))?;
+    fs::write(
+        settings.join("config.toml"),
+        format!("[general]\nlanguage = \"en\"\n\n[shell]\ndefault = \"{shell}\"\n"),
+    )
+    .map_err(io_context("write the settings"))?;
+    Ok(root)
+}
+
+/// Lists the variables that keep a copy of Rustle on folders of its own.
+///
+/// # Arguments
+/// * `root` - Its folders.
+///
+/// # Returns
+/// The names and values.
+pub fn variables(root: &Path) -> [(&'static str, OsString); 5] {
+    [
+        (DATA_ROOT_VARIABLE, root.into()),
+        (KEYCHAIN_VARIABLE, SECRETS.into()),
+        (TEST_SHELL_VARIABLE, "1".into()),
+        (START_TRACE, root.join("starts.txt").into()),
+        (FRAMES_TRACE, root.join("frames.txt").into()),
+    ]
+}
+
 /// Starts a copy of Rustle on given folders.
 ///
 /// # Arguments
@@ -192,11 +217,7 @@ pub fn label(key: Text) -> &'static str {
 /// Returns an error when it cannot start.
 fn launch(program: &Path, root: &Path) -> XResult<Child> {
     Command::new(program)
-        .env(DATA_ROOT_VARIABLE, root)
-        .env(KEYCHAIN_VARIABLE, SECRETS)
-        .env(TEST_SHELL_VARIABLE, "1")
-        .env(START_TRACE, root.join("starts.txt"))
-        .env(FRAMES_TRACE, root.join("frames.txt"))
+        .envs(variables(root))
         .spawn()
         .map_err(io_context("start Rustle"))
 }
