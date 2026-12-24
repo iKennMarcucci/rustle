@@ -177,7 +177,8 @@ impl Screens {
     /// # Arguments
     /// * `size` - Columns and rows.
     pub fn wait_size(&mut self, size: (u16, u16)) {
-        assert_eq!(self.ask(&format!("sized {} {}", size.0, size.1)), "true");
+        let wanted = format!("{} {}", size.0, size.1);
+        assert_eq!(self.ask(&format!("sized {wanted}")), wanted);
     }
 
     /// Reads what the host shows, and its own cursor by leaving its question without an answer.

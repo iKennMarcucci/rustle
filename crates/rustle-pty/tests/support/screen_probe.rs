@@ -77,7 +77,10 @@ pub fn run() {
                 thread::spawn(read_line);
                 "done".to_string()
             }
-            "sized" => sized((number(1), number(2))).to_string(),
+            "sized" => {
+                let (columns, rows) = sized((number(1), number(2)));
+                format!("{columns} {rows}")
+            }
             "rows" => encode_hex(rows().join("\n").as_bytes()),
             "cursor" => cursor(),
             _ => exit(0),
@@ -197,15 +200,15 @@ fn size() -> (i16, i16) {
 /// * `wanted` - Columns and rows.
 ///
 /// # Returns
-/// True once it has.
-fn sized(wanted: (i16, i16)) -> bool {
-    (0..SIZE_TICKS).any(|_| {
-        let done = size() == wanted;
-        if !done {
-            thread::sleep(Duration::from_millis(1));
+/// The size it has then, another one only when the wait was too long.
+fn sized(wanted: (i16, i16)) -> (i16, i16) {
+    for _ in 0..SIZE_TICKS {
+        if size() == wanted {
+            break;
         }
-        done
-    })
+        thread::sleep(Duration::from_millis(1));
+    }
+    size()
 }
 
 /// Reads the text of the screen.

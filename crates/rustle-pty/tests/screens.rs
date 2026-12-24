@@ -9,15 +9,28 @@ mod screen_probe;
 #[path = "support/screens.rs"]
 mod screens;
 
-use std::fmt::Write;
+use std::fmt::Write as _;
+use std::fs::File;
+use std::io::Write as _;
 use std::path::PathBuf;
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use screens::{Event, Screens};
 
 const PANES: u64 = 12;
-const KINDS: [&str; 6] = ["lines", "read", "prints", "busy", "alternate", "edits"];
+const KINDS: [&str; 10] = [
+    "lines",
+    "read",
+    "prints",
+    "busy",
+    "alternate",
+    "edits",
+    "read",
+    "burst",
+    "saved",
+    "region",
+];
 const WORDS: [&str; 12] = [
     "a",
     "of",
@@ -73,7 +86,7 @@ fn row(random: &mut Random, cells: usize, style: Style) -> String {
         } else {
             random.pick(&WORDS)
         };
-        if style.tabs && random.one_in(6) {
+        if style.tabs && used % 8 < 7 && used + 8 < cells.min(20) && random.one_in(3) {
             text.push('\t');
             used += 8;
             continue;
@@ -150,6 +163,110 @@ fn apply(screens: &mut Screens, size: (u16, u16)) {
     screens.wait_size(size);
 }
 
+fn read(
+    screens: &mut Screens,
+    random: &mut Random,
+    mut size: (u16, u16),
+    sizes: u16,
+) -> (u16, u16) {
+    screens.read_line();
+    for _ in 0..random.between(1, 4) {
+        let typed = random.between(0, size.0 * 2);
+        if !random.one_in(3) {
+            let keys: String = "typed text ".chars().cycle().take(typed.into()).collect();
+            screens.press(&keys);
+            if random.one_in(4) {
+                screens.press(&"\x1b[D".repeat(random.between(1, typed.max(1)).into()));
+            }
+            thread::sleep(Duration::from_millis(60));
+            screens.host();
+        }
+        for _ in 0..random.between(1, sizes) {
+            size = next_size(random, size);
+            screens.resize(size);
+            thread::sleep(Duration::from_millis(random.below(20)));
+        }
+        screens.wait_size(size);
+        thread::sleep(Duration::from_millis(30));
+        screens.host();
+        screens.press("x");
+        thread::sleep(Duration::from_millis(60));
+        screens.host();
+    }
+    screens.press("\r");
+    screens.wait_for("\x1b]7778;line\x07");
+    screens.host();
+    size
+}
+
+fn busy(screens: &mut Screens, random: &mut Random, mut size: (u16, u16)) -> (u16, u16) {
+    let (count, pause) = (random.between(20, 200), random.between(0, 4));
+    screens.count(count, pause);
+    for _ in 0..random.between(1, 6) {
+        thread::sleep(Duration::from_millis(random.below(60)));
+        size = next_size(random, size);
+        screens.resize(size);
+    }
+    screens.wait_size(size);
+    screens.wait_for("\x1b]7778;counted\x07");
+    screens.host();
+    screens.print(format!("\r\n{}", prompt(random, size.0)).as_bytes());
+    screens.host();
+    size
+}
+
+fn alternate(
+    screens: &mut Screens,
+    random: &mut Random,
+    mut size: (u16, u16),
+    style: Style,
+) -> (u16, u16) {
+    screens.print(b"\r\n\x1b[?1049h\x1b[2J\x1b[H");
+    for _ in 0..random.between(1, 3) {
+        let count = random.between(0, size.1);
+        let mut text = lines(random, count, size.0, style);
+        let (x, y) = (random.between(1, size.0), random.between(1, size.1));
+        let _ = write!(text, "\x1b[{y};{x}Hfull");
+        screens.print(text.as_bytes());
+        screens.host();
+        size = next_size(random, size);
+        apply(screens, size);
+        screens.host();
+    }
+    screens.print(b"\x1b[?1049l");
+    screens.host();
+    screens.print(prompt(random, size.0).as_bytes());
+    screens.host();
+    size
+}
+
+fn after(random: &mut Random, kind: &str, size: (u16, u16), style: Style) -> Option<String> {
+    let place = format!(
+        "\x1b[{};{}H",
+        random.between(1, size.1),
+        random.between(1, size.0)
+    );
+    match kind {
+        "prints" => {
+            let count = random.between(0, 6);
+            let start = random.pick(&["\r\n", "", " "]);
+            let text = lines(random, count, size.0, style);
+            Some(format!("{start}{text}{}", prompt(random, size.0)))
+        }
+        "edits" => {
+            let erase = random.pick(&["\x1b[K", "\x1b[J", "\x1b[1K", "", "\n", "\x1b[L\r"]);
+            let cells = random.between(0, size.0).into();
+            Some(format!("{place}{erase}{}", row(random, cells, style)))
+        }
+        "saved" => Some("\x1b8back".to_string()),
+        "region" => Some(format!(
+            "{place}{}",
+            lines(random, size.1 / 2, size.0, style)
+        )),
+        _ => None,
+    }
+}
+
 fn play(screens: &mut Screens, random: &mut Random, kind: &str, start: (u16, u16)) -> (u16, u16) {
     let mut size = start;
     let style = Style {
@@ -159,74 +276,33 @@ fn play(screens: &mut Screens, random: &mut Random, kind: &str, start: (u16, u16
     };
     let count = random.between(0, size.1 * 2);
     let mut text = lines(random, count, size.0, style);
+    if kind == "saved" {
+        text.push_str("\x1b7");
+        let count = random.between(0, 5);
+        text.push_str(&lines(random, count, size.0, style));
+    }
     text.push_str(&prompt(random, size.0));
+    if kind == "region" {
+        let bottom = random.between(2, size.1);
+        let top = random.between(1, bottom - 1);
+        let _ = write!(text, "\x1b7\x1b[{top};{bottom}r\x1b8");
+    }
     screens.print(text.as_bytes());
     screens.host();
     match kind {
-        "read" => {
-            screens.read_line();
-            for _ in 0..random.between(1, 4) {
-                let typed = random.between(0, size.0);
-                if !random.one_in(3) {
-                    let keys: String = "typed text ".chars().cycle().take(typed.into()).collect();
-                    screens.press(&keys);
-                    thread::sleep(Duration::from_millis(60));
-                    screens.host();
-                }
-                size = next_size(random, size);
-                apply(screens, size);
-                screens.press("x");
-                thread::sleep(Duration::from_millis(60));
-                screens.host();
-            }
-            screens.press("\r");
-            screens.wait_for("\x1b]7778;line\x07");
+        "read" => return read(screens, random, size, 1),
+        "burst" => return read(screens, random, size, 6),
+        "busy" => return busy(screens, random, size),
+        "alternate" => return alternate(screens, random, size, style),
+        _ => {}
+    }
+    for _ in 0..random.between(1, 5) {
+        size = next_size(random, size);
+        apply(screens, size);
+        screens.host();
+        if let Some(text) = after(random, kind, size, style) {
+            screens.print(text.as_bytes());
             screens.host();
-        }
-        "busy" => {
-            let (count, pause) = (random.between(20, 200), random.between(0, 4));
-            screens.count(count, pause);
-            for _ in 0..random.between(1, 6) {
-                thread::sleep(Duration::from_millis(random.below(60)));
-                size = next_size(random, size);
-                screens.resize(size);
-            }
-            screens.wait_size(size);
-            screens.wait_for("\x1b]7778;counted\x07");
-            screens.host();
-        }
-        "alternate" => {
-            screens.print(b"\r\n\x1b[?1049h\x1b[2J\x1b[Hfull screen");
-            for _ in 0..random.between(1, 3) {
-                size = next_size(random, size);
-                apply(screens, size);
-                screens.host();
-            }
-            screens.print(b"\x1b[?1049l");
-            screens.host();
-            screens.print(prompt(random, size.0).as_bytes());
-            screens.host();
-        }
-        _ => {
-            for _ in 0..random.between(1, 5) {
-                size = next_size(random, size);
-                apply(screens, size);
-                screens.host();
-                if kind == "prints" {
-                    let count = random.between(0, 6);
-                    let text = lines(random, count, size.0, style);
-                    screens.print(format!("\r\n{text}{}", prompt(random, size.0)).as_bytes());
-                    screens.host();
-                }
-                if kind == "edits" {
-                    let (x, y) = (random.between(1, size.0), random.between(1, size.1));
-                    let erase = random.pick(&["\x1b[K", "\x1b[J", "\x1b[1K", "", "\n", "\x1b[L"]);
-                    let cells = random.between(0, size.0).into();
-                    let text = row(random, cells, style);
-                    screens.print(format!("\x1b[{y};{x}H{erase}{text}").as_bytes());
-                    screens.host();
-                }
-            }
         }
     }
     size
@@ -279,32 +355,35 @@ fn probe_entry() {
 fn record_changes_of_size() {
     let folder = PathBuf::from(std::env::var_os("RUSTLE_RECORDINGS").expect("where to record"));
     let cases: u64 = std::env::var("RUSTLE_CASES").map_or(20, |text| text.parse().unwrap());
+    let first: u64 = std::env::var("RUSTLE_SEED").map_or(1, |text| text.parse().unwrap());
     std::fs::create_dir_all(&folder).unwrap();
     let panes: Vec<_> = (0..PANES)
         .map(|pane| {
-            let folder = folder.clone();
+            let file = folder.join(format!("pane-{pane}.txt"));
             thread::spawn(move || {
-                let mut size = (80, 24);
-                let mut screens = Screens::open(size);
-                let mut text = String::new();
+                let mut file = File::create(file).unwrap();
+                let mut screens = Screens::open((80, 24));
                 for case in 0..cases {
-                    let seed = pane * cases + case + 1;
+                    let seed = first + pane * cases + case;
                     let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
                     random.below(2);
                     let start = (random.between(20, 120), random.between(4, 40));
                     let kind = KINDS[usize::try_from(case % KINDS.len() as u64).unwrap()];
+                    println!("pane {pane} case {seed} {kind}");
                     apply(&mut screens, start);
                     screens.start_over(start);
-                    size = play(&mut screens, &mut random, kind, start);
-                    let _ = writeln!(text, "case {seed} {kind} {} {}", start.0, start.1);
-                    text.push_str(&written(&screens.take_events()));
+                    play(&mut screens, &mut random, kind, start);
+                    let events = written(&screens.take_events());
+                    writeln!(file, "case {seed} {kind} {} {}", start.0, start.1).unwrap();
+                    file.write_all(events.as_bytes()).unwrap();
                 }
-                std::fs::write(folder.join(format!("pane-{pane}.txt")), text).unwrap();
-                size
             })
         })
         .collect();
-    for pane in panes {
-        pane.join().unwrap();
-    }
+    let failed = panes
+        .into_iter()
+        .map(JoinHandle::join)
+        .filter(Result::is_err)
+        .count();
+    assert_eq!(failed, 0, "panes stopped early");
 }

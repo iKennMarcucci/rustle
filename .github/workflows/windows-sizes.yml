@@ -11,13 +11,17 @@ jobs:
   record:
     name: record what the console host does
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [100000, 200000]
     defaults:
       run:
         shell: bash
     env:
-      RUSTLE_RECORDINGS: target/recordings
-      RUSTLE_CASES: 60
+      RUSTLE_CASES: 150
+      RUSTLE_SEED: ${{ matrix.seed }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -33,6 +37,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
-          name: recordings
+          name: recordings-${{ matrix.seed }}
           path: target/recordings
           retention-days: 3
