@@ -1,6 +1,7 @@
 mod desktop;
 mod guard;
 mod hands;
+mod install;
 mod keyboard;
 mod live;
 mod measure;
@@ -75,7 +76,9 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["panes", program, folder] => panes::check(Path::new(program), Path::new(folder)),
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),
         ["keyboard", program] => typing::check(Path::new(program)),
-        _ => Err(USAGE.to_string()),
+        ["install", part @ ..] => install::run(part),
+        ["ordinary-user", folder, suite @ ..] => install::account::run(Path::new(folder), suite),
+        _ => Err(format!("{USAGE}\n{}", install::USAGE)),
     }
 }
 

@@ -171,17 +171,26 @@ impl Shown {
     /// # Returns
     /// The window, or `None` while there is none.
     pub fn find(process: u32, title: &str) -> Option<Self> {
+        Self::all(process)
+            .into_iter()
+            .find(|window| window.title() == title)
+    }
+
+    /// Lists the visible windows of a process.
+    ///
+    /// # Arguments
+    /// * `process` - The process id.
+    ///
+    /// # Returns
+    /// The windows, the topmost first.
+    pub fn all(process: u32) -> Vec<Self> {
         let mut search = Search {
             process,
             found: Vec::new(),
         };
         let address = LPARAM(&raw mut search as isize);
-        unsafe { EnumWindows(Some(collect), address) }.ok()?;
-        search
-            .found
-            .into_iter()
-            .map(Shown)
-            .find(|window| window.title() == title)
+        let _ = unsafe { EnumWindows(Some(collect), address) };
+        search.found.into_iter().map(Shown).collect()
     }
 
     /// Gives the window's handle for other calls to Windows.

@@ -86,6 +86,10 @@ Name: "{autodesktop}\{#Name}"; Filename: "{app}\rustle.exe"; Tasks: desktopicon
 
 #ifndef TestCopy
 [Registry]
+Root: HKCU; Subkey: "{#Verbs}"; Tasks: openin; Flags: uninsdeletekeyifempty
+Root: HKCU; Subkey: "{#Verbs}\shell"; Tasks: openin; Flags: uninsdeletekeyifempty
+Root: HKCU; Subkey: "{#Verbs}\Background"; Tasks: openin; Flags: uninsdeletekeyifempty
+Root: HKCU; Subkey: "{#Verbs}\Background\shell"; Tasks: openin; Flags: uninsdeletekeyifempty
 Root: HKCU; Subkey: "{#Verbs}\shell\Rustle"; ValueType: string; ValueData: "{cm:OpenIn}"; Tasks: openin; Flags: uninsdeletekey
 Root: HKCU; Subkey: "{#Verbs}\shell\Rustle"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\rustle.exe"; Tasks: openin
 Root: HKCU; Subkey: "{#Verbs}\shell\Rustle\command"; ValueType: string; ValueData: """{app}\rustle.exe"" ""%V\."""; Tasks: openin
@@ -304,6 +308,10 @@ begin
     if Dropped('openin') then begin
       RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, '{#Verbs}\shell\Rustle');
       RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, '{#Verbs}\Background\shell\Rustle');
+      RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, '{#Verbs}\shell');
+      RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, '{#Verbs}\Background\shell');
+      RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, '{#Verbs}\Background');
+      RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, '{#Verbs}');
     end;
     SettlePath;
 #endif
