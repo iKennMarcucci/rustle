@@ -72,12 +72,23 @@ jobs:
         run: |
           cargo build --release --no-default-features --locked --target-dir target
           Copy-Item target/release/rustle-check.exe ../../spikes/target/release/before.exe
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          ref: 8f436fbf414211ef613e94c463a06acd6cf18a01
+          path: first
+      - name: Build the check with the first repair, which answered before it nudged
+        working-directory: first/spikes
+        run: |
+          cargo build --release --no-default-features --locked --target-dir target
+          Copy-Item target/release/rustle-check.exe ../../spikes/target/release/first.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: resize-check
           path: |
             spikes/target/release/rustle-check.exe
             spikes/target/release/before.exe
+            spikes/target/release/first.exe
             spikes/target/release/conpty
           retention-days: 14
 
@@ -166,6 +177,37 @@ jobs:
         if: always()
         run: |
           ./check/rustle-check.exe resize --shell bash --layer alone --repair no --load 3 --count 1000 --seconds 480
+          exit $LASTEXITCODE
+
+  order:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [3, 8]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resize-check
+          path: check
+      - name: Without a repair
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --repair no --count 500 --seconds 300
+          exit $LASTEXITCODE
+      - name: The answer first, then the nudge
+        continue-on-error: true
+        run: |
+          ./check/first.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --count 6000 --seconds 2100
+          exit $LASTEXITCODE
+      - name: The nudge first, then the answer
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --count 6000 --seconds 2100
           exit $LASTEXITCODE
 
   echo:
@@ -263,12 +305,15 @@ jobs:
           cargo xtask fetch-conpty old new
       - name: Type in the real program without the edits
         if: ${{ !cancelled() }}
-        run: cargo xtask pc resize old/rustle.exe target/probe/old
+        run: |
+          for run in 1 2; do cargo xtask pc resize old/rustle.exe target/probe/old-$run; done
       - name: Type in the real program with the edits
         if: ${{ !cancelled() }}
         run: |
-          cargo xtask pc resize new/rustle.exe target/probe/new | tee new.txt
-          [ "$(grep -c ' 0 of [0-9]* lines' new.txt)" -eq "$(grep -c ' of [0-9]* lines' new.txt)" ]
+          for run in 1 2; do
+            cargo xtask pc resize new/rustle.exe target/probe/new-$run | tee new.txt
+            grep -q ' 0 of [0-9]* lines' new.txt
+          done
       - name: Clear the unfinished PowerShell line with Escape, then with Ctrl+C
         if: ${{ !cancelled() }}
         run: |

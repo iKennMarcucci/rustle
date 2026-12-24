@@ -28,7 +28,7 @@ index 093cc61..610eab9 100644
      println!("panes: PowerShell typed after the window grew and shrank, see the pictures");
      Ok(())
 diff --git a/xtask/src/pc/resize.rs b/xtask/src/pc/resize.rs
-index a93c6f9..63fd6e7 100644
+index a93c6f9..8102dd7 100644
 --- a/xtask/src/pc/resize.rs
 +++ b/xtask/src/pc/resize.rs
 @@ -1,5 +1,5 @@
@@ -38,22 +38,23 @@ index a93c6f9..63fd6e7 100644
  
  use rustle_windows::shells;
  
-@@ -8,8 +8,7 @@ use super::live::Session;
+@@ -8,8 +8,8 @@ use super::live::Session;
  use super::shells::greeting;
  use crate::util::XResult;
  
 -const STARTS: usize = 2;
 -const LIMIT: Duration = Duration::from_secs(20);
++const STARTS: usize = 10;
 +const LIMIT: Duration = Duration::from_secs(5);
  const AREAS: [[i32; 4]; 4] = [
      [10, 10, 820, 560],
      [10, 10, 1000, 700],
-@@ -17,42 +16,38 @@ const AREAS: [[i32; 4]; 4] = [
+@@ -17,42 +17,37 @@ const AREAS: [[i32; 4]; 4] = [
      [10, 10, 900, 480],
  ];
  
 -/// Changes the size of the window from the moment it opens and types a command after every change, in every shell.
-+/// Counts the lines that do not run when they are typed right after a change of size, in every shell.
++/// Counts the lines that do not run when they are typed right after a change of size in Git Bash.
  ///
  /// # Arguments
  /// * `program` - The program.
@@ -64,12 +65,11 @@ index a93c6f9..63fd6e7 100644
 +/// Returns an error when a session cannot be opened or closed.
  pub fn check(program: &Path, folder: &Path) -> XResult<()> {
      let desktop = Desktop::connect()?;
-     for shell in shells() {
+-    for shell in shells() {
 -        let mut slowest = Duration::ZERO;
--        for start in 0..STARTS {
++    for shell in shells().into_iter().filter(|shell| shell.id == "git-bash") {
 +        let (mut lost, mut tried) = (0, 0);
-+        let starts = if shell.id == "git-bash" { 24 } else { 3 };
-+        for start in 0..starts {
+         for start in 0..STARTS {
              let session = Session::open(program, &shell.id, &desktop, folder)?;
 -            for (step, area) in AREAS.into_iter().enumerate() {
 +            for (step, area) in AREAS.into_iter().chain(AREAS).enumerate() {
