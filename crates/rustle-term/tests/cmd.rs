@@ -600,7 +600,8 @@ fn a_prompt_without_markers_leaves_a_plain_terminal_until_they_return() {
     term.feed(format!("%RUSTLE_R%\r\n{ready}{CLEAR}\r\n{}", prompt("C:\\")).as_bytes());
     assert!(term.settle(later(300)));
     answer(&mut term, 0);
-    assert_eq!(stored(&term), [(Some("prompt $G"), vec![], Some(0))]);
+    let typed = vec!["", ">echo a", "a", "", ">%RUSTLE_R%"];
+    assert_eq!(stored(&term), [(Some("prompt $G"), typed, Some(0))]);
 }
 
 #[test]

@@ -548,12 +548,16 @@ impl BlockEngine {
         }
     }
 
-    /// Handles the integration's ready marker: startup output becomes a background block.
+    /// Handles the integration's ready marker: rows before it are startup output, or belong to the command that runs in cmd.
     ///
     /// # Arguments
     /// * `term` - The terminal.
     /// * `parser` - The parser.
     fn ready<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
+        if self.phase == Phase::Running && self.is_cmd() {
+            let lines = self.take_all(term, parser);
+            self.target().extend(lines);
+        }
         if self.phase != Phase::Starting {
             return;
         }

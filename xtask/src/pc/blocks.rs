@@ -48,7 +48,7 @@ struct Step {
     shows: Vec<String>,
 }
 
-const CODES: [(&str, i32, &[&str]); 24] = [
+const CODES: [(&str, i32, &[&str]); 25] = [
     ("cmd /c exit 0", 0, &[]),
     ("Get-Item nofile -ErrorAction Ignore", 1, &[]),
     ("cmd /c exit 3", 3, &[]),
@@ -73,6 +73,11 @@ const CODES: [(&str, i32, &[&str]); 24] = [
     ("cmd /c exit -1", -1, &[]),
     ("git --version", 0, &["git version"]),
     ("git nosuch", 1, &["nosuch"]),
+    (
+        "\"unset: [$env:NoDefaultCurrentDirectoryInExePath]\"",
+        0,
+        &["unset: []"],
+    ),
 ];
 
 const DAILY: [(&str, i32, &[&str]); 9] = [
