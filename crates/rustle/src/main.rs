@@ -239,8 +239,11 @@ fn bring_forward(cx: &mut App, opening: Opening, answer: &Sender<()>) {
         return;
     };
     let taken = main.update(cx, |workspace, window, cx| {
-        window.activate_window();
-        workspace.open_for_later_copy(opening, window, cx)
+        let taken = workspace.open_for_later_copy(opening, window, cx);
+        if taken {
+            window.activate_window();
+        }
+        taken
     });
     if taken.unwrap_or(false) {
         answer.send(()).ok();
