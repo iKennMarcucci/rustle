@@ -6,8 +6,9 @@ use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, spacing, terminal_font};
 use rustle_core::secret::Secret;
-use rustle_macos::{Dialog, DialogAnswer, ReleaseFailure};
-use rustle_remote::{Action, AskNote, Phase, SecretKind};
+use rustle_remote::{
+    Action, AskNote, ConnectionId, Dialog, DialogAnswer, Phase, ReleaseFailure, SecretKind,
+};
 use rustle_ui::button::{Button, ButtonVariant};
 use rustle_ui::input::TextInput;
 use rustle_ui::overlay::Modal;
@@ -193,7 +194,7 @@ impl Workspace {
     /// * `cx` - The view's context.
     pub(super) fn dialog_closed(
         &mut self,
-        connection: rustle_macos::ConnectionId,
+        connection: ConnectionId,
         id: u64,
         window: &mut Window,
         cx: &mut Context<Self>,

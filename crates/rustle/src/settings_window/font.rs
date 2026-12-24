@@ -16,6 +16,7 @@ use rustle_ui::state::{ToHsla, UiExt, play_click};
 use rustle_ui::switch::Switch;
 
 use super::SettingsView;
+use crate::platform;
 use crate::settings::SettingsCenter;
 use crate::terminal::{FontSample, SampleSpan, TerminalSettings};
 
@@ -93,7 +94,7 @@ impl SettingsView {
         search.read(cx).focus_handle(cx).focus(window, cx);
         self.font_menu = Some(FontMenu {
             search,
-            families: offered_families(rustle_macos::monospaced_families()),
+            families: offered_families(platform::monospaced_families()),
             query: String::new(),
             _subscription: subscription,
         });
@@ -158,7 +159,9 @@ impl SettingsView {
                 .control(picker)
                 .into_any_element(),
             SettingRow::new(cx.tr(Text::FontSizeLabel))
-                .description(cx.tr(Text::FontSizeDescription))
+                .when_some(SettingsCenter::font_size_shortcuts(cx), |row, text| {
+                    row.description(text)
+                })
                 .control(
                     Slider::new("settings-font-size", font.size, SIZE_RANGE)
                         .label(cx.tr(Text::FontSizeLabel))

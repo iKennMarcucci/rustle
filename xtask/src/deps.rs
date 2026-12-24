@@ -1,9 +1,14 @@
+mod seams;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
 use crate::util::{XResult, cargo, output, workspace_root};
 
+const TARGETS: [&str; 2] = [MACOS_TARGET, WINDOWS_TARGET];
+const MACOS_TARGET: &str = "aarch64-apple-darwin";
+const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 const DOMAIN: &[(&str, &[&str])] = &[
     ("rustle-core", &[]),
     ("rustle-term", &["rustle-core"]),
@@ -22,7 +27,14 @@ const ADAPTERS: &[&str] = &[
     "rustle-pty",
     "rustle-store",
     "rustle-macos",
+    "rustle-windows",
     "rustle-config",
+];
+const HELPER: &str = "rustle-helper";
+const HELPER_ALLOWED: &[&str] = &["rustle-core", "rustle-remote", "rustle-windows"];
+const FOREIGN: [(&str, &str); 2] = [
+    (MACOS_TARGET, "rustle-windows"),
+    (WINDOWS_TARGET, "rustle-macos"),
 ];
 const TOML_ADAPTER: &str = "rustle-config";
 const TOML_CRATE: &str = "toml_edit";
@@ -39,7 +51,10 @@ const PLATFORM_PREFIXES: &[&str] = &[
     "metal",
     "rusqlite",
     "libsqlite3-sys",
+    "windows",
+    "miow",
 ];
+const TERMINAL_ENGINE: &str = "alacritty_terminal";
 
 struct Graph {
     names: BTreeMap<String, String>,
@@ -130,7 +145,7 @@ impl Graph {
             .collect()
     }
 
-    /// Returns the names of every package transitively reachable from a member.
+    /// Returns the names of every package transitively reachable from a member, not looking inside the terminal engine.
     ///
     /// # Arguments
     /// * `member` - Name of the workspace crate.
@@ -144,10 +159,11 @@ impl Graph {
         while let Some(id) = stack.pop() {
             for dep in self.edges.get(&id).into_iter().flatten() {
                 if seen.insert(dep.clone()) {
-                    if let Some(name) = self.names.get(dep) {
-                        names.insert(name.clone());
+                    let name = self.names.get(dep);
+                    names.extend(name.cloned());
+                    if name.is_none_or(|name| name != TERMINAL_ENGINE) {
+                        stack.push(dep.clone());
                     }
-                    stack.push(dep.clone());
                 }
             }
         }
@@ -155,29 +171,17 @@ impl Graph {
     }
 }
 
-/// Verifies that workspace crates respect the hexagonal dependency rules.
+/// Verifies on each system that workspace crates respect the hexagonal rules, and that platform code stays in its files.
 ///
 /// # Errors
 /// Returns an error listing every violated rule.
 pub fn check() -> XResult<()> {
-    let raw = output(
-        cargo()
-            .current_dir(workspace_root())
-            .args(["metadata", "--format-version", "1"])
-            .args(["--filter-platform", "aarch64-apple-darwin"]),
-    )?;
-    let metadata: Value =
-        serde_json::from_str(&raw).map_err(|error| format!("invalid metadata: {error}"))?;
-    let graph = Graph::from_metadata(&metadata)?;
-    let mut violations = Vec::new();
-    for (name, allowed) in DOMAIN {
-        check_domain(&graph, name, allowed, &mut violations);
+    let mut violations = seams::violations()?;
+    for target in TARGETS {
+        let mut found = Vec::new();
+        check_target(target, &mut found)?;
+        violations.extend(found.iter().map(|text| format!("[{target}] {text}")));
     }
-    for name in ADAPTERS {
-        check_adapter(&graph, name, &mut violations);
-    }
-    check_ui(&graph, &mut violations);
-    check_toml(&graph, &mut violations);
     if violations.is_empty() {
         println!("dependency rules: ok");
         return Ok(());
@@ -186,6 +190,41 @@ pub fn check() -> XResult<()> {
         eprintln!("  {violation}");
     }
     Err(format!("{} dependency rule violation(s)", violations.len()))
+}
+
+/// Checks the dependency graph of one target.
+///
+/// # Arguments
+/// * `target` - The target triple.
+/// * `violations` - Collector for rule violations.
+///
+/// # Errors
+/// Returns an error when cargo cannot describe the graph.
+fn check_target(target: &str, violations: &mut Vec<String>) -> XResult<()> {
+    let raw = output(
+        cargo()
+            .current_dir(workspace_root())
+            .args(["metadata", "--format-version", "1"])
+            .args(["--filter-platform", target]),
+    )?;
+    let metadata: Value =
+        serde_json::from_str(&raw).map_err(|error| format!("invalid metadata: {error}"))?;
+    let graph = Graph::from_metadata(&metadata)?;
+    for (name, allowed) in DOMAIN {
+        check_domain(&graph, name, allowed, violations);
+    }
+    for name in ADAPTERS {
+        check_adapter(&graph, name, violations);
+    }
+    check_helper(&graph, violations);
+    check_ui(&graph, violations);
+    check_toml(&graph, violations);
+    for (_, name) in FOREIGN.iter().filter(|(foreign, _)| *foreign == target) {
+        for dep in graph.direct(name) {
+            violations.push(format!("{name}: must be empty here but depends on {dep}"));
+        }
+    }
+    Ok(())
 }
 
 /// Checks that a domain crate only uses allowed workspace crates and no platform crates.
@@ -227,6 +266,24 @@ fn check_adapter(graph: &Graph, name: &str, violations: &mut Vec<String>) {
     for dep in graph.closure(name) {
         if dep.starts_with("gpui") {
             violations.push(format!("{name}: adapter must not pull {dep}"));
+        }
+    }
+}
+
+/// Checks that the helper program stays small: no GPUI and only the crates it needs.
+///
+/// # Arguments
+/// * `graph` - The workspace dependency graph.
+/// * `violations` - Collector for rule violations.
+fn check_helper(graph: &Graph, violations: &mut Vec<String>) {
+    for dep in graph.direct_members(HELPER) {
+        if !HELPER_ALLOWED.contains(&dep.as_str()) {
+            violations.push(format!("{HELPER}: helper must not depend on {dep}"));
+        }
+    }
+    for dep in graph.closure(HELPER) {
+        if dep.starts_with("gpui") {
+            violations.push(format!("{HELPER}: helper must not pull {dep}"));
         }
     }
 }

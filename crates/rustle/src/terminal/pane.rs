@@ -15,14 +15,14 @@ use gpui::{
 use rustle_alias::aliases_path;
 use rustle_core::i18n::Text;
 use rustle_core::metrics::{font_size, radius, spacing};
+use rustle_core::path_style;
 use rustle_core::ports::SystemPreferences;
 use rustle_core::settings::CursorStyle;
 use rustle_core::shell::{MarkerKind, ShellMarker};
 use rustle_core::theme::Theme;
 use rustle_editor::complete::{Commands, Kind};
 use rustle_editor::{Motion, byte_to_utf16, utf16_to_byte, width};
-use rustle_macos::MacSystemPreferences;
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec, home_dir, login_argv0, user_shell};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec, login_argv0};
 use rustle_session::recordable;
 use rustle_shell::{
     CommandIndex, Delivery, LaunchRequest, ShellKind, ShellMetadata, deliver, launch, run_file,
@@ -42,15 +42,19 @@ use rustle_ui::state::{ToHsla, UiExt, UiState};
 use crate::HOOK_VARIABLES;
 use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
+use crate::logs;
+use crate::platform::{PLATFORM, Preferences, app_dirs, home_dir, login_shell};
 use crate::remote::connection::ConnectionHandle;
+use crate::trace;
 
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
 use super::element::TerminalElement;
 use super::generators;
-use super::keys::{EditKey, editor_key, modifiers, terminal_key};
+use super::keys::{EditKey, editor_key, modifiers, pressed_key};
 use super::metrics::{FrameStats, PaneLayout};
-use super::shell::{install_integration, nonce, read_history, state_root, write_run_file};
+use super::open::open_link;
+use super::shell::{install_integration, nonce, read_history, write_run_file};
 use super::wake::{self, Wake};
 use super::{
     ClearBuffer, ScrollPageDown, ScrollPageUp, ScrollToBottom, ScrollToTop, TerminalSettings,
@@ -234,12 +238,12 @@ fn kind_icon(kind: Kind) -> Icon {
 ///
 /// # Arguments
 /// * `label` - The shown label.
-/// * `query` - The typed word; for paths only the part after the last `/` matches file names.
+/// * `query` - The typed word; for paths only the part after the last separator matches file names.
 ///
 /// # Returns
 /// The matched byte length, or `None`.
 fn matched(label: &str, query: &str) -> Option<usize> {
-    let name = query.rsplit('/').next().unwrap_or(query);
+    let (_, name) = path_style::split(PLATFORM, query);
     [query, name]
         .into_iter()
         .find(|part| {
@@ -273,7 +277,7 @@ pub fn palette(theme: &Theme) -> Palette {
 /// # Returns
 /// `<region locale>.UTF-8` when the system has it, else `en_US.UTF-8`.
 pub(crate) fn default_locale() -> String {
-    MacSystemPreferences
+    Preferences
         .locale_identifier()
         .map(|identifier| format!("{identifier}.UTF-8"))
         .filter(|locale| Path::new("/usr/share/locale").join(locale).exists())
@@ -346,6 +350,24 @@ impl Channel {
             Channel::Run(run) => run.resize(size),
             Channel::Remote(remote) => remote.resize(size),
         }
+    }
+}
+
+impl ResizeState {
+    /// Resizes the grid and the program's terminal, and records it in the frame trace.
+    ///
+    /// # Arguments
+    /// * `size` - The new grid size.
+    /// * `terminal` - The grid.
+    /// * `channel` - The program, once it runs.
+    fn apply(&mut self, size: GridSize, terminal: &SharedTerminal, channel: Option<&Channel>) {
+        terminal.lock().resize(size);
+        if let Some(channel) = channel {
+            channel.resize(size);
+        }
+        trace::frame(format_args!("resize {}x{}", size.columns, size.rows));
+        self.applied = Some(size);
+        self.applied_at = Some(Instant::now());
     }
 }
 
@@ -481,10 +503,7 @@ impl TerminalPane {
                 this.focus_changed(focused, cx);
             }),
         ];
-        let shell = user_shell()
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "sh".to_string());
+        let shell = login_shell().name;
         let mut pane = Self {
             terminal,
             channel: None,
@@ -542,7 +561,7 @@ impl TerminalPane {
         if reported.is_empty() {
             self.start_cwd.clone()
         } else {
-            Some(PathBuf::from(reported))
+            Some(PathBuf::from(path_style::native(PLATFORM, &reported)))
         }
     }
 
@@ -918,9 +937,7 @@ impl TerminalPane {
         self.layout = Some(layout);
         let size = layout.grid_size();
         if self.status == PaneStatus::Starting && self.channel.is_none() {
-            self.terminal.lock().resize(size);
-            self.resize.applied = Some(size);
-            self.resize.applied_at = Some(Instant::now());
+            self.resize.apply(size, &self.terminal, None);
             self.spawn(size, cx);
             return;
         }
@@ -978,15 +995,10 @@ impl TerminalPane {
 
     /// Resizes the terminal grid and the PTY to the pending size.
     fn apply_pending_resize(&mut self) {
-        let Some(size) = self.resize.pending.take() else {
-            return;
-        };
-        self.terminal.lock().resize(size);
-        if let Some(channel) = &self.channel {
-            channel.resize(size);
+        if let Some(size) = self.resize.pending.take() {
+            self.resize
+                .apply(size, &self.terminal, self.channel.as_ref());
         }
-        self.resize.applied = Some(size);
-        self.resize.applied_at = Some(Instant::now());
     }
 
     /// Starts the login shell and the task that turns PTY output into redraws.
@@ -995,7 +1007,7 @@ impl TerminalPane {
     /// * `size` - The initial grid size.
     /// * `cx` - The pane's context.
     fn spawn(&mut self, size: GridSize, cx: &mut Context<Self>) {
-        let shell = user_shell();
+        let shell = login_shell();
         let cwd = self
             .start_cwd
             .clone()
@@ -1004,9 +1016,9 @@ impl TerminalPane {
         let mut env = session_env();
         env.push(("PWD".to_string(), cwd.to_string_lossy().into_owned()));
         let mut spec = SpawnSpec {
-            argv0: Some(login_argv0(&shell)),
-            program: shell,
-            args: Vec::new(),
+            argv0: Some(login_argv0(&shell.program)),
+            program: shell.program,
+            args: shell.args,
             cwd,
             env,
             env_remove: REMOVED_ENV
@@ -1046,7 +1058,10 @@ impl TerminalPane {
                 self.command.shell_started();
                 self.arm_grace(CommandLine::startup_grace(), cx);
             }
-            Err(_) => self.status = PaneStatus::Failed,
+            Err(error) => {
+                logs::note(format_args!("a shell could not start: {error}"));
+                self.status = PaneStatus::Failed;
+            }
         }
         cx.emit(PaneEvent::StatusChanged);
         self.io = Some(cx.spawn(async move |this, cx| {
@@ -1075,13 +1090,13 @@ impl TerminalPane {
     /// # Arguments
     /// * `spec` - The spawn spec, changed in place.
     fn integrate(&mut self, spec: &mut SpawnSpec) {
-        let (Ok(folder), Ok(nonce)) = (install_integration(&state_root()), nonce()) else {
+        let (Ok(folder), Ok(nonce)) = (install_integration(&app_dirs().state), nonce()) else {
             return;
         };
         let zdotdir = std::env::var("ZDOTDIR")
             .ok()
             .filter(|value| !value.is_empty());
-        let aliases = aliases_path(&home_dir());
+        let aliases = aliases_path(&app_dirs().settings_home);
         let launch = launch(LaunchRequest {
             program: &spec.program,
             integration_dir: &folder,
@@ -1185,6 +1200,7 @@ impl TerminalPane {
                 }
                 MarkerKind::CommandStart | MarkerKind::LateStart => self.command.command_started(),
                 MarkerKind::EditorReady => {
+                    trace::start("prompt");
                     self.command.editor_ready();
                     ready = true;
                     rescan = true;
@@ -1448,6 +1464,7 @@ impl TerminalPane {
     /// * `event` - The key event.
     /// * `cx` - The pane's context.
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        trace::frame("key");
         self.restart_blink(cx);
         if self.editor_active() {
             if self.command.input().marked().is_some() {
@@ -1463,7 +1480,7 @@ impl TerminalPane {
         if self.ime.is_some() {
             return;
         }
-        let Some((key, held)) = terminal_key(&event.keystroke) else {
+        let Some((key, held)) = pressed_key(event) else {
             return;
         };
         let bytes = self.terminal.lock().encode_key(key, held);
@@ -1714,7 +1731,7 @@ impl TerminalPane {
         }
         let (bytes, file) = match deliver(text, self.command.kind()) {
             Delivery::Keys(bytes) => (bytes, None),
-            Delivery::File(body) => match write_run_file(&state_root(), &body) {
+            Delivery::File(body) => match write_run_file(&app_dirs().state, &body) {
                 Ok(path) => (run_file(&path.to_string_lossy()), Some(path)),
                 Err(_) => return false,
             },
@@ -2159,7 +2176,7 @@ impl TerminalPane {
         if button == TermButton::Left && event.modifiers.platform {
             let link = self.terminal.lock().link_at(cell);
             if let Some(link) = link {
-                cx.open_url(&link.target);
+                open_link(&link.target, cx);
                 return;
             }
         }
@@ -2204,7 +2221,7 @@ impl TerminalPane {
             && event.modifiers.platform
             && let Some(link) = &link
         {
-            cx.open_url(link.target());
+            open_link(link.target(), cx);
             return;
         }
         let screen = self.view.screen_row(&self.terminal.lock(), cell.row);
@@ -3121,7 +3138,7 @@ impl TerminalPane {
                 let copy_target = target.clone();
                 vec![
                     MenuEntry::Action(
-                        MenuAction::new(cx.tr(Text::OpenLink), move |_, cx| cx.open_url(&target))
+                        MenuAction::new(cx.tr(Text::OpenLink), move |_, cx| open_link(&target, cx))
                             .icon(Icon::ChevronRight),
                     ),
                     MenuEntry::Action(
@@ -3211,5 +3228,49 @@ impl Render for TerminalPane {
             .children(toggle)
             .children(banner)
             .children(menu)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustle_core::theme::Appearance;
+
+    use super::*;
+
+    #[test]
+    fn every_applied_size_reaches_the_grid_and_the_frame_trace() {
+        if std::env::var_os(trace::FRAMES_VARIABLE).is_some() {
+            let palette = palette(&Theme::builtin(Appearance::Dark));
+            let terminal = SharedTerminal::new(Terminal::new(INITIAL_GRID, palette, 0));
+            let mut resize = ResizeState::default();
+            for columns in [100, 120] {
+                let size = GridSize {
+                    columns,
+                    ..INITIAL_GRID
+                };
+                resize.apply(size, &terminal, None);
+                assert_eq!(terminal.lock().size(), size);
+                assert_eq!(resize.applied, Some(size));
+            }
+            return;
+        }
+        let path = std::env::temp_dir().join(format!("rustle-resizes-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "terminal::pane::tests::every_applied_size_reaches_the_grid_and_the_frame_trace",
+            ])
+            .env(trace::FRAMES_VARIABLE, &path)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let events: Vec<&str> = text
+            .lines()
+            .filter_map(|line| Some(line.split_once(' ')?.1))
+            .collect();
+        assert_eq!(events, ["resize 100x24", "resize 120x24"]);
+        std::fs::remove_file(&path).unwrap();
     }
 }

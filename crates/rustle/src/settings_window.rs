@@ -6,8 +6,7 @@ mod theme_editor;
 mod themes;
 mod updates;
 
-use std::fs::DirBuilder;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs;
 use std::path::Path;
 
 use gpui::{
@@ -20,9 +19,9 @@ use rustle_core::config::{ConfigFile, StoredTheme};
 use rustle_core::config_text::{file_name, file_problem};
 use rustle_core::i18n::{Language, LanguagePreference, Text};
 use rustle_core::metrics::{font_size, font_weight, spacing};
+use rustle_core::path_style;
 use rustle_core::settings::{CursorStyle, SettingChange};
 use rustle_core::theme::{Appearance, ThemeMode};
-use rustle_pty::home_dir;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
 use rustle_ui::icon::Icon;
 use rustle_ui::layout::{Banner, BannerTone, ScrollArea, SettingRow};
@@ -35,7 +34,8 @@ use rustle_ui::switch::Switch;
 use crate::actions::{
     ClosePane, CloseWindow, Minimize, ResetAllData, use_click_sound, use_language, use_mode,
 };
-use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area, traffic_light_position};
+use crate::chrome::{TITLEBAR_HEIGHT, drag_area, traffic_light_position};
+use crate::platform::{PLATFORM, TITLE_INSETS, home_dir};
 use crate::settings::SettingsCenter;
 use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
@@ -46,7 +46,6 @@ actions!(settings_window, [NextControl, PreviousControl]);
 
 const NAV_WIDTH: f32 = 188.0;
 const CONTENT_MAX_WIDTH: f32 = 560.0;
-const FOLDER_MODE: u32 = 0o755;
 
 #[derive(Default)]
 struct SettingsWindow(Option<WindowHandle<SettingsView>>);
@@ -245,12 +244,7 @@ fn ask_reset(settings_active: bool, cx: &mut App) {
 /// * `folder` - The folder.
 /// * `cx` - Application context.
 fn reveal_folder(folder: &Path, cx: &mut App) {
-    if DirBuilder::new()
-        .recursive(true)
-        .mode(FOLDER_MODE)
-        .create(folder)
-        .is_ok()
-    {
+    if fs::create_dir_all(folder).is_ok() {
         cx.reveal_path(folder);
     }
 }
@@ -295,10 +289,11 @@ fn cursor_choice(
 /// # Returns
 /// The path for display.
 fn tilde(path: &Path) -> String {
-    match path.strip_prefix(home_dir()) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
-    }
+    path_style::shorten_home(
+        PLATFORM,
+        &path.to_string_lossy(),
+        &home_dir().to_string_lossy(),
+    )
 }
 
 pub struct SettingsView {
@@ -410,8 +405,8 @@ impl SettingsView {
             .flex_none()
             .items_center()
             .h(px(TITLEBAR_HEIGHT))
-            .pl(px(TRAFFIC_LIGHTS_WIDTH))
-            .pr(px(spacing::S16))
+            .pl(px(TITLE_INSETS.left))
+            .pr(px(spacing::S16 + TITLE_INSETS.right))
             .border_b_1()
             .border_color(theme.border.subtle.hsla())
             .child(

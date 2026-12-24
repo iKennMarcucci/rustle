@@ -1,37 +1,15 @@
-use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use rustle_core::shell::{NONCE_BYTES, encode_hex};
-use rustle_pty::home_dir;
 use rustle_shell::{INTEGRATION_FILES, ShellKind, parse_history};
 
-const STATE_DIR: &str = "Library/Application Support/io.github.ikennmarcucci.Rustle";
+use crate::platform::{create_private_file, create_private_folder, random_bytes};
+
 const SHELL_DIR: &str = "shell";
 const RUN_DIR: &str = "run";
-const PRIVATE_DIR: u32 = 0o700;
-const PRIVATE_FILE: u32 = 0o600;
 const HISTORY_TAIL: u64 = 4 * 1024 * 1024;
-
-/// Returns the folder that holds Rustle's own files.
-///
-/// # Returns
-/// `~/Library/Application Support/<bundle id>`.
-pub fn state_root() -> PathBuf {
-    state_root_in(&home_dir())
-}
-
-/// Returns the folder that holds Rustle's own files under a home folder.
-///
-/// # Arguments
-/// * `home` - The home folder.
-///
-/// # Returns
-/// `<home>/Library/Application Support/<bundle id>`.
-pub fn state_root_in(home: &Path) -> PathBuf {
-    home.join(STATE_DIR)
-}
 
 /// Writes the shell integration scripts under the state root, replacing only those that changed.
 ///
@@ -68,11 +46,9 @@ pub fn install_integration(root: &Path) -> io::Result<PathBuf> {
 /// 32 lowercase hex characters.
 ///
 /// # Errors
-/// Returns the I/O error when `/dev/urandom` cannot be read.
+/// Returns the I/O error when the source cannot be read.
 pub fn nonce() -> io::Result<String> {
-    let mut bytes = [0u8; NONCE_BYTES];
-    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(encode_hex(&bytes))
+    random_bytes::<NONCE_BYTES>().map(|bytes| encode_hex(&bytes))
 }
 
 /// Saves a long submission where only the user can read it, for the shell to run and delete.
@@ -82,24 +58,15 @@ pub fn nonce() -> io::Result<String> {
 /// * `text` - The submitted text.
 ///
 /// # Returns
-/// The path of the new `0600` file inside the `0700` run folder.
+/// The path of the new private file inside the private run folder.
 ///
 /// # Errors
 /// Returns the I/O error when the folder or the file cannot be written.
 pub fn write_run_file(root: &Path, text: &str) -> io::Result<PathBuf> {
     let folder = root.join(RUN_DIR);
-    DirBuilder::new()
-        .recursive(true)
-        .mode(PRIVATE_DIR)
-        .create(&folder)?;
-    fs::set_permissions(&folder, Permissions::from_mode(PRIVATE_DIR))?;
+    create_private_folder(&folder)?;
     let path = folder.join(nonce()?);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(PRIVATE_FILE)
-        .open(&path)?;
-    file.write_all(text.as_bytes())?;
+    create_private_file(&path)?.write_all(text.as_bytes())?;
     Ok(path)
 }
 
@@ -150,6 +117,9 @@ fn entry_boundary(bytes: &[u8]) -> &[u8] {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod unix_tests;
+
     use super::*;
 
     #[test]
@@ -201,19 +171,6 @@ mod tests {
         );
         assert!(read_history(ShellKind::Bash, &root).is_empty());
         assert!(read_history(ShellKind::Bash, &root.join("missing")).is_empty());
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn run_files_are_private_and_unique() {
-        let root = std::env::temp_dir().join(format!("rustle-run-{}", std::process::id()));
-        let first = write_run_file(&root, "echo 'a'\n").unwrap();
-        let second = write_run_file(&root, "b").unwrap();
-        assert_ne!(first, second);
-        assert_eq!(fs::read_to_string(&first).unwrap(), "echo 'a'\n");
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&first), PRIVATE_FILE);
-        assert_eq!(mode(first.parent().unwrap()), PRIVATE_DIR);
         fs::remove_dir_all(&root).unwrap();
     }
 }

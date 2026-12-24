@@ -808,14 +808,14 @@ impl Workspace {
                         window.dispatch_action(Box::new(NewSession), cx)
                     })
                     .icon(Icon::Terminal)
-                    .shortcut("⌘T"),
+                    .shortcut(SettingsCenter::shortcut_label(cx, "session.new")),
                 ),
                 MenuEntry::Action(
                     MenuAction::new(cx.tr(Text::NewIncognitoSession), |window, cx| {
                         window.dispatch_action(Box::new(NewIncognitoSession), cx)
                     })
                     .icon(Icon::Incognito)
-                    .shortcut("⇧⌘N"),
+                    .shortcut(SettingsCenter::shortcut_label(cx, "session.new_incognito")),
                 ),
             ];
             overlays.push(

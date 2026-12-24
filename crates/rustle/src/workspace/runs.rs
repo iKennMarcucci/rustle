@@ -16,7 +16,6 @@ use rustle_jobs::{
     After, Budget, Job, JobStore, JobUid, Mode, NewRun, Outcome, RunStatus, RunSummary, RunUid,
     State, Trigger, resolve,
 };
-use rustle_pty::home_dir;
 use rustle_session::PaneTree;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::Icon;
@@ -28,14 +27,15 @@ use super::jobs::JobChange;
 use super::play::PlayDialog;
 use super::{Session, Workspace};
 use crate::jobs::center::JobCenter;
-use crate::jobs::environment::{EnvCache, EnvSource, job_env, step_shell};
+use crate::jobs::environment::{EnvCache, job_env, step_shell};
 use crate::jobs::live::{NoticeReceiver, fit_frame, notices};
 use crate::jobs::runner::{DEFAULT_SIZE, RunHandle, RunNotice, RunSpec, Timings};
 use crate::jobs::secrets::{
     ReadFailure, SecretChanges, needed_secrets, on_keychain, read_secrets, write_secrets,
 };
 use crate::limits::run_retention;
-use crate::recorder::{Recorder, now_ms, random_bytes};
+use crate::platform::{app_dirs, base_environment, home_dir, random_bytes};
+use crate::recorder::{Recorder, now_ms};
 use crate::remote::center::SecretChange;
 use crate::terminal::{TerminalPane, palette};
 
@@ -797,14 +797,14 @@ impl Workspace {
                     let login = env
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .get(&EnvSource::current(), Instant::now());
+                        .get(&base_environment(), Instant::now());
                     let cwd = PathBuf::from(&resolved.cwd);
                     RunSpec {
                         env: job_env(&login, &name, &cwd, &resolved.env),
                         steps: resolved.steps,
                         shell: step_shell(),
                         cwd,
-                        aliases: aliases_path(&home),
+                        aliases: aliases_path(&app_dirs().settings_home),
                         notice: (!login.captured).then_some(notice),
                         size,
                         palette,

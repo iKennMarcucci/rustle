@@ -11,7 +11,6 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 rustle-editor.workspace = true
-rustle-store.workspace = true
 
 [lints]
 workspace = true

@@ -1,18 +1,22 @@
 use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use rustle_core::secret::Secret;
-use rustle_remote::{
-    MAX_REPLY_BYTES, PROMPT_KIND_VARIABLE, PromptKind, Reply, Request, SOCKET_VARIABLE,
-    TOKEN_VARIABLE, Token, decode_reply, encode_request, frame_length,
+
+use crate::askpass::PromptKind;
+use crate::wire::{
+    MAX_REPLY_BYTES, PROMPT_KIND_VARIABLE, Reply, Request, SOCKET_VARIABLE, TOKEN_VARIABLE, Token,
+    decode_reply, encode_request, frame_length,
 };
 
 /// Answers ssh's askpass call through the running app when both helper variables are set.
 ///
+/// # Arguments
+/// * `connect` - Opens the app's askpass address.
+///
 /// # Returns
 /// The exit status to end with, `None` when this process is not a helper.
-pub fn run_askpass_helper() -> Option<i32> {
+pub fn run_helper<S: Read + Write>(connect: impl FnOnce(&Path) -> io::Result<S>) -> Option<i32> {
     let socket = std::env::var_os(SOCKET_VARIABLE).filter(|value| !value.is_empty())?;
     let token = std::env::var_os(TOKEN_VARIABLE).filter(|value| !value.is_empty())?;
     let prompt = std::env::args_os()
@@ -28,7 +32,8 @@ pub fn run_askpass_helper() -> Option<i32> {
         kind,
         prompt,
     };
-    Some(match ask(Path::new(&socket), &request) {
+    let reply = connect(Path::new(&socket)).and_then(|mut stream| ask(&mut stream, &request));
+    Some(match reply {
         Ok(Reply::Answer(secret)) => print_answer(&secret),
         Ok(Reply::Cancel) | Err(_) => 1,
     })
@@ -37,7 +42,7 @@ pub fn run_askpass_helper() -> Option<i32> {
 /// Sends one request to the app and waits, with no deadline, for its reply.
 ///
 /// # Arguments
-/// * `socket` - The app's askpass socket.
+/// * `stream` - The connection to the app.
 /// * `request` - Token, kind and prompt.
 ///
 /// # Returns
@@ -45,8 +50,7 @@ pub fn run_askpass_helper() -> Option<i32> {
 ///
 /// # Errors
 /// The I/O error, or `InvalidData` for a reply that does not decode.
-pub fn ask(socket: &Path, request: &Request) -> io::Result<Reply> {
-    let mut stream = UnixStream::connect(socket)?;
+pub fn ask(stream: &mut (impl Read + Write), request: &Request) -> io::Result<Reply> {
     stream.write_all(&encode_request(request))?;
     let mut header = [0u8; 4];
     stream.read_exact(&mut header)?;

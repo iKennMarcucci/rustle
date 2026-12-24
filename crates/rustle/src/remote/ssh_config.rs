@@ -3,10 +3,11 @@ use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-use rustle_pty::home_dir;
+use rustle_core::path_style;
 use rustle_remote::{ConfigFs, ConfigHost, ConfigHosts, ConfigRead, read_config};
 
 use crate::SSH_CONFIG_VARIABLE;
+use crate::platform::{PLATFORM, home_dir};
 
 pub struct DiskConfig;
 
@@ -98,10 +99,7 @@ pub fn config_line(entry: &ConfigHost) -> String {
 /// # Returns
 /// `~/…` for a path inside the home folder, else the path as is.
 pub fn tilde_path(path: &Path, home: &Path) -> String {
-    match path.strip_prefix(home) {
-        Ok(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.to_string_lossy()),
-        _ => path.to_string_lossy().into_owned(),
-    }
+    path_style::shorten_home(PLATFORM, &path.to_string_lossy(), &home.to_string_lossy())
 }
 
 #[cfg(test)]

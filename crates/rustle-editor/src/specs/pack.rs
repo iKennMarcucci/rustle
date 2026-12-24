@@ -2,10 +2,14 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use miniz_oxide::deflate::compress_to_vec;
+use miniz_oxide::inflate::decompress_to_vec_with_limit;
+
 use super::Spec;
 use super::codec::{Reader, Writer, put_varint};
 
-const MAGIC: &[u8; 5] = b"RSPC\x02";
+const MAGIC: &[u8; 5] = b"RSPC\x03";
+const DEFLATE_LEVEL: u8 = 10;
 
 pub type Decompress = fn(&[u8], usize) -> Option<Vec<u8>>;
 
@@ -23,6 +27,31 @@ pub struct SpecPack {
     chunks: Vec<Chunk>,
     decompress: Decompress,
     cache: Mutex<HashMap<usize, Option<Arc<Spec>>>>,
+}
+
+/// Compresses a chunk of the committed pack as small as DEFLATE makes it.
+///
+/// # Arguments
+/// * `raw` - The encoded spec.
+///
+/// # Returns
+/// The compressed bytes.
+pub fn deflate(raw: &[u8]) -> Option<Vec<u8>> {
+    Some(compress_to_vec(raw, DEFLATE_LEVEL))
+}
+
+/// Restores a chunk of the committed pack.
+///
+/// # Arguments
+/// * `data` - The compressed bytes.
+/// * `raw_len` - The size before compression.
+///
+/// # Returns
+/// The encoded spec, or `None` when the data does not give exactly that size.
+pub fn inflate(data: &[u8], raw_len: usize) -> Option<Vec<u8>> {
+    decompress_to_vec_with_limit(data, raw_len)
+        .ok()
+        .filter(|raw| raw.len() == raw_len)
 }
 
 /// Builds a spec pack: one compressed chunk per command behind a sorted name index with root descriptions.

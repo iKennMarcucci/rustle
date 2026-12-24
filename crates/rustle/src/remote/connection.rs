@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustle_pty::{GroupSignal, PtyCallbacks, PtyHandle, PtySize, SpawnSpec, hangup_group};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
 use rustle_term::{GridSize, Palette, SharedTerminal, Terminal};
 
 use crate::jobs::live::Notice;
@@ -14,7 +14,7 @@ const DRAIN: Duration = Duration::from_millis(300);
 pub const FAILED_TO_START: i32 = -1;
 
 pub type ExitHook = Box<dyn FnOnce(i32) + Send>;
-pub type SpawnHook = Box<dyn FnOnce(i32) + Send>;
+pub type SpawnHook = Box<dyn FnOnce(&PtyHandle) + Send>;
 
 pub struct Attempt {
     pub program: PathBuf,
@@ -296,13 +296,15 @@ impl Link {
         }
     }
 
-    /// Hangs up ssh's process group and arms the kill; the attempt then ends as a clean disconnect.
+    /// Hangs up ssh and what it started and arms the kill; the attempt then ends as a clean disconnect.
     fn hang_up(&mut self) {
         if let Some(pty) = &self.pty
             && self.code.is_none()
         {
             self.hung_up = true;
-            pty.signal(GroupSignal::Hangup).ok();
+            if !pty.has_exited() {
+                pty.tree().hang_up().ok();
+            }
             self.grace.get_or_insert(Instant::now() + GRACE);
         }
     }
@@ -316,8 +318,8 @@ impl Link {
         }
         if self.grace.is_some_and(|deadline| deadline <= now) {
             self.grace = None;
-            if let Some(pty) = &self.pty {
-                pty.signal(GroupSignal::Kill).ok();
+            if let Some(pty) = self.pty.as_ref().filter(|pty| !pty.has_exited()) {
+                pty.tree().kill().ok();
             }
         }
     }
@@ -339,7 +341,7 @@ impl Link {
         self.generation += 1;
         self.grace = None;
         if let Some(pty) = self.pty.take() {
-            hangup_group(pty.pid());
+            pty.tree().hang_up().ok();
         }
         {
             let mut terminal = self.terminal.lock();
@@ -376,7 +378,7 @@ impl Link {
         };
         match PtyHandle::spawn(spec, self.callbacks()) {
             Ok(pty) => {
-                (attempt.spawned)(pty.pid());
+                (attempt.spawned)(&pty);
                 self.ended = Some(attempt.ended);
                 self.pty = Some(pty);
                 (self.observer)(ConnectionNotice::Started);
@@ -444,6 +446,9 @@ impl Link {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    #[cfg(unix)]
+    mod unix_tests;
+
     use std::sync::{Arc, Mutex};
 
     use rustle_core::color::Rgba;
@@ -467,8 +472,8 @@ mod tests {
             env: vec![("PATH".to_string(), "/usr/bin:/bin".to_string())],
             cwd: PathBuf::from("/"),
             title: "test".to_string(),
-            spawned: Box::new(move |pid| {
-                assert!(pid > 0);
+            spawned: Box::new(move |pty| {
+                assert!(pty.pid() > 0);
                 spawned.lock().unwrap().push("spawned".to_string());
             }),
             ended: Box::new(move |code| ended.lock().unwrap().push(format!("ended {code}"))),
@@ -506,42 +511,6 @@ mod tests {
                 ConnectionNotice::Started | ConnectionNotice::Output => {}
             }
         }
-    }
-
-    #[test]
-    fn an_attempt_reports_its_exit_and_a_reconnect_adds_a_block() {
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let (handle, receiver) = start(attempt("echo first; exit 3", &log));
-        assert_eq!(receiver.recv_timeout(WAIT), Ok(ConnectionNotice::Started));
-        assert_eq!(ended(&receiver), 3);
-        handle.connect(attempt("echo second", &log));
-        assert_eq!(ended(&receiver), 0);
-        let blocks = handle.terminal().lock().blocks().len();
-        assert_eq!(blocks, 2);
-        assert_eq!(
-            *log.lock().unwrap(),
-            ["spawned", "ended 3", "spawned", "ended 0"]
-        );
-        handle.close();
-    }
-
-    #[test]
-    fn disconnect_hangs_up_and_a_reconnect_while_alive_is_refused() {
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let (handle, receiver) = start(attempt("sleep 30", &log));
-        assert_eq!(receiver.recv_timeout(WAIT), Ok(ConnectionNotice::Started));
-        handle.connect(attempt("echo never", &log));
-        handle.disconnect();
-        assert_eq!(ended(&receiver), 0);
-        assert_eq!(
-            *log.lock().unwrap(),
-            [
-                "spawned".to_string(),
-                format!("ended {FAILED_TO_START}"),
-                "ended 0".to_string()
-            ]
-        );
-        handle.close();
     }
 
     #[test]

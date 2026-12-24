@@ -4,12 +4,15 @@ use std::path::Path;
 use std::time::Duration;
 
 use rustle_core::color::Rgba;
+use rustle_core::path_style;
 use rustle_core::theme::Theme;
 use rustle_term::{
     Block, BlockId, BlockInfo, BlockKind, CursorSnapshot, FrozenLine, FrozenLink, LiveLink, Phase,
     Row, SelectionSpan, Snapshot, Terminal, TextRun, UnderlineStyle,
 };
 use unicode_width::UnicodeWidthChar;
+
+use crate::platform::PLATFORM;
 
 use super::command::EditorRows;
 
@@ -1567,13 +1570,9 @@ fn wrap_text(text: &str, columns: u16) -> Vec<String> {
 /// # Returns
 /// The display path.
 pub(crate) fn display_path(cwd: &str, home: &str) -> String {
-    if home.is_empty() {
-        return cwd.to_string();
-    }
-    match cwd.strip_prefix(home) {
-        Some("") => "~".to_string(),
-        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
-        _ => cwd.to_string(),
+    match path_style::after_home(PLATFORM, cwd, home) {
+        Some(rest) => format!("~{rest}"),
+        None => cwd.to_string(),
     }
 }
 

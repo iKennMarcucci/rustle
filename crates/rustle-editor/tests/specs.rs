@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use rustle_editor::specs::{Arg, Generator, Opt, Spec, SpecPack, Suggestion, Templates, encode};
+use rustle_editor::specs::{
+    Arg, Generator, Opt, Spec, SpecPack, Suggestion, Templates, deflate, encode, inflate,
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -156,4 +158,32 @@ fn damaged_packs_are_refused_without_panicking() {
             }
         }
     }
+}
+
+#[test]
+fn the_packs_own_codec_restores_chunks_and_refuses_damage() {
+    let raw: Vec<u8> = (0..4000u32).map(|index| (index % 90) as u8).collect();
+    let packed = deflate(&raw).unwrap();
+    assert!(packed.len() < raw.len() / 4);
+    assert_eq!(inflate(&packed, raw.len()), Some(raw.clone()));
+    assert_eq!(inflate(&packed, raw.len() - 1), None);
+    assert_eq!(inflate(&packed, raw.len() + 1), None);
+    assert_eq!(inflate(&packed[..packed.len() / 2], raw.len()), None);
+    let spec = Spec {
+        names: vec!["tool".to_string()],
+        description: Some("a tool ".repeat(200)),
+        ..Spec::default()
+    };
+    let bytes = encode(&[("tool".to_string(), spec.clone())], deflate);
+    for index in 0..bytes.len() {
+        let mut damaged = bytes.clone();
+        damaged[index] ^= 0x5A;
+        if let Some(pack) = SpecPack::open(damaged, inflate) {
+            for name in pack.names().map(str::to_string).collect::<Vec<_>>() {
+                let _ = pack.get(&name);
+            }
+        }
+    }
+    let pack = SpecPack::open(bytes, inflate).unwrap();
+    assert_eq!(*pack.get("tool").unwrap(), spec);
 }

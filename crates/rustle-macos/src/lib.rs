@@ -1,33 +1,39 @@
+#![cfg(target_os = "macos")]
+
 mod askpass;
-mod broker;
 mod click;
+mod files;
 mod fonts;
-mod helper;
 mod keychain;
 mod open_panel;
+mod opening;
 mod peer;
 mod preferences;
-mod secrets;
+mod random;
+mod system;
 mod time;
 mod update;
 
-pub use askpass::{AskpassListener, FALLBACK_ROOT, MAX_SOCKET_PATH, socket_roots, sweep_stale};
-pub use broker::{
-    ASKPASS_VARIABLE, Broker, BrokerConfig, BrokerEvent, Clock, ConnectionId, Dialog, DialogAnswer,
-    EventSink, REQUIRE_VARIABLE, Refusal, Registration, ReleaseFailure, fresh_nonce, fresh_token,
-};
+use rustle_core::metrics::TitleInsets;
+
+pub use askpass::{AskpassEndpoint, run_askpass_helper};
 pub use click::MacClickPlayer;
+pub use files::{command_name, create_private_file, create_private_folder};
 pub use fonts::{family_installed, monospaced_families};
-pub use helper::{ask, run_askpass_helper};
-pub use keychain::{KEYCHAIN_VARIABLE, MacKeychain};
+pub use keychain::MacKeychain;
 pub use open_panel::choose_file;
-pub use peer::{
-    MAX_ANCESTRY, Peer, current_uid, descends_from, parent_of, peer_closed, peer_of,
-    process_exists, user_temp_dir,
-};
+pub use opening::runs_when_opened;
+pub use peer::{descends_from, parent_of, process_started};
 pub use preferences::MacSystemPreferences;
-pub use secrets::SecretWorker;
+pub use random::random_bytes;
+pub use system::{host_name, system_name};
 pub use time::MacLocalTime;
 pub use update::{
-    BundleInstaller, CodesignVerifier, CurlDownloader, CurlFeed, MacBundleProbe, Relaunch,
+    BundleInstaller, CodesignVerifier, CurlDownloader, CurlFeed, INSTALL_COMMAND, MacBundleProbe,
+    Relaunch,
+};
+
+pub const TITLE_INSETS: TitleInsets = TitleInsets {
+    left: 84.0,
+    right: 0.0,
 };

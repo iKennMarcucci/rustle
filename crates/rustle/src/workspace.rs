@@ -50,8 +50,9 @@ use crate::actions::{
     ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleSidebar,
 };
 use crate::aliases::AliasBook;
-use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area};
+use crate::chrome::{TITLEBAR_HEIGHT, drag_area};
 use crate::jobs::center::JobCenter;
+use crate::platform::TITLE_INSETS;
 use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
@@ -116,6 +117,19 @@ impl SidebarTab {
             SidebarTab::Jobs => Text::TabJobs,
             SidebarTab::Control => Text::TabControl,
             SidebarTab::Alias => Text::TabAlias,
+        }
+    }
+
+    /// Returns the command that shows the tab.
+    ///
+    /// # Returns
+    /// The id its shortcut is kept under.
+    fn command(self) -> &'static str {
+        match self {
+            SidebarTab::Sessions => "sidebar.sessions",
+            SidebarTab::Jobs => "sidebar.jobs",
+            SidebarTab::Control => "sidebar.control",
+            SidebarTab::Alias => "sidebar.alias",
         }
     }
 
@@ -1306,11 +1320,10 @@ impl Workspace {
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let tabs = SidebarTab::ALL
             .iter()
-            .enumerate()
-            .map(|(index, tab)| TabSpec {
+            .map(|tab| TabSpec {
                 icon: tab.icon(),
                 label: cx.tr(tab.label()).into(),
-                shortcut: Some(format!("⌘{}", index + 1).into()),
+                shortcut: SettingsCenter::shortcut_label(cx, tab.command()),
             })
             .collect();
         let (_, _, action) = self.tab.empty_texts();
@@ -1332,7 +1345,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .h(px(TITLEBAR_HEIGHT))
-                    .pl(px(TRAFFIC_LIGHTS_WIDTH))
+                    .pl(px(TITLE_INSETS.left))
                     .pr(px(spacing::S8))
                     .child(drag_area("sidebar-titlebar"))
                     .child(
@@ -1580,11 +1593,12 @@ impl Workspace {
                     .flex_none()
                     .items_center()
                     .h(px(TITLEBAR_HEIGHT))
-                    .px(px(spacing::S8))
+                    .pl(px(spacing::S8))
+                    .pr(px(spacing::S8 + TITLE_INSETS.right))
                     .border_b_1()
                     .border_color(theme.border.subtle.hsla())
                     .when(collapsed, |el| {
-                        el.pl(px(TRAFFIC_LIGHTS_WIDTH)).child(
+                        el.pl(px(TITLE_INSETS.left)).child(
                             IconButton::new(
                                 "show-sidebar",
                                 Icon::Sidebar,

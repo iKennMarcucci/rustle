@@ -1,5 +1,11 @@
 use std::time::Duration;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TitleInsets {
+    pub left: f32,
+    pub right: f32,
+}
+
 pub mod spacing {
     pub const S2: f32 = 2.0;
     pub const S4: f32 = 4.0;

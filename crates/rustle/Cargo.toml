@@ -17,7 +17,6 @@ gpui.workspace = true
 gpui_platform.workspace = true
 rustle-core.workspace = true
 rustle-ui.workspace = true
-rustle-macos.workspace = true
 rustle-term.workspace = true
 rustle-pty.workspace = true
 rustle-shell.workspace = true
@@ -32,6 +31,9 @@ rustle-update.workspace = true
 futures.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustle-macos.workspace = true
 
 [lints]
 workspace = true

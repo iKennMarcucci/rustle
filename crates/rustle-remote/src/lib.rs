@@ -1,8 +1,11 @@
 #![forbid(unsafe_code)]
 
 mod askpass;
+mod broker;
 mod command;
 mod config;
+mod endpoint;
+mod helper;
 mod ids;
 mod messages;
 mod model;
@@ -13,6 +16,10 @@ pub use askpass::{
     Action, AskNote, Connection, Effect, Expected, Phase, Prompt, PromptKind, QUIET_MS, Wanted,
     classify, expected_for,
 };
+pub use broker::{
+    ASKPASS_VARIABLE, Broker, BrokerConfig, BrokerEvent, Clock, ConnectionId, Dialog, DialogAnswer,
+    EventSink, Members, REQUIRE_VARIABLE, Refusal, Registration, ReleaseFailure,
+};
 pub use command::{
     CommandOptions, Effective, SSH_PROGRAM, SshCommand, Word, config_command, double_percent,
     effective_command, parse_effective, proxy_words, quote, render, ssh_command,
@@ -21,6 +28,8 @@ pub use config::{
     ConfigFs, ConfigHost, ConfigHosts, ConfigRead, MAX_DEPTH, MAX_FILE_BYTES, MAX_FILES, MAX_HOSTS,
     ReadProblem, ReadProblemKind, read_config,
 };
+pub use endpoint::{AskpassListener, AskpassStream, Peer};
+pub use helper::{ask, run_helper};
 pub use ids::HostUid;
 pub use model::{
     Auth, Field, Host, MAX_ADDRESS_BYTES, MAX_HOPS, MAX_IDENTITY_BYTES, MAX_NAME_CHARS,

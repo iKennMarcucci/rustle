@@ -7,7 +7,7 @@ use rustle_core::format::keychain_label;
 use rustle_core::i18n::{Text, text};
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{Secret, SecretError, SecretId};
-use rustle_macos::SecretWorker;
+use rustle_core::secret_worker::SecretWorker;
 use rustle_remote::{
     ConfigHost, ConfigHosts, Host, HostStore, HostStoreError, HostUid, list_order,
 };
@@ -16,7 +16,8 @@ use rustle_store::SqliteStore;
 use rustle_ui::state::UiExt;
 
 use crate::jobs::center::Load;
-use crate::recorder::{Recorder, random_bytes};
+use crate::platform::random_bytes;
+use crate::recorder::Recorder;
 use crate::remote::ssh_config::read_ssh_config;
 
 type Reply<T> = oneshot::Receiver<Result<(Vec<Host>, T), HostStoreError>>;

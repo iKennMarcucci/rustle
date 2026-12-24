@@ -6,49 +6,53 @@ mod gallery;
 mod jobs;
 mod keymap;
 mod limits;
+mod logs;
+mod platform;
 mod purge;
 mod recorder;
 mod remote;
 mod settings;
 mod settings_window;
 mod terminal;
+mod trace;
 mod update;
 mod version;
 mod workspace;
 
 use gpui::{
-    App, AppContext, Bounds, DisplayId, TitlebarOptions, WindowBounds, WindowOptions, point,
-    prelude::*, px, size,
+    App, AppContext, Bounds, DisplayId, TitlebarOptions, WindowBounds, WindowOptions, point, px,
+    size,
 };
 use gpui_platform::application;
 use rustle_core::config::{DisplayArea, Frame, WindowState};
+use rustle_core::dirs::DATA_ROOT_VARIABLE;
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
+use rustle_core::secret::KEYCHAIN_VARIABLE;
+use rustle_core::secret_worker::SecretWorker;
 use rustle_core::settings::Settings;
 use rustle_core::sound::click_wav;
 use rustle_core::theme::ThemeBase;
-use rustle_macos::{
-    KEYCHAIN_VARIABLE, MacClickPlayer, MacKeychain, MacSystemPreferences, SecretWorker,
-    run_askpass_helper, socket_roots, sweep_stale,
-};
-use rustle_pty::home_dir;
 use rustle_ui::state::{UiConfig, appearance_of};
 
 use crate::jobs::center::JobCenter;
+use crate::platform::{AskpassEndpoint, ClickPlayer, Preferences, SecretVault, app_dirs};
 use crate::recorder::Recorder;
 use crate::remote::center::Keychain;
 use crate::settings::SettingsCenter;
-use crate::terminal::state_root;
 use crate::workspace::Workspace;
 
 pub const NO_ACTIVATE_VARIABLE: &str = "RUSTLE_NO_ACTIVATE";
 pub const DISPLAY_VARIABLE: &str = "RUSTLE_DISPLAY";
 pub const SSH_CONFIG_VARIABLE: &str = "RUSTLE_SSH_CONFIG";
-pub const HOOK_VARIABLES: [&str; 5] = [
+pub const HOOK_VARIABLES: [&str; 8] = [
     NO_ACTIVATE_VARIABLE,
     DISPLAY_VARIABLE,
     KEYCHAIN_VARIABLE,
     SSH_CONFIG_VARIABLE,
     update::FEED_VARIABLE,
+    DATA_ROOT_VARIABLE,
+    trace::START_VARIABLE,
+    trace::FRAMES_VARIABLE,
 ];
 
 /// Builds the options of the main window.
@@ -108,14 +112,14 @@ fn restored_frame(
         .displays()
         .iter()
         .filter_map(|display| {
-            let size = display.bounds().size;
+            let bounds = display.bounds();
             let area = DisplayArea {
                 id: display.uuid().ok()?.to_string(),
                 frame: Frame {
-                    x: 0.0,
-                    y: 0.0,
-                    width: size.width.as_f32(),
-                    height: size.height.as_f32(),
+                    x: bounds.origin.x.as_f32(),
+                    y: bounds.origin.y.as_f32(),
+                    width: bounds.size.width.as_f32(),
+                    height: bounds.size.height.as_f32(),
                 },
             };
             Some((display.id(), area))
@@ -135,7 +139,7 @@ fn restored_frame(
         .map(|(id, _)| (*id, frame))
 }
 
-/// Builds the UI configuration from the settings and the macOS adapters.
+/// Builds the UI configuration from the settings and the system adapters.
 ///
 /// # Arguments
 /// * `settings` - The settings read at launch.
@@ -145,14 +149,14 @@ fn restored_frame(
 /// The appearance, themes, language and click sound chosen, with the synthesized click loaded.
 fn ui_config(settings: &Settings, [dark, light]: [ThemeBase; 2]) -> UiConfig {
     let player =
-        MacClickPlayer::new(&click_wav()).map(|player| Box::new(player) as Box<dyn UiSoundPlayer>);
+        ClickPlayer::new(&click_wav()).map(|player| Box::new(player) as Box<dyn UiSoundPlayer>);
     UiConfig {
         theme_mode: settings.appearance.mode,
         dark_theme: dark,
         light_theme: light,
         language_preference: settings.general.language,
         click_muted: !settings.general.click_sound,
-        preferences: Box::new(MacSystemPreferences),
+        preferences: Box::new(Preferences),
         player,
     }
 }
@@ -179,19 +183,18 @@ fn starts_in_background() -> bool {
 
 /// Starts the application and opens the main window.
 fn main() {
-    if let Some(code) = run_askpass_helper() {
+    if let Some(code) = platform::run_as_helper() {
         std::process::exit(code);
     }
     if std::env::args().skip(1).any(|arg| arg == purge::FLAG) {
         std::process::exit(purge::run_cli());
     }
-    if std::env::args().nth(1).as_deref() == Some(jobs::environment::PRINT_ENV_FLAG) {
-        std::process::exit(jobs::environment::print_env());
-    }
+    let dirs = app_dirs();
+    logs::start(&dirs.logs);
     application().run(|cx: &mut App| {
-        cx.set_reduce_motion(MacSystemPreferences.reduce_motion());
+        cx.set_reduce_motion(Preferences.reduce_motion());
         let appearance = appearance_of(cx.window_appearance());
-        let center = SettingsCenter::load(&home_dir());
+        let center = SettingsCenter::load(&dirs);
         let settings = center.settings().clone();
         let saved = center.window_state().clone();
         let themes = center.chosen_themes().map(|(theme, _)| theme);
@@ -203,19 +206,20 @@ fn main() {
         actions::register(cx);
         keymap::rebind(cx);
         let (recorder, opened) = Recorder::start(
-            state_root(),
+            dirs.state,
             limits::redactor(&settings),
             limits::session_retention(&settings),
         );
         cx.set_global(recorder);
-        if let Ok(worker) = SecretWorker::start(Box::new(MacKeychain::from_env())) {
+        if let Ok(worker) = SecretWorker::start(Box::new(SecretVault::from_env())) {
             Keychain::install(cx, worker);
         }
         cx.background_executor()
-            .spawn(async { sweep_stale(&socket_roots()) })
+            .spawn(async { AskpassEndpoint::sweep() })
             .detach();
         update::UpdateCenter::start(cx);
         cx.on_app_quit(|cx| {
+            logs::note("quit");
             JobCenter::note_quit(cx);
             let flushed = cx.global::<Recorder>().query(|_| ());
             let settled = update::UpdateCenter::on_quit(cx);
@@ -234,11 +238,21 @@ fn main() {
         })
         .detach();
         let background = starts_in_background();
-        cx.open_window(
+        let opening = cx.open_window(
             main_window_options(cx, !background, &saved),
-            |window, cx| cx.new(|cx| Workspace::new(window, cx, opened)),
-        )
-        .detach_and_log_err(cx);
+            |window, cx| {
+                window.on_next_frame(|window, _| {
+                    window.on_next_frame(|_, _| trace::start("window"));
+                });
+                cx.new(|cx| Workspace::new(window, cx, opened))
+            },
+        );
+        cx.spawn(async move |_| {
+            if let Err(error) = opening.await {
+                logs::note(format_args!("the window could not open: {error}"));
+            }
+        })
+        .detach();
         if !background {
             cx.activate(true);
         }

@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -9,9 +10,7 @@ use rustle_jobs::{
     Effect, Event, Outcome, Policy, ResolvedStep, Run, Signal, State, StepRecord, StepResult,
     StepState,
 };
-use rustle_pty::{
-    GroupSignal, PtyCallbacks, PtyHandle, PtySize, SpawnSpec, group_alive, hangup_group,
-};
+use rustle_pty::{ProcessTree, PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
 use rustle_term::{Block, GridSize, Palette, SharedTerminal, Terminal};
 
 const HISTORY_LINES: usize = 10_000;
@@ -182,13 +181,13 @@ pub fn block_title(steps: &[ResolvedStep], step: usize, attempt: u8) -> String {
     title
 }
 
-/// Hangs up what a finished step left in its group, again a few times while members remain.
+/// Hangs up what a finished step left running, again a few times while processes remain.
 ///
 /// # Arguments
-/// * `group` - The step's process group.
-fn hang_up_leftovers(group: i32) {
-    hangup_group(group);
-    if !group_alive(group) {
+/// * `tree` - The step's processes.
+fn hang_up_leftovers(tree: ProcessTree) {
+    tree.hang_up().ok();
+    if !tree.alive() {
         return;
     }
     thread::Builder::new()
@@ -196,28 +195,29 @@ fn hang_up_leftovers(group: i32) {
         .spawn(move || {
             for pause in HANGUP_RETRIES {
                 thread::sleep(pause);
-                if !group_alive(group) {
+                if !tree.alive() {
                     return;
                 }
-                hangup_group(group);
+                tree.hang_up().ok();
             }
         })
         .ok();
 }
 
-/// Maps a machine signal to a process-group signal.
+/// Carries a machine signal to every process of a step.
 ///
 /// # Arguments
+/// * `tree` - The step's processes.
 /// * `signal` - The machine's signal.
 ///
-/// # Returns
-/// The signal for the step's group.
-fn group_signal(signal: Signal) -> GroupSignal {
+/// # Errors
+/// Returns the OS error when the signal could not be sent.
+fn send_signal(tree: &ProcessTree, signal: Signal) -> io::Result<()> {
     match signal {
-        Signal::Suspend => GroupSignal::Suspend,
-        Signal::Continue => GroupSignal::Continue,
-        Signal::Terminate => GroupSignal::Terminate,
-        Signal::Kill => GroupSignal::Kill,
+        Signal::Suspend => tree.suspend(),
+        Signal::Continue => tree.resume(),
+        Signal::Terminate => tree.terminate(),
+        Signal::Kill => tree.kill(),
     }
 }
 
@@ -233,7 +233,7 @@ impl RunHandle {
     ///
     /// # Errors
     /// Returns the OS error when the thread cannot be created.
-    pub fn start(spec: RunSpec, observer: RunObserver) -> std::io::Result<Self> {
+    pub fn start(spec: RunSpec, observer: RunObserver) -> io::Result<Self> {
         let terminal = SharedTerminal::new(Terminal::new(spec.size, spec.palette, HISTORY_LINES));
         let (sender, receiver) = mpsc::channel();
         let runner_terminal = terminal.clone();
@@ -431,7 +431,7 @@ impl Runner {
         };
         self.generation += 1;
         if let Some(pty) = self.pty.take() {
-            hang_up_leftovers(pty.pid());
+            hang_up_leftovers(pty.tree().clone());
         }
         self.block = {
             let mut terminal = self.terminal.lock();
@@ -460,8 +460,8 @@ impl Runner {
                     queue.extend(self.machine.handle(event));
                 }
                 Effect::Signal(signal) => {
-                    if let Some(pty) = &self.pty {
-                        pty.signal(group_signal(signal)).ok();
+                    if let Some(pty) = self.pty.as_ref().filter(|pty| !pty.has_exited()) {
+                        send_signal(pty.tree(), signal).ok();
                     }
                 }
                 Effect::ArmGrace => self.grace = Some(Instant::now() + self.spec.timings.grace),
@@ -631,5 +631,30 @@ impl Runner {
             .map_err(|error| format!("{}: {error}", self.spec.shell.display()))?;
         self.pty = Some(pty);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    mod unix_tests;
+
+    use super::*;
+
+    #[test]
+    fn titles_number_steps_and_retries() {
+        let steps = vec![
+            ResolvedStep {
+                command: "make".to_string(),
+                policy: Policy::Retry(3),
+            },
+            ResolvedStep {
+                command: "test".to_string(),
+                policy: Policy::Stop,
+            },
+        ];
+        assert_eq!(block_title(&steps, 0, 0), "1/2 · make");
+        assert_eq!(block_title(&steps, 0, 2), "1/2 · make · retry 2/3");
+        assert_eq!(block_title(&steps, 1, 0), "2/2 · test");
     }
 }

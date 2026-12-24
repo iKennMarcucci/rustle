@@ -17,7 +17,7 @@ gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 objc2 = "0.6.5"
 block2 = "0.6.2"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDate", "NSEnumerator", "NSLocale", "NSObject", "NSString", "NSTimeZone", "NSURL", "NSUserDefaults"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDate", "NSEnumerator", "NSError", "NSLocale", "NSObject", "NSString", "NSTimeZone", "NSURL", "NSUserDefaults"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAccessibility", "NSApplication", "NSFont", "NSFontManager", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSSound", "NSWindow", "NSWorkspace"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString"] }
 objc2-security = { version = "=0.3.2", default-features = false, features = ["std", "SecBase", "SecItem", "SecKeychain"] }
@@ -25,6 +25,7 @@ unicode-segmentation = "1.14"
 unicode-width = "=0.2.3"
 libc = "0.2.191"
 serde_json = "1"
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 futures = "0.3.34"
 toml_edit = { version = "=0.22.27", default-features = false, features = ["parse", "display"] }

@@ -36,9 +36,18 @@ use rustle_ui::swatch::ColorSwatch;
 use rustle_ui::switch::Switch;
 
 use crate::actions::{CloseWindow, Minimize, use_click_sound, use_language, use_mode};
-use crate::chrome::{TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH, drag_area, traffic_light_position};
+use crate::chrome::{TITLEBAR_HEIGHT, drag_area, traffic_light_position};
+use crate::platform::TITLE_INSETS;
+use crate::settings::SettingsCenter;
 
 const SPLIT_DRAG: &str = "gallery-split";
+const SHOWN_COMMANDS: [&str; 5] = [
+    "session.new",
+    "sidebar.toggle",
+    "terminal.page_up",
+    "pane.split_down",
+    "pane.focus_right",
+];
 
 #[derive(Default)]
 struct GalleryWindow(Option<WindowHandle<Gallery>>);
@@ -282,8 +291,8 @@ impl Gallery {
             .items_center()
             .gap(px(spacing::S12))
             .h(px(TITLEBAR_HEIGHT))
-            .pl(px(TRAFFIC_LIGHTS_WIDTH))
-            .pr(px(spacing::S16))
+            .pl(px(TITLE_INSETS.left))
+            .pr(px(spacing::S16 + TITLE_INSETS.right))
             .border_b_1()
             .border_color(theme.border.subtle.hsla())
             .child(
@@ -626,13 +635,12 @@ impl Gallery {
                     ),
             )
             .child(
-                row()
-                    .gap(px(spacing::S8))
-                    .child(Kbd::new("⌘T"))
-                    .child(Kbd::new("⌘\\"))
-                    .child(Kbd::new("⌃R"))
-                    .child(Kbd::new("⇧⌘D"))
-                    .child(Kbd::new("⌥⌘→")),
+                row().gap(px(spacing::S8)).children(
+                    SHOWN_COMMANDS
+                        .iter()
+                        .filter_map(|id| SettingsCenter::shortcut_label(cx, id))
+                        .map(Kbd::new),
+                ),
             )
     }
 
@@ -646,17 +654,16 @@ impl Gallery {
     fn render_lists(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let tabs = [
-            (Icon::Sessions, Text::TabSessions),
-            (Icon::Jobs, Text::TabJobs),
-            (Icon::Control, Text::TabControl),
-            (Icon::Alias, Text::TabAlias),
+            (Icon::Sessions, Text::TabSessions, "sidebar.sessions"),
+            (Icon::Jobs, Text::TabJobs, "sidebar.jobs"),
+            (Icon::Control, Text::TabControl, "sidebar.control"),
+            (Icon::Alias, Text::TabAlias, "sidebar.alias"),
         ]
         .into_iter()
-        .enumerate()
-        .map(|(index, (icon, label))| TabSpec {
+        .map(|(icon, label, command)| TabSpec {
             icon,
             label: cx.tr(label).into(),
-            shortcut: Some(format!("⌘{}", index + 1).into()),
+            shortcut: SettingsCenter::shortcut_label(cx, command),
         })
         .collect();
         let rows: Vec<(Icon, &str, &str, AnyElement)> = vec![
@@ -696,7 +703,9 @@ impl Gallery {
                 Icon::Alias,
                 "gs",
                 "git status -sb",
-                Kbd::new("⌘G").into_any_element(),
+                div()
+                    .children(SettingsCenter::shortcut_label(cx, "app.settings").map(Kbd::new))
+                    .into_any_element(),
             ),
         ];
         let surface = theme.surface[0].hsla();
@@ -949,7 +958,9 @@ impl Gallery {
             )
             .child(
                 SettingRow::new(cx.tr(Text::FontSizeLabel))
-                    .description(cx.tr(Text::FontSizeDescription))
+                    .when_some(SettingsCenter::font_size_shortcuts(cx), |row, text| {
+                        row.description(text)
+                    })
                     .control(
                         Slider::new(
                             "gallery-slider",
@@ -1281,7 +1292,7 @@ impl Render for Gallery {
                     MenuEntry::Action(
                         MenuAction::new(cx.tr(Text::Rename), |_, _| {})
                             .icon(Icon::Pencil)
-                            .shortcut("⌘R"),
+                            .shortcut(SettingsCenter::shortcut_label(cx, "session.new")),
                     ),
                     MenuEntry::Action(
                         MenuAction::new(cx.tr(Text::Duplicate), move |_, cx| {
@@ -1290,7 +1301,7 @@ impl Render for Gallery {
                                 .ok();
                         })
                         .icon(Icon::Copy)
-                        .shortcut("⌘D"),
+                        .shortcut(SettingsCenter::shortcut_label(cx, "pane.split_right")),
                     ),
                     MenuEntry::Action(
                         MenuAction::new(cx.tr(Text::Disabled), |_, _| {})

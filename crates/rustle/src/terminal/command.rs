@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rustle_core::color::Rgba;
+use rustle_core::path_style;
 use rustle_core::theme::Theme;
 use rustle_editor::complete::{Commands, Completion, Item, Kind, Request, complete};
 use rustle_editor::{Buffer, Editor, History, Layout, cells, width};
@@ -12,6 +13,8 @@ use rustle_shell::{
 };
 use rustle_term::{CursorShape, CursorSnapshot, Row, SelectionSpan, TextRun, UnderlineStyle};
 use unicode_segmentation::UnicodeSegmentation;
+
+use crate::platform::PLATFORM;
 
 use super::completion::{AppSources, FileCache};
 use super::generators::Outputs;
@@ -278,12 +281,12 @@ impl CommandLine {
         if self.seeded {
             return None;
         }
-        let path = PathBuf::from(&self.metadata.as_ref()?.history_file);
-        if !path.is_absolute() {
+        let path = path_style::native(PLATFORM, &self.metadata.as_ref()?.history_file);
+        if !path_style::is_absolute(PLATFORM, &path) {
             return None;
         }
         self.seeded = true;
-        Some(path)
+        Some(PathBuf::from(path))
     }
 
     /// Puts the shell's saved commands below the ones typed in this session.

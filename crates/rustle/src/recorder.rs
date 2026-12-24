@@ -1,5 +1,4 @@
-use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
@@ -10,7 +9,9 @@ use gpui::Global;
 use rustle_session::{Library, Redactor, Retention, SessionUid, StoreError, millis};
 use rustle_store::SqliteStore;
 
-const UID_BYTES: usize = 16;
+use crate::logs;
+use crate::platform::random_bytes;
+
 const THREAD_NAME: &str = "rustle-store";
 
 type Job = Box<dyn FnOnce(&mut Library<SqliteStore>) + Send>;
@@ -47,6 +48,7 @@ impl Recorder {
             let store = match SqliteStore::open(&root) {
                 Ok(store) => store,
                 Err(error) => {
+                    logs::note(format_args!("the session store did not open: {error:?}"));
                     let _ = ready.send(Err(error));
                     return;
                 }
@@ -120,26 +122,13 @@ pub fn now_ms() -> i64 {
     millis(SystemTime::now())
 }
 
-/// Reads 16 bytes from the system random source.
-///
-/// # Returns
-/// The bytes.
-///
-/// # Errors
-/// Returns the I/O error when `/dev/urandom` cannot be read.
-pub fn random_bytes() -> io::Result<[u8; UID_BYTES]> {
-    let mut bytes = [0u8; UID_BYTES];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes)
-}
-
 /// Draws a new stored-session id from the system random source.
 ///
 /// # Returns
 /// 16 random bytes.
 ///
 /// # Errors
-/// Returns the I/O error when `/dev/urandom` cannot be read.
+/// Returns the I/O error when the source cannot be read.
 pub fn new_uid() -> io::Result<SessionUid> {
     random_bytes().map(SessionUid::from_bytes)
 }

@@ -9,9 +9,8 @@ use gpui::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing};
+use rustle_core::path_style;
 use rustle_core::secret::{Secret, SecretProblem};
-use rustle_macos::choose_file;
-use rustle_pty::home_dir;
 use rustle_remote::{
     Auth, ConfigHost, Field, Host, HostUid, Problem, expand_home, identity_problem, parse_port,
 };
@@ -28,6 +27,7 @@ use rustle_ui::switch::Switch;
 use super::Workspace;
 use super::hosts::{Busy, HostChange, HostConfirm};
 use super::job_form::{form_label, message_line};
+use crate::platform::{PLATFORM, choose_file, home_dir};
 use crate::recorder::now_ms;
 use crate::remote::center::{HostCenter, SecretChange, new_host_uid};
 
@@ -243,18 +243,11 @@ pub(super) fn secret_note(
 /// # Returns
 /// The path, shortened when it is inside the home folder.
 pub(super) fn collapse_home(path: &Path, home: &str) -> String {
-    let text = path.to_string_lossy().into_owned();
-    match text
-        .strip_prefix(home)
-        .and_then(|rest| rest.strip_prefix('/'))
-    {
-        Some(rest) if !home.is_empty() => format!("~/{rest}"),
-        _ => text,
-    }
+    path_style::shorten_home(PLATFORM, &path.to_string_lossy(), home)
 }
 
 fn home() -> String {
-    std::env::var("HOME").unwrap_or_default()
+    home_dir().to_string_lossy().into_owned()
 }
 
 /// # Arguments

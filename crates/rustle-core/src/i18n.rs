@@ -445,7 +445,6 @@ pub enum Text {
     FontFamily,
     FontFamilyDescription,
     FontSizeLabel,
-    FontSizeDescription,
     LineHeight,
     LineHeightDescription,
     Ligatures,
@@ -1044,7 +1043,6 @@ fn english(key: Text) -> &'static str {
             "Monospaced fonts installed on this Mac; JetBrains Mono comes with Rustle"
         }
         Text::FontSizeLabel => "Size",
-        Text::FontSizeDescription => "⌘+ and ⌘− change it too",
         Text::LineHeight => "Line Height",
         Text::LineHeightDescription => "Space between terminal lines, as a multiple of the size",
         Text::Ligatures => "Ligatures",
@@ -1651,7 +1649,6 @@ fn spanish(key: Text) -> &'static str {
             "Fuentes monoespaciadas instaladas en este Mac; JetBrains Mono viene con Rustle"
         }
         Text::FontSizeLabel => "Tamaño",
-        Text::FontSizeDescription => "⌘+ y ⌘− también lo cambian",
         Text::LineHeight => "Interlineado",
         Text::LineHeightDescription => {
             "Espacio entre líneas del terminal, como múltiplo del tamaño"
