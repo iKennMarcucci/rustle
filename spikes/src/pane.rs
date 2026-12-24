@@ -18,6 +18,8 @@ const TICK: Duration = Duration::from_millis(5);
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 const STORM: Duration = Duration::from_secs(1);
 const QUIET_KEYS: Duration = Duration::from_millis(100);
+const LONGEST_QUIET_KEYS: Duration = Duration::from_millis(400);
+const QUIET_PER_DELAY: u32 = 3;
 const LONGEST_START: Duration = Duration::from_secs(3);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static PANES: AtomicU32 = AtomicU32::new(0);
@@ -80,6 +82,7 @@ pub struct Pane {
     input: Vec<u8>,
     last_input: Instant,
     last_output: Instant,
+    slowest_answer: Duration,
 }
 
 impl<'a> Start<'a> {
@@ -196,6 +199,7 @@ impl<'a> Start<'a> {
             input: Vec::new(),
             last_input: Instant::now(),
             last_output: Instant::now(),
+            slowest_answer: Duration::ZERO,
         })
     }
 }
@@ -219,6 +223,8 @@ impl Pane {
         };
         match self.pty.output.recv_timeout(wait) {
             Ok((at, bytes)) => {
+                let delay = self.last_input.max(self.last_output).elapsed();
+                self.slowest_answer = self.slowest_answer.max(delay);
                 self.last_output = Instant::now();
                 self.record.extend_from_slice(&bytes);
                 let replies = self.screen.feed(&bytes);
@@ -273,6 +279,7 @@ impl Pane {
     /// * `bytes` - The bytes.
     pub fn send(&mut self, bytes: &[u8]) {
         self.last_input = Instant::now();
+        self.slowest_answer = Duration::ZERO;
         self.input.extend_from_slice(bytes);
         self.settle();
     }
@@ -288,6 +295,7 @@ impl Pane {
         if self.settling.is_none() && !self.input.is_empty() {
             let input = std::mem::take(&mut self.input);
             self.last_input = now;
+            self.slowest_answer = Duration::ZERO;
             self.write(&input);
         }
     }
@@ -471,16 +479,21 @@ impl Pane {
     /// # Returns
     /// True until typed keys were answered, and for Git Bash also from a submission until the shell starts it.
     fn holds_size(&self, asked: Instant) -> bool {
-        let quiet = self.last_input.max(self.last_output).elapsed() >= QUIET_KEYS;
-        let typing = self.last_input.elapsed() < LONGEST_HOLD;
+        let silence = self.last_input.max(self.last_output).elapsed();
+        let typed = self.last_input.elapsed();
         let unread = match self.screen.shell {
-            Family::PowerShell => typing && !quiet,
+            Family::PowerShell => typed < LONGEST_HOLD && silence < QUIET_KEYS,
             Family::Bash => {
                 let on_its_way = self.screen.phase == Phase::Submitted || !self.input.is_empty();
-                let answered = self.last_output > self.last_input;
+                let pause = self.slowest_answer * QUIET_PER_DELAY;
+                let reads = if self.last_output > self.last_input {
+                    typed < LONGEST_START && silence < pause.clamp(QUIET_KEYS, LONGEST_QUIET_KEYS)
+                } else {
+                    typed < LONGEST_HOLD
+                };
                 self.repair == Repair::BothWait
                     && asked.elapsed() < LONGEST_START
-                    && (on_its_way || typing && !(answered && quiet))
+                    && (on_its_way || reads)
             }
             Family::Cmd => false,
         };

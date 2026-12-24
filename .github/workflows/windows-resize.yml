@@ -70,8 +70,54 @@ jobs:
             spikes/target/release/conpty
           retention-days: 14
 
-  rounds:
+  repairs:
     needs: build
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Without the new rule
+            loses: true
+            checks: |
+              --layer blocks --repair no --looks 1 --patience 3 --count 9999 --seconds 120
+              --layer blocks --repair input --looks 1 --patience 3 --count 9999 --seconds 120
+              --layer plain --repair no --looks 1 --patience 3 --count 9999 --seconds 120
+              --layer plain --repair input --looks 1 --patience 3 --count 9999 --seconds 120
+          - name: The new rule, blocks
+            checks: |
+              --layer blocks --count 3000 --seconds 1200
+          - name: The new rule, typed keys
+            checks: |
+              --layer plain --count 3000 --seconds 1200
+          - name: The new rule, busy
+            checks: |
+              --layer blocks --load all --count 9999 --seconds 600
+              --layer plain --load all --count 9999 --seconds 600
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resize-check
+          path: check
+      - name: A stand-in for a Git Bash with runtime 3.6.10
+        env:
+          CHECKS: ${{ matrix.checks }}
+        run: |
+          $stand = "$PWD\check\rustle-check.exe"
+          $wrong = 0
+          foreach ($check in $env:CHECKS.Trim() -split "`n") {
+            $options = $check.Trim() -split ' '
+            & $stand resize --shell bash --path $stand --near -30..30 --steps 1 --after prompt @options
+            if (($LASTEXITCODE -ne 0) -ne ('${{ matrix.loses }}' -eq 'true')) { $wrong++ }
+          }
+          exit $wrong
+
+  rounds:
+    needs: [build, repairs]
     runs-on: windows-2025
     timeout-minutes: 40
     strategy:
@@ -119,66 +165,5 @@ jobs:
       - name: With the repair, busy
         if: always()
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --load all --count 1000 --seconds 400
+          ./check/rustle-check.exe resize ${{ matrix.check }} --load all --count 1000 --seconds 240
           exit $LASTEXITCODE
-
-  repairs:
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      SHAPE: --near -30..30 --steps 1 --after prompt
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: resize-check
-          path: check
-      - name: A stand-in for runtime 3.6.10 loses lines without a repair and when only the input waits
-        run: |
-          $stand = "$PWD\check\rustle-check.exe"
-          $shape = $env:SHAPE -split ' '
-          foreach ($layer in 'blocks', 'plain') {
-            foreach ($repair in 'no', 'input') {
-              & $stand resize --shell bash --path $stand --layer $layer @shape --looks 1 --patience 3 --count 9999 --seconds 90 --repair $repair
-              if (-not $LASTEXITCODE) { throw 'the stand-in lost nothing' }
-            }
-          }
-          exit 0
-      - name: It loses none when the size waits too, blocks
-        if: always()
-        run: |
-          $stand = "$PWD\check\rustle-check.exe"
-          $shape = $env:SHAPE -split ' '
-          & $stand resize --shell bash --path $stand --layer blocks @shape --count 3000 --seconds 1200
-          exit $LASTEXITCODE
-      - name: It loses none when the size waits too, typed keys
-        if: always()
-        run: |
-          $stand = "$PWD\check\rustle-check.exe"
-          $shape = $env:SHAPE -split ' '
-          & $stand resize --shell bash --path $stand --layer plain @shape --count 3000 --seconds 1200
-          exit $LASTEXITCODE
-      - name: The same, busy
-        if: always()
-        run: |
-          $stand = "$PWD\check\rustle-check.exe"
-          $shape = $env:SHAPE -split ' '
-          $lost = 0
-          foreach ($layer in 'blocks', 'plain') {
-            & $stand resize --shell bash --path $stand --layer $layer @shape --load all --count 9999 --seconds 300
-            $lost += $LASTEXITCODE
-          }
-          exit $lost
-      - name: Real Git Bash without a repair on one and two processors and at other priorities
-        if: always()
-        continue-on-error: true
-        run: |
-          $check = "check\rustle-check.exe resize --shell bash --layer blocks $env:SHAPE --repair no --looks 1 --count 9999 --seconds 100"
-          foreach ($way in '/affinity 1', '/affinity 3', '/affinity 1 /low', '/high') {
-            "== start $way"
-            cmd /c "start `"`" /b /wait $way $check"
-          }
-          exit 0

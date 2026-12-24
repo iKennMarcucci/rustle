@@ -168,7 +168,7 @@ index ee53a8d..f548c7d 100644
          pid: started.pid,
          child: Child {
 diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
-index 4fca811..2302c50 100644
+index 4fca811..58b5a1e 100644
 --- a/crates/rustle-pty/src/sys/windows/settle.rs
 +++ b/crates/rustle-pty/src/sys/windows/settle.rs
 @@ -1,12 +1,17 @@
@@ -190,7 +190,7 @@ index 4fca811..2302c50 100644
  
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  pub enum Step {
-@@ -104,6 +109,52 @@ impl Settling {
+@@ -104,6 +109,57 @@ impl Settling {
      }
  }
  
@@ -201,6 +201,7 @@ index 4fca811..2302c50 100644
 +struct Input {
 +    sent: Option<Instant>,
 +    answered: Option<Instant>,
++    slowest: Duration,
 +}
 +
 +impl Unread {
@@ -211,7 +212,7 @@ index 4fca811..2302c50 100644
 +    pub fn sent(&self, at: Instant) {
 +        *locked(&self.0) = Input {
 +            sent: Some(at),
-+            answered: None,
++            ..Input::default()
 +        };
 +    }
 +
@@ -220,7 +221,11 @@ index 4fca811..2302c50 100644
 +    /// # Arguments
 +    /// * `now` - The current time.
 +    pub fn answered(&self, now: Instant) {
-+        locked(&self.0).answered = Some(now);
++        let mut input = locked(&self.0);
++        if let Some(before) = input.answered.or(input.sent) {
++            input.slowest = input.slowest.max(now.saturating_duration_since(before));
++            input.answered = Some(now);
++        }
 +    }
 +
 +    /// Tells whether an MSYS2 program may have input left, which some versions throw away when a new size comes.
@@ -232,10 +237,10 @@ index 4fca811..2302c50 100644
 +    /// True until it answered and went quiet, or said nothing for a second.
 +    pub fn any(&self, now: Instant) -> bool {
 +        let input = locked(&self.0);
-+        input.sent.is_some_and(|sent| {
-+            let limit = sent + NOBODY_ANSWERS;
-+            let answered = input.answered;
-+            now < answered.map_or(limit, |last| limit.min(last.max(sent) + QUIET))
++        let pause = (input.slowest * PAUSE_PER_DELAY).clamp(QUIET, LONGEST_PAUSE);
++        input.sent.is_some_and(|sent| match input.answered {
++            Some(last) => now < (last.max(sent) + pause).min(sent + LONGEST),
++            None => now < sent + NOBODY_ANSWERS,
 +        })
 +    }
 +}
@@ -243,7 +248,7 @@ index 4fca811..2302c50 100644
  /// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
  ///
  /// # Arguments
-@@ -250,6 +301,25 @@ mod tests {
+@@ -250,6 +306,40 @@ mod tests {
          assert_eq!(settling.step(start + LONGEST), Step::Finished);
      }
  
@@ -260,10 +265,25 @@ index 4fca811..2302c50 100644
 +        unread.sent(at(180));
 +        assert!(unread.any(at(180)) && unread.any(at(1_179)));
 +        assert!(!unread.any(at(1_180)));
-+        unread.answered(at(500));
-+        assert!(unread.any(at(599)) && !unread.any(at(600)));
-+        unread.answered(at(1_100));
-+        assert!(unread.any(at(1_179)) && !unread.any(at(1_180)));
++        unread.answered(at(190));
++        assert!(unread.any(at(289)) && !unread.any(at(290)));
++    }
++
++    #[test]
++    fn a_program_that_reads_slowly_gets_longer_pauses_but_three_seconds_at_most() {
++        let start = Instant::now();
++        let at = |milliseconds: u32| start + milliseconds * MILLISECOND;
++        let unread = Unread::default();
++        unread.sent(start);
++        unread.answered(at(60));
++        assert!(unread.any(at(239)) && !unread.any(at(240)));
++        for answer in 1..=14 {
++            unread.answered(at(200 * answer));
++        }
++        assert!(unread.any(at(2_999)) && !unread.any(at(3_000)));
++        unread.sent(at(5_000));
++        unread.answered(at(5_010));
++        assert!(!unread.any(at(5_110)));
 +    }
 +
      #[test]
