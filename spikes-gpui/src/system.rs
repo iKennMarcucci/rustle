@@ -145,9 +145,12 @@ impl Handle {
     /// Checks that this window is in front, before anything is sent to it or read from the screen.
     ///
     /// # Errors
-    /// Returns an error when another window has the keyboard.
+    /// Returns an error when another window has the keyboard or this one is hidden.
     fn stay_in_front(self) -> Result<()> {
-        ensure!(self.has_keyboard(), "another window took the keyboard");
+        ensure!(
+            self.has_keyboard() && !self.is_hidden(),
+            "the window is no longer in front"
+        );
         Ok(())
     }
 
@@ -283,39 +286,39 @@ impl Handle {
         Ok(())
     }
 
-    /// Reads what the screen shows at the top left, right and bottom edges, from one picture.
-    ///
-    /// # Returns
-    /// The three colours, taken after the desktop composed at least once.
+    /// Reads the colours on screen along the top and left edges and beyond the ends.
     ///
     /// # Errors
     /// Returns an error when the window is not in front or the screen cannot be read.
-    pub fn edge_colours(self) -> Result<[u32; 3]> {
+    pub fn edges(self, flush: bool) -> Result<(i32, i32, Vec<u32>, Vec<u32>)> {
         self.stay_in_front()?;
         let mut client = RECT::default();
         let mut origin = POINT::default();
         unsafe {
-            DwmFlush()?;
+            if flush {
+                DwmFlush()?;
+            }
             GetClientRect(self.raw(), &mut client)?;
             ensure!(ClientToScreen(self.raw(), &mut origin).as_bool());
-            let (width, height) = (client.right, client.bottom);
+            let (width, height) = (client.right + 24, client.bottom + 24);
             let screen = GetDC(None);
             let picture = CreateCompatibleDC(Some(screen));
             let bitmap = CreateCompatibleBitmap(screen, width, height);
             let before = SelectObject(picture, bitmap.into());
             let (x, y) = (origin.x, origin.y);
             let copied = BitBlt(picture, 0, 0, width, height, Some(screen), x, y, SRCCOPY);
-            let edges = [(8, 8), (width - 3, height / 2), (width / 2, height - 3)];
-            let colours = edges.map(|(x, y)| {
+            let look = |x, y| {
                 let COLORREF(colour) = GetPixel(picture, x, y);
                 (colour & 0xFF) << 16 | colour & 0xFF00 | colour >> 16 & 0xFF
-            });
+            };
+            let row = (0..width).map(|x| look(x, 12)).collect();
+            let column = (0..height).map(|y| look(12, y)).collect();
             SelectObject(picture, before);
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(picture);
             ReleaseDC(None, screen);
             copied?;
-            Ok(colours)
+            Ok((client.right, client.bottom, row, column))
         }
     }
 
