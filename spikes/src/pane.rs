@@ -485,6 +485,10 @@ impl Pane {
             Family::PowerShell => typed < LONGEST_HOLD && silence < QUIET_KEYS,
             Family::Bash => {
                 let on_its_way = self.screen.phase == Phase::Submitted || !self.input.is_empty();
+                let mut markers = self.screen.markers.iter().rev();
+                let started = markers
+                    .find(|(kind, _)| *kind == b'C')
+                    .is_some_and(|(_, at)| *at > self.last_input);
                 let pause = self.slowest_answer * QUIET_PER_DELAY;
                 let reads = if self.last_output > self.last_input {
                     typed < LONGEST_START && silence < pause.clamp(QUIET_KEYS, LONGEST_QUIET_KEYS)
@@ -493,7 +497,7 @@ impl Pane {
                 };
                 self.repair == Repair::BothWait
                     && asked.elapsed() < LONGEST_START
-                    && (on_its_way || reads)
+                    && (on_its_way || reads && !started)
             }
             Family::Cmd => false,
         };

@@ -73,11 +73,18 @@ jobs:
   repairs:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 70
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         include:
+          - name: The real Git Bash with each repair, the line first
+            real: true
+            checks: |
+              --late --repair no --count 300 --seconds 400
+              --late --repair input --count 300 --seconds 400
+              --late --repair both --count 3000 --seconds 2400
           - name: Without the new rule
             loses: true
             checks: |
@@ -103,7 +110,7 @@ jobs:
         with:
           name: resize-check
           path: check
-      - name: A stand-in for a Git Bash with runtime 3.6.10
+      - name: The real Git Bash or a stand-in for one with runtime 3.6.10
         env:
           CHECKS: ${{ matrix.checks }}
         run: |
@@ -111,7 +118,11 @@ jobs:
           $wrong = 0
           foreach ($check in $env:CHECKS.Trim() -split "`n") {
             $options = $check.Trim() -split ' '
-            & $stand resize --shell bash --path $stand --near -30..30 --steps 1 --after prompt @options
+            if ('${{ matrix.real }}' -eq 'true') {
+              & $stand resize --shell bash --layer blocks @options
+            } else {
+              & $stand resize --shell bash --path $stand --near -30..30 --steps 1 --after prompt @options
+            }
             if (($LASTEXITCODE -ne 0) -ne ('${{ matrix.loses }}' -eq 'true')) { $wrong++ }
           }
           exit $wrong
@@ -131,9 +142,9 @@ jobs:
           - --shell bash --layer program --steps 8 --pause 33 --seed 2
           - --shell bash --layer program --delay 1000
           - --shell bash --layer program --rest 500
-          - --shell bash --layer plain
-          - --shell bash --layer plain --after prompt --delay 0
-          - --shell bash --layer plain --late
+          - --shell bash --layer plain --rest 500
+          - --shell bash --layer plain --after prompt --delay 0 --rest 500
+          - --shell bash --layer plain --late --rest 500
           - --shell bash --layer blocks --after program --delay 0
           - --shell bash --layer blocks --late
           - --shell bash --layer blocks --after program --delay 0 --steps 100 --pause 33

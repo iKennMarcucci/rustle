@@ -1,8 +1,8 @@
 diff --git a/crates/rustle-pty/src/lib.rs b/crates/rustle-pty/src/lib.rs
-index 9980cdc..399f19c 100644
+index 9980cdc..53435c0 100644
 --- a/crates/rustle-pty/src/lib.rs
 +++ b/crates/rustle-pty/src/lib.rs
-@@ -152,9 +152,20 @@ impl PtyHandle {
+@@ -152,9 +152,25 @@ impl PtyHandle {
      /// # Returns
      /// False when the writer thread has stopped.
      pub fn write(&self, bytes: Vec<u8>) -> bool {
@@ -12,6 +12,11 @@ index 9980cdc..399f19c 100644
          self.writer.write(bytes)
      }
  
++    /// Notes that the program said it has read all input, as a shell does when it starts a line.
++    pub fn all_read(&self) {
++        self.console.all_read();
++    }
++
 +    /// Tells whether the program may not have read everything yet and would lose it with a new size.
 +    ///
 +    /// # Returns
@@ -24,15 +29,18 @@ index 9980cdc..399f19c 100644
      ///
      /// # Arguments
 diff --git a/crates/rustle-pty/src/sys/unix.rs b/crates/rustle-pty/src/sys/unix.rs
-index 57da69b..2eeb990 100644
+index 57da69b..d8acd06 100644
 --- a/crates/rustle-pty/src/sys/unix.rs
 +++ b/crates/rustle-pty/src/sys/unix.rs
-@@ -172,6 +172,17 @@ impl Console {
+@@ -172,6 +172,20 @@ impl Console {
      /// Does nothing, because no host keeps a screen of its own here.
      pub(crate) fn clear(&self) {}
  
 +    /// Does nothing, because a new size leaves the input queue alone here.
 +    pub(crate) fn typed(&self) {}
++
++    /// Does nothing, because a new size leaves the input queue alone here.
++    pub(crate) fn all_read(&self) {}
 +
 +    /// Says no, because a new size leaves the input queue alone here.
 +    ///
@@ -46,7 +54,7 @@ index 57da69b..2eeb990 100644
      ///
      /// # Returns
 diff --git a/crates/rustle-pty/src/sys/windows.rs b/crates/rustle-pty/src/sys/windows.rs
-index ee53a8d..f548c7d 100644
+index ee53a8d..f8605e7 100644
 --- a/crates/rustle-pty/src/sys/windows.rs
 +++ b/crates/rustle-pty/src/sys/windows.rs
 @@ -33,7 +33,7 @@ use host::PseudoConsole;
@@ -81,7 +89,7 @@ index ee53a8d..f548c7d 100644
  }
  
  pub(crate) struct Child {
-@@ -250,6 +252,22 @@ impl Console {
+@@ -250,6 +252,29 @@ impl Console {
          }
      }
  
@@ -89,6 +97,13 @@ index ee53a8d..f548c7d 100644
 +    pub(crate) fn typed(&self) {
 +        if let Some(unread) = &self.unread {
 +            unread.sent(Instant::now());
++        }
++    }
++
++    /// Notes that an MSYS2 program has read all input.
++    pub(crate) fn all_read(&self) {
++        if let Some(unread) = &self.unread {
++            unread.all_read();
 +        }
 +    }
 +
@@ -104,7 +119,7 @@ index ee53a8d..f548c7d 100644
      /// Says no, because the console host never gives back a part of a line that a program was reading.
      ///
      /// # Returns
-@@ -312,6 +330,8 @@ impl Read for Reader {
+@@ -312,6 +337,8 @@ impl Read for Reader {
          let count = self.pipe.read(buffer);
          if !matches!(count, Ok(1..)) {
              self.delivery.finish();
@@ -113,7 +128,7 @@ index ee53a8d..f548c7d 100644
          }
          count
      }
-@@ -344,7 +364,9 @@ impl Writer {
+@@ -344,7 +371,9 @@ impl Writer {
                      }
                  }
                  Ok(Piece::Bytes(bytes)) => input.extend(bytes),
@@ -124,7 +139,7 @@ index ee53a8d..f548c7d 100644
                  Err(RecvTimeoutError::Timeout) => {}
                  Err(RecvTimeoutError::Disconnected) => return self.pipe.write_all(&input),
              }
-@@ -353,9 +375,18 @@ impl Writer {
+@@ -353,9 +382,18 @@ impl Writer {
                  Some(Step::Finished) => settling = None,
                  Some(Step::Wait) | None => {}
              }
@@ -143,7 +158,7 @@ index ee53a8d..f548c7d 100644
          }
      }
  
-@@ -478,19 +509,22 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
+@@ -478,19 +516,22 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
      let host = console.host();
      let tree = ProcessTree::new(job, &started, Some(console))?;
      let delivery = Arc::new(Delivery::default());
@@ -168,7 +183,7 @@ index ee53a8d..f548c7d 100644
          pid: started.pid,
          child: Child {
 diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
-index 4fca811..58b5a1e 100644
+index 4fca811..fa1d2f5 100644
 --- a/crates/rustle-pty/src/sys/windows/settle.rs
 +++ b/crates/rustle-pty/src/sys/windows/settle.rs
 @@ -1,12 +1,17 @@
@@ -190,7 +205,7 @@ index 4fca811..58b5a1e 100644
  
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  pub enum Step {
-@@ -104,6 +109,57 @@ impl Settling {
+@@ -104,6 +109,62 @@ impl Settling {
      }
  }
  
@@ -228,6 +243,11 @@ index 4fca811..58b5a1e 100644
 +        }
 +    }
 +
++    /// Notes that the program said it has read everything.
++    pub fn all_read(&self) {
++        *locked(&self.0) = Input::default();
++    }
++
 +    /// Tells whether an MSYS2 program may have input left, which some versions throw away when a new size comes.
 +    ///
 +    /// # Arguments
@@ -248,7 +268,7 @@ index 4fca811..58b5a1e 100644
  /// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
  ///
  /// # Arguments
-@@ -250,6 +306,40 @@ mod tests {
+@@ -250,6 +311,43 @@ mod tests {
          assert_eq!(settling.step(start + LONGEST), Step::Finished);
      }
  
@@ -267,6 +287,9 @@ index 4fca811..58b5a1e 100644
 +        assert!(!unread.any(at(1_180)));
 +        unread.answered(at(190));
 +        assert!(unread.any(at(289)) && !unread.any(at(290)));
++        unread.sent(at(400));
++        unread.all_read();
++        assert!(!unread.any(at(400)));
 +    }
 +
 +    #[test]
@@ -676,3 +699,17 @@ index d065c11..be00062 100644
              self.resize
                  .apply(size, &self.terminal, self.channel.as_ref());
          }
+diff --git a/crates/rustle/src/terminal/pane/relay.rs b/crates/rustle/src/terminal/pane/relay.rs
+index 6686b30..9263e87 100644
+--- a/crates/rustle/src/terminal/pane/relay.rs
++++ b/crates/rustle/src/terminal/pane/relay.rs
+@@ -155,6 +155,9 @@ pub trait Relay {
+                 }
+                 MarkerKind::CommandStart | MarkerKind::LateStart => {
+                     self.command_mut().command_started();
++                    if let Some(pty) = self.pty() {
++                        pty.all_read();
++                    }
+                     self.send_waiting(cx);
+                 }
+                 MarkerKind::ExitCode => {
