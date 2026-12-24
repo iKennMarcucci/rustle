@@ -13,9 +13,9 @@ env:
 
 jobs:
   prompt:
-    name: First prompt with and without Rustle
+    name: What the first prompt costs
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -23,19 +23,35 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - run: |
+          cat > measure.ps1 <<'END'
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $times = New-Object System.Collections.ArrayList
+          function Tick($name) { [void]$times.Add("$name $([int]$clock.Elapsed.TotalMilliseconds)"); $clock.Restart() }
+          Import-Module PSReadLine; Tick 'readline'
+          $env:RUSTLE_NONCE = 'x'; $env:RUSTLE_RUN = 'y'
+          $text = [IO.File]::ReadAllText("$PWD\crates\rustle-shell\scripts\rustle.ps1"); Tick 'read'
+          $block = [scriptblock]::Create($text); Tick 'parse'
+          . $block; Tick 'load'
+          __Rustle-Place; Tick 'place'
+          __Rustle-Names; Tick 'names'
+          __Rustle-Names; Tick 'names-again'
+          __Rustle-Names; Tick 'names-third'
+          __Rustle-WrapRead; Tick 'wrap'
+          $null = & $__Rustle.Prompts[0] 6>$null; Tick 'original'
+          __Rustle-Ready; Tick 'ready'
+          $null = prompt; Tick 'prompt'
+          $null = prompt; Tick 'prompt-again'
+          __Rustle-WrapPrompt; Tick 'wrapprompt'
+          __Rustle-Bind; Tick 'bind'
+          Add-Content times.txt "$($PSVersionTable.PSVersion) $($times -join ', ')"
+          END
+          for round in 1 2 3 4 5; do
+            powershell.exe -NoProfile -File measure.ps1 > /dev/null
+            pwsh.exe -NoProfile -File measure.ps1 > /dev/null
+          done
+          cat times.txt
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo xtask fetch-conpty
       - run: cargo test --locked -p rustle-pty --test conpty clearing -- --nocapture
-      - run: cargo test --locked -p rustle-pty --test powershell the_integration -- --nocapture
-        if: ${{ !cancelled() }}
-      - run: cargo build --release --locked -p rustle -p rustle-helper
-        if: ${{ !cancelled() }}
-      - run: cargo xtask package-windows
-        if: ${{ !cancelled() }}
-      - if: ${{ !cancelled() }}
-        run: |
-          for round in 1 2; do
-            cargo test --locked -p rustle-pty --test powershell the_integration -- --nocapture
-            for shell in pwsh powershell; do target/debug/xtask.exe pc blocks dist/rustle-windows/rustle.exe target/pictures-$round $shell; done
-          done
