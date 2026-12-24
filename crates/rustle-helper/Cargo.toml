@@ -18,6 +18,7 @@ rustle-remote.workspace = true
 rustle-windows.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
+rustle-pty.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [lints]

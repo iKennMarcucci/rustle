@@ -3993,6 +3993,7 @@ name = "rustle-helper"
 version = "0.0.0"
 dependencies = [
  "rustle-core",
+ "rustle-pty",
  "rustle-remote",
  "rustle-windows",
  "windows-sys 0.61.2",
