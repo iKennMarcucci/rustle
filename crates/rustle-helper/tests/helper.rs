@@ -93,6 +93,7 @@ fn a_purge_removes_folders_and_secrets_and_only_those() {
     let again = isolated.run(&["--purge-all-data"], &[]);
     assert_eq!(again.status.code(), Some(0));
     assert_eq!(text(&again).lines().count(), 1);
+    assert!(!state.exists());
 }
 
 #[test]
@@ -105,6 +106,10 @@ fn a_purge_touches_nothing_while_rustle_is_open() {
     let output = isolated.run(&["--purge-all-data"], &[]);
     assert_eq!(output.status.code(), Some(1));
     assert!(state.join("index.sqlite").exists());
+    drop(open);
+    let output = isolated.run(&["--purge-all-data"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(!state.exists());
 }
 
 #[test]
