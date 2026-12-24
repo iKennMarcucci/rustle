@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -9,15 +10,18 @@ use rustle_shell::ShellKind;
 use rustle_store::SqliteStore;
 use rustle_term::{Block, BlockKind};
 use rustle_windows::{app_dirs, shells};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_C, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP,
+};
 
 use super::desktop::{Desktop, wait_for};
 use super::hands::write;
 use super::keyboard::stroke;
 use super::live::Session;
-use crate::util::XResult;
+use crate::util::{XResult, io_context};
 
 const LIMIT: Duration = Duration::from_secs(60);
+const LEARNING: Duration = Duration::from_secs(300);
 const PAUSE: Duration = Duration::from_millis(700);
 const DRAG: Duration = Duration::from_millis(60);
 const PROMPTS: &str = "starts.txt";
@@ -33,6 +37,8 @@ const SIZES: [[i32; 4]; 6] = [
     HOME,
 ];
 const INTERRUPTED: i32 = -1_073_741_510;
+const LEARNED: &str = "Get-OnlyInTheCache";
+const LEARNED_TYPED: &str = "Get-OnlyInTheC";
 const VIM: &str = r"..\..\usr\bin\vim.exe";
 
 struct Step {
@@ -157,9 +163,11 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     environment(&session, &mut steps)?;
     clear(&session, &mut steps)?;
     speed(&session)?;
+    let names = names_file(&session, shell)?;
     session.finish()?;
     let stored = blocks(session.app.root())?;
     compare(&steps, &stored.blocks)?;
+    fs::write(&names, format!("c\u{1f}{LEARNED}\u{1e}")).map_err(io_context("plant a name"))?;
     reopen(&mut session, program, &stored)?;
     println!("blocks: {shell}: everything worked");
     Ok(())
@@ -422,7 +430,7 @@ fn environment(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     )
 }
 
-/// Clears the screen, which leaves no block of its own.
+/// Clears the screen, alone and in the middle of a command, which keeps what it prints afterwards.
 ///
 /// # Arguments
 /// * `session` - The run.
@@ -433,8 +441,79 @@ fn environment(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 fn clear(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     run(session, &mut Vec::new(), Step::new("cls", None, &[]))?;
     session.picture("12-cls")?;
+    follow(session, steps, &[("'gone'; cls; 'kept'", 0, &["kept"])])?;
+    session.picture("12-cls-inside")?;
     follow(session, steps, &[("'only this'", 0, &["only this"])])?;
     session.picture("13-after-cls").map(|_| ())
+}
+
+/// Waits until Rustle has kept the commands of this PowerShell for the next time.
+///
+/// # Arguments
+/// * `session` - The run.
+/// * `shell` - The id of the PowerShell.
+///
+/// # Returns
+/// The file with the names.
+///
+/// # Errors
+/// Returns an error when it does not come.
+fn names_file(session: &Session<'_>, shell: &str) -> XResult<PathBuf> {
+    let folder = app_dirs()
+        .moved_to(session.app.root())
+        .state
+        .join("commands");
+    wait_for("learning the commands of the modules", LEARNING, || {
+        let files = fs::read_dir(&folder).ok()?.flatten();
+        files.map(|file| file.path()).find(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with(shell) && !name.ends_with(".tmp")
+        })
+    })
+}
+
+/// Types two lines before the first prompt, which must run in order.
+///
+/// # Arguments
+/// * `session` - The run, just opened.
+///
+/// # Errors
+/// Returns an error when the second ran without the first.
+fn early(session: &Session<'_>) -> XResult<()> {
+    let proof = session.app.root().join("early.txt");
+    session.enter("$first = 'one'")?;
+    let line = format!("\"$first, two\" | Tee-Object '{}'", proof.display());
+    let said = session.prove(&line, &proof, LIMIT)?;
+    println!("blocks: two lines typed before the first prompt gave \"{said}\"");
+    if said != "one, two" {
+        return Err("the lines typed early ran out of order".to_string());
+    }
+    Ok(())
+}
+
+/// Completes a name that only the last run knew.
+///
+/// # Arguments
+/// * `session` - The run, at a prompt.
+///
+/// # Errors
+/// Returns an error when Tab does not complete it.
+fn learned(session: &Session<'_>) -> XResult<()> {
+    let before = prompt_count(session);
+    write(LEARNED_TYPED)?;
+    thread::sleep(PAUSE);
+    session.picture("14-learned")?;
+    stroke(&[VK_TAB])?;
+    stroke(&[VK_RETURN])?;
+    prompt_after(session, before, "running the completed name")?;
+    let proof = session.app.root().join("learned.txt");
+    let line = format!("$Error[0].TargetObject | Tee-Object '{}'", proof.display());
+    let said = session.prove(&line, &proof, LIMIT)?;
+    println!("blocks: Tab made \"{said}\" of \"{LEARNED_TYPED}\"");
+    if said != LEARNED {
+        return Err("a name learned the last time was not offered".to_string());
+    }
+    Ok(())
 }
 
 /// Prints how long commands took to start, from the key to the block.
@@ -572,7 +651,7 @@ fn difference((step, block): (&Step, &Block)) -> Option<String> {
         .map(|text| format!("`{}` does not show \"{text}\": {lines:?}", step.line))
 }
 
-/// Opens Rustle again, continues the stored session and runs its last command again from the history.
+/// Opens Rustle again, types at once, continues the stored session and runs its last command again from the history.
 ///
 /// # Arguments
 /// * `session` - The run, closed.
@@ -584,9 +663,12 @@ fn difference((step, block): (&Step, &Block)) -> Option<String> {
 fn reopen(session: &mut Session<'_>, program: &Path, stored: &Stored) -> XResult<()> {
     let before = prompt_count(session);
     session.open_again(program)?;
-    prompt_after(session, before, "a prompt after coming back")?;
+    early(session)?;
+    prompt_after(session, before + 2, "a prompt after the lines typed early")?;
+    learned(session)?;
+    prompt_after(session, before + 4, "a prompt after the learned name")?;
     session.press(&stored.title)?;
-    prompt_after(session, before + 1, "a prompt of the stored session")?;
+    prompt_after(session, before + 5, "a prompt of the stored session")?;
     session.picture("14-reopened")?;
     let ready = prompt_count(session);
     stroke(&[VK_UP])?;
