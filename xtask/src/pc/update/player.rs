@@ -246,8 +246,7 @@ impl<'a> Player<'a> {
         write(&greeting(shell, &proof))?;
         stroke(&[VK_RETURN])?;
         let said = wait_for(&format!("answering in {shell} {step}"), LIMIT, || {
-            let said = readable(&fs::read(&proof).ok()?).trim().to_string();
-            (!said.is_empty()).then_some(said)
+            answer(&self.root, shell, step)
         })
         .inspect_err(|_| {
             let _ = self.picture(&format!("silent-{step}-{shell}"));
@@ -503,6 +502,21 @@ impl Drop for Player<'_> {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Reads what a session answered.
+///
+/// # Arguments
+/// * `root` - The data of that Rustle.
+/// * `shell` - The id of the shell in that session.
+/// * `step` - When it was asked.
+///
+/// # Returns
+/// Its words, or `None` before it answers.
+pub fn answer(root: &Path, shell: &str, step: &str) -> Option<String> {
+    let said = fs::read(root.join(format!("{step}-{shell}.txt"))).ok()?;
+    let said = readable(&said).trim().to_string();
+    (!said.is_empty()).then_some(said)
 }
 
 /// Starts a copy of Rustle on data of its own.

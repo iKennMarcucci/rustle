@@ -19,10 +19,8 @@ use kit::{
     DATA, Installed, Kit, Listing, STAGING, UNINSTALLER, listing, own_folder, print_listing,
     program_files, same,
 };
-use player::{POWERSHELL, Player};
+use player::{POWERSHELL, Player, answer};
 use server::{Offer, PAUSE, Pace};
-
-const GREETING: &str = "Hello from";
 
 pub const USAGE: &str = "  update unzipped <files> <folder> <en|es>             updates a copy unpacked by hand, with sessions open
   update no-second-names <new folder on a FAT or exFAT disk> <files> <folder> <en|es>  opens a copy where a swap would not be safe
@@ -158,7 +156,7 @@ fn update_with_sessions<'a>(kit: &'a Kit<'_>) -> XResult<Player<'a>> {
     Ok(player)
 }
 
-/// Checks that each session has its block from before the update, with its output, and went on after it.
+/// Checks that each session has its block from before the update, with all it answered, and went on after it.
 ///
 /// # Arguments
 /// * `kit` - What was used, closed.
@@ -166,25 +164,22 @@ fn update_with_sessions<'a>(kit: &'a Kit<'_>) -> XResult<Player<'a>> {
 /// # Errors
 /// Returns an error naming the session that lost something.
 fn blocks_came_back(kit: &Kit<'_>) -> XResult<()> {
-    let stored = sessions(&kit.root.join(DATA))?;
+    let data = kit.root.join(DATA);
+    let stored = sessions(&data)?;
     for shell in ["powershell", "cmd"] {
         let place = |blocks: &[Block], step: &str| {
+            let said = answer(&data, shell, step)?;
             blocks.iter().position(|block| {
-                block.info.command.contains(step)
-                    && block.info.command.contains(&format!("-{shell}.txt"))
-                    && block
-                        .lines
-                        .iter()
-                        .any(|line| line.text().contains(GREETING))
+                block.info.command.contains(&format!("{step}-{shell}.txt"))
+                    && block.lines.iter().any(|line| line.text().trim() == said)
             })
         };
         let found = stored.iter().find_map(|session| {
             let blocks = &session.blocks;
-            Some((
-                place(blocks, "before-")?,
-                place(blocks, "reopened-")?,
-                blocks.len(),
-            ))
+            let after = ["reopened-1", "reopened-2"]
+                .iter()
+                .find_map(|step| place(blocks, step))?;
+            Some((place(blocks, "before")?, after, blocks.len()))
         });
         match found {
             Some((before, after, count)) if before < after => println!(
