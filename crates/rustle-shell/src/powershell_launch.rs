@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use rustle_core::shell::MARKER_CODE;
 
 use crate::{LaunchRequest, path_text};
@@ -24,7 +22,7 @@ pub(crate) fn arguments(request: &LaunchRequest<'_>) -> Vec<String> {
         [own @ .., flag, command] if flag == COMMAND => (own, format!("{command}; ")),
         own => (own, String::new()),
     };
-    let script = quoted(&request.integration_dir.join(SCRIPT));
+    let script = powershell_string(&path_text(&request.integration_dir.join(SCRIPT)));
     let command = format!(
         "{before}try {{ \
          if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {{ throw 'limited' }}; \
@@ -48,27 +46,29 @@ pub fn list_commands() -> [String; 5] {
     ["-NoLogo", "-NoProfile", "-NonInteractive", COMMAND, NAMES].map(str::to_string)
 }
 
-/// Quotes a path as PowerShell text in which nothing is replaced.
+/// Quotes text as a PowerShell string in which nothing is replaced.
 ///
 /// # Arguments
-/// * `path` - The path.
+/// * `text` - The text.
 ///
 /// # Returns
 /// The quoted text, with every kind of single quote doubled.
-fn quoted(path: &Path) -> String {
-    let mut text = String::from("'");
-    for letter in path_text(path).chars() {
+pub fn powershell_string(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for letter in text.chars() {
         if QUOTES.contains(&letter) {
-            text.push(letter);
+            quoted.push(letter);
         }
-        text.push(letter);
+        quoted.push(letter);
     }
-    text.push('\'');
-    text
+    quoted.push('\'');
+    quoted
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn built(args: &[&str], folder: &str) -> Vec<String> {

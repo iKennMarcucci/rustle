@@ -2,6 +2,8 @@ if ($env:RUSTLE_NONCE) {
   $Global:__Rustle = @{
     Nonce   = $env:RUSTLE_NONCE
     RunFile = $env:RUSTLE_RUN
+    Aliases = $env:RUSTLE_ALIASES
+    Written = [DateTime]::FromFileTimeUtc(0)
     Out     = [Console]::OpenStandardOutput()
     Clear   = '{0}[H{0}[2J{0}[3J' -f [char]27
     Reset   = '{0}[?1049l{0}[?9l{0}[?1000l{0}[?1002l{0}[?1003l{0}[?1005l{0}[?1006l{0}[?1l{0}[?66l{0}[?25h{0}[m{0}[r' -f [char]27
@@ -31,6 +33,7 @@ if ($env:RUSTLE_NONCE) {
   }
   $env:RUSTLE_NONCE = $null
   $env:RUSTLE_RUN = $null
+  $env:RUSTLE_ALIASES = $null
 
   function Global:__Rustle-Mark([string]$Kind, [string]$Payload) {
     $hex = [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($Payload)).Replace('-', '')
@@ -50,9 +53,24 @@ if ($env:RUSTLE_NONCE) {
     @{ Empty = -not $errors -and -not $tree.EndBlock.Statements.Count; Problem = $errors | Select-Object -First 1 }
   }
 
+  function Global:__Rustle-Aliases {
+    $state = $Global:__Rustle
+    if (-not $state.Aliases) { return }
+    $written = [IO.File]::GetLastWriteTimeUtc($state.Aliases)
+    if ($written -eq $state.Written) { return }
+    $errors = $Error.Count
+    try {
+      . ([scriptblock]::Create([IO.File]::ReadAllText($state.Aliases)))
+      $state.Written = $written
+    } catch {
+      $Error.RemoveRange(0, $Error.Count - $errors)
+    }
+  }
+
   function Global:__Rustle-Status([bool]$Ok, $Code) {
     $state = $Global:__Rustle
     if ($state.Broken) { return '1' }
+    if ($Ok -and $Global:__RustleFailed) { $Ok = -not (__Rustle-AliasFailed $state.Line) }
     if ($Ok -or (__Rustle-Parse).Empty) { return '0' }
     $last = Get-History -Count 1
     if ($last.Id -ne $state.Last -and $last.ExecutionStatus -eq 'Stopped') { return '-1073741510' }
@@ -95,7 +113,9 @@ if ($env:RUSTLE_NONCE) {
     $names = [System.Text.StringBuilder]::new()
     $drives = $ExecutionContext.InvokeProvider.ChildItem
     foreach ($alias in $drives.Get('alias:', $false)) {
-      [void]$names.Append('a').Append($us).Append($alias.Name).Append($us).Append($alias.Definition).Append($rs)
+      if (-not "$($alias.Definition)".StartsWith('__Rustle-')) {
+        [void]$names.Append('a').Append($us).Append($alias.Name).Append($us).Append($alias.Definition).Append($rs)
+      }
     }
     foreach ($function in $drives.Get('function:', $false)) {
       if (-not $function.Name.StartsWith('__Rustle-')) {
@@ -147,6 +167,7 @@ if ($env:RUSTLE_NONCE) {
       $null = & $original 6>$null
       if ($fresh) { __Rustle-Send $state.Clear }
       __Rustle-Ready
+      __Rustle-Aliases
       __Rustle-Names
     } finally {
       $state.Busy = $false
@@ -213,9 +234,11 @@ if ($env:RUSTLE_NONCE) {
       if ($state.Read) { [Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($line) }
     }
     $state.Ready = $false
+    __Rustle-Aliases
     if ("$line".Trim()) {
       $state.Running = $true
       $state.Broken = $false
+      $Global:__RustleFailed = $false
       $state.Line = $line
       $state.Failure = $Error[0]
       $state.Code = $Global:LASTEXITCODE

@@ -24,7 +24,7 @@ pub use history::{history_tail, parse_history};
 pub use language::{Language, TypedWord, analyze, typed_words};
 pub use metadata::ShellMetadata;
 pub use pathext::PathExt;
-pub use powershell_launch::list_commands;
+pub use powershell_launch::{list_commands, powershell_string};
 pub use remote::runs_remote_in;
 pub use submission::{BASH_KEYS_LIMIT, Delivery, deliver, run_file, sanitize};
 pub use syntax::{Analysis, CommandWord, Dialect, RESERVED_WORDS, Span, SpanKind};
@@ -152,14 +152,11 @@ pub fn launch(request: LaunchRequest<'_>) -> Launch {
     if kind.integrated() {
         env.push((NONCE_VARIABLE.to_string(), request.nonce.to_string()));
     }
-    match (kind, request.aliases, request.run_file) {
-        (ShellKind::PowerShell, _, Some(file)) => {
-            env.push((powershell_launch::RUN_VARIABLE.to_string(), path_text(file)));
-        }
-        (ShellKind::Zsh | ShellKind::Bash, Some(aliases), _) => {
-            env.push((ALIASES_VARIABLE.to_string(), path_text(aliases)));
-        }
-        _ => {}
+    if let (ShellKind::PowerShell, Some(file)) = (kind, request.run_file) {
+        env.push((powershell_launch::RUN_VARIABLE.to_string(), path_text(file)));
+    }
+    if let (true, Some(aliases)) = (kind.integrated(), request.aliases) {
+        env.push((ALIASES_VARIABLE.to_string(), path_text(aliases)));
     }
     let env_remove = [USER_ZDOTDIR_VARIABLE, ALIASES_VARIABLE, NONCE_VARIABLE]
         .into_iter()
@@ -305,9 +302,9 @@ mod tests {
     }
 
     #[test]
-    fn powershell_gets_its_run_file_and_no_aliases() {
+    fn powershell_gets_its_run_file_and_its_aliases() {
         let mut request = request(Path::new(r"C:\Program Files\PowerShell\7\pwsh.exe"), None);
-        request.aliases = Some(Path::new("/a/aliases.sh"));
+        request.aliases = Some(Path::new("/a/aliases.ps1"));
         request.run_file = Some(Path::new("/state/run/abc"));
         let launch = launch(request);
         assert_eq!(launch.kind, ShellKind::PowerShell);
@@ -316,12 +313,10 @@ mod tests {
             [
                 ("RUSTLE_NONCE".to_string(), "abc123".to_string()),
                 ("RUSTLE_RUN".to_string(), "/state/run/abc".to_string()),
+                ("RUSTLE_ALIASES".to_string(), "/a/aliases.ps1".to_string()),
             ]
         );
-        assert_eq!(
-            launch.env_remove,
-            vec!["RUSTLE_USER_ZDOTDIR", "RUSTLE_ALIASES"]
-        );
+        assert_eq!(launch.env_remove, vec!["RUSTLE_USER_ZDOTDIR"]);
     }
 
     #[test]
@@ -329,8 +324,7 @@ mod tests {
         for file in INTEGRATION_FILES {
             assert!(file.contents.contains(rustle_core::shell::MARKER_CODE));
             assert!(file.contents.contains(NONCE_VARIABLE));
-            let posix = file.path != powershell_launch::SCRIPT;
-            assert_eq!(file.contents.contains(ALIASES_VARIABLE), posix);
+            assert!(file.contents.contains(ALIASES_VARIABLE));
         }
     }
 }
