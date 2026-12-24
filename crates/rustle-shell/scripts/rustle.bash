@@ -20,10 +20,11 @@ if [ -n "$__rustle_nonce" ]; then
   __rustle_empty=
   __rustle_reset=
   __rustle_scratch=
-  __rustle_lists=
+  __rustle_version=$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))
   __rustle_place=
   __rustle_folder=
   __rustle_hidden=
+  __rustle_count=
   __rustle_hex_limit=512
   if [ "$__rustle_sync" = 1 ]; then
     __rustle_empty=$'\033[H\033[J\033[3J'
@@ -31,9 +32,6 @@ if [ -n "$__rustle_nonce" ]; then
     __rustle_hex_limit=16384
     if [ -n "$__rustle_run_file" ] && { builtin : >| "$__rustle_run_file.out"; } 2>/dev/null; then
       __rustle_scratch=$__rustle_run_file.out
-    fi
-    if [ "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))" -ge 501 ]; then
-      __rustle_lists=1
     fi
   fi
 
@@ -182,6 +180,14 @@ if [ -n "$__rustle_nonce" ]; then
     [ -n "$REPLY" ] || REPLY=$BASH_COMMAND
   }
 
+  __rustle_ran() {
+    local count='\#'
+    [ "$__rustle_sync" = 1 ] && [ "$__rustle_version" -ge 404 ] || return
+    count=${count@P}
+    [ "$count" != "$__rustle_count" ] || return
+    __rustle_count=$count
+  }
+
   __rustle_debug() {
     [ "$__rustle_sync" = 1 ] || [ -z "$COMP_LINE" ] || return
     [ -n "$__rustle_at_prompt" ] || return
@@ -197,7 +203,7 @@ if [ -n "$__rustle_nonce" ]; then
 
   __rustle_forget_secret() {
     local rest
-    if [ -n "$__rustle_hidden" ] && [ "$1" -gt 128 ]; then
+    if [ -n "$__rustle_hidden" ] && [ "$1" != 0 ]; then
       IFS= builtin read -r -s -d '' -t 0.01 rest
     fi
     __rustle_hidden=
@@ -208,7 +214,16 @@ if [ -n "$__rustle_nonce" ]; then
 
   __rustle_debug_trap() {
     __rustle_code=$?
-    [ "$__rustle_sync" = 1 ] && __rustle_forget_secret "$__rustle_code" "$BASH_COMMAND"
+    if [ "$__rustle_sync" = 1 ]; then
+      case $BASH_SUBSHELL${FUNCNAME[1]-} in
+        [!0]*|0__rustle_*) return ;;
+      esac
+      __rustle_forget_secret "$__rustle_code" "$BASH_COMMAND"
+      case ${PROMPT_COMMAND-} in
+        __rustle_precmd*) ;;
+        *) __rustle_wrap_prompt_command ;;
+      esac
+    fi
     case $BASH_COMMAND in
       __rustle_aliases_sync*) return ;;
     esac
@@ -239,7 +254,7 @@ if [ -n "$__rustle_nonce" ]; then
   }
 
   __rustle_wrap_prompt_command() {
-    if [ -n "$__rustle_lists" ] && [ "${#PROMPT_COMMAND[@]}" -gt 1 ]; then
+    if [ "$__rustle_sync" = 1 ] && [ "$__rustle_version" -ge 501 ] && [ "${#PROMPT_COMMAND[@]}" -gt 1 ]; then
       __rustle_wrap_prompt_list
       return
     fi
@@ -273,7 +288,7 @@ __rustle_ready" ;;
       __rustle_mark D "$code" "$__rustle_reset$__rustle_empty"
     elif [ -n "$__rustle_history_known" ]; then
       __rustle_new_history
-      if [ -n "$REPLY" ]; then
+      if __rustle_ran || [ -n "$REPLY" ]; then
         __rustle_mark E "$REPLY" "$__rustle_empty"
         __rustle_mark D "$code" "$__rustle_reset$__rustle_empty"
       fi
@@ -313,6 +328,7 @@ __rustle_ready" ;;
       __rustle_history_number=$REPLY
     fi
     __rustle_unread
+    __rustle_ran
     __rustle_at_prompt=1
     __rustle_mark B "$REPLY" "$__rustle_empty"
     return $code
@@ -340,10 +356,10 @@ __rustle_ready" ;;
     done
     builtin bind -m vi-command '"\e[5998~": "i\e[5998~"'
     for map in emacs vi-insert vi-command; do
-      if [ "$__rustle_sync" = 1 ]; then
-        builtin bind -m "$map" -x '"\e[5996~": __rustle_aliases_sync submit "$_"'
-      else
+      if [ "$__rustle_sync" != 1 ]; then
         builtin bind -m "$map" -x '"\C-x\C-]": __rustle_aliases_sync submit "$_"'
+      elif [ "$__rustle_version" -ge 403 ]; then
+        builtin bind -m "$map" -x '"\e[5996~": __rustle_aliases_sync submit "$_"'
       fi
     done
   }

@@ -8,7 +8,8 @@ use rustle_core::color::Rgba;
 use rustle_core::shell::encode_hex;
 use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_shell::{
-    Delivery, INTEGRATION_FILES, LaunchRequest, ShellKind, deliver, launch, run_file,
+    Delivery, GIT_BASH_RUN, INTEGRATION_FILES, LaunchRequest, ShellKind, deliver,
+    deliver_to_git_bash, launch, run_file,
 };
 use rustle_term::{
     Block, GridSize, OutputFeed, Palette, Phase, ScreenOwner, SharedTerminal, Terminal,
@@ -52,6 +53,7 @@ pub struct Pane {
     pub reads: Arc<Mutex<Vec<Vec<u8>>>>,
     pub scratch: PathBuf,
     run_file: PathBuf,
+    kind: ShellKind,
 }
 
 impl Edition {
@@ -98,16 +100,7 @@ impl<'a> Start<'a> {
     }
 
     pub fn launch(&self) -> Pane {
-        bring_console_host();
-        let number = PANES.fetch_add(1, Ordering::Relaxed);
-        let scratch =
-            std::env::temp_dir().join(format!("rustle-pane-{}-{number}", std::process::id()));
-        std::fs::create_dir_all(&scratch).unwrap();
-        for file in INTEGRATION_FILES {
-            let path = scratch.join(file.path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, file.contents).unwrap();
-        }
+        let scratch = new_scratch();
         let run_file = scratch.join("run it's here");
         let history = scratch.join("history.txt");
         let mut args = vec!["-NoLogo".to_string()];
@@ -159,22 +152,25 @@ impl<'a> Start<'a> {
                 cell_height: 16,
             },
         };
-        let Console {
-            handle,
-            terminal,
-            reads,
-        } = Console::open(spec, |terminal| {
-            terminal.set_marker_nonce(NONCE);
-            terminal.start_shell_blocks();
-        });
-        Pane {
-            handle,
-            terminal,
-            reads,
-            scratch,
-            run_file,
-        }
+        Pane::open(spec, true, scratch, run_file, ShellKind::PowerShell)
     }
+}
+
+/// Makes a folder for one pane with Rustle's scripts inside.
+///
+/// # Returns
+/// Its path.
+pub fn new_scratch() -> PathBuf {
+    bring_console_host();
+    let number = PANES.fetch_add(1, Ordering::Relaxed);
+    let scratch = std::env::temp_dir().join(format!("rustle-pane-{}-{number}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    for file in INTEGRATION_FILES {
+        let path = scratch.join(file.path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, file.contents).unwrap();
+    }
+    scratch
 }
 
 impl Console {
@@ -212,6 +208,33 @@ impl Console {
 }
 
 impl Pane {
+    pub fn open(
+        spec: SpawnSpec,
+        blocks: bool,
+        scratch: PathBuf,
+        run_file: PathBuf,
+        kind: ShellKind,
+    ) -> Self {
+        let Console {
+            handle,
+            terminal,
+            reads,
+        } = Console::open(spec, |terminal| {
+            if blocks {
+                terminal.set_marker_nonce(NONCE);
+                terminal.start_shell_blocks();
+            }
+        });
+        Self {
+            handle,
+            terminal,
+            reads,
+            scratch,
+            run_file,
+            kind,
+        }
+    }
+
     pub fn holds(&self, limit: Duration, done: impl Fn(&Terminal) -> bool) -> bool {
         let deadline = Instant::now() + limit;
         loop {
@@ -255,8 +278,28 @@ impl Pane {
     }
 
     pub fn submit(&self, text: &str) {
-        self.prepare(text);
-        self.take();
+        if self.kind == ShellKind::Bash {
+            self.submit_to_bash(text);
+        } else {
+            self.prepare(text);
+            self.take();
+        }
+    }
+
+    fn submit_to_bash(&self, text: &str) {
+        let keys = match deliver_to_git_bash(text) {
+            Delivery::Keys(keys) => keys,
+            Delivery::File(body) => {
+                std::fs::write(&self.run_file, body).unwrap();
+                GIT_BASH_RUN.to_vec()
+            }
+        };
+        assert!(
+            self.terminal.lock().submit(text),
+            "not ready for {text:?}: {}",
+            self.shown()
+        );
+        self.press(&keys);
     }
 
     pub fn prepare(&self, text: &str) {

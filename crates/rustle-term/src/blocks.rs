@@ -629,10 +629,14 @@ impl BlockEngine {
         if self.submitted.is_some() && self.owner == ScreenOwner::Rustle {
             above.clear();
         }
-        let command = self.submitted.take().unwrap_or(command);
+        let text = self.submitted.take().unwrap_or_else(|| command.clone());
         clear_grid(term);
-        self.keep_above(above, &command);
-        self.begin(BlockKind::Command, command);
+        self.pending.extend(above);
+        if command != text {
+            self.drop_echo(&command);
+        }
+        self.keep_above(Vec::new(), &text);
+        self.begin(BlockKind::Command, text);
     }
 
     /// Stores what was printed before a command as a background block, without the shell's echo of the command.
@@ -642,9 +646,17 @@ impl BlockEngine {
     /// * `command` - The command text.
     fn keep_above(&mut self, above: Vec<FrozenLine>, command: &str) {
         self.pending.extend(above);
+        self.drop_echo(command);
+        self.push_background();
+    }
+
+    /// Leaves the shell's echo of a command, or of what it made of one, out of the pending output.
+    ///
+    /// # Arguments
+    /// * `command` - The command text.
+    fn drop_echo(&mut self, command: &str) {
         let echo = echo_lines(self.pending.iter().rev(), command);
         self.pending.truncate(self.pending.len() - echo);
-        self.push_background();
     }
 
     /// Handles a command the shell reports only after it ran: its output is already on screen.

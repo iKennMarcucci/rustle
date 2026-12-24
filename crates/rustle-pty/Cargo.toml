@@ -24,11 +24,13 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Threading",
 ] }
 
-[target.'cfg(windows)'.dev-dependencies]
-rustle-alias.workspace = true
+[dev-dependencies]
 rustle-core.workspace = true
 rustle-shell.workspace = true
 rustle-term.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+rustle-alias.workspace = true
 
 [lints]
 workspace = true
