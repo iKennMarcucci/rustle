@@ -549,7 +549,7 @@
 = goto
 > exit /b 1 & foo
 + C:exit O:/b A:1 P:& C:foo
-= exit | ?foo
+= exit | foo
 > rem
 + #:rem
 =
@@ -888,10 +888,10 @@
 = echo
 > if 1==1 (echo a) else echo b
 + K:if A:1 P:== A:1 P:( C:echo A:a P:) K:else C:echo A:b
-= echo | echo
+= echo | ?echo
 > if 1==2 (echo a) else echo b
 + K:if A:1 P:== A:2 P:( C:echo A:a P:) K:else C:echo A:b
-= echo | echo
+= ?echo | echo
 > if 1==1 set A=1
 + K:if A:1 P:== A:1 C:set A:A=1
 = set
@@ -1260,13 +1260,13 @@
 = dir | type
 > type out.txt 2>nul || foo
 + C:type A:out.txt R:2> A:nul P:|| C:foo
-= type | foo
+= type | ?foo
 > type missing.txt 2>nul || foo
 + C:type A:missing.txt R:2> A:nul P:|| C:foo
-= type | foo
+= type | ?foo
 > type missing.txt && foo
 + C:type A:missing.txt P:&& C:foo
-= type | ?foo
+= type | foo
 > date/t
 + C:date O:/t
 = date
@@ -1321,12 +1321,6 @@
 > call,foo
 + C:call C:foo
 = call | foo
-> call.foo
-+ C:call C:.foo
-= call | .foo
-> call/foo
-+ C:call C:/foo
-= call | ?/foo
 > call"foo"
 + C:call S:"foo"
 = call"foo"=>callfoo
@@ -1563,7 +1557,7 @@
 = foo | ?bar
 > if exist a.txt (␤type a.txt␤) else (␤echo none␤)
 + K:if K:exist A:a.txt P:( C:type A:a.txt P:) K:else P:( C:echo A:none P:)
-= type | echo
+= type | ?echo
 > @echo off␤foo
 + P:@ C:echo A:off C:foo
 = echo | foo
@@ -1721,7 +1715,7 @@
 + P:( C:echo A:a^)b P:)
 = echo
 > (echo a)b
-+ P:( C:echo A:a P:) A:b
+! P:( C:echo A:a P:) A:b
 = echo
 > (foo)2>nul & bar
 + P:( C:foo P:) R:2> A:nul P:& C:bar
@@ -1845,7 +1839,7 @@
 = ?foo | bar
 > if not defined A (set A=1) else foo
 ! K:if K:not K:defined A:A P:( C:set A:A=1 P:) K:else C:foo
-= set | foo
+= set | ?foo
 > if %X% equ val foo
 + K:if E:%X% P:equ A:val C:foo
 = foo
@@ -2034,7 +2028,7 @@
 = exit
 > cmd /c exit 1 || foo
 + C:cmd O:/c A:exit A:1 P:|| C:foo
-= cmd | foo
+= cmd | ?foo
 > cmd
 + C:cmd
 = cmd

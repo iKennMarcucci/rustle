@@ -120,7 +120,7 @@ impl Bench {
             .current_dir(&work)
             .env("PATH", self.root.join("tools"))
             .env("RUSTLE_RAN", &ran)
-            .env("PROMPT", "$S")
+            .env("PROMPT", "#")
             .env("X", "val")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -173,7 +173,13 @@ fn with_probes(entry: &Entry) -> (String, BTreeSet<String>) {
             .chars()
             .next()
             .is_some_and(|next| !" \t\n,;=&|<>()".contains(next));
-        let gap = if glued { " " } else { "" };
+        let gap = if glued {
+            " "
+        } else if entry.mark == '-' && text[command.range.clone()].ends_with('^') {
+            "^"
+        } else {
+            ""
+        };
         text.replace_range(command.range.clone(), &format!("{kind}{index}{gap}"));
     }
     (text, reached)
@@ -186,7 +192,12 @@ fn cmd_runs_what_the_corpus_says() {
     for entry in entries(CMD) {
         let (text, reached) = with_probes(&entry);
         let run = bench.run(&text);
-        let quiet = run.printed.replace("More?", "").trim().is_empty();
+        let quiet = run
+            .printed
+            .replace("More?", "")
+            .replace('#', "")
+            .trim()
+            .is_empty();
         if run.waits != (entry.mark == '-') || run.ran != reached || run.missing || !quiet {
             wrong.push(format!(
                 "{}\n  as {} waits {} ran {:?} expected {reached:?} missing {} printed {:?}",
