@@ -18,6 +18,7 @@ mod random;
 mod registry;
 mod secrets;
 mod shells;
+mod ssh;
 mod text;
 mod time;
 mod update;
@@ -43,6 +44,7 @@ pub use random::random_bytes;
 pub use registry::system_name;
 pub use secrets::SecretVault;
 pub use shells::shells;
+pub use ssh::{Access, agent_is_running, distrusted, ssh_program};
 pub use time::{LocalClock, process_started};
 pub use update::{Download, Feed, INSTALL_COMMAND, Install, Probe, Relaunch, Verify};
 
