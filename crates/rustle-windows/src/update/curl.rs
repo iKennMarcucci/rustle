@@ -330,7 +330,35 @@ impl Downloader for Download {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::Scratch;
     use super::*;
+
+    #[test]
+    fn a_feed_and_a_download_on_this_disk_are_brought_too() {
+        let root = std::env::temp_dir().join(format!("rustle-feed-{}", std::process::id()));
+        let scratch = Scratch(root);
+        let address =
+            |name: &str| format!("file:///{}", scratch.0.join(name).display()).replace('\\', "/");
+        scratch.write("feed/list.json", "[]");
+        scratch.write("feed/file.zip", "archive");
+        scratch.write("feed/file.zip.p7s", "signature");
+        let cache = scratch.0.join("cache");
+        let feed = Feed::new(&address("feed/list.json"), "0.6.0", &cache);
+        assert_eq!(feed.fetch(None).unwrap().body, "[]");
+        let asset = Asset {
+            name: "file.zip".into(),
+            url: address("feed/file.zip"),
+            size: 7,
+            sha256: None,
+        };
+        let dest = cache.join("file.zip");
+        let cancel = AtomicBool::new(false);
+        Download.download(&asset, &dest, &cancel).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"archive");
+        assert_eq!(fs::read(signature_of(&dest)).unwrap(), b"signature");
+        let kept = ["feed.json", "file.zip", "file.zip.p7s"];
+        assert_eq!(scratch.list("cache"), kept);
+    }
 
     #[test]
     fn headers_are_found_whatever_their_case_and_the_last_response_wins() {
