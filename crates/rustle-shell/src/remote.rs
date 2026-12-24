@@ -27,8 +27,12 @@ const LAUNCHERS: &[&str] = &[
     "powershell",
     "pwsh",
     "bash",
+    "sh",
     "wsl",
     "sudo",
+    "winpty",
+    "invoke-expression",
+    "iex",
 ];
 const SESSION_CMDLETS: &[&str] = &[
     "enter-pssession",
@@ -41,17 +45,23 @@ const SESSION_CMDLETS: &[&str] = &[
     "rcsn",
 ];
 const INVOKE_CMDLETS: &[&str] = &["invoke-command", "icm"];
-const REMOTE_PARAMETERS: &[&str] = &[
-    "-computername",
-    "-cn",
-    "-session",
-    "-hostname",
-    "-vmname",
-    "-vmid",
-    "-containerid",
-    "-connectionuri",
-    "-sshconnection",
+const LOCAL_PARAMETERS: &[&str] = &[
+    "-scriptblock",
+    "-argumentlist",
+    "-args",
+    "-inputobject",
+    "-strictmode",
+    "-erroraction",
+    "-ea",
+    "-errorvariable",
+    "-ev",
+    "-outvariable",
+    "-ov",
+    "-warningaction",
+    "-wa",
 ];
+const LOCAL_SWITCHES: &[&str] = &["-nonewscope", "-verbose", "-debug"];
+const JOINED_LINES: &str = "`\n";
 const ALIAS_DEPTH: usize = 4;
 const POSIX: [Language; 2] = [
     Language::Posix(Dialect {
@@ -84,7 +94,7 @@ pub fn runs_remote(text: &str, alias: &dyn Fn(&str) -> Option<String>) -> bool {
 /// * `alias` - Returns what a Rustle alias stands for, or `None` for other names.
 ///
 /// # Returns
-/// True for ssh and programs like it, also inside another shell's arguments on Windows, and for PowerShell remoting.
+/// True for ssh and programs like it, and outside zsh for PowerShell remoting and for both inside another shell's arguments.
 pub fn runs_remote_in(kind: ShellKind, text: &str, alias: &dyn Fn(&str) -> Option<String>) -> bool {
     remote_within(kind, text, alias, ALIAS_DEPTH)
 }
@@ -105,28 +115,31 @@ fn remote_within(
     alias: &dyn Fn(&str) -> Option<String>,
     depth: usize,
 ) -> bool {
-    let named = |name: &str| remote_name(kind, name, alias, depth);
-    let windows = match kind {
-        ShellKind::PowerShell => Language::PowerShell,
-        ShellKind::Cmd => Language::Cmd,
-        ShellKind::Zsh | ShellKind::Bash | ShellKind::Other => {
-            return POSIX.iter().any(|language| {
-                analyze(text, *language).commands.iter().any(|command| {
-                    command.name.as_deref().is_some_and(|name| {
-                        named(name)
-                            || (is_prefix(name)
-                                && after_prefixes(&text[command.range.end..]).is_some_and(named))
-                    })
-                })
-            }) || after_prefixes(text).is_some_and(named);
-        }
+    let languages = match kind {
+        ShellKind::PowerShell => &[Language::PowerShell][..],
+        ShellKind::Cmd => &[Language::Cmd],
+        ShellKind::Zsh | ShellKind::Bash | ShellKind::Other => &POSIX,
     };
-    analyze(text, windows).commands.iter().any(|command| {
-        let rest = &text[command.range.end..];
-        command.name.as_deref().is_some_and(|name| {
-            named(name) || remoting(name, rest) || (launches(name) && mentions_remote(rest))
+    let posix = languages == POSIX;
+    let runs = |name: &str, rest: &str| {
+        remote_name(kind, name, alias, depth)
+            || match kind {
+                ShellKind::Zsh | ShellKind::Other => false,
+                ShellKind::Bash => !is_prefix(name) && launches(name) && mentions_remote(rest),
+                ShellKind::PowerShell | ShellKind::Cmd => {
+                    remoting(name, rest) || (launches(name) && mentions_remote(rest))
+                }
+            }
+    };
+    let prefixed = |rest: &str| after_prefixes(rest).is_some_and(|(name, rest)| runs(name, rest));
+    languages.iter().any(|language| {
+        analyze(text, *language).commands.iter().any(|command| {
+            let rest = &text[command.range.end..];
+            command.name.as_deref().is_some_and(|name| {
+                runs(name, rest) || (posix && is_prefix(name) && prefixed(rest))
+            })
         })
-    })
+    }) || (posix && prefixed(text))
 }
 
 /// Tells whether a command name is a remote program or an alias to one.
@@ -161,16 +174,23 @@ fn launches(name: &str) -> bool {
     LAUNCHERS.contains(&program_name(name).as_str())
 }
 
-/// Tells whether a remote program is named anywhere in the arguments of another shell.
+/// Tells whether the arguments of another shell name a remote program or a cmdlet that works on another computer.
 ///
 /// # Arguments
 /// * `rest` - The text after the command word.
 ///
 /// # Returns
-/// True for a word that is a remote program, whatever quotes surround it.
+/// True for such a word anywhere, whatever quotes surround it.
 fn mentions_remote(rest: &str) -> bool {
-    rest.split(|c: char| c.is_whitespace() || "\"'`(){}[];|&,".contains(c))
-        .any(|word| REMOTE_PROGRAMS.contains(&program_name(word).as_str()))
+    let apart = |c: char| c.is_whitespace() || "\"'`(){}[];|&,".contains(c);
+    let rest = rest.trim_end_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'');
+    let mut end = 0;
+    rest.split_inclusive(apart).any(|piece| {
+        let word = piece.trim_end_matches(apart);
+        let after = &rest[end + word.len()..];
+        end += piece.len();
+        REMOTE_PROGRAMS.contains(&program_name(word).as_str()) || remoting(word, after)
+    })
 }
 
 /// Tells whether a cmdlet works on another computer.
@@ -183,20 +203,81 @@ fn mentions_remote(rest: &str) -> bool {
 /// True for the session cmdlets, and for `Invoke-Command` unless it only names a script block.
 fn remoting(name: &str, rest: &str) -> bool {
     let name = program_name(name);
-    if SESSION_CMDLETS.contains(&name.as_str()) {
-        return true;
+    SESSION_CMDLETS.contains(&name.as_str())
+        || (INVOKE_CMDLETS.contains(&name.as_str()) && !invokes_here(rest))
+}
+
+/// Tells whether `Invoke-Command` runs on this computer.
+///
+/// # Arguments
+/// * `rest` - The text after it.
+///
+/// # Returns
+/// True when a script block and parameters that name no computer are all it gets.
+fn invokes_here(rest: &str) -> bool {
+    let rest = rest.replace(JOINED_LINES, " ");
+    let mut value = false;
+    arguments(&rest).into_iter().all(|word| {
+        if std::mem::replace(&mut value, word.ends_with(',')) || is_block(word) {
+            return true;
+        }
+        let (name, attached) = word.split_once(':').unwrap_or((word, ""));
+        let name = name.to_ascii_lowercase();
+        let among = |known: &[&str]| {
+            name.len() > 1 && known.iter().any(|known| known.starts_with(name.as_str()))
+        };
+        value = attached.is_empty() && among(LOCAL_PARAMETERS);
+        among(LOCAL_PARAMETERS) || among(LOCAL_SWITCHES)
+    })
+}
+
+/// Tells whether an argument is a script block.
+///
+/// # Arguments
+/// * `word` - The argument.
+///
+/// # Returns
+/// True for `{ … }` with nothing attached.
+fn is_block(word: &str) -> bool {
+    word.starts_with('{') && word.ends_with('}')
+}
+
+/// Splits the arguments of a PowerShell command, keeping quoted and bracketed text in one piece.
+///
+/// # Arguments
+/// * `rest` - The text after the command word.
+///
+/// # Returns
+/// The arguments up to the end of the command.
+fn arguments(rest: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut start = None;
+    let mut quote = None;
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for (at, character) in rest.char_indices() {
+        let protected = std::mem::take(&mut escaped);
+        let bare = quote.is_none() && !protected;
+        let ends = "\n;|&)}".contains(character);
+        if bare && depth == 0 && (ends || character.is_whitespace()) {
+            found.extend(start.take().map(|from| &rest[from..at]));
+            if ends {
+                return found;
+            }
+            continue;
+        }
+        start.get_or_insert(at);
+        match character {
+            '`' if quote != Some('\'') => escaped = !protected,
+            '"' | '\'' if bare => quote = Some(character),
+            '{' | '(' | '[' if bare => depth += 1,
+            '}' | ')' | ']' if bare => depth = depth.saturating_sub(1),
+            _ if quote == Some(character) && !protected => quote = None,
+            _ => {}
+        }
     }
-    if !INVOKE_CMDLETS.contains(&name.as_str()) {
-        return false;
-    }
-    let parameter = rest.split_whitespace().any(|word| {
-        let word = word.split(':').next().unwrap_or(word).to_ascii_lowercase();
-        word.len() > 2
-            && REMOTE_PARAMETERS
-                .iter()
-                .any(|known| known.starts_with(word.as_str()))
-    });
-    parameter || !rest.trim_start().starts_with(['{', '-'])
+    found.extend(start.map(|from| &rest[from..]));
+    found
 }
 
 /// Tells whether a word only prefixes the real command.
@@ -207,7 +288,7 @@ fn remoting(name: &str, rest: &str) -> bool {
 /// # Returns
 /// True for a known prefix or a variable assignment.
 fn is_prefix(word: &str) -> bool {
-    PREFIXES.contains(&word) || assignment(word)
+    PREFIXES.contains(&program_name(word).as_str()) || assignment(word)
 }
 
 /// Tells whether a word assigns a variable.
@@ -231,10 +312,21 @@ fn assignment(word: &str) -> bool {
 /// * `rest` - The text after a command word.
 ///
 /// # Returns
-/// The word, or `None` when the line ends first.
-fn after_prefixes(rest: &str) -> Option<&str> {
-    rest.split_whitespace()
-        .find(|word| !word.starts_with('-') && !is_prefix(word))
+/// The word and the text after it, or `None` when the line ends first.
+fn after_prefixes(rest: &str) -> Option<(&str, &str)> {
+    let mut rest = rest.trim_start();
+    while !rest.is_empty() {
+        let quoted = ['"', '\'']
+            .iter()
+            .find_map(|quote| rest.strip_prefix(*quote)?.split_once(*quote));
+        let (word, after) = quoted
+            .unwrap_or_else(|| rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len())));
+        if !word.starts_with('-') && !is_prefix(word) {
+            return Some((word, after));
+        }
+        rest = after.trim_start();
+    }
+    None
 }
 
 #[cfg(test)]
@@ -332,6 +424,18 @@ mod tests {
             "bash -c 'ssh prod'",
             "wsl ssh prod",
             "\"$(ssh prod hostname)\"",
+            "winpty ssh prod",
+            "iex 'ssh prod'",
+            "Invoke-Command -Credential $c prod { hostname }",
+            "Invoke-Command -ScriptBlock { hostname } prod",
+            "Invoke-Command -ScriptBlock { echo '{' } prod",
+            "icm -ArgumentList 1, 2 { hostname } prod",
+            "icm @target { hostname }",
+            "icm `\n -Cn prod `\n { hostname }",
+            "icm -FilePath run.ps1 prod",
+            "ls | % { icm $_ { hostname } }",
+            "pwsh -c \"Invoke-Command -ComputerName prod { gc secret }\"",
+            "pwsh { Enter-PSSession prod }",
         ] {
             assert!(runs_remote_in(ShellKind::PowerShell, line, &none), "{line}");
         }
@@ -339,6 +443,12 @@ mod tests {
             "Invoke-Command { hostname }",
             "Invoke-Command -ScriptBlock { hostname }",
             "icm -NoNewScope { hostname }",
+            "icm -Script:{ ls } -Verbose",
+            "icm -ScriptBlock $work -ArgumentList 'a b', (Get-Date -Format o), 3",
+            "icm -ErrorAction Stop `\n { if ($x) { echo \"}\" } }; echo prod",
+            "1, 2 | icm { $input } | sort",
+            "(icm { hostname })",
+            "pwsh -c \"Invoke-Command { hostname }\"",
             "Get-Content ~/.ssh/config",
             "echo ssh prod",
             "'ssh prod'",
@@ -370,6 +480,10 @@ mod tests {
             "start \"\" ssh prod",
             "cmd /c \"cd sub & ssh prod\"",
             "powershell -Command ssh prod",
+            "powershell Enter-PSSession prod",
+            "powershell -NoExit -Command \"Enter-PSSession -ComputerName prod\"",
+            "powershell -c \"icm{ hostname } prod\"",
+            "winpty ssh prod",
         ] {
             assert!(runs_remote_in(ShellKind::Cmd, line, &none), "{line}");
         }
@@ -380,12 +494,41 @@ mod tests {
             "dir \"a & ssh prod\"",
             "sshfs prod:/ x:",
             "set A=ssh",
+            "powershell -Command \"icm { hostname }\"",
         ] {
             assert!(!runs_remote_in(ShellKind::Cmd, line, &none), "{line}");
         }
         let aliases = |name: &str| (name == "prod").then(|| "ssh deploy@prod".to_string());
         assert!(runs_remote_in(ShellKind::Cmd, "prod & dir", &aliases));
         assert!(runs_remote_in(ShellKind::PowerShell, "prod; ls", &aliases));
+    }
+
+    #[test]
+    fn git_bash_looks_into_the_shells_it_starts() {
+        for line in [
+            "cmd //c ssh prod",
+            "/c/Windows/System32/cmd.exe //c 'cd sub & ssh prod'",
+            "powershell -c 'ssh prod'",
+            "winpty powershell -NoExit -Command 'Enter-PSSession prod'",
+            "time cmd //c ssh prod",
+            "TERM=xterm winpty pwsh -c 'icm prod { hostname }'",
+            "ls && wsl ssh prod",
+            "bash -lc \"ssh prod\"",
+            "start ssh prod",
+            "winpty 'C:\\Program Files\\PuTTY\\plink.exe' prod",
+            "winpty.exe \"powershell\" -c 'ssh prod'",
+        ] {
+            assert!(runs_remote_in(ShellKind::Bash, line, &none), "{line}");
+        }
+        for line in [
+            "sudo grep ssh /etc/services",
+            "winpty python",
+            "cmd //c dir",
+            "powershell -c 'icm { hostname }'",
+            "echo cmd //c ssh prod",
+        ] {
+            assert!(!runs_remote_in(ShellKind::Bash, line, &none), "{line}");
+        }
     }
 
     #[test]
