@@ -438,7 +438,7 @@ fn run(
         return complain(&format!("it left {left} in the session"));
     }
     let installed = !product.details()?.is_empty();
-    let succeeded = expected.contains("installed") || expected.contains("instalado");
+    let succeeded = expected.contains("is installed") || expected.contains("está instalado");
     if installed != succeeded {
         return complain("the program is not as it should be");
     }
