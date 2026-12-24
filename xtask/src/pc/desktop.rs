@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, Error};
 
-use super::front::may_send;
+use super::front::{may_send, pointer_is_in};
 use crate::util::XResult;
 
 const POLL: Duration = Duration::from_millis(100);
@@ -346,6 +346,17 @@ pub fn capture(area: RECT) -> XResult<(usize, Vec<u8>)> {
 /// Returns an error when another program would get one or Windows does not take them all.
 pub fn send(events: &[INPUT]) -> XResult<()> {
     events.iter().try_for_each(may_send)?;
+    deliver(events)
+}
+
+/// Sends events without asking which program gets them.
+///
+/// # Arguments
+/// * `events` - The events.
+///
+/// # Errors
+/// Returns an error when Windows does not take them all.
+fn deliver(events: &[INPUT]) -> XResult<()> {
     let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
     if sent as usize == events.len() {
         Ok(())
@@ -375,7 +386,19 @@ pub fn point_at(x: i32, y: i32) -> XResult<()> {
 /// # Errors
 /// Returns an error when another program would get the events or Windows does not take them.
 pub fn click() -> XResult<()> {
-    press_button(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+    press_button(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, send)
+}
+
+/// Presses and releases the left button where the pointer is, in a program the suite opened itself.
+///
+/// # Arguments
+/// * `window` - A window of that program.
+///
+/// # Errors
+/// Returns an error when another program would get the click or Windows does not take it.
+pub fn click_in(window: Shown) -> XResult<()> {
+    pointer_is_in(window)?;
+    press_button(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, deliver)
 }
 
 /// Presses and releases the right button where the pointer is.
@@ -383,7 +406,7 @@ pub fn click() -> XResult<()> {
 /// # Errors
 /// Returns an error when another program would get the events or Windows does not take them.
 pub fn right_click() -> XResult<()> {
-    press_button(MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+    press_button(MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, send)
 }
 
 /// Presses and releases a button of the mouse.
@@ -391,10 +414,15 @@ pub fn right_click() -> XResult<()> {
 /// # Arguments
 /// * `down` - The event of the press.
 /// * `up` - The event of the release.
+/// * `send` - Sends them.
 ///
 /// # Errors
-/// Returns an error when another program would get the events or Windows does not take them.
-fn press_button(down: MOUSE_EVENT_FLAGS, up: MOUSE_EVENT_FLAGS) -> XResult<()> {
+/// Returns an error when the events are not sent.
+fn press_button(
+    down: MOUSE_EVENT_FLAGS,
+    up: MOUSE_EVENT_FLAGS,
+    send: fn(&[INPUT]) -> XResult<()>,
+) -> XResult<()> {
     let event = |flags: MOUSE_EVENT_FLAGS| INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {

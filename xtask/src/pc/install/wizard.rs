@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::product::Product;
 use crate::conpty::system_tool;
-use crate::pc::desktop::{Control, Desktop, Shown, capture, click, point_at, wait_for};
+use crate::pc::desktop::{Control, Desktop, Shown, capture, click_in, point_at, wait_for};
 use crate::pc::png;
 use crate::pc::processes::family;
 use crate::util::{XResult, io_context};
@@ -119,14 +119,14 @@ impl<'a> Wizard<'a> {
     /// # Errors
     /// Returns an error when either does not appear.
     fn press(&self, texts: &[&str], names: &[&str]) -> XResult<()> {
-        let (_, controls) = self.page(texts)?;
+        let (window, controls) = self.page(texts)?;
         let area = controls
             .iter()
             .find(|control| names.contains(&control.name.as_str()))
             .map(|control| control.area)
             .ok_or_else(|| format!("there is no \"{}\"", names[0]))?;
         point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
-        click()
+        click_in(window)
     }
 
     /// Waits for the end of the program.

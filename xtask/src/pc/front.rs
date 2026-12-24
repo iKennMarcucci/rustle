@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PWSTR;
 
-use super::desktop::{owner, wait_for};
+use super::desktop::{Shown, owner, wait_for};
 use crate::util::XResult;
 
 const PROGRAM: &str = "rustle.exe";
@@ -84,17 +84,41 @@ pub fn somebody_took_over(failure: &str) -> bool {
 /// # Errors
 /// Returns an error naming the program under the pointer when it is another one.
 pub fn pointer_is_ours() -> XResult<()> {
-    let under = || {
-        let mut point = POINT::default();
-        match unsafe { GetCursorPos(&mut point) } {
-            Ok(()) => unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) },
-            Err(_) => HWND::default(),
-        }
-    };
-    if owner(under()) == std::process::id() {
+    if owner(under_pointer()) == std::process::id() {
         return Ok(());
     }
-    ours("the mouse was not used", under)
+    ours("the mouse was not used", under_pointer)
+}
+
+/// Waits until the pointer is over a program the suite opened itself, such as the installer.
+///
+/// # Arguments
+/// * `window` - A window of that program.
+///
+/// # Errors
+/// Returns an error naming the program under the pointer when it is another one.
+pub fn pointer_is_in(window: Shown) -> XResult<()> {
+    let mut other = 0;
+    wait_for("", PATIENCE, || {
+        other = owner(under_pointer());
+        (other != 0 && other == owner(window.handle())).then_some(())
+    })
+    .map_err(|_| {
+        let other = program_of(other).unwrap_or_else(|| "no program".to_string());
+        format!("the mouse was not used: {other} {INSTEAD} the program of the suite")
+    })
+}
+
+/// Finds the window under the pointer.
+///
+/// # Returns
+/// The outermost window, or none.
+fn under_pointer() -> HWND {
+    let mut point = POINT::default();
+    match unsafe { GetCursorPos(&mut point) } {
+        Ok(()) => unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) },
+        Err(_) => HWND::default(),
+    }
 }
 
 /// Waits a moment for a window to be one of Rustle's.
