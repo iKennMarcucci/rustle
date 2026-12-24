@@ -9,7 +9,8 @@ mod image;
 mod measure;
 #[cfg(windows)]
 mod package;
-#[cfg(all(test, unix))]
+#[cfg(unix)]
+#[cfg(test)]
 mod packaging_tests;
 #[cfg(windows)]
 mod pc;
