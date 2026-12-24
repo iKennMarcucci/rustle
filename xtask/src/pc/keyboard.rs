@@ -10,7 +10,7 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ACTIVATE_KEYBOARD_LAYOUT_FLAGS, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
     KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, LoadKeyboardLayoutW, MAPVK_VK_TO_VSC,
-    MapVirtualKeyW, VIRTUAL_KEY, VK_LCONTROL, VK_LEFT, VK_RMENU, VK_SHIFT, VkKeyScanExW,
+    MapVirtualKeyW, VIRTUAL_KEY, VK_LCONTROL, VK_LEFT, VK_RMENU, VK_SHIFT, VK_UP, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_INPUTLANGCHANGEREQUEST};
 use windows::core::{HSTRING, PCWSTR};
@@ -20,9 +20,20 @@ use crate::util::XResult;
 
 const SETTLE: Duration = Duration::from_millis(500);
 const STROKE: Duration = Duration::from_millis(15);
-const EXTENDED: [VIRTUAL_KEY; 2] = [VK_RMENU, VK_LEFT];
+const EXTENDED: [VIRTUAL_KEY; 3] = [VK_RMENU, VK_LEFT, VK_UP];
 
 pub struct Layout(HKL);
+
+/// Names the key of a letter or digit, which Windows numbers as ASCII does.
+///
+/// # Arguments
+/// * `key` - The upper case letter or the digit.
+///
+/// # Returns
+/// The key.
+pub const fn letter(key: u8) -> VIRTUAL_KEY {
+    VIRTUAL_KEY(key as u16)
+}
 
 /// Presses keys together and releases them, each with the place it has on a real keyboard.
 ///

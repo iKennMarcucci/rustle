@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
+use windows::Win32::System::Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetUBound};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, TreeScope_Descendants, UIA_CONTROLTYPE_ID,
 };
@@ -20,8 +21,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, SendInput,
-    VIRTUAL_KEY,
+    MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
@@ -37,8 +38,8 @@ const SETTLE: Duration = Duration::from_millis(500);
 #[derive(Clone, Copy, PartialEq)]
 pub struct Shown(HWND);
 
-#[derive(PartialEq)]
 pub struct Control {
+    pub id: Vec<i32>,
     pub name: String,
     pub kind: UIA_CONTROLTYPE_ID,
     pub area: RECT,
@@ -82,19 +83,48 @@ unsafe extern "system" fn collect(window: HWND, search: LPARAM) -> BOOL {
     true.into()
 }
 
+/// Reads the number that stays with an element while it exists.
+///
+/// # Arguments
+/// * `element` - The element.
+///
+/// # Returns
+/// Its parts.
+///
+/// # Errors
+/// Returns an error when the element is gone.
+fn identify(element: &IUIAutomationElement) -> windows::core::Result<Vec<i32>> {
+    unsafe {
+        let parts = element.GetRuntimeId()?;
+        let read = SafeArrayGetUBound(parts, 1).and_then(|last| {
+            (0..=last)
+                .map(|place| {
+                    let mut part = 0i32;
+                    SafeArrayGetElement(parts, &place, (&raw mut part).cast())?;
+                    Ok(part)
+                })
+                .collect()
+        });
+        SafeArrayDestroy(parts)?;
+        read
+    }
+}
+
 /// Reads what a screen reader says of an element.
 ///
 /// # Arguments
 /// * `element` - The element.
 ///
 /// # Returns
-/// Its name, kind and place.
+/// Its identity, name, kind and place.
 ///
 /// # Errors
 /// Returns an error when it is gone.
 fn describe(element: &IUIAutomationElement) -> windows::core::Result<Control> {
+    let id = identify(element)?;
     unsafe {
         Ok(Control {
+            id,
             name: element.CurrentName()?.to_string(),
             kind: element.CurrentControlType()?,
             area: element.CurrentBoundingRectangle()?,
@@ -323,6 +353,26 @@ pub fn point_at(x: i32, y: i32) -> XResult<()> {
 /// # Errors
 /// Returns an error when Windows does not take the events.
 pub fn click() -> XResult<()> {
+    press_button(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+}
+
+/// Presses and releases the right button where the pointer is.
+///
+/// # Errors
+/// Returns an error when Windows does not take the events.
+pub fn right_click() -> XResult<()> {
+    press_button(MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+}
+
+/// Presses and releases a button of the mouse.
+///
+/// # Arguments
+/// * `down` - The event of the press.
+/// * `up` - The event of the release.
+///
+/// # Errors
+/// Returns an error when Windows does not take the events.
+fn press_button(down: MOUSE_EVENT_FLAGS, up: MOUSE_EVENT_FLAGS) -> XResult<()> {
     let event = |flags: MOUSE_EVENT_FLAGS| INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
@@ -332,9 +382,9 @@ pub fn click() -> XResult<()> {
             },
         },
     };
-    send(&[event(MOUSEEVENTF_LEFTDOWN)])?;
+    send(&[event(down)])?;
     thread::sleep(POLL);
-    send(&[event(MOUSEEVENTF_LEFTUP)])?;
+    send(&[event(up)])?;
     thread::sleep(SETTLE);
     Ok(())
 }

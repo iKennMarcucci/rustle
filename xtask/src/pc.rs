@@ -3,6 +3,7 @@ mod guard;
 mod keyboard;
 mod pictures;
 mod png;
+mod rounds;
 mod typing;
 
 use std::path::Path;

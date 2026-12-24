@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::Duration;
 
+use rustle_core::config::ConfigFile;
+use rustle_core::config_text::file_name;
 use rustle_core::dirs::{CONFIG_DIR, DATA_ROOT_VARIABLE};
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::platform::Platform;
@@ -16,11 +18,11 @@ use windows::Win32::UI::Accessibility::{
     UIA_TabItemControlTypeId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F11, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_CONTROL, VK_D, VK_DOWN, VK_ESCAPE, VK_F11, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_W,
 };
 
 use super::desktop::{Control, Desktop, Shown, capture, click, point_at, strike, wait_for};
-use super::keyboard::stroke;
+use super::keyboard::letter;
 use super::png;
 use crate::util::{XResult, io_context};
 
@@ -28,8 +30,9 @@ const MAIN_AREA: [i32; 4] = [10, 10, 980, 700];
 const SMALLEST_AREA: [i32; 4] = [10, 10, 100, 100];
 const SETTINGS_AREA: [i32; 4] = [120, 80, 800, 600];
 const START: Duration = Duration::from_secs(30);
-const REPLY: Duration = Duration::from_secs(10);
+pub const REPLY: Duration = Duration::from_secs(10);
 const SECRETS: &str = "rustle-pictures";
+const CHANGED_SHORTCUT: &str = "\"view.light\" = \"ctrl-shift-l\"\n";
 const SUBMENUS: [Text; 6] = [
     Text::MenuFile,
     Text::MenuEdit,
@@ -50,16 +53,7 @@ const SECTIONS: [Text; 9] = [
     Text::SectionData,
 ];
 
-const NOT_TAB_STOPS: [Text; 6] = [
-    Text::Minimize,
-    Text::MaximizeWindow,
-    Text::RestoreWindow,
-    Text::Close,
-    Text::ResetAllShortcuts,
-    Text::DeleteAll,
-];
-const MOST_STOPS: usize = 400;
-const NAMED: [UIA_CONTROLTYPE_ID; 9] = [
+pub const NAMED: [UIA_CONTROLTYPE_ID; 9] = [
     UIA_ButtonControlTypeId,
     UIA_CheckBoxControlTypeId,
     UIA_ComboBoxControlTypeId,
@@ -80,16 +74,16 @@ pub struct App {
     pub root: PathBuf,
 }
 
-struct Tour<'a> {
-    desktop: &'a Desktop,
+pub struct Tour<'a> {
+    pub desktop: &'a Desktop,
     folder: &'a Path,
     language: Language,
-    names: RefCell<String>,
-    unreached: RefCell<Vec<String>>,
+    pub names: RefCell<String>,
+    pub unreached: RefCell<Vec<String>>,
 }
 
 impl App {
-    /// Starts Rustle on empty folders of its own.
+    /// Starts Rustle on folders of its own, where one shortcut is not the default one.
     ///
     /// # Arguments
     /// * `program` - The program.
@@ -113,6 +107,8 @@ impl App {
             format!("[general]\nlanguage = \"{}\"\n", code(language)),
         )
         .map_err(io_context("write the settings"))?;
+        let shortcuts = settings.join(file_name(&ConfigFile::Keymap(Platform::Windows)));
+        fs::write(shortcuts, CHANGED_SHORTCUT).map_err(io_context("write the shortcuts"))?;
         let child = launch(program, &root)?;
         Ok(Self { child, root })
     }
@@ -228,18 +224,23 @@ impl Tour<'_> {
         self.picture("main", main)?;
         self.menus(main)?;
         self.keys(main)?;
+        self.rows(main)?;
+        self.delete_all(main)?;
+        self.pages(main)?;
         self.choose(main, Text::Settings)?;
         let settings = wait_for("the Settings window", REPLY, || {
-            Shown::find(
-                process,
-                text(Platform::Windows, self.language, Text::SettingsWindowTitle),
-            )
+            Shown::find(process, self.say(Text::SettingsWindowTitle))
         })?;
         settings.place(SETTINGS_AREA)?;
         for section in SECTIONS {
             self.press(settings, section)?;
             self.picture(&format!("settings-{section:?}"), settings)?;
-            self.walk(settings)?;
+            self.walk(settings, &[], None)?;
+            match section {
+                Text::SectionThemes => self.theme_editor(settings)?,
+                Text::SectionKeyboard => self.reset_shortcuts(settings)?,
+                _ => {}
+            }
         }
         self.press(settings, Text::Close)?;
         wait_for("closing Settings", REPLY, || {
@@ -259,46 +260,6 @@ impl Tour<'_> {
             missed if missed.is_empty() => Ok(()),
             missed => Err(format!("Tab never stops at {missed}")),
         }
-    }
-
-    /// Goes round a window with Tab and notes its stops and the controls it misses.
-    ///
-    /// # Arguments
-    /// * `window` - The window.
-    ///
-    /// # Errors
-    /// Returns an error when Tab does not come back to where it started.
-    fn walk(&self, window: Shown) -> XResult<()> {
-        let mut stops: Vec<Control> = Vec::new();
-        for _ in 0..MOST_STOPS {
-            let before = self.desktop.focused();
-            stroke(&[VK_TAB])?;
-            let stop = wait_for("moving with Tab", REPLY, || {
-                self.desktop
-                    .focused()
-                    .filter(|stop| before.as_ref() != Some(stop))
-            })?;
-            if stops.first() == Some(&stop) {
-                let idle = Language::ALL.map(|language| {
-                    NOT_TAB_STOPS.map(|name| text(Platform::Windows, language, name))
-                });
-                let missed = self
-                    .desktop
-                    .controls(window)?
-                    .into_iter()
-                    .filter(|control| control.kind != UIA_MenuItemControlTypeId)
-                    .filter(|control| NAMED.contains(&control.kind))
-                    .filter(|control| !idle.as_flattened().contains(&control.name.as_str()))
-                    .filter(|control| !stops.iter().any(|stop| stop.name == control.name))
-                    .map(|control| control.name);
-                self.unreached.borrow_mut().extend(missed);
-                return Ok(());
-            }
-            let line = format!("Tab {}\n", stop.name);
-            self.names.borrow_mut().push_str(&line);
-            stops.push(stop);
-        }
-        Err(format!("Tab made {MOST_STOPS} stops without coming back"))
     }
 
     /// Opens the application menu and each of its submenus.
@@ -347,16 +308,15 @@ impl Tour<'_> {
         wait_for("leaving full screen", REPLY, || {
             (main.area().ok()? == windowed).then_some(())
         })?;
-        strike(&[VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(u16::from(b'D'))])?;
+        strike(&[VK_CONTROL, VK_SHIFT, VK_D])?;
         self.picture("split", main)?;
-        strike(&[VK_CONTROL, VIRTUAL_KEY(u16::from(b'1'))])?;
+        strike(&[VK_CONTROL, letter(b'1')])?;
         strike(&[VK_TAB])?;
         strike(&[VK_TAB])?;
         self.picture("sidebar-by-keyboard", main)?;
-        self.walk(main)?;
-        strike(&[VK_CONTROL, VIRTUAL_KEY(u16::from(b'1'))])?;
+        self.walk(main, &[Text::DeleteAll], None)?;
         strike(&[VK_ESCAPE])?;
-        strike(&[VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(u16::from(b'W'))])?;
+        strike(&[VK_CONTROL, VK_SHIFT, VK_W])?;
         main.place(SMALLEST_AREA)?;
         self.picture("smallest", main)?;
         self.press(main, Text::AppMenu)?;
@@ -409,6 +369,17 @@ impl Tour<'_> {
         })
     }
 
+    /// Gives a text in the language of the tour.
+    ///
+    /// # Arguments
+    /// * `key` - The text.
+    ///
+    /// # Returns
+    /// What the window says.
+    pub fn say(&self, key: Text) -> &'static str {
+        text(Platform::Windows, self.language, key)
+    }
+
     /// Finds a control by the name screen readers get, the highest on the right when several share it.
     ///
     /// # Arguments
@@ -420,8 +391,8 @@ impl Tour<'_> {
     ///
     /// # Errors
     /// Returns an error when it does not appear.
-    fn control(&self, window: Shown, name: Text) -> XResult<Control> {
-        let name = text(Platform::Windows, self.language, name);
+    pub fn control(&self, window: Shown, name: Text) -> XResult<Control> {
+        let name = self.say(name);
         wait_for(&format!("showing \"{name}\""), REPLY, || {
             self.desktop
                 .controls(window)
@@ -440,7 +411,7 @@ impl Tour<'_> {
     ///
     /// # Errors
     /// Returns an error when it does not appear.
-    fn press(&self, window: Shown, name: Text) -> XResult<()> {
+    pub fn press(&self, window: Shown, name: Text) -> XResult<()> {
         aim(&self.control(window, name)?)?;
         click()
     }
@@ -453,7 +424,7 @@ impl Tour<'_> {
     ///
     /// # Errors
     /// Returns an error when a name is missing or meant for macOS, or the picture fails.
-    fn picture(&self, name: &str, window: Shown) -> XResult<()> {
+    pub fn picture(&self, name: &str, window: Shown) -> XResult<()> {
         let mut names = self.names.borrow_mut();
         names.push_str(&format!("== {name}\n"));
         for control in self.desktop.controls(window)? {
@@ -463,7 +434,9 @@ impl Tour<'_> {
             if control.name.is_empty() && NAMED.contains(&control.kind) {
                 return Err(format!("{name} has a nameless {}", control.kind.0));
             }
-            names.push_str(&format!("{} {}\n", control.kind.0, control.name));
+            let RECT { left, top, .. } = control.area;
+            let line = format!("{} {} at {left},{top}\n", control.kind.0, control.name);
+            names.push_str(&line);
         }
         self.keep(name, window.area()?)
     }
