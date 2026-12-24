@@ -36,10 +36,9 @@ use crate::jobs::secrets::{
     ReadFailure, SecretChanges, needed_secrets, on_keychain, read_secrets, write_secrets,
 };
 use crate::limits::run_retention;
-use crate::platform::{PLATFORM, app_dirs, home_dir, random_bytes, step_environment};
+use crate::platform::{PLATFORM, app_dirs, home_dir, random_bytes, shells, step_environment};
 use crate::recorder::{Recorder, now_ms};
 use crate::remote::center::SecretChange;
-use crate::shells::shell_catalog;
 use crate::terminal::{TerminalPane, palette};
 
 pub(super) const FRAME: Duration = Duration::from_micros(3_333);
@@ -774,20 +773,6 @@ impl Workspace {
         if self.job_busy(&job.uid) {
             return false;
         }
-        let shell = match job.shell {
-            None => ShellProfile::login(step_shell()),
-            Some(kind) => {
-                let catalog = shell_catalog(cx);
-                match catalog.shells().iter().find(|shell| shell.id == kind.id()) {
-                    Some(shell) => shell.clone(),
-                    None => {
-                        let reason = kind.missing_message(cx.language());
-                        self.fail_run_start(job, trigger, reason, window, cx);
-                        return false;
-                    }
-                }
-            }
-        };
         let home = home_dir();
         let resolved = resolve(&job, &values, &home.to_string_lossy());
         if let (Some(_), Err(errors)) = (job.shell, &resolved)
@@ -815,17 +800,24 @@ impl Workspace {
         let notice = cx.tr(Text::EnvNotCaptured).to_string();
         let show = (job.mode == Mode::Visible).then_some(trigger == Trigger::Manual);
         let env = Arc::clone(&self.runs.env);
-        let (kind, name) = (job.shell, job.name);
+        let (kind, name, language) = (job.shell, job.name, cx.language());
         cx.spawn_in(window, async move |this, cx| {
             let spec = cx
                 .background_executor()
                 .spawn(async move {
+                    let shell = match kind {
+                        None => ShellProfile::login(step_shell()),
+                        Some(kind) => shells()
+                            .into_iter()
+                            .find(|shell| shell.id == kind.id())
+                            .ok_or_else(|| kind.missing_message(language))?,
+                    };
                     let login = env
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .get(&*step_environment(&shell), Instant::now());
                     let cwd = PathBuf::from(&resolved.cwd);
-                    RunSpec {
+                    Ok(RunSpec {
                         env: job_env(PLATFORM, &login, &name, &cwd, &resolved.env),
                         steps: resolved.steps,
                         kind,
@@ -836,7 +828,7 @@ impl Workspace {
                         size,
                         palette,
                         timings: Timings::default(),
-                    }
+                    })
                 })
                 .await;
             this.update_in(cx, |this, window, cx| {
@@ -854,7 +846,7 @@ impl Workspace {
     /// # Arguments
     /// * `uid` - The run.
     /// * `trigger` - Manual or scheduled.
-    /// * `spec` - What to run.
+    /// * `spec` - What to run, or why it cannot.
     /// * `show` - Opens the run's session, giving it the keyboard when true; `None` opens nothing.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
@@ -862,7 +854,7 @@ impl Workspace {
         &mut self,
         uid: RunUid,
         trigger: Trigger,
-        spec: RunSpec,
+        spec: Result<RunSpec, String>,
         show: Option<bool>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -878,7 +870,9 @@ impl Workspace {
         }
         self.record_run_start(uid, trigger, cx);
         let (observer, receiver) = notices();
-        match RunHandle::start(spec, observer) {
+        let started = spec
+            .and_then(|spec| RunHandle::start(spec, observer).map_err(|error| error.to_string()));
+        match started {
             Ok(handle) => {
                 let bridge = self.bridge(uid, receiver, window, cx);
                 if let Some(run) = self.run_mut(uid) {
@@ -890,16 +884,9 @@ impl Workspace {
                     self.open_run_session(uid, activate, window, cx);
                 }
             }
-            Err(error) => {
-                self.run_finished(
-                    uid,
-                    Outcome::CouldNotStart {
-                        step: 0,
-                        reason: error.to_string(),
-                    },
-                    window,
-                    cx,
-                );
+            Err(reason) => {
+                let outcome = Outcome::CouldNotStart { step: 0, reason };
+                self.run_finished(uid, outcome, window, cx);
             }
         }
         cx.notify();
