@@ -4,6 +4,7 @@ use rustle_alias::{RcRemoval, remove_rc_lines};
 use rustle_core::dirs::AppDirs;
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
+use rustle_core::platform::Platform;
 use rustle_core::ports::{SecretStore, SystemPreferences};
 use rustle_core::secret::{KEYCHAIN_VARIABLE, SecretError, Service};
 use rustle_store::{FileAliasFs, PurgeReport, purge};
@@ -117,12 +118,13 @@ pub fn purge_home() -> PurgeOutcome {
 /// Describes a purge line by line.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `outcome` - The purge's outcome.
 ///
 /// # Returns
 /// One line per startup file and per path, then the space freed.
-pub fn describe(language: Language, outcome: &PurgeOutcome) -> Vec<String> {
+pub fn describe(platform: Platform, language: Language, outcome: &PurgeOutcome) -> Vec<String> {
     let mut lines: Vec<String> = outcome
         .lines
         .iter()
@@ -149,15 +151,15 @@ pub fn describe(language: Language, outcome: &PurgeOutcome) -> Vec<String> {
     }
     match outcome.keychain {
         Ok(0) => {}
-        Ok(count) => lines.push(format::keychain_removed(PLATFORM, language, count)),
+        Ok(count) => lines.push(format::keychain_removed(platform, language, count)),
         Err(error) => lines.push(format::keychain_not_removed(
-            PLATFORM,
+            platform,
             language,
-            &error.message(PLATFORM, language),
+            &error.message(platform, language),
         )),
     }
     if lines.is_empty() {
-        lines.push(text(PLATFORM, language, Text::NothingToRemove).to_string());
+        lines.push(text(platform, language, Text::NothingToRemove).to_string());
     }
     lines
 }
@@ -169,7 +171,7 @@ pub fn describe(language: Language, outcome: &PurgeOutcome) -> Vec<String> {
 pub fn run_cli() -> i32 {
     let language = LanguagePreference::System.resolve(&Preferences.preferred_languages());
     let outcome = purge_home();
-    for line in describe(language, &outcome) {
+    for line in describe(PLATFORM, language, &outcome) {
         println!("{line}");
     }
     i32::from(outcome.failed())
@@ -207,11 +209,12 @@ mod tests {
         assert!(!outcome.failed());
         assert!(places.iter().all(|place| !place.exists()));
         assert!(home.join("keep.txt").exists());
-        let lines = describe(Language::En, &outcome);
+        let lines = describe(Platform::MacOs, Language::En, &outcome);
         assert_eq!(lines.len(), 3);
         assert!(lines[0].starts_with("Removed "));
         assert_eq!(lines[2], "Freed 3 KB");
         let again = describe(
+            Platform::MacOs,
             Language::Es,
             &purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false),
         );
@@ -236,12 +239,13 @@ mod tests {
             bashrc
         );
         assert!(!home.join(CONFIG_DIR).exists());
-        let lines = describe(Language::En, &outcome);
+        let lines = describe(Platform::MacOs, Language::En, &outcome);
         assert!(lines[0].starts_with("Removed Rustle's line from "));
         assert!(lines[0].ends_with(".zshrc"));
         assert!(lines[1].starts_with("Left your own line in "));
         assert!(lines.last().unwrap().starts_with("Freed "));
         let again = describe(
+            Platform::MacOs,
             Language::En,
             &purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false),
         );
@@ -298,11 +302,16 @@ mod tests {
         assert_eq!(outcome.keychain, Ok(3));
         assert!(!outcome.failed());
         assert_eq!(
-            describe(Language::En, &outcome),
+            describe(Platform::MacOs, Language::En, &outcome),
             vec!["Removed 3 Keychain items".to_string()]
         );
         assert_eq!(
+            describe(Platform::Windows, Language::En, &outcome),
+            vec!["Removed saved secrets from Windows Credential Manager: 3".to_string()]
+        );
+        assert_eq!(
             describe(
+                Platform::MacOs,
                 Language::Es,
                 &purge_home_in(&AppDirs::macos(&home), None, &secrets, false)
             ),
@@ -317,7 +326,7 @@ mod tests {
         let denied = purge_home_in(&AppDirs::macos(&home), None, &secrets, false);
         assert!(denied.failed());
         assert_eq!(
-            describe(Language::En, &denied),
+            describe(Platform::MacOs, Language::En, &denied),
             vec![
                 "Keychain items could not be removed: Access to the Keychain was denied — remove them in Keychain Access, search for Rustle"
                     .to_string()
@@ -339,7 +348,7 @@ mod tests {
         };
         assert!(outcome.failed());
         assert_eq!(
-            describe(Language::Es, &outcome),
+            describe(Platform::MacOs, Language::Es, &outcome),
             vec!["No se pudo quitar la línea de Rustle de /x/.zshrc: denied".to_string()]
         );
     }

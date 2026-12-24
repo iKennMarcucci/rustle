@@ -1960,13 +1960,15 @@ impl TerminalPane {
     /// # Returns
     /// True with text selected.
     fn copyable(&self) -> bool {
+        if self.editor_active() && !self.command.input().selection().is_empty() {
+            return true;
+        }
         let terminal = self.terminal.lock();
-        (self.editor_active() && !self.command.input().selection().is_empty())
-            || if blocks::active(&terminal) {
-                self.view.has_selection()
-            } else {
-                terminal.has_selection()
-            }
+        if blocks::active(&terminal) {
+            self.view.has_selection()
+        } else {
+            terminal.has_selection()
+        }
     }
 
     /// Copies the selection to the clipboard.

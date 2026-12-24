@@ -86,6 +86,7 @@ pub(super) fn starting_value(variable: &Variable) -> String {
 /// Says what to show under a field.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `value` - The field's text.
 /// * `secret` - True for a secret variable.
@@ -94,6 +95,7 @@ pub(super) fn starting_value(variable: &Variable) -> String {
 /// # Returns
 /// The problem with the value, else a hint for secrets, else `None`.
 pub(super) fn field_note(
+    platform: Platform,
     language: Language,
     value: &str,
     secret: bool,
@@ -112,7 +114,7 @@ pub(super) fn field_note(
         (false, true) => Text::SecretKeptHint,
         (false, false) => Text::SecretNotSaved,
     };
-    Some(FieldNote::Hint(text(PLATFORM, language, hint).to_string()))
+    Some(FieldNote::Hint(text(platform, language, hint).to_string()))
 }
 
 /// Picks the variables the run dialog asks for.
@@ -371,7 +373,7 @@ impl Workspace {
             let typed = field.input.read(cx).text();
             let note = match (&field.failure, typed.is_empty()) {
                 (Some(failure), true) => Some(FieldNote::Error(failure.clone())),
-                _ => field_note(language, typed, field.secret, field.remember),
+                _ => field_note(PLATFORM, language, typed, field.secret, field.remember),
             };
             let (line, color) = match note {
                 Some(FieldNote::Error(line)) => (Some(line), theme.status.error),
@@ -499,28 +501,34 @@ mod tests {
 
     #[test]
     fn notes_explain_problems_and_how_secrets_are_kept() {
-        assert_eq!(field_note(Language::En, "", false, false), None);
-        assert_eq!(field_note(Language::En, "prod", false, true), None);
+        assert_eq!(
+            field_note(Platform::MacOs, Language::En, "", false, false),
+            None
+        );
+        assert_eq!(
+            field_note(Platform::MacOs, Language::En, "prod", false, true),
+            None
+        );
         assert!(matches!(
-            field_note(Language::Es, "a\nb", false, false),
+            field_note(Platform::MacOs, Language::Es, "a\nb", false, false),
             Some(FieldNote::Error(_))
         ));
         assert_eq!(
-            field_note(Language::En, "", true, false),
+            field_note(Platform::MacOs, Language::En, "", true, false),
             Some(FieldNote::Hint("Secret · not saved".to_string()))
         );
         assert_eq!(
-            field_note(Language::Es, "abc", true, true),
+            field_note(Platform::MacOs, Language::Es, "abc", true, true),
             Some(FieldNote::Hint(
                 "Con menos de 4 caracteres no se oculta en el registro".to_string()
             ))
         );
         assert_eq!(
-            field_note(Language::En, "abcd", true, false),
+            field_note(Platform::MacOs, Language::En, "abcd", true, false),
             Some(FieldNote::Hint("Secret · not saved".to_string()))
         );
         assert_eq!(
-            field_note(Language::En, "abcd", true, true),
+            field_note(Platform::MacOs, Language::En, "abcd", true, true),
             Some(FieldNote::Hint(
                 "Kept in your Keychain; runs use it without asking.".to_string()
             ))
