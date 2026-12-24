@@ -17,6 +17,7 @@ mod measure;
 mod meter;
 mod names;
 mod no_display;
+mod open_folder;
 mod panes;
 mod pictures;
 mod plain;
@@ -41,6 +42,7 @@ use std::time::Duration;
 
 use crate::util::XResult;
 use live::Profile;
+use open_folder::Verb;
 
 const PATIENCE: Duration = Duration::from_secs(300);
 
@@ -71,6 +73,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   job-clock <rustle.exe> <folder>  waits in Spanish for a scheduled run and opens its history
   aliases <rustle.exe> <folder> <shell>  makes, edits and removes aliases and uses them in the pwsh or powershell of this PC
   alias-pictures <rustle.exe> <folder>  shows the Alias tab in Spanish and uses an alias in Command Prompt
+  open-folder <rustle.exe> <folder> <language> <shells|quick|odd>  opens folders as Explorer does: in every shell, several at once, and what is no folder
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
@@ -152,6 +155,12 @@ pub fn run(args: &[String]) -> XResult<()> {
             aliases::spanish(Path::new(program), Path::new(folder))
         }
         ["blocked", program, folder] => aliases::blocked(Path::new(program), Path::new(folder)),
+        ["open-folder", program, folder, language, part] => open_folder::check(
+            &Verb::of(Path::new(program))?,
+            Path::new(folder),
+            language,
+            part,
+        ),
         ["no-display", program] => no_display::check(Path::new(program)),
         ["panes", program, folder] => panes::check(Path::new(program), Path::new(folder)),
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),

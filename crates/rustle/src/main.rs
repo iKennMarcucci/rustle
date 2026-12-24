@@ -24,6 +24,7 @@ mod version;
 mod workspace;
 
 use std::rc::Rc;
+use std::sync::mpsc::Sender;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -34,6 +35,7 @@ use gpui::{
 use gpui_platform::application;
 use rustle_core::config::{DisplayArea, Frame, WindowState};
 use rustle_core::dirs::DATA_ROOT_VARIABLE;
+use rustle_core::opening::Opening;
 use rustle_core::platform::Platform;
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
 use rustle_core::secret::KEYCHAIN_VARIABLE;
@@ -226,14 +228,25 @@ fn is_over(cx: &App) -> bool {
     }
 }
 
-/// Puts the main window in front, as a later copy asks before it ends.
+/// Puts the main window in front and opens there what a later copy was started for.
 ///
 /// # Arguments
 /// * `cx` - Application context.
-fn bring_forward(cx: &mut App) {
-    if let Some(main) = main_window(cx) {
-        main.update(cx, |_, window, _| window.activate_window())
-            .ok();
+/// * `opening` - What to open.
+/// * `answer` - Lets that copy end; dropped when Rustle is about to end, so that the copy takes its place.
+fn bring_forward(cx: &mut App, opening: Opening, answer: &Sender<()>) {
+    let Some(main) = main_window(cx) else {
+        return;
+    };
+    let taken = main.update(cx, |workspace, window, cx| {
+        let taken = workspace.open_for_later_copy(opening, window, cx);
+        if taken {
+            window.activate_window();
+        }
+        taken
+    });
+    if taken.unwrap_or(false) {
+        answer.send(()).ok();
     }
 }
 
@@ -242,17 +255,22 @@ fn main() {
     if let Some(code) = platform::run_as_helper() {
         std::process::exit(code);
     }
-    if std::env::args().skip(1).any(|arg| arg == purge::FLAG) {
+    if std::env::args_os().skip(1).any(|arg| arg == purge::FLAG) {
         platform::attach_console();
         std::process::exit(purge::run_cli());
     }
     let dirs = app_dirs();
+    let opening = Opening::asked(PLATFORM, std::env::args_os().skip(1));
     let (later_copy, mut later_copies) = mpsc::unbounded();
-    let Some(instance) = platform::sole_instance(&dirs.state, move || {
-        later_copy.unbounded_send(()).ok();
-    }) else {
+    let later = move |opening, answer| {
+        later_copy.unbounded_send((opening, answer)).ok();
+    };
+    let Some(instance) = platform::sole_instance(&dirs.state, &opening, later) else {
         return;
     };
+    if opening != Opening::Nothing {
+        std::env::set_current_dir(&dirs.home).ok();
+    }
     let instance = Rc::new(instance);
     let leaving = Rc::clone(&instance);
     logs::start(&dirs.logs);
@@ -314,25 +332,25 @@ fn main() {
         })
         .detach();
         let background = starts_in_background();
-        let opening = cx.open_window(
+        let window = cx.open_window(
             main_window_options(cx, !background, &saved),
             |window, cx| {
                 window.on_next_frame(|window, _| {
                     window.on_next_frame(|_, _| trace::start("window"));
                 });
-                cx.new(|cx| Workspace::new(window, cx, opened))
+                cx.new(|cx| Workspace::new(window, cx, opened, opening))
             },
         );
         cx.spawn(async move |cx| {
-            let opened = opening.await;
+            let opened = window.await;
             logs::starting(false);
             if let Err(error) = opened {
                 logs::note(format_args!("the window could not open: {error}"));
                 logs::explain_failed_start(&error.to_string(), &dirs.logs);
                 cx.update(|cx| cx.quit());
             }
-            while later_copies.next().await.is_some() {
-                cx.update(bring_forward);
+            while let Some((opening, answer)) = later_copies.next().await {
+                cx.update(|cx| bring_forward(cx, opening, &answer));
             }
         })
         .detach();

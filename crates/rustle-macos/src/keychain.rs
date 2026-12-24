@@ -71,6 +71,14 @@ impl MacKeychain {
         self.throwaway.as_deref()
     }
 
+    /// Tells whether these secrets are apart from the user's own.
+    ///
+    /// # Returns
+    /// True for a throwaway keychain.
+    pub fn is_separate(&self) -> bool {
+        self.throwaway.is_some()
+    }
+
     /// Opens the throwaway keychain when there is one.
     ///
     /// # Returns
@@ -543,5 +551,6 @@ mod tests {
             store.throwaway_path(),
             Some(Path::new("/tmp/x.keychain-db"))
         );
+        assert!(store.is_separate() && !MacKeychain::user().is_separate());
     }
 }

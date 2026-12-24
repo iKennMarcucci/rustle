@@ -5,6 +5,7 @@ mod host_form;
 mod hosts;
 mod job_form;
 mod jobs;
+mod opening;
 mod play;
 mod rc;
 mod remotes;
@@ -30,6 +31,7 @@ use rustle_core::ids::{IdAllocator, SessionId};
 use rustle_core::metrics::{
     CubicBezier, Motion, TitleInsets, font_size, font_weight, size, spacing,
 };
+use rustle_core::opening::Opening;
 use rustle_core::platform::Platform;
 use rustle_jobs::RunUid;
 use rustle_session::{
@@ -337,6 +339,7 @@ pub struct Workspace {
     menu: Option<Entity<MenuButton>>,
     warned: Vec<Text>,
     waiting: Vec<Work>,
+    ending: bool,
     elevated: bool,
     window_state: WindowState,
     window_save: Option<Task<()>>,
@@ -369,6 +372,7 @@ impl Workspace {
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     /// * `opened` - Says whether the session store opened.
+    /// * `opening` - What Rustle was started to open.
     ///
     /// # Returns
     /// The workspace, observing the system appearance and the UI language.
@@ -376,6 +380,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
         opened: oneshot::Receiver<Result<(), StoreError>>,
+        opening: Opening,
     ) -> Self {
         let placeholder = cx.tr(Text::Search);
         let search = cx.new(|cx| TextInput::new(placeholder, cx));
@@ -472,6 +477,7 @@ impl Workspace {
             menu: (cx.platform() == Platform::Windows).then(|| cx.new(|_| MenuButton::new())),
             warned: Vec::new(),
             waiting: Vec::new(),
+            ending: false,
             elevated: is_elevated(),
             window_state,
             window_save: None,
@@ -492,7 +498,7 @@ impl Workspace {
         }
         workspace.watch_store(opened, cx);
         workspace.with_shells(|_, _, cx| JobCenter::start(cx), window, cx);
-        workspace.open_preferred(false, window, cx);
+        workspace.open_first(opening, window, cx);
         let entity = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             entity
@@ -607,26 +613,34 @@ impl Workspace {
     /// * `cx` - The view's context.
     fn new_session(&mut self, incognito: bool, window: &mut Window, cx: &mut Context<Self>) {
         Shells::refresh(cx);
-        self.open_preferred(incognito, window, cx);
+        self.open_preferred(None, incognito, window, cx);
     }
 
     /// Opens a session with the preferred shell among those known and focuses it.
     ///
     /// # Arguments
+    /// * `folder` - Where it starts, home when absent.
     /// * `incognito` - True to keep the session out of the store.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
-    fn open_preferred(&mut self, incognito: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_preferred(
+        &mut self,
+        folder: Option<PathBuf>,
+        incognito: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.with_shells(
             move |this, window, cx| {
-                this.open_session(shell_catalog(cx).preferred(), incognito, window, cx)
+                let shell = shell_catalog(cx).preferred();
+                this.open_session_in(folder, shell, incognito, window, cx)
             },
             window,
             cx,
         );
     }
 
-    /// Opens a session with a shell and focuses it.
+    /// Opens a session with a shell in the home folder and focuses it.
     ///
     /// # Arguments
     /// * `shell` - The shell.
@@ -640,13 +654,32 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_session_in(None, shell, incognito, window, cx);
+    }
+
+    /// Opens a session with a shell in a folder and focuses it.
+    ///
+    /// # Arguments
+    /// * `folder` - Where it starts, home when absent.
+    /// * `shell` - The shell.
+    /// * `incognito` - True to keep the session out of the store.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn open_session_in(
+        &mut self,
+        folder: Option<PathBuf>,
+        shell: ShellProfile,
+        incognito: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.ids.next_session();
         let tree = PaneTree::new();
         let key = tree.leaves()[0];
         let uid = if incognito { None } else { recording_uid(cx) };
         let start = PaneStart {
             shell,
-            cwd: None,
+            cwd: folder,
             record: uid.is_some(),
         };
         let slot = self.make_pane(id, key, start, window, cx);
