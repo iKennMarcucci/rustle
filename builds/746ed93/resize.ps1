@@ -31,6 +31,7 @@
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8
     $start.WorkingDirectory = $folder
     foreach ($name in @($start.EnvironmentVariables.Keys)) {
@@ -39,8 +40,10 @@
     foreach ($name in 'TEMP', 'TMP', 'HOME') { $start.EnvironmentVariables[$name] = "$folder\tmp" }
     $process = [Diagnostics.Process]::Start($start)
     $output = $process.StandardOutput.ReadToEndAsync()
+    $problem = $process.StandardError.ReadToEndAsync()
     if (-not $process.WaitForExit($left)) { $process.Kill(); 'stopped, the five minutes are over' }
-    [IO.File]::WriteAllText("$folder\check-$number.txt", $output.Result)
+    [IO.File]::WriteAllText("$folder\check-$number.txt", $output.Result + $problem.Result)
     $output.Result -split "`r?`n" | Select-String 'rounds failed|round \d+ failed|waiting (in|before|at)|with nothing sent|events until|the line ran|times: |that worked|not installed' | Select-Object -First 30
+    $problem.Result.Trim()
   }
 }
