@@ -9,6 +9,18 @@ const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
 const DAY_MS: i64 = 24 * HOUR_MS;
+const LAST_WINDOWS_CODE: i32 = -0x1_0000;
+const WINDOWS_CODES: [(u32, &str, &str); 5] = [
+    (0xC000_013A, "interrupted", "interrumpido"),
+    (
+        0xC000_0005,
+        "invalid memory access",
+        "acceso no válido a memoria",
+    ),
+    (0xC000_00FD, "stack overflow", "desbordamiento de pila"),
+    (0xC000_0135, "missing DLL", "falta una DLL"),
+    (0xC000_0409, "crashed", "fallo interno"),
+];
 
 /// Formats a byte count with one decimal above a kilobyte.
 ///
@@ -969,6 +981,44 @@ pub fn install(language: Language, name: &str) -> String {
     }
 }
 
+/// Names the setting that turns the blocks of a shell on and off.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The shell.
+///
+/// # Returns
+/// Text such as `Blocks in PowerShell`.
+pub fn shell_blocks(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("Blocks in {name}"),
+        Language::Es => format!("Bloques en {name}"),
+    }
+}
+
+/// Writes an exit code as people know it: the codes Windows itself ends a program with are hexadecimal.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `code` - The exit code.
+///
+/// # Returns
+/// Text such as `3`, `-1` or `0xC000013A interrupted`.
+pub fn exit_code(language: Language, code: i32) -> String {
+    if code > LAST_WINDOWS_CODE {
+        return code.to_string();
+    }
+    let number = u32::from_ne_bytes(code.to_ne_bytes());
+    let name = WINDOWS_CODES
+        .iter()
+        .find(|(known, ..)| *known == number)
+        .map(|(_, english, spanish)| match language {
+            Language::En => format!(" {english}"),
+            Language::Es => format!(" {spanish}"),
+        });
+    format!("0x{number:08X}{}", name.unwrap_or_default())
+}
+
 /// Tells that a session reopened with another shell.
 ///
 /// # Arguments
@@ -1614,5 +1664,31 @@ mod tests {
         for text in shown {
             assert!(!MAC_WORDS.iter().any(|word| text.contains(word)), "{text}");
         }
+    }
+
+    #[test]
+    fn exit_codes_of_windows_are_hexadecimal_and_the_common_ones_have_a_name() {
+        for (code, english, spanish) in [
+            (3, "3", "3"),
+            (-1, "-1", "-1"),
+            (i32::MAX, "2147483647", "2147483647"),
+            (
+                -1_073_741_510,
+                "0xC000013A interrupted",
+                "0xC000013A interrumpido",
+            ),
+            (-2_147_024_891, "0x80070005", "0x80070005"),
+        ] {
+            assert_eq!(exit_code(Language::En, code), english);
+            assert_eq!(exit_code(Language::Es, code), spanish);
+        }
+        assert_eq!(
+            shell_blocks(Language::En, "PowerShell"),
+            "Blocks in PowerShell"
+        );
+        assert_eq!(
+            shell_blocks(Language::Es, "PowerShell"),
+            "Bloques en PowerShell"
+        );
     }
 }

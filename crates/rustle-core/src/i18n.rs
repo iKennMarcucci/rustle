@@ -94,6 +94,7 @@ pub enum Text {
     HistoryUnavailable,
     OtherCopyUnreachable,
     ForeignConsole,
+    LimitedShell,
     NewJob,
     NewHost,
     NewAlias,
@@ -443,6 +444,7 @@ pub enum Text {
     ClickSoundDescription,
     DefaultShell,
     DefaultShellDescription,
+    ShellBlocksDescription,
     AppearanceMode,
     AppearanceModeDescription,
     SettingsFolder,
@@ -802,7 +804,10 @@ fn english(key: Text) -> &'static str {
             "Rustle is already open, but this copy cannot reach it. It may be running as administrator. Close it and try again."
         }
         Text::ForeignConsole => {
-            "The console program that comes with Rustle is missing or was blocked, so Windows' own is used. Text may look wrong after resizing"
+            "The console program that comes with Rustle is missing or was blocked, so Windows' own is used: sessions are plain terminals and text may look wrong after resizing"
+        }
+        Text::LimitedShell => {
+            "This computer restricts PowerShell, so the session is a plain terminal without blocks"
         }
         Text::NewJob => "New job",
         Text::NewHost => "New host",
@@ -1179,6 +1184,9 @@ fn english(key: Text) -> &'static str {
         Text::DefaultShellDescription => {
             "New sessions open with it. The arrow beside + opens the others"
         }
+        Text::ShellBlocksDescription => {
+            "Each command in its own block, typed in Rustle's editor. Off, new sessions are plain terminals"
+        }
         Text::AppearanceMode => "Mode",
         Text::AppearanceModeDescription => "System follows macOS; Dark and Light stay as chosen",
         Text::SettingsFolder => "Settings Folder",
@@ -1421,7 +1429,10 @@ fn spanish(key: Text) -> &'static str {
             "Rustle ya está abierto, pero esta copia no puede comunicarse con él. Puede que se ejecute como administrador. Ciérralo y vuelve a intentarlo."
         }
         Text::ForeignConsole => {
-            "El programa de consola que trae Rustle falta o fue bloqueado, así que se usa el de Windows. El texto puede verse mal al cambiar el tamaño"
+            "El programa de consola que trae Rustle falta o fue bloqueado, así que se usa el de Windows: las sesiones son terminales sencillas y el texto puede verse mal al cambiar el tamaño"
+        }
+        Text::LimitedShell => {
+            "Este equipo restringe PowerShell, así que la sesión es una terminal sencilla, sin bloques"
         }
         Text::NewJob => "Nueva tarea",
         Text::NewHost => "Nuevo host",
@@ -1799,6 +1810,9 @@ fn spanish(key: Text) -> &'static str {
         Text::DefaultShell => "Shell predeterminado",
         Text::DefaultShellDescription => {
             "Las sesiones nuevas se abren con él. La flecha junto a + abre los demás"
+        }
+        Text::ShellBlocksDescription => {
+            "Cada comando en su propio bloque, escrito en el editor de Rustle. Desactivado, las sesiones nuevas son terminales sencillas"
         }
         Text::AppearanceMode => "Modo",
         Text::AppearanceModeDescription => {
