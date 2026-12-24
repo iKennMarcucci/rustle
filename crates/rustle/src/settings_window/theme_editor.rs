@@ -217,17 +217,22 @@ impl ThemeEditor {
     }
 }
 
-/// Makes a monospaced field holding a hex color.
+/// Makes a monospaced field holding the hex color of a slot.
 ///
 /// # Arguments
+/// * `slot` - The slot, which names the field.
 /// * `color` - The color shown.
 /// * `cx` - The view's context.
 ///
 /// # Returns
 /// The field.
-fn hex_field(color: Rgba, cx: &mut Context<SettingsView>) -> Entity<TextInput> {
+fn hex_field(slot: Slot, color: Rgba, cx: &mut Context<SettingsView>) -> Entity<TextInput> {
     let field = cx.new(|cx| TextInput::new(HEX_PLACEHOLDER, cx).mono());
-    field.update(cx, |field, cx| field.set_text(&color.to_hex(), cx));
+    let name = slot.label(cx);
+    field.update(cx, |field, cx| {
+        field.set_name(name, cx);
+        field.set_text(&color.to_hex(), cx);
+    });
     field
 }
 
@@ -296,7 +301,7 @@ impl SettingsView {
         })];
         let hexes: Vec<Entity<TextInput>> = MAIN_SLOTS
             .iter()
-            .map(|slot| hex_field(slot.get(&draft), cx))
+            .map(|slot| hex_field(*slot, slot.get(&draft), cx))
             .collect();
         for (slot, field) in MAIN_SLOTS.into_iter().zip(&hexes) {
             subscriptions.push(
@@ -406,7 +411,7 @@ impl SettingsView {
             self.close_picker(cx);
             return;
         }
-        let hex = hex_field(color, cx);
+        let hex = hex_field(slot, color, cx);
         let subscription = cx.subscribe(&hex, move |this, field, event: &InputEvent, cx| {
             let InputEvent::Changed(text) = event;
             if let Some(color) = read_hex(&field, text, cx) {
@@ -618,6 +623,7 @@ impl SettingsView {
                         ],
                         selected,
                     )
+                    .named(cx.tr(Text::Appearance))
                     .on_select(cx.listener(
                         move |this, index: &usize, _, cx| {
                             if let Some(editor) = this.editor.as_mut() {

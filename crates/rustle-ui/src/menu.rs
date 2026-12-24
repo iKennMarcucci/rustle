@@ -172,17 +172,20 @@ enum MenuStep {
     Dismiss,
 }
 
-/// Gives the entries of the submenu that is open.
+/// Finds the submenu that is open.
 ///
 /// # Arguments
 /// * `entries` - The menu's entries.
 /// * `cursor` - The highlighted entry.
 ///
 /// # Returns
-/// The submenu's entries, or `None` while none is open.
-fn open_submenu(entries: &[MenuEntry], cursor: MenuCursor) -> Option<&[MenuEntry]> {
+/// Its name and entries, or `None` while none is open.
+fn open_submenu(
+    entries: &[MenuEntry],
+    cursor: MenuCursor,
+) -> Option<(&SharedString, &[MenuEntry])> {
     match entries.get(cursor.entry.filter(|_| cursor.open)?)? {
-        MenuEntry::Submenu(_, children) => Some(children),
+        MenuEntry::Submenu(name, children) => Some((name, children)),
         _ => None,
     }
 }
@@ -233,7 +236,9 @@ fn opening_cursor(entries: &[MenuEntry], by_keyboard: bool) -> MenuCursor {
 /// # Returns
 /// The step, or `None` for a key that menus ignore.
 fn menu_step(entries: &[MenuEntry], cursor: MenuCursor, key: &str) -> Option<MenuStep> {
-    let children = open_submenu(entries, cursor).filter(|_| cursor.child.is_some());
+    let children = open_submenu(entries, cursor)
+        .filter(|_| cursor.child.is_some())
+        .map(|(_, children)| children);
     let place = |entry| match (children, cursor.entry) {
         (Some(_), Some(parent)) => MenuCursor {
             entry: Some(parent),
@@ -290,7 +295,7 @@ fn menu_step(entries: &[MenuEntry], cursor: MenuCursor, key: &str) -> Option<Men
 /// The action, or `None` on a submenu or when it is disabled.
 fn chosen_action(entries: &[MenuEntry], cursor: MenuCursor) -> Option<&MenuAction> {
     let entry = match open_submenu(entries, cursor) {
-        Some(children) => children.get(cursor.child?)?,
+        Some((_, children)) => children.get(cursor.child?)?,
         None => entries.get(cursor.entry?)?,
     };
     match entry {
@@ -790,10 +795,10 @@ impl RenderOnce for PopoverMenu {
             Some(nav) => {
                 let submenu = open_submenu(&self.entries, nav.cursor)
                     .zip(nav.cursor.entry)
-                    .map(|(entries, parent)| {
+                    .map(|((name, entries), parent)| {
                         let panel = Panel {
                             id: ("submenu", parent).into(),
-                            label: None,
+                            label: Some(name.clone()),
                             entries,
                             parent: Some(parent),
                             nav: Some(&nav),
