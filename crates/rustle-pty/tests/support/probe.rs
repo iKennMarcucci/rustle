@@ -7,6 +7,7 @@ use std::sync::Once;
 use std::thread;
 use std::time::Duration;
 
+use rustle_pty::{Capture, capture};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
@@ -26,6 +27,7 @@ const TICK: Duration = Duration::from_millis(50);
 const BUFFER: usize = 32 * 1024;
 const BAD_USAGE: i32 = 64;
 const WORDS_VARIABLE: &str = "RUSTLE_PROBE";
+pub const HIDDEN_VARIABLE: &str = "RUSTLE_PROBE_HIDDEN";
 const ENTRY: [&str; 4] = ["probe_entry", "--exact", "--nocapture", "--test-threads=1"];
 
 /// Names this very program, which acts as the probe when it is asked to.
@@ -97,9 +99,23 @@ pub fn run() {
         }
         "show" => show(word(1)),
         "stdin" => stdin(),
+        "hide" => hide(),
         _ => exit(BAD_USAGE),
     }
     exit(0);
+}
+
+/// Runs a script in a hidden PowerShell, as Rustle runs its own.
+fn hide() {
+    let words = std::env::var(HIDDEN_VARIABLE).unwrap_or_default();
+    let argv: Vec<String> = words.split('\n').map(str::to_string).collect();
+    capture(&Capture {
+        argv: &argv,
+        cwd: &std::env::temp_dir(),
+        env: &[],
+        timeout: Duration::from_secs(120),
+        limit: usize::MAX,
+    });
 }
 
 /// Starts another probe in the same console.

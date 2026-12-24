@@ -9,6 +9,7 @@ mod probe;
 mod console_host;
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -668,6 +669,57 @@ fn hidden_programs_are_killed_with_their_tree_at_the_deadline() {
     let (output, elapsed) = probed("forever", TIMEOUT, 4096);
     assert_eq!(output.unwrap().len(), 4096);
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+}
+
+#[test]
+fn hidden_programs_end_when_rustle_is_killed() {
+    let note = std::env::temp_dir().join(format!("rustle-hidden-{}", std::process::id()));
+    let windows = system32(r"WindowsPowerShell\v1.0\powershell.exe");
+    let seven = programs(r"PowerShell\7\pwsh.exe");
+    let list = "Get-Command -CommandType Cmdlet, Function";
+    for (program, work) in [
+        (&windows, "Start-Sleep 60"),
+        (&windows, list),
+        (&seven, list),
+    ] {
+        let script = format!("Set-Content '{}' $PID; {work}", note.display());
+        let hidden = [
+            program.to_str().unwrap(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ]
+        .join("\n");
+        let (probe, args, (name, value)) = probe::command("hide");
+        let mut rustle = Command::new(probe)
+            .args(args)
+            .env(name, value)
+            .env(probe::HIDDEN_VARIABLE, hidden)
+            .spawn()
+            .unwrap();
+        let id = || {
+            std::fs::read_to_string(&note)
+                .ok()?
+                .trim()
+                .parse::<u32>()
+                .ok()
+        };
+        wait_until(|| id().is_some(), || format!("no id from {script}"));
+        let pid = id().unwrap();
+        thread::sleep(Duration::from_secs(2));
+        assert!(process_alive(pid), "{script}");
+        rustle.kill().unwrap();
+        rustle.wait().unwrap();
+        let killed = Instant::now();
+        gone(&[pid]);
+        println!(
+            "{} {work}: gone after {:?}",
+            program.display(),
+            killed.elapsed()
+        );
+        std::fs::remove_file(&note).unwrap();
+    }
 }
 
 #[test]
