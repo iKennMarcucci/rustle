@@ -129,11 +129,11 @@ pub fn check(program: &Path, folder: &Path, language: &str) -> XResult<()> {
     prompt.early()?;
     prompt.interrupted()?;
     prompt.follow(&corpus::PAGES)?;
+    prompt.classic()?;
     prompt.killed()?;
     prompt.cleared()?;
     prompt.several()?;
     prompt.too_long()?;
-    prompt.classic()?;
     prompt.follow(&corpus::NESTED)?;
     prompt.run("echo last one", Code::Is(0), Output::Lines("last one"))?;
     speed(&prompt.session)?;
@@ -547,11 +547,11 @@ impl<'a> Prompt<'a> {
             vim.map(|process| process.id)
         })?;
         thread::sleep(PAUSE * 3);
-        self.session.picture("14-vim")?;
+        self.session.picture("20-vim")?;
         run(Command::new("taskkill.exe").args(["/F", "/PID", &id.to_string()]))?;
         self.ended(before, &line, Code::Is(1), Output::Lines("above"))?;
         self.run("echo alive", Code::Is(0), Output::Lines("alive"))?;
-        self.session.picture("15-vim-killed").map(|_| ())
+        self.session.picture("21-vim-killed").map(|_| ())
     }
 
     /// Runs a command that clears the screen and leaves no block.
@@ -572,9 +572,9 @@ impl<'a> Prompt<'a> {
     /// Returns an error when a command does not end.
     fn cleared(&mut self) -> XResult<()> {
         self.clears("cls")?;
-        self.session.picture("16-cls")?;
+        self.session.picture("22-cls")?;
         self.run("echo only this", Code::Is(0), Output::Lines("only this"))?;
-        self.session.picture("17-after-cls").map(|_| ())
+        self.session.picture("23-after-cls").map(|_| ())
     }
 
     /// Pastes text.
@@ -601,7 +601,7 @@ impl<'a> Prompt<'a> {
     /// Returns an error when one does not end.
     fn several(&mut self) -> XResult<()> {
         self.paste(SEVERAL)?;
-        self.session.picture("18-several-lines")?;
+        self.session.picture("24-several-lines")?;
         let before = prompt_count(&self.session);
         stroke(&[VK_RETURN])?;
         for (done, line, said) in [
@@ -611,7 +611,7 @@ impl<'a> Prompt<'a> {
         ] {
             self.ended(before + done, line, Code::Is(0), Output::Lines(said))?;
         }
-        self.session.picture("19-several-blocks").map(|_| ())
+        self.session.picture("25-several-blocks").map(|_| ())
     }
 
     /// Tries a line longer than cmd takes, which must not run and must stay in the editor.
@@ -622,7 +622,7 @@ impl<'a> Prompt<'a> {
         let before = prompt_count(&self.session);
         self.paste(&format!("echo {}", "x".repeat(TOO_LONG)))?;
         stroke(&[VK_RETURN])?;
-        self.stays_open(before, "20-too-long")?;
+        self.stays_open(before, "26-too-long")?;
         stroke(&[VK_CONTROL, VK_C])?;
         self.run("echo short", Code::Is(0), Output::Lines("short"))
     }
@@ -634,17 +634,17 @@ impl<'a> Prompt<'a> {
     fn classic(&mut self) -> XResult<()> {
         let line = "prompt mine$G";
         let before = self.begin(line)?;
-        self.stays_open(before, "21-own-prompt")?;
+        self.stays_open(before, "14-own-prompt")?;
         self.session.enter("echo again>>count.txt")?;
         self.holds("count.txt", 1)?;
         stroke(&[VK_F3])?;
-        self.session.picture("22-f3")?;
+        self.session.picture("15-f3")?;
         stroke(&[VK_RETURN])?;
         self.holds("count.txt", 2)?;
         stroke(&[VK_SHIFT, VK_F3])?;
         stroke(&[VK_RETURN])?;
         self.holds("count.txt", 3)?;
-        self.stays_open(before, "23-typed-by-hand")?;
+        self.stays_open(before, "16-typed-by-hand")?;
         self.session.enter("%RUSTLE_R%")?;
         self.ended(
             before,
@@ -655,14 +655,14 @@ impl<'a> Prompt<'a> {
         self.run("echo back", Code::Is(0), Output::Lines("back"))?;
         let line = "echo off";
         let before = self.begin(line)?;
-        self.stays_open(before, "24-echo-off")?;
+        self.stays_open(before, "17-echo-off")?;
         self.session.enter("echo blind>blind.txt")?;
         self.holds("blind.txt", 1)?;
-        self.stays_open(before, "25-still-off")?;
+        self.stays_open(before, "18-still-off")?;
         self.session.enter("echo on")?;
         self.ended(before, line, Code::Any, Output::Anything)?;
         self.run("echo back again", Code::Is(0), Output::Lines("back again"))?;
-        self.session.picture("26-back").map(|_| ())
+        self.session.picture("19-back").map(|_| ())
     }
 
     /// Closes Rustle and compares what was typed with what it stored.

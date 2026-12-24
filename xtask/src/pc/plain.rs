@@ -6,9 +6,10 @@ use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
 use rustle_shell::{ShellKind, ShellProfile};
 use rustle_windows::shells;
+use windows::Win32::UI::Accessibility::UIA_MenuItemControlTypeId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_COMMA};
 
-use super::desktop::{Desktop, wait_for};
+use super::desktop::{Desktop, click, point_at, wait_for};
 use super::keyboard::stroke;
 use super::live::{Session, label};
 use crate::util::XResult;
@@ -181,7 +182,15 @@ fn no_editor(session: &Session<'_>, before: usize) -> XResult<()> {
 /// Returns an error when the menu does not offer it.
 fn open(session: &Session<'_>, shell: &ShellProfile) -> XResult<()> {
     session.press(label(Text::NewSessionOptions))?;
-    session.press(&shell.name)
+    let area = wait_for(&format!("offering {}", shell.name), LIMIT, || {
+        let found = session.named(&shell.name).ok()?;
+        let entry = found
+            .iter()
+            .find(|control| control.kind == UIA_MenuItemControlTypeId);
+        entry.map(|entry| entry.area)
+    })?;
+    point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
+    click()
 }
 
 /// Opens a session of each shell and types in it.
