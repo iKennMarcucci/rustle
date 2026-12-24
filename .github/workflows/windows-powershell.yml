@@ -35,6 +35,6 @@ jobs:
         run: |
           failed=
           for round in 1 2 3; do
-            cargo test --locked -p rustle-pty --test powershell the_integration -- --nocapture || failed=1
+            cargo test --locked -p rustle-pty --test powershell_start -- --nocapture || failed=1
           done
           [ -z "$failed" ]
