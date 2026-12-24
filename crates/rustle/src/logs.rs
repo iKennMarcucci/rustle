@@ -244,7 +244,7 @@ mod tests {
             &format!("Rustle {VERSION}\n"),
             "\nSystem: ",
             "\nThread: logs::tests::a_panic",
-            "\nPlace: crates/rustle/src/logs.rs:",
+            &format!("\nPlace: {}:", file!()),
             "\nMessage: export API_TOKEN=",
             "\nAnchor: 0x",
         ] {
