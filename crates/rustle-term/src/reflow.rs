@@ -351,12 +351,25 @@ impl Redraw {
 /// # Returns
 /// The place and the sequence's length, or `None` for other output.
 fn cursor_place(bytes: &[u8]) -> Option<(Point, usize)> {
-    let end = bytes.iter().position(|byte| *byte == b'H')?;
-    let place = std::str::from_utf8(&bytes[..end]).ok()?;
-    let (row, column) = place.strip_prefix("\x1b[")?.split_once(';')?;
-    let (row, column) = (row.parse::<i32>().ok()?, column.parse::<usize>().ok()?);
-    let place = Point::new(Line(row - 1), Column(column.checked_sub(1)?));
-    Some((place, end + 1))
+    let (row, rest) = place_number(bytes.strip_prefix(b"\x1b[")?)?;
+    let (column, rest) = place_number(rest.strip_prefix(b";")?)?;
+    let rest = rest.strip_prefix(b"H")?;
+    let place = Point::new(Line(signed(row)), Column(column));
+    Some((place, bytes.len() - rest.len()))
+}
+
+/// Reads a row or a column of a sequence, which count from 1.
+///
+/// # Arguments
+/// * `bytes` - Output that may start with it.
+///
+/// # Returns
+/// The number counted from 0 and the output behind it, or `None` for other output.
+fn place_number(bytes: &[u8]) -> Option<(usize, &[u8])> {
+    let digits = bytes.iter().take_while(|byte| byte.is_ascii_digit());
+    let (digits, rest) = bytes.split_at(digits.count());
+    let number: usize = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    Some((number.checked_sub(1)?, rest))
 }
 
 /// Puts a screen into a grid of another size, below the grid's history.
