@@ -3,6 +3,47 @@ use std::process::Command;
 
 use super::*;
 
+#[allow(unsafe_code)]
+mod privileges {
+    use std::ffi::c_void;
+
+    const ADJUST: u32 = 0x20;
+    const BACKUP: u32 = 17;
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn AdjustTokenPrivileges(
+            token: *mut c_void,
+            all: i32,
+            wanted: *const u32,
+            length: u32,
+            before: *mut c_void,
+            needed: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    /// Gives up the right to read any folder, which programs started from Git Bash as an administrator have.
+    pub fn read_like_anyone() {
+        let none = std::ptr::null_mut();
+        let mut token = none;
+        let backup_off = [1, BACKUP, 0, 0];
+        unsafe {
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), ADJUST, &mut token), 0);
+            let changed =
+                AdjustTokenPrivileges(token, 0, backup_off.as_ptr(), 0, none, none.cast());
+            CloseHandle(token);
+            assert_ne!(changed, 0);
+        }
+    }
+}
+
 const FILES: usize = 100_000;
 const HANDS: usize = 8;
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -72,19 +113,26 @@ fn a_shared_folder_is_only_listed_for_tab() {
 }
 
 #[test]
-fn a_folder_with_a_ban_offers_what_the_system_lets_anyone_see_and_holds_up_no_key() {
+fn a_folder_nobody_may_read_offers_nothing_and_holds_up_no_key() {
+    privileges::read_like_anyone();
     let folder = folder("denied");
     fs::write(folder.join("secret.txt"), "").unwrap();
     let user = std::env::var("USERNAME").unwrap();
     let place = folder.display();
     run(&format!("icacls {place} /deny {user}:(RD)"));
+    let refused = fs::read_dir(&folder).map(Iterator::count);
     let mut cache = FileCache::default();
     let _arrivals = cache.read_aside();
     let worst = slowest(&mut cache, &folder, 10);
-    let found = cache.look(&folder).map_or(0, |listing| listing.len());
-    let allowed = fs::read_dir(&folder).map_or(0, Iterator::count);
+    let found = cache.list(&folder).len();
     run(&format!("icacls {place} /remove:d {user}"));
-    assert_eq!(found, allowed);
+    let refused = refused.unwrap_err().kind();
+    assert_eq!(refused, std::io::ErrorKind::PermissionDenied);
+    assert_eq!(found, 0);
+    let mut cache = FileCache::default();
+    let _arrivals = cache.read_aside();
+    slowest(&mut cache, &folder, 10);
+    assert_eq!(names(&cache.list(&folder)), ["secret.txt"]);
     assert!(worst < FRAME, "{worst:?}");
     fs::remove_dir_all(&folder).unwrap();
 }
