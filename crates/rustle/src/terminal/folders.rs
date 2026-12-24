@@ -301,6 +301,9 @@ fn read_folder(folder: &Path) -> Listing {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    mod windows_tests;
+
     use rustle_editor::complete::{Commands, Request, complete_in};
     use rustle_shell::ShellKind;
 

@@ -13,7 +13,7 @@ use rustle_editor::complete::{
 use rustle_editor::specs::Spec;
 use rustle_shell::ShellKind;
 
-const NAMES: [&str; 20] = [
+const NAMES: [&str; 23] = [
     "plain.txt",
     "my file.txt",
     "it's.txt",
@@ -34,6 +34,9 @@ const NAMES: [&str; 20] = [
     "a'b c'd.txt",
     "é ñ.txt",
     "‘smart’.txt",
+    "%OS%.txt",
+    "50% of 100%.txt",
+    "😀 smile.txt",
 ];
 
 fn folder(name: &str) -> PathBuf {
@@ -87,6 +90,7 @@ fn check_powershell(program: &str) {
 
 struct Disk {
     commands: Commands,
+    git_bash: Option<String>,
 }
 
 impl Sources for Disk {
@@ -108,9 +112,17 @@ impl Sources for Disk {
             })
             .collect()
     }
+
+    fn variable(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
+    fn git_bash_root(&self) -> Option<&str> {
+        self.git_bash.as_deref()
+    }
 }
 
-fn offered(folder: &Path, text: &str) -> Vec<(String, Item)> {
+fn offered(kind: ShellKind, folder: &Path, text: &str) -> Vec<(String, Item)> {
     let entry = |name: &str, kind, detail: Option<&str>| CommandEntry {
         name: name.to_string(),
         kind,
@@ -128,7 +140,11 @@ fn offered(folder: &Path, text: &str) -> Vec<(String, Item)> {
         home: folder,
         comments: true,
     };
-    let found = complete_in(ShellKind::PowerShell, &request, &Disk { commands }).unwrap();
+    let disk = Disk {
+        commands,
+        git_bash: (kind == ShellKind::Bash).then(git_root),
+    };
+    let found = complete_in(kind, &request, &disk).unwrap();
     let before = &text[..found.range.start];
     found
         .items
@@ -137,26 +153,41 @@ fn offered(folder: &Path, text: &str) -> Vec<(String, Item)> {
         .collect()
 }
 
+fn git_root() -> String {
+    let output = Command::new("git").arg("--exec-path").output().unwrap();
+    let place = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+    let root = place.ancestors().nth(3).unwrap();
+    root.to_str().unwrap().replace('/', "\\")
+}
+
+fn fill(folder: &Path, names: &[&str]) {
+    for (index, name) in names.iter().enumerate() {
+        fs::write(folder.join(name), format!("file {index}\r\n")).unwrap();
+        let inside = folder.join(format!("{name}.d"));
+        fs::create_dir_all(&inside).unwrap();
+        fs::write(inside.join("in.txt"), format!("inside {index}\r\n")).unwrap();
+    }
+}
+
+fn index(names: &[&str], item: &Item) -> usize {
+    let name = item.label.trim_end_matches(['/', '\\']);
+    let name = name.strip_suffix(".d").unwrap_or(name);
+    names.iter().position(|known| *known == name).unwrap()
+}
+
 fn check_cmdlets(program: &str) {
     let folder = folder(&format!("cmdlets-{program}"));
     let names: Vec<&str> = NAMES
         .into_iter()
         .filter(|name| !name.contains('`'))
         .collect();
-    for (index, name) in names.iter().enumerate() {
-        fs::write(folder.join(name), format!("file {index}")).unwrap();
-        let inside = folder.join(format!("{name}.d"));
-        fs::create_dir_all(&inside).unwrap();
-        fs::write(inside.join("in.txt"), format!("inside {index}")).unwrap();
-    }
-    let index = |item: &Item| {
-        let name = item.label.trim_end_matches(".d/");
-        names.iter().position(|known| *known == name).unwrap()
-    };
+    fill(&folder, &names);
+    let offered = |text: &str| offered(ShellKind::PowerShell, &folder, text);
+    let index = |item: &Item| index(&names, item);
     let mut script = String::new();
     let mut expected = Vec::new();
     for quote in ["", "'", "\""] {
-        for (line, item) in offered(&folder, &format!("Get-Content {quote}")) {
+        for (line, item) in offered(&format!("Get-Content {quote}")) {
             if item.kind == Kind::Folder {
                 script.push_str(&format!("{line}in.txt{quote}\n"));
                 expected.push(format!("inside {}", index(&item)));
@@ -167,7 +198,7 @@ fn check_cmdlets(program: &str) {
         }
     }
     assert_eq!(expected.len(), names.len() * 6);
-    for (line, item) in offered(&folder, "cd ") {
+    for (line, item) in offered("cd ") {
         if item.kind == Kind::Folder {
             script.push_str(&format!(
                 "Push-Location; {line}; Get-Content in.txt; Pop-Location\n"
@@ -176,13 +207,13 @@ fn check_cmdlets(program: &str) {
         }
     }
     let bracketed = names.iter().position(|name| *name == "[1].txt").unwrap();
-    for (line, item) in offered(&folder, "Get-Content -LiteralPath [1") {
+    for (line, item) in offered("Get-Content -LiteralPath [1") {
         if item.kind == Kind::File {
             script.push_str(&format!("{line}\n"));
             expected.push(format!("file {bracketed}"));
         }
     }
-    for (line, item) in offered(&folder, "Write-Output written > [1") {
+    for (line, item) in offered("Write-Output written > [1") {
         let name = item.label;
         let file = if item.kind == Kind::Folder {
             "in.txt"
@@ -218,18 +249,138 @@ fn windows_powershell_reads_quoted_names_back() {
     check_powershell("powershell");
 }
 
-#[test]
-fn cmd_and_the_programs_it_starts_open_files_by_their_quoted_names() {
-    let folder = folder("quoting-cmd");
-    let names: Vec<&str> = NAMES.into_iter().filter(|name| name.is_ascii()).collect();
+fn said_by_cmd(folder: &Path, input: &str) -> Vec<String> {
     let mut child = Command::new("cmd.exe")
         .args(["/d", "/q"])
-        .current_dir(&folder)
+        .current_dir(folder)
         .env("PROMPT", "$S")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+    let lines = printed.lines().map(|line| line.trim().to_string());
+    lines.collect()
+}
+
+#[test]
+fn commands_of_cmd_open_what_is_offered() {
+    let folder = folder("offered-cmd");
+    let names: Vec<&str> = NAMES.into_iter().filter(|name| name.is_ascii()).collect();
+    fill(&folder, &names);
+    let mut input = String::new();
+    let mut expected = Vec::new();
+    for quote in ["", "\""] {
+        for (line, item) in offered(ShellKind::Cmd, &folder, &format!("type {quote}")) {
+            if item.kind == Kind::Folder {
+                input.push_str(&format!("{line}in.txt{quote}\r\n"));
+                expected.push(format!("inside {}", index(&names, &item)));
+            } else {
+                input.push_str(&format!("{line}\r\n"));
+                expected.push(format!("file {}", index(&names, &item)));
+            }
+        }
+        for (line, item) in offered(ShellKind::Cmd, &folder, &format!("findstr x*. {quote}")) {
+            if item.kind == Kind::File {
+                input.push_str(&format!("{line}\r\n"));
+                expected.push(format!("file {}", index(&names, &item)));
+            }
+        }
+    }
+    for command in ["cd", "cd /d", "pushd"] {
+        for (line, item) in offered(ShellKind::Cmd, &folder, &format!("{command} ")) {
+            input.push_str(&format!("{line}\r\ntype in.txt\r\ncd ..\r\n"));
+            expected.push(format!("inside {}", index(&names, &item)));
+        }
+    }
+    for (line, _) in offered(ShellKind::Cmd, &folder, "dir /b ") {
+        if line.contains(".d") {
+            input.push_str(&format!("{line}\r\n"));
+            expected.push("in.txt".to_string());
+        }
+    }
+    for (line, _) in offered(ShellKind::Cmd, &folder, "rd /s /q ") {
+        input.push_str(&format!("{line}\r\n"));
+    }
+    assert_eq!(expected.len(), names.len() * 10);
+    let said: Vec<String> = said_by_cmd(&folder, &input)
+        .into_iter()
+        .filter(|line| line == "in.txt" || line.starts_with("file ") || line.starts_with("inside "))
+        .collect();
+    assert_eq!(said, expected);
+    let left = fs::read_dir(&folder)
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().path().is_dir());
+    assert_eq!(left.count(), 0, "every folder was removed by its name");
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn git_bash_and_its_programs_get_what_is_offered() {
+    let folder = folder("offered-bash");
+    fill(&folder, &NAMES);
+    let root = git_root();
+    let mut script = String::new();
+    let mut expected = Vec::new();
+    for quote in ["", "'", "\""] {
+        for (line, item) in offered(ShellKind::Bash, &folder, &format!("printf '%s\\n' {quote}")) {
+            script.push_str(&line);
+            if item.kind == Kind::Folder {
+                script.push_str(&format!("in.txt{quote}"));
+                expected.push(format!("{}in.txt", item.label));
+            } else {
+                expected.push(item.label);
+            }
+            script.push('\n');
+        }
+        for (line, item) in offered(ShellKind::Bash, &folder, &format!("cat {quote}")) {
+            if item.kind == Kind::File {
+                script.push_str(&format!("{line}\n"));
+                expected.push(format!("file {}", index(&NAMES, &item)));
+            }
+        }
+    }
+    let (drive, rest) = folder.to_str().unwrap().split_once(':').unwrap();
+    let unix = format!("/{}{}", drive.to_lowercase(), rest.replace('\\', "/"));
+    let there = folder.to_str().unwrap().replace('\\', "/");
+    for place in [&unix, &there, "."] {
+        for (line, item) in offered(ShellKind::Bash, &folder, &format!("cat {place}/pl")) {
+            if item.kind == Kind::File {
+                script.push_str(&format!("{line}\n"));
+                expected.push(format!("file {}", index(&NAMES, &item)));
+            }
+        }
+    }
+    for typed in ["ls /usr/bin/bash.e", "ls /etc/profi", "ls /bin/bash.e"] {
+        let line = offered(ShellKind::Bash, &folder, typed).remove(0).0;
+        script.push_str(&format!("{line}\n"));
+        expected.push(line["ls ".len()..].trim_end().to_string());
+    }
+    assert_eq!(expected.len(), NAMES.len() * 9 + 6);
+    let file = std::env::temp_dir().join(format!("rustle-offered-{}.sh", std::process::id()));
+    fs::write(&file, script).unwrap();
+    let output = Command::new(Path::new(&root).join(r"bin\bash.exe"))
+        .args(["--noprofile", "--norc"])
+        .arg(&file)
+        .current_dir(&folder)
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(errors.is_empty(), "{errors}");
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(printed.lines().collect::<Vec<_>>(), expected);
+    fs::remove_file(&file).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn cmd_and_the_programs_it_starts_open_files_by_their_quoted_names() {
+    let folder = folder("quoting-cmd");
+    let names: Vec<&str> = NAMES.into_iter().filter(|name| name.is_ascii()).collect();
     let mut input = String::new();
     let mut expected = Vec::new();
     for name in names {
@@ -250,17 +401,8 @@ fn cmd_and_the_programs_it_starts_open_files_by_their_quoted_names() {
         expected.push(format!("1:<in {name}>"));
         expected.push(format!("<in {name}>"));
     }
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
-    let lines: Vec<&str> = printed
-        .lines()
-        .map(str::trim)
+    let lines: Vec<String> = said_by_cmd(&folder, &input)
+        .into_iter()
         .filter(|line| line.contains('<'))
         .collect();
     assert_eq!(lines, expected);
