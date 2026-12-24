@@ -3938,6 +3938,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "miniz_oxide 0.9.1",
  "rustle-alias",
  "rustle-config",
  "rustle-core",

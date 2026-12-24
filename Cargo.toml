@@ -85,18 +85,3 @@ opt-level = 3
 
 [profile.release.package.rustle-term]
 opt-level = 3
-
-[profile.release.package.exr]
-opt-level = "z"
-
-[profile.release.package.image]
-opt-level = "z"
-
-[profile.release.package.image-webp]
-opt-level = "z"
-
-[profile.release.package.tiff]
-opt-level = "z"
-
-[profile.release.package.zune-jpeg]
-opt-level = "z"

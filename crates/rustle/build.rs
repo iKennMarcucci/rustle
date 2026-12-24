@@ -1,11 +1,36 @@
-/// Embeds the Windows resources; other systems keep the icon and the version in their bundle.
+use std::error::Error;
+use std::path::Path;
+use std::{env, fs};
+
+use miniz_oxide::deflate::compress_to_vec;
+
+const FONTS: &str = "../../assets/fonts";
+const FACES: [&str; 4] = ["Regular", "Bold", "Italic", "BoldItalic"];
+
+/// Compresses the fonts and embeds the Windows resources; other systems keep the icon and the version in their bundle.
 ///
 /// # Errors
-/// Returns an error when the resources cannot be embedded.
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// Returns an error when a font cannot be compressed or the resources cannot be embedded.
+fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=build.rs");
+    compress_fonts()?;
     #[cfg(windows)]
     resources::embed()?;
+    Ok(())
+}
+
+/// Writes a DEFLATE copy of each font face, which takes half the room in the program.
+///
+/// # Errors
+/// Returns an error when a face cannot be read or its copy cannot be written.
+fn compress_fonts() -> Result<(), Box<dyn Error>> {
+    let folder = env::var("OUT_DIR")?;
+    for face in FACES {
+        let source = format!("{FONTS}/JetBrainsMono-{face}.ttf");
+        println!("cargo::rerun-if-changed={source}");
+        let packed = compress_to_vec(&fs::read(source)?, 9);
+        fs::write(Path::new(&folder).join(format!("{face}.deflate")), packed)?;
+    }
     Ok(())
 }
 
