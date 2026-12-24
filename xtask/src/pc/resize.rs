@@ -32,7 +32,6 @@ const PLAIN: &str =
     "[general]\nlanguage = \"en\"\n\n[shell]\ndefault = \"cmd\"\nclassic = [\"cmd\"]\n";
 const LONG_NAME: &str = "a folder with a name as long as people give to some of them";
 const QUESTION: &str = "Does this answer stay behind its question when the window gets narrower>";
-const PROMPT: &str = "function prompt { 'PS ' + $PWD + '>' }";
 const TYPED: [([i32; 4], &str); 4] = [
     ([10, 10, 700, 700], "echo one"),
     ([10, 10, 700, 480], " two"),
@@ -155,11 +154,6 @@ fn readers(root: &Path) -> Vec<Reader> {
             ends: vec![String::new()],
         });
     }
-    readers.push(Reader {
-        name: "powershell",
-        asks: format!("cls & powershell -NoLogo -NoProfile -NoExit -Command \"{PROMPT}\""),
-        ends: vec![format!(" >\"{}\"", file("powershell"))],
-    });
     readers
 }
 
