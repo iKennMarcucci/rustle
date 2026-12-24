@@ -1149,6 +1149,17 @@ impl CommandLine {
             .is_some_and(|since| since.elapsed() < self.grace())
     }
 
+    /// Tells whether the editor takes the keys of an idle shell.
+    ///
+    /// # Arguments
+    /// * `terminal` - The locked terminal, which can be ahead of the markers followed so far.
+    ///
+    /// # Returns
+    /// True at the prompt, and from the moment the shell went idle for as long as its prompt may take.
+    pub fn at_prompt(&self, terminal: &Terminal) -> bool {
+        terminal.editing() || terminal.just_idle() || self.in_grace()
+    }
+
     /// Records that the shell is about to start, which takes long while its folder is on a server that does not answer.
     pub fn shell_launches(&mut self) {
         self.launching = true;
@@ -1928,6 +1939,33 @@ mod tests {
         assert!(command.starting());
         command.reset();
         assert!(!command.starting());
+    }
+
+    #[test]
+    fn a_key_between_the_shells_marker_and_the_panes_next_turn_goes_to_the_editor() {
+        let nonce = "0123456789abcdef";
+        let mark = |kind| encode_marker(nonce, kind, b"");
+        let mut terminal = Terminal::new(INITIAL, palette(&Theme::builtin(Appearance::Dark)), 100);
+        terminal.set_marker_nonce(nonce);
+        terminal.start_shell_blocks();
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        for ends in [MarkerKind::Ready, MarkerKind::CommandEnd] {
+            terminal.feed(&mark(ends));
+            assert!(
+                command.at_prompt(&terminal),
+                "{ends:?} was not followed yet"
+            );
+            terminal.take_markers();
+            assert!(!command.at_prompt(&terminal));
+            command.went_idle();
+            assert!(command.at_prompt(&terminal));
+            terminal.feed(&mark(MarkerKind::EditorReady));
+            terminal.take_markers();
+            command.editor_ready();
+            assert!(command.at_prompt(&terminal));
+            terminal.feed(&mark(MarkerKind::CommandStart));
+            assert!(!command.at_prompt(&terminal));
+        }
     }
 
     #[test]

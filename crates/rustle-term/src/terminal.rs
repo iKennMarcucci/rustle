@@ -767,6 +767,20 @@ impl Terminal {
         std::mem::take(&mut self.markers)
     }
 
+    /// Tells whether the shell went idle and nobody took the marker that says so yet.
+    ///
+    /// # Returns
+    /// True until the next `take_markers`, because the terminal is ahead of whoever follows its markers.
+    pub fn just_idle(&self) -> bool {
+        self.phase() == Some(Phase::Idle)
+            && self.markers.iter().any(|marker| {
+                matches!(
+                    marker.kind,
+                    MarkerKind::Ready | MarkerKind::CommandEnd | MarkerKind::ExitCode
+                )
+            })
+    }
+
     /// Counts markers rejected for a wrong nonce or a malformed payload.
     ///
     /// # Returns
