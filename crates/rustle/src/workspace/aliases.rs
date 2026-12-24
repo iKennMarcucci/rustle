@@ -1143,11 +1143,16 @@ impl Workspace {
     /// Renders the alias menu and confirmation over the window.
     ///
     /// # Arguments
+    /// * `height` - The window's height.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The overlays that are open.
-    pub(super) fn render_alias_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_alias_overlays(
+        &mut self,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut overlays = Vec::new();
         if let Some((row, position)) = self.aliases.row_menu.clone() {
             let entries = self.alias_entries(&row, cx);
@@ -1169,7 +1174,7 @@ impl Workspace {
         if let Some(confirm) = self.aliases.confirm.clone() {
             overlays.push(self.render_alias_confirm(&confirm, cx));
         }
-        overlays.extend(self.render_rc_dialog(cx));
+        overlays.extend(self.render_rc_dialog(height, cx));
         overlays
     }
 

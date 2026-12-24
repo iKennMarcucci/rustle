@@ -28,6 +28,8 @@ const POLICY_VARIABLE: &str = "PSExecutionPolicyPreference";
 const LEFT_PANE: i32 = 420;
 const RIGHT_PANE: i32 = 860;
 const PANE_MIDDLE: i32 = 380;
+const MAIN_AREA: [i32; 4] = [10, 10, 1000, 700];
+const LOW_AREA: [i32; 4] = [10, 10, 1000, 480];
 
 struct Profile {
     shell: &'static str,
@@ -362,7 +364,10 @@ pub fn spanish(program: &Path, folder: &Path) -> XResult<()> {
     board.press(Text::Save)?;
     board.named(Text::RcTitle)?;
     board.session.picture("es-aliases-offer")?;
+    board.session.window.place(LOW_AREA)?;
+    board.session.picture("es-aliases-offer-low")?;
     board.press(Text::NotNow)?;
+    board.session.window.place(MAIN_AREA)?;
     board.shows("gp")?;
     board.session.picture("es-aliases-list")?;
     for file in &files {

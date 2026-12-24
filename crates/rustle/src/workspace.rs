@@ -1886,7 +1886,8 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let viewport = window.viewport_size().width;
+        let room = window.viewport_size();
+        let viewport = room.width;
         let insets = title_insets(window);
         let show_sidebar = self.sidebar_open || self.sidebar_animating;
         let show_handle = self.sidebar_open && !self.sidebar_animating;
@@ -1973,7 +1974,7 @@ impl Render for Workspace {
                 )
             })
             .child(self.render_pane(insets, cx))
-            .children(self.render_overlays(cx))
+            .children(self.render_overlays(room.height, cx))
             .child(self.toasts.clone())
             .child(CaptionButtons)
     }

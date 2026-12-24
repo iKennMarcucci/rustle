@@ -3,8 +3,8 @@ use std::thread;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, IntoElement, ParentElement, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, IntoElement, ParentElement, Pixels, Styled,
+    Window, div, prelude::*, px,
 };
 use rustle_alias::{
     AliasFs, POLICY_COMMAND, RC_LINE, RcShell, RcState, RcStatus, Refusal, ScriptPolicy,
@@ -13,7 +13,7 @@ use rustle_alias::{
 };
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
-use rustle_core::metrics::{font_size, radius, spacing, terminal_font};
+use rustle_core::metrics::{font_size, radius, size, spacing, terminal_font};
 use rustle_core::platform::Platform;
 use rustle_pty::{Capture, capture};
 use rustle_store::FileAliasFs;
@@ -30,6 +30,7 @@ use crate::terminal::display_path;
 
 const POLICY_TIMEOUT: Duration = Duration::from_secs(10);
 const POLICY_LIMIT: usize = 4096;
+const RC_FRAME: f32 = 240.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RcDialog {
@@ -807,11 +808,16 @@ impl Workspace {
     /// Renders the startup-file dialog when it is open.
     ///
     /// # Arguments
+    /// * `height` - The window's height.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The dialog, or `None`.
-    pub(super) fn render_rc_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_rc_dialog(
+        &self,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let dialog = self.aliases.rc().dialog.clone()?;
         let entries = self.aliases.rc().entries();
         let mut lines: Vec<String> = Vec::new();
@@ -827,9 +833,16 @@ impl Workspace {
             .map(|(index, entry)| self.render_rc_row(index, entry, &dialog, cx))
             .collect();
         let content = div()
+            .id("rc-files")
             .flex()
             .flex_col()
             .gap(px(spacing::S12))
+            .when(PLATFORM == Platform::Windows, |el| {
+                el.max_h(height - px(RC_FRAME))
+                    .overflow_y_scroll()
+                    .p(px(size::FOCUS_RING))
+                    .m(px(-size::FOCUS_RING))
+            })
             .children(lines.iter().map(|line| code_box(line, cx)))
             .children(rows);
         let dismiss = cx.entity().downgrade();
