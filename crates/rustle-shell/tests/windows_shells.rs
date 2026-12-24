@@ -261,7 +261,8 @@ impl PathScanner for Folder {
 #[test]
 fn both_shells_find_the_files_the_index_knows() {
     let folder = std::env::temp_dir().join(format!("rustle-pathext-{}", std::process::id()));
-    fs::create_dir_all(&folder).unwrap();
+    let empty = folder.join("empty");
+    fs::create_dir_all(&empty).unwrap();
     for file in [
         "alpha.cmd",
         "beta.bat",
@@ -269,16 +270,18 @@ fn both_shells_find_the_files_the_index_knows() {
         "delta.ps1",
         "epsilon",
         "my.tool.cmd",
+        "zeta.vbs",
     ] {
         fs::write(folder.join(file), "").unwrap();
     }
-    let metadata = ShellMetadata {
-        path: folder.to_str().unwrap().to_string(),
-        ..ShellMetadata::default()
-    };
     let endings = ".COM;.EXE;.BAT;.CMD";
-    let index = |kind| CommandIndex::windows(kind, &metadata, PathExt::parse(endings), &Folder);
-    let (cmd, powershell) = (index(ShellKind::Cmd), index(ShellKind::PowerShell));
+    let index = |kind, path: &Path| {
+        let metadata = ShellMetadata {
+            path: path.to_str().unwrap().to_string(),
+            ..ShellMetadata::default()
+        };
+        CommandIndex::windows(kind, &metadata, PathExt::parse(endings), &Folder)
+    };
     let system = std::env::var("SystemRoot").unwrap();
     for name in [
         "alpha",
@@ -293,27 +296,45 @@ fn both_shells_find_the_files_the_index_knows() {
         "epsilon",
         "my.tool",
         "my",
+        "zeta",
+        "zeta.vbs",
+        "eta.vbs",
     ] {
-        let run = |program: &str, arguments: &[&str]| {
+        let run = |program: &str, arguments: &[&str], path: &Path, current: &Path| {
             Command::new(program)
                 .args(arguments)
-                .env("PATH", &folder)
+                .env("PATH", path)
                 .env("PATHEXT", endings)
+                .current_dir(current)
                 .output()
                 .unwrap()
         };
-        if !name.ends_with(".ps1") && !name.ends_with(".txt") {
-            let output = run(&format!("{system}\\System32\\cmd.exe"), &["/d", "/c", name]);
+        let opens_a_window = name.ends_with(".ps1") || name.ends_with(".txt");
+        for (path, current) in [(&folder, &empty), (&empty, &folder)] {
+            let known = index(ShellKind::Cmd, path)
+                .unknown(
+                    &analyze(name, Language::Cmd).commands,
+                    None,
+                    Some(current),
+                    &Folder,
+                )
+                .is_empty();
+            if opens_a_window {
+                assert!(known, "cmd {name}");
+                continue;
+            }
+            let shell = format!("{system}\\System32\\cmd.exe");
+            let output = run(&shell, &["/d", "/c", name], path, current);
             let missing = String::from_utf8_lossy(&output.stderr).contains(NOT_FOUND);
-            assert_eq!(cmd.knows(name), !missing, "cmd {name}");
+            assert_eq!(known, !missing, "cmd {name} in {}", current.display());
         }
         let question = format!("[bool](Get-Command '{name}' -ErrorAction Ignore)");
-        let output = run(
-            &format!("{system}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
-            &["-NoProfile", "-NonInteractive", "-Command", &question],
-        );
+        let shell = format!("{system}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let arguments = ["-NoProfile", "-NonInteractive", "-Command", &question];
+        let output = run(&shell, &arguments, &folder, &empty);
         let found = String::from_utf8_lossy(&output.stdout).trim() == "True";
-        assert_eq!(powershell.knows(name), found, "PowerShell {name}");
+        let known = index(ShellKind::PowerShell, &folder).knows(name);
+        assert_eq!(known, found, "PowerShell {name}");
     }
     fs::remove_dir_all(&folder).unwrap();
 }
