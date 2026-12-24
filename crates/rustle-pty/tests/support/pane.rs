@@ -20,6 +20,7 @@ use crate::console_host::bring_console_host;
 pub const LIMIT: Duration = Duration::from_secs(40);
 pub const NONCE: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const TICK: Duration = Duration::from_millis(1);
+const OLD_BASH_RACE: &str = "bash: child setpgid (";
 static PANES: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,7 +387,10 @@ impl Pane {
 }
 
 pub fn texts(block: &Block) -> Vec<&str> {
-    block.lines.iter().map(|line| line.text()).collect()
+    let lines = block.lines.iter().map(|line| line.text());
+    lines
+        .filter(|line| !line.starts_with(OLD_BASH_RACE))
+        .collect()
 }
 
 pub fn describe(block: &Block) -> String {

@@ -210,14 +210,17 @@ if [ -n "$__rustle_nonce" ]; then
   }
 
   __rustle_forget_secret() {
-    local rest
+    local rest terminal
     if [ -n "$__rustle_hidden" ] && [ "$1" != 0 ]; then
+      terminal=$(command stty -g 2>/dev/null < /dev/tty)
+      command stty -echo 2>/dev/null < /dev/tty
       __rustle_print '\033[5n'
       while IFS= builtin read -r -s -d n -t 1 rest; do
         case $rest in
           *$'\033[0') break ;;
         esac
       done 2>/dev/null < /dev/tty
+      command stty "$terminal" 2>/dev/null < /dev/tty
     fi
     __rustle_hidden=
     if [[ $2 =~ (^|\ )read\ (.*\ )?-[a-z]*s ]]; then
