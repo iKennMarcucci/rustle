@@ -286,39 +286,44 @@ impl Handle {
         Ok(())
     }
 
-    /// Reads the colours on screen along the top and left edges and beyond the ends.
+    /// Looks on screen at the first rows and columns of the window, which hold no text.
+    ///
+    /// # Arguments
+    /// * `colour` - What fills them when nothing is missing at the right or at the bottom.
+    ///
+    /// # Returns
+    /// Whether they are full, in one picture taken after the desktop composed at least once.
     ///
     /// # Errors
     /// Returns an error when the window is not in front or the screen cannot be read.
-    pub fn edges(self, flush: bool) -> Result<(i32, i32, Vec<u32>, Vec<u32>)> {
+    pub fn is_filled(self, colour: u32) -> Result<bool> {
+        const INSET: i32 = 12;
         self.stay_in_front()?;
         let mut client = RECT::default();
         let mut origin = POINT::default();
         unsafe {
-            if flush {
-                DwmFlush()?;
-            }
+            DwmFlush()?;
             GetClientRect(self.raw(), &mut client)?;
             ensure!(ClientToScreen(self.raw(), &mut origin).as_bool());
-            let (width, height) = (client.right + 24, client.bottom + 24);
+            let (width, height) = (client.right, client.bottom);
             let screen = GetDC(None);
             let picture = CreateCompatibleDC(Some(screen));
             let bitmap = CreateCompatibleBitmap(screen, width, height);
             let before = SelectObject(picture, bitmap.into());
             let (x, y) = (origin.x, origin.y);
             let copied = BitBlt(picture, 0, 0, width, height, Some(screen), x, y, SRCCOPY);
-            let look = |x, y| {
-                let COLORREF(colour) = GetPixel(picture, x, y);
-                (colour & 0xFF) << 16 | colour & 0xFF00 | colour >> 16 & 0xFF
+            let matches = |x, y| {
+                let COLORREF(seen) = GetPixel(picture, x, y);
+                (seen & 0xFF) << 16 | seen & 0xFF00 | seen >> 16 & 0xFF == colour
             };
-            let row = (0..width).map(|x| look(x, 12)).collect();
-            let column = (0..height).map(|y| look(12, y)).collect();
+            let filled =
+                (0..width).all(|x| matches(x, INSET)) && (0..height).all(|y| matches(INSET, y));
             SelectObject(picture, before);
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(picture);
             ReleaseDC(None, screen);
             copied?;
-            Ok((client.right, client.bottom, row, column))
+            Ok(filled)
         }
     }
 
@@ -346,7 +351,7 @@ impl Handle {
     /// When it was pressed.
     ///
     /// # Errors
-    /// Returns an error when the keyboard is elsewhere or Windows refuses the key.
+    /// Returns an error when the window is not in front or Windows refuses the key.
     pub fn press(self, code: VIRTUAL_KEY) -> Result<Instant> {
         self.stay_in_front()?;
         let at = Instant::now();
@@ -357,7 +362,7 @@ impl Handle {
     /// Turns the mouse wheel one step.
     ///
     /// # Errors
-    /// Returns an error when the keyboard is elsewhere or Windows refuses the step.
+    /// Returns an error when the window is not in front or Windows refuses the step.
     pub fn wheel(self) -> Result<()> {
         self.stay_in_front()?;
         send(INPUT {

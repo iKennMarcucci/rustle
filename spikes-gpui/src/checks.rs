@@ -384,7 +384,7 @@ impl Bench {
     /// Each is `None` when too few keys arrived to tell.
     ///
     /// # Errors
-    /// Returns an error when the window is gone or loses the keyboard.
+    /// Returns an error when the window is gone or not in front.
     async fn held(
         &mut self,
         name: &str,
@@ -529,7 +529,7 @@ impl Bench {
             "resize",
             &format!(
                 "{} sizes, {} buffer changes, {} frames, {missing} buffer changes without a frame \
-                 of their size, longest wait for it {}, {} of {} looks with an empty edge",
+                 of their size, longest wait for it {}, {} of {} looks with an empty part",
                 sizes.steps,
                 waits.len(),
                 seen.frames.len(),
@@ -539,7 +539,7 @@ impl Bench {
             ),
         );
         say(
-            "resize, edges left empty",
+            "resize, left empty on purpose",
             &format!("noticed in {} of {} looks", control.empty, control.looks),
         );
         let trusted = control.looks > 0 && control.empty == control.looks && sizes.looks > 0;
@@ -573,29 +573,7 @@ impl Bench {
                 sizes.steps += 1;
                 if sizes.steps % 5 == 0 {
                     sizes.looks += 1;
-                    let growing = phase < 300;
-                    let looks = [
-                        (handle.edges(true)?, start.elapsed()),
-                        (handle.edges(true)?, start.elapsed()),
-                        (handle.edges(true)?, start.elapsed()),
-                    ];
-                    let ((width, height, row, column), _) = &looks[0];
-                    let whole = |line: &[u32], size: i32| {
-                        line.iter().take(size as usize).all(|it| *it == BACKGROUND)
-                    };
-                    let empty = !whole(row, *width) || !whole(column, *height);
-                    sizes.empty += usize::from(empty);
-                    if empty || sizes.looks <= 2 {
-                        for ((width, height, row, column), at) in &looks {
-                            println!(
-                                "  step {} growing {growing} at {}: {width} row {} / {height} column {}",
-                                sizes.steps,
-                                millis(*at),
-                                spans(row),
-                                spans(column)
-                            );
-                        }
-                    }
+                    sizes.empty += usize::from(!handle.is_filled(BACKGROUND)?);
                 } else {
                     thread::sleep(Duration::from_millis(12));
                 }
@@ -911,19 +889,6 @@ fn report_keys(
     );
     let limit = Duration::from_secs_f64(2.0 / rate);
     Some(waits.len() == sent.len() && at(0.95) <= limit)
-}
-
-/// Writes a line of colours as spans.
-fn spans(line: &[u32]) -> String {
-    let mut text = String::new();
-    let mut start = 0;
-    for (index, colour) in line.iter().enumerate() {
-        if line.get(index + 1) != Some(colour) {
-            text += &format!(" {start}-{index}:{colour:06x}");
-            start = index + 1;
-        }
-    }
-    text
 }
 
 /// Judges the frames of a held key, which prove nothing unless the key was really held.
