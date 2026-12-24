@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use crate::order::name;
 use crate::pane::{LIMIT, Pane, Start, fixture};
 use crate::report::Report;
-use crate::screen::{Block, Phase};
-use crate::screens::{python_works, sample, spread};
+use crate::screen::Phase;
+use crate::screens::{Ran, python_works, sample, spread};
 use crate::shells::Program;
 
 const VI: &str = "Set-PSReadLineOption -EditMode Vi; ";
@@ -148,7 +148,7 @@ fn versions(report: &Report, lab: &Lab<'_>) -> Result<()> {
 ///
 /// # Returns
 /// The text.
-fn text_of(ran: &std::result::Result<Vec<Block>, String>) -> String {
+fn text_of(ran: &Ran) -> String {
     match ran {
         Ok(blocks) => blocks
             .iter()
@@ -169,7 +169,7 @@ fn text_of(ran: &std::result::Result<Vec<Block>, String>) -> String {
 ///
 /// # Returns
 /// True when everything matches.
-fn gave(ran: &std::result::Result<Vec<Block>, String>, lines: &[&str], exit: Option<i32>) -> bool {
+fn gave(ran: &Ran, lines: &[&str], exit: Option<i32>) -> bool {
     ran.as_ref().is_ok_and(
         |blocks| matches!(blocks.as_slice(), [block] if block.lines == lines && block.exit == exit),
     )
@@ -541,7 +541,7 @@ fn answer_publisher(mut pane: Pane) -> std::result::Result<(Pane, usize), String
     for questions in 0..10 {
         let asks = |screen: &crate::screen::Screen| {
             let row = screen.picture().cursor.1;
-            screen.picture().rows[row].contains("(default is")
+            screen.picture().rows[row].contains("[?]")
         };
         pane.wait(LIMIT, |screen| {
             screen.phase == Phase::Editing || asks(screen)

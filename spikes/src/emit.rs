@@ -3,7 +3,6 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::console;
-use crate::screen::{CLEAR, RESET};
 use crate::stream::{self, Step};
 
 pub const FULL_SCREEN: &str =
@@ -40,14 +39,6 @@ pub fn run(args: &[String]) -> Result<i32> {
         ["key", limit, enough] => keys(number(limit), number(enough))?,
         ["vt", "off"] => {
             console::set_vt(false)?;
-        }
-        ["vt", "on"] => {
-            console::set_vt(true)?;
-        }
-        ["vt", "end", nonce, code] => {
-            console::set_vt(true)?;
-            print_vt(&format!("\x1b]7777;{nonce};d;{code}\x07{RESET}{CLEAR}"))?;
-            return Ok(code.parse().unwrap_or(1));
         }
         _ => return Ok(2),
     }

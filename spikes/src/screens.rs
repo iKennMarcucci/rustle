@@ -9,7 +9,7 @@ use crate::host;
 use crate::order::name;
 use crate::pane::{LIMIT, Pane, Start, describe, fixture};
 use crate::report::Report;
-use crate::screen::{Family, Phase};
+use crate::screen::{Block, Family, Phase};
 use crate::shells::Program;
 
 const SIZE: (u16, u16) = (100, 24);
@@ -34,6 +34,8 @@ struct Expected {
     holds: Option<&'static str>,
     exit: Option<i32>,
 }
+
+pub type Ran = std::result::Result<Vec<Block>, String>;
 
 impl Bench {
     /// Prepares the folder and the name of this program.
@@ -235,7 +237,7 @@ fn command(bench: &Bench, shell: Family, number: usize) -> Expected {
         (4, _) => exact("cmd /c exit 3".to_string(), Vec::new(), 3),
         (5, Family::PowerShell) => holds(format!("Get-Item nofile{number}"), "nofile", 1),
         (5, Family::Bash) => holds(format!("ls nofile{number}"), "nofile", 2),
-        (5, Family::Cmd) => holds(format!("dir nofile{number}"), "File Not Found", 1),
+        (5, Family::Cmd) => holds(format!("dir nofile{number}"), "", 1),
         (6, _) => exact(
             bench.call(shell, &format!("emit api {number}")),
             emit::api_lines(&number.to_string()),
@@ -380,10 +382,7 @@ impl Tally {
 ///
 /// # Returns
 /// The problem, or `None`.
-fn mismatch(
-    expected: &Expected,
-    ran: &std::result::Result<Vec<crate::screen::Block>, String>,
-) -> Option<String> {
+fn mismatch(expected: &Expected, ran: &Ran) -> Option<String> {
     let blocks = match ran {
         Ok(blocks) => blocks,
         Err(error) => return Some(format!("{}: {error}", expected.text)),

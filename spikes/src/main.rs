@@ -110,6 +110,7 @@ fn terminal(name: &str, args: &[String]) -> i32 {
         ("screens", Some(shell), _) => screens::run(host, shell, count(200)),
         ("powershell", Some(shell), _) => powershell::run(host, shell, count(500)),
         ("cmd", ..) => cmdline::run(host, part, count(1_000)),
+        ("all", ..) => every_check(),
         _ => return unknown(name),
     };
     let folder = std::env::temp_dir().join(format!("rustle-check-{}", std::process::id()));
@@ -120,4 +121,45 @@ fn terminal(name: &str, args: &[String]) -> i32 {
         log::line(&format!("FAIL  {name}: {error}"));
         1
     })
+}
+
+/// Runs every check of the terminal one after the other, each in its own process.
+///
+/// # Returns
+/// The exit code: 0 when all of them passed.
+///
+/// # Errors
+/// Returns the error of starting this program again.
+#[cfg(windows)]
+fn every_check() -> std::io::Result<i32> {
+    let exe = std::env::current_exe()?;
+    let mut checks = vec![
+        vec!["sqlite"],
+        vec!["order"],
+        vec!["cmd", "--part", "shapes"],
+        vec!["cmd", "--part", "cases"],
+        vec!["cmd", "--part", "prompts"],
+    ];
+    for shell in ["powershell", "pwsh", "cmd", "bash"] {
+        let Some(program) = shells::Program::named(shell) else {
+            continue;
+        };
+        if !program.path().exists() {
+            log::line(&format!("note  {shell} is not installed"));
+            continue;
+        }
+        checks.push(vec!["screens", "--shell", shell]);
+        if program.shell() == screen::Family::PowerShell {
+            checks.push(vec!["powershell", "--shell", shell]);
+        }
+    }
+    let mut failed = Vec::new();
+    for check in checks {
+        let status = std::process::Command::new(&exe).args(&check).status()?;
+        if !status.success() {
+            failed.push(check.join(" "));
+        }
+    }
+    log::line(&format!("== checks with a problem: {failed:?}"));
+    Ok(i32::from(!failed.is_empty()))
 }

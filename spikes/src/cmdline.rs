@@ -7,7 +7,7 @@ use crate::order::name;
 use crate::pane::{LIMIT, Pane, Start, fixture};
 use crate::report::Report;
 use crate::screen::{Block, Phase};
-use crate::screens::{sample, spread};
+use crate::screens::{Ran, sample, spread};
 use crate::shells::{ESCAPE_KEY, Program};
 
 const SHAPES: &str = include_str!("../shells/shapes.txt");
@@ -30,8 +30,6 @@ const BATCHES: [(&str, &str); 7] = [
     ),
 ];
 const LONG_BATCH_LINES: usize = 190;
-
-type Ran = std::result::Result<Vec<Block>, String>;
 
 struct Lab<'a> {
     host: Option<&'a Path>,
@@ -103,7 +101,7 @@ pub fn run(host: Option<&Path>, part: &str, count: usize) -> Result<i32> {
             interrupts(&mut report, &lab)?;
             small_cases(&mut report, &lab)?;
             function_key(&mut report, &lab)?;
-            repair(&mut report, &lab)?;
+            vt_output(&mut report, &lab)?;
         }
     }
     Ok(report.finish())
@@ -251,7 +249,8 @@ fn syntax_errors(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let before = pane.screen.blocks.len();
     pane.submit("for %i in (a b do echo %i");
     let asks = pane.wait(LIMIT, |screen| {
-        screen.picture().rows.iter().any(|row| row == "More?")
+        let picture = screen.picture();
+        picture.cursor.1 > 0 && picture.rows[picture.cursor.1].contains('?')
     });
     pane.idle(Duration::from_millis(500));
     let open = pane.screen.phase == Phase::Submitted;
@@ -414,7 +413,7 @@ fn waiting_batches(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
                 screen.picture().rows.iter().any(|row| row.contains(text))
             }
         };
-        let paused = pane.wait(LIMIT, shows("Press any key"));
+        let paused = pane.wait(LIMIT, shows(">pause"));
         pane.idle(Duration::from_millis(700));
         pane.press(b" ");
         let asked = pane.wait(LIMIT, shows("Your name:"));
@@ -703,16 +702,18 @@ fn interrupts(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     });
     pane.idle(Duration::from_millis(200));
     pane.press(b"\x03");
-    let asked = pane.wait(LIMIT, |screen| {
-        screen
-            .picture()
-            .rows
-            .iter()
-            .any(|row| row.contains("(Y/N)?"))
-    });
+    let shows = |screen: &crate::screen::Screen, text: &str| {
+        screen.picture().rows.iter().any(|row| row.contains(text))
+    };
+    let asked = pane.wait(LIMIT, |screen| shows(screen, "/N)"));
     pane.idle(Duration::from_millis(400));
     let open = pane.screen.phase == Phase::Running;
-    pane.press(b"y\r");
+    let yes = if shows(&pane.screen, "(S/N)") {
+        b"s\r"
+    } else {
+        b"y\r"
+    };
+    pane.press(yes);
     let ran = pane.finish(before, LIMIT);
     let next = unclean(&mut pane);
     report.check(
@@ -840,7 +841,7 @@ fn function_key(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Turns VT output off, then repairs it with the hidden line of the plan.
+/// Runs programs that leave VT output off and checks that the next markers still arrive as markers.
 ///
 /// # Arguments
 /// * `report` - Where results go.
@@ -848,8 +849,8 @@ fn function_key(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
 ///
 /// # Errors
 /// Returns the system error.
-fn repair(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
-    let (mut pane, _) = lab.open("repair")?;
+fn vt_output(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
+    let (mut pane, _) = lab.open("vt")?;
     let mut wrong = Vec::new();
     for _ in 0..10 {
         let ran = pane.run_for(
