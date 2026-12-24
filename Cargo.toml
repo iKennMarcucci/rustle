@@ -28,6 +28,7 @@ serde_json = "1"
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 windows = "=0.62.2"
 windows-sys = "=0.61.2"
+embed-resource = "=3.0.12"
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 futures = "0.3.34"
 toml_edit = { version = "=0.22.27", default-features = false, features = ["parse", "display"] }
@@ -68,6 +69,12 @@ incremental = false
 opt-level = 3
 
 [profile.release.package.gpui_platform_macos]
+opt-level = 3
+
+[profile.release.package.gpui_platform_windows]
+opt-level = 3
+
+[profile.release.package.gpui_renderer_d3d11]
 opt-level = 3
 
 [profile.release.package.alacritty_terminal]

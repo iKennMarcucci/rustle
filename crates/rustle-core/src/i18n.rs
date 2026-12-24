@@ -90,6 +90,7 @@ pub enum Text {
     NewSession,
     NewIncognitoSession,
     HistoryUnavailable,
+    OtherCopyUnreachable,
     NewJob,
     NewHost,
     NewAlias,
@@ -658,6 +659,9 @@ fn english(key: Text) -> &'static str {
         Text::NewSession => "New session",
         Text::NewIncognitoSession => "New Incognito Session",
         Text::HistoryUnavailable => "Session history is unavailable, so sessions won't be saved",
+        Text::OtherCopyUnreachable => {
+            "Rustle is already open, but this copy cannot reach it. It may be running as administrator. Close it and try again."
+        }
         Text::NewJob => "New job",
         Text::NewHost => "New host",
         Text::NewAlias => "New alias",
@@ -1259,6 +1263,9 @@ fn spanish(key: Text) -> &'static str {
         Text::NewIncognitoSession => "Nueva sesión incógnito",
         Text::HistoryUnavailable => {
             "El historial de sesiones no está disponible, así que las sesiones no se guardarán"
+        }
+        Text::OtherCopyUnreachable => {
+            "Rustle ya está abierto, pero esta copia no puede comunicarse con él. Puede que se ejecute como administrador. Ciérralo y vuelve a intentarlo."
         }
         Text::NewJob => "Nueva tarea",
         Text::NewHost => "Nuevo host",

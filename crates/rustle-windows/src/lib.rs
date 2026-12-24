@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+mod alert;
 mod click;
 mod console;
 mod dirs;
@@ -20,6 +21,7 @@ mod update;
 
 use rustle_core::metrics::TitleInsets;
 
+pub use alert::alert;
 pub use click::ClickPlayer;
 pub use console::{attach_parent_console, enable_vt_output};
 pub use dirs::{Folder, app_dirs, known_folder};

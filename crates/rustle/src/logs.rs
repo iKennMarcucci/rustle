@@ -4,14 +4,18 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::panic::{self, PanicHookInfo};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rustle_core::format;
+use rustle_core::i18n::LanguagePreference;
+use rustle_core::ports::SystemPreferences;
 use rustle_jobs::civil_utc;
 use rustle_session::Redactor;
 
-use crate::platform::{create_private_folder, system_name};
+use crate::platform::{Preferences, alert, create_private_folder, system_name};
 use crate::version::VERSION;
 
 const LOG_FILE: &str = "rustle.log";
@@ -20,6 +24,7 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const NO_MESSAGE: &str = "no message";
 
 static FOLDER: Mutex<Option<PathBuf>> = Mutex::new(None);
+static STARTING: AtomicBool = AtomicBool::new(false);
 
 struct Crash {
     thread: String,
@@ -44,9 +49,31 @@ pub fn start(folder: &Path) {
     let crashes = folder.to_path_buf();
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
-        write_crash(&crashes, &Crash::from_panic(info), SystemTime::now()).ok();
+        let crash = Crash::from_panic(info);
+        write_crash(&crashes, &crash, SystemTime::now()).ok();
+        if STARTING.load(Ordering::SeqCst) {
+            explain_failed_start(&crash.message, &crashes);
+        }
         previous(info);
     }));
+}
+
+/// Says whether the app is still starting, when a crash would otherwise look as if nothing had happened.
+///
+/// # Arguments
+/// * `starting` - True until the main window opens.
+pub fn starting(starting: bool) {
+    STARTING.store(starting, Ordering::SeqCst);
+}
+
+/// Tells the user that Rustle could not start, without drawing a window of its own.
+///
+/// # Arguments
+/// * `reason` - What failed.
+/// * `folder` - The logs folder.
+pub fn explain_failed_start(reason: &str, folder: &Path) {
+    let language = LanguagePreference::System.resolve(&Preferences.preferred_languages());
+    alert(&format::start_failed(language, reason, folder));
 }
 
 /// Adds a line to the log; callers never pass commands, output or secrets.

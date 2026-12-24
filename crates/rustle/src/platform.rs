@@ -11,7 +11,7 @@ mod login_env;
 #[cfg(target_os = "macos")]
 mod system {
     use std::io;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
     use rustle_core::dirs::AppDirs;
@@ -32,6 +32,27 @@ mod system {
     };
 
     pub const PLATFORM: Platform = Platform::MacOs;
+
+    /// Lets the app start: macOS already keeps one copy of an app running.
+    ///
+    /// # Arguments
+    /// * `_state` - The state folder.
+    /// * `_show` - Never called.
+    ///
+    /// # Returns
+    /// Nothing to keep.
+    pub fn sole_instance(_state: &Path, _show: impl Fn() + Send + 'static) -> Option<()> {
+        Some(())
+    }
+
+    /// Does nothing: programs started from a terminal already print to it.
+    pub fn attach_console() {}
+
+    /// Does nothing: macOS tells the user when an app could not start.
+    ///
+    /// # Arguments
+    /// * `_text` - What happened.
+    pub fn alert(_text: &str) {}
 
     /// Returns where Rustle keeps its files on this system.
     ///
@@ -102,9 +123,13 @@ mod system {
     use std::path::Path;
     use std::sync::Arc;
 
+    use rustle_core::format;
+    use rustle_core::i18n::{LanguagePreference, Text, text};
     use rustle_core::platform::Platform;
+    use rustle_core::ports::SystemPreferences;
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
+    use rustle_windows::{Instance, Launch};
 
     pub use rustle_windows::{
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
@@ -115,6 +140,38 @@ mod system {
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
+
+    /// Makes this process the only Rustle using a state folder.
+    ///
+    /// # Arguments
+    /// * `state` - The state folder.
+    /// * `show` - Called on a thread of its own each time a later copy starts.
+    ///
+    /// # Returns
+    /// What to keep while the app runs, or `None` when this copy must end: another one came forward or the user was told why.
+    pub fn sole_instance(state: &Path, show: impl Fn() + Send + 'static) -> Option<Instance> {
+        let language = LanguagePreference::System.resolve(&Preferences.preferred_languages());
+        match rustle_windows::claim(state, show) {
+            Ok(Launch::First(instance)) => return Some(instance),
+            Ok(Launch::Activated) => {}
+            Ok(Launch::Unreachable) => alert(text(language, Text::OtherCopyUnreachable)),
+            Err(error) => alert(&format::start_failed(language, &error.to_string(), state)),
+        }
+        None
+    }
+
+    /// Lets a command-line mode print to the console Rustle was started from.
+    pub fn attach_console() {
+        rustle_windows::attach_parent_console();
+    }
+
+    /// Tells the user something in a message box, for when no window can be drawn.
+    ///
+    /// # Arguments
+    /// * `text` - What happened.
+    pub fn alert(text: &str) {
+        rustle_windows::alert("Rustle", text);
+    }
 
     /// Tells the processes of a connection, which askpass helpers must be among.
     ///
