@@ -496,7 +496,7 @@ impl Workspace {
             workspace.toast(ToastKind::Error, notice, cx);
         }
         workspace.watch_store(opened, cx);
-        JobCenter::start(cx);
+        workspace.with_shells(|_, _, cx| JobCenter::start(cx), window, cx);
         workspace.open_preferred(false, window, cx);
         let entity = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {

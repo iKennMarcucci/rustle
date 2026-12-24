@@ -31,7 +31,7 @@ use crate::jobs::secrets::{SecretChanges, secret_changes};
 use crate::keymap::submit_key;
 use crate::platform::{LocalClock, PLATFORM};
 use crate::recorder::now_ms;
-use crate::shells::{missing_entries, shell_catalog};
+use crate::shells::{Shells, missing_entries, shell_catalog};
 
 const FORM_CONTEXT: &str = "JobForm";
 const DEFAULT_RETRIES: &str = "2";
@@ -783,6 +783,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        Shells::refresh(cx);
+        self.with_shells(
+            move |this, window, cx| this.show_job_form(seed, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// Shows the job form, once the shells it offers are known.
+    ///
+    /// # Arguments
+    /// * `seed` - New, edit or duplicate.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn show_job_form(&mut self, seed: Seed, window: &mut Window, cx: &mut Context<Self>) {
         let fresh = match &seed {
             Seed::Edit(job) => Some(job.uid),
             Seed::New | Seed::Duplicate(_) => new_job_uid(),

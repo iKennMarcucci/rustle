@@ -4,6 +4,7 @@ use std::sync::Arc;
 use futures::channel::oneshot;
 use gpui::{App, Global, Task};
 use rustle_core::i18n::{Language, Text, text};
+use rustle_core::platform::Platform;
 use rustle_jobs::{
     Job, JobStore, JobStoreError, JobUid, RunSummary, RunUid, Skipped, StepShell, list_order,
 };
@@ -88,7 +89,7 @@ pub fn sorted(mut jobs: Vec<Job>) -> Vec<Job> {
     jobs
 }
 
-/// Picks the shell of a new job.
+/// Picks the shell of a new job, among the ones the last search found.
 ///
 /// # Arguments
 /// * `cx` - Application context.
@@ -96,7 +97,22 @@ pub fn sorted(mut jobs: Vec<Job>) -> Vec<Job> {
 /// # Returns
 /// The shell new sessions run, or `None` on macOS, where jobs run in the login shell.
 pub fn default_shell(cx: &App) -> Option<StepShell> {
-    StepShell::from_id(&shell_catalog(cx).preferred().id)
+    shell_of(PLATFORM, &shell_catalog(cx).preferred().id)
+}
+
+/// Tells which shell a job gets from the one new sessions run.
+///
+/// # Arguments
+/// * `platform` - The system.
+/// * `preferred` - The id of the shell of new sessions, on macOS its file name.
+///
+/// # Returns
+/// The shell, or `None` on macOS, even for a login shell called `pwsh`.
+fn shell_of(platform: Platform, preferred: &str) -> Option<StepShell> {
+    match platform {
+        Platform::MacOs => None,
+        Platform::Windows => StepShell::from_id(preferred),
+    }
 }
 
 /// Draws a new job id from the system random source.
@@ -514,6 +530,7 @@ mod tests {
 
     use super::*;
     use rustle_jobs::Step;
+    use rustle_shell::ShellProfile;
 
     fn job(name: &str, created_ms: i64) -> Job {
         Job {
@@ -529,6 +546,16 @@ mod tests {
             schedule: rustle_jobs::Schedule::Off,
             created_ms,
             updated_ms: created_ms,
+        }
+    }
+
+    #[test]
+    fn a_login_shell_called_pwsh_leaves_the_jobs_of_macos_as_they_are() {
+        let login = ShellProfile::login("/usr/local/bin/pwsh".into());
+        assert_eq!(shell_of(Platform::MacOs, &login.id), None);
+        for shell in StepShell::ALL {
+            assert_eq!(shell_of(Platform::MacOs, shell.id()), None);
+            assert_eq!(shell_of(Platform::Windows, shell.id()), Some(shell));
         }
     }
 
