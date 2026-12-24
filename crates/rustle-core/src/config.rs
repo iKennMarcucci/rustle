@@ -122,6 +122,7 @@ impl Frame {
 pub struct SavedWindow {
     pub frame: Frame,
     pub display: Option<String>,
+    pub maximized: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -486,6 +487,7 @@ mod tests {
             window: Some(SavedWindow {
                 frame,
                 display: display.map(String::from),
+                maximized: false,
             }),
             sidebar_width: None,
         }
@@ -589,6 +591,7 @@ mod tests {
             window: Some(SavedWindow {
                 frame: frame(0.0, 0.0, 100.0, 100.0),
                 display: None,
+                maximized: false,
             }),
             sidebar_width: Some(9000.0),
         }
@@ -599,6 +602,7 @@ mod tests {
             window: Some(SavedWindow {
                 frame: frame(f32::NAN, 0.0, 800.0, 600.0),
                 display: None,
+                maximized: false,
             }),
             sidebar_width: Some(10.0),
         }

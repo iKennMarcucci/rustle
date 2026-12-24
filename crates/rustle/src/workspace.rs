@@ -55,9 +55,12 @@ use crate::actions::{
     ToggleSidebar,
 };
 use crate::aliases::AliasBook;
-use crate::chrome::{TITLEBAR_HEIGHT, drag_area, sidebar_beside_captions, title_insets};
+use crate::chrome::{
+    TITLEBAR_HEIGHT, administrator_mark, drag_area, sidebar_beside_captions, title_insets,
+};
 use crate::jobs::center::JobCenter;
 use crate::menu::MenuButton;
+use crate::platform::is_elevated;
 use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
@@ -83,6 +86,7 @@ const MIN_PANE_HEIGHT: f32 = 80.0;
 const INACTIVE_SCRIM: f32 = 0.35;
 const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(400);
 const WINDOW_SAVE_DELAY: Duration = Duration::from_millis(500);
+const MINIMIZED_X: f32 = -32_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
@@ -338,6 +342,7 @@ pub struct Workspace {
     toasts: Entity<ToastStack>,
     menu: Option<Entity<MenuButton>>,
     console_warned: bool,
+    elevated: bool,
     window_state: WindowState,
     window_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -461,6 +466,7 @@ impl Workspace {
             menu: (cx.platform() == Platform::Windows)
                 .then(|| cx.new(|cx| MenuButton::new(window, cx))),
             console_warned: false,
+            elevated: is_elevated(),
             window_state,
             window_save: None,
             _subscriptions: subscriptions,
@@ -1709,9 +1715,11 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .gap(px(spacing::S8))
                             .min_w_0()
                             .text_size(px(font_size::SM))
                             .text_color(theme.text.tertiary.hsla())
+                            .children(self.elevated.then(|| administrator_mark(cx)))
                             .child(div().truncate().child(title)),
                     )
                     .when(collapsed, |el| el.child(div().w(px(size::CONTROL_SM))))
@@ -1891,8 +1899,11 @@ fn local_blocks(
 /// * `cx` - Application context.
 ///
 /// # Returns
-/// The windowed frame, the one before full screen or zoom included, and its display; `None` without a display.
+/// The windowed frame, the one before full screen or zoom included, and its display; `None` without a display or while minimised.
 fn saved_window(window: &Window, cx: &App) -> Option<SavedWindow> {
+    if window.bounds().origin.x.as_f32() * window.scale_factor() <= MINIMIZED_X {
+        return None;
+    }
     let bounds = match window.window_bounds() {
         WindowBounds::Windowed(bounds)
         | WindowBounds::Maximized(bounds)
@@ -1907,6 +1918,7 @@ fn saved_window(window: &Window, cx: &App) -> Option<SavedWindow> {
             height: bounds.size.height.as_f32(),
         },
         display: Some(display),
+        maximized: matches!(window.window_bounds(), WindowBounds::Maximized(_)),
     })
 }
 

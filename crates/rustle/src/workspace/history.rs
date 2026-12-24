@@ -720,7 +720,7 @@ impl Workspace {
                     cx.quit();
                     return;
                 }
-                let message = purge::describe(cx.language(), &report).join("\n");
+                let message = purge::describe(PLATFORM, cx.language(), &report).join("\n");
                 this.toasts
                     .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));
                 cx.notify();

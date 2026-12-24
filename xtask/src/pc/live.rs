@@ -1,0 +1,404 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::thread;
+use std::time::Duration;
+
+use rustle_core::dirs::{CONFIG_DIR, DATA_ROOT_VARIABLE};
+use rustle_core::i18n::{Language, Text, text};
+use rustle_core::platform::Platform;
+use rustle_core::secret::KEYCHAIN_VARIABLE;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+
+use super::desktop::{Control, Desktop, Shown, capture, click, point_at, strike, wait_for, write};
+use super::png;
+use super::processes::{Process, family, left};
+use crate::util::{XResult, io_context};
+
+const AREA: [i32; 4] = [10, 10, 1000, 700];
+const START: Duration = Duration::from_secs(30);
+const REPLY: Duration = Duration::from_secs(10);
+const ENTERED: Duration = Duration::from_millis(300);
+const GONE: Duration = Duration::from_secs(12);
+const SECRETS: &str = "rustle-suites";
+const TEST_SHELL_VARIABLE: &str = "RUSTLE_TEST_SHELL";
+const START_TRACE: &str = "RUSTLE_TRACE_START";
+const FRAMES_TRACE: &str = "RUSTLE_TRACE_FRAMES";
+
+pub struct App {
+    child: Child,
+    root: PathBuf,
+}
+
+pub struct Session<'a> {
+    pub app: App,
+    pub window: Shown,
+    desktop: &'a Desktop,
+    folder: &'a Path,
+}
+
+impl App {
+    /// Starts Rustle on folders of its own, with shells that leave the user's files alone.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    /// * `shell` - The id of the default shell, empty for the best one.
+    ///
+    /// # Returns
+    /// The running program, stopped and cleaned up when dropped.
+    ///
+    /// # Errors
+    /// Returns an error when the folders or the program fail.
+    pub fn start(program: &Path, shell: &str) -> XResult<Self> {
+        let root = std::env::temp_dir().join(format!("rustle-suite-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let settings = root.join(CONFIG_DIR);
+        fs::create_dir_all(&settings).map_err(io_context("create the settings folder"))?;
+        fs::write(
+            settings.join("config.toml"),
+            format!("[general]\nlanguage = \"en\"\n\n[shell]\ndefault = \"{shell}\"\n"),
+        )
+        .map_err(io_context("write the settings"))?;
+        let child = launch(program, &root)?;
+        Ok(Self { child, root })
+    }
+
+    /// Returns the id of the process.
+    ///
+    /// # Returns
+    /// The id.
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Waits for the main window.
+    ///
+    /// # Returns
+    /// The window.
+    ///
+    /// # Errors
+    /// Returns an error when it does not open.
+    pub fn window(&self) -> XResult<Shown> {
+        wait_for("the main window", START, || {
+            Shown::find(self.child.id(), "Rustle")
+        })
+    }
+
+    /// Lists Rustle, its shells and their console hosts.
+    ///
+    /// # Returns
+    /// The processes, Rustle first.
+    ///
+    /// # Errors
+    /// Returns an error when Windows does not list the processes.
+    pub fn family(&self) -> XResult<Vec<Process>> {
+        family(self.child.id())
+    }
+
+    /// Returns the folder of this run.
+    ///
+    /// # Returns
+    /// The folder, removed at the end.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Starts another copy on the same folders.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    ///
+    /// # Returns
+    /// The exit code of the copy.
+    ///
+    /// # Errors
+    /// Returns an error when it does not end by itself.
+    pub fn start_again(&self, program: &Path) -> XResult<i32> {
+        let mut copy = launch(program, &self.root)?;
+        let ended = wait_for("ending the second copy", REPLY, || {
+            copy.try_wait().ok().flatten()
+        });
+        if ended.is_err() {
+            let _ = copy.kill();
+        }
+        Ok(ended?.code().unwrap_or(-1))
+    }
+
+    /// Waits until Rustle ends by itself.
+    ///
+    /// # Errors
+    /// Returns an error when it keeps running or fails.
+    pub fn ended(&mut self) -> XResult<()> {
+        let status = wait_for("ending Rustle", GONE, || {
+            self.child.try_wait().ok().flatten()
+        })?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("Rustle ended with {status}"))
+        }
+    }
+
+    /// Reads the events of one of Rustle's traces.
+    ///
+    /// # Arguments
+    /// * `name` - `starts.txt` or `frames.txt`.
+    ///
+    /// # Returns
+    /// Each event with the milliseconds since the process started.
+    pub fn trace(&self, name: &str) -> Vec<(f64, String)> {
+        fs::read_to_string(self.root.join(name))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let (time, event) = line.split_once(' ')?;
+                Some((time.parse().ok()?, event.to_string()))
+            })
+            .collect()
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Gives a text as the suites' copies of Rustle show it.
+///
+/// # Arguments
+/// * `key` - The text.
+///
+/// # Returns
+/// The English one.
+pub fn label(key: Text) -> &'static str {
+    text(Platform::Windows, Language::En, key)
+}
+
+/// Starts a copy of Rustle on given folders.
+///
+/// # Arguments
+/// * `program` - The program.
+/// * `root` - Its folders.
+///
+/// # Returns
+/// The process.
+///
+/// # Errors
+/// Returns an error when it cannot start.
+fn launch(program: &Path, root: &Path) -> XResult<Child> {
+    Command::new(program)
+        .env(DATA_ROOT_VARIABLE, root)
+        .env(KEYCHAIN_VARIABLE, SECRETS)
+        .env(TEST_SHELL_VARIABLE, "1")
+        .env(START_TRACE, root.join("starts.txt"))
+        .env(FRAMES_TRACE, root.join("frames.txt"))
+        .spawn()
+        .map_err(io_context("start Rustle"))
+}
+
+impl<'a> Session<'a> {
+    /// Opens Rustle with its window at a known place.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    /// * `shell` - The id of the default shell, empty for the best one.
+    /// * `desktop` - The connection to UI Automation.
+    /// * `folder` - Where pictures go.
+    ///
+    /// # Returns
+    /// The session.
+    ///
+    /// # Errors
+    /// Returns an error when the window does not open.
+    pub fn open(
+        program: &Path,
+        shell: &str,
+        desktop: &'a Desktop,
+        folder: &'a Path,
+    ) -> XResult<Self> {
+        fs::create_dir_all(folder).map_err(io_context("create the picture folder"))?;
+        let app = App::start(program, shell)?;
+        let window = app.window()?;
+        window.place(AREA)?;
+        Ok(Self {
+            app,
+            window,
+            desktop,
+            folder,
+        })
+    }
+
+    /// Finds the controls with a name.
+    ///
+    /// # Arguments
+    /// * `name` - The name screen readers get.
+    ///
+    /// # Returns
+    /// The visible ones, from the top.
+    ///
+    /// # Errors
+    /// Returns an error when none appears.
+    fn named(&self, name: &str) -> XResult<Vec<Control>> {
+        wait_for(&format!("showing \"{name}\""), REPLY, || {
+            let mut found: Vec<Control> = self
+                .desktop
+                .controls(self.window)
+                .ok()?
+                .into_iter()
+                .filter(|control| control.name == name && control.area.right > control.area.left)
+                .collect();
+            found.sort_by_key(|control| control.area.top);
+            (!found.is_empty()).then_some(found)
+        })
+    }
+
+    /// Clicks the lowest control with a name, which in a menu is the entry itself.
+    ///
+    /// # Arguments
+    /// * `name` - The name.
+    ///
+    /// # Errors
+    /// Returns an error when it does not appear.
+    pub fn press(&self, name: &str) -> XResult<()> {
+        let found = self.named(name)?;
+        let area = found.last().map(|control| control.area).unwrap_or_default();
+        point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
+        click()
+    }
+
+    /// Types a line and presses Enter.
+    ///
+    /// # Arguments
+    /// * `line` - The line.
+    ///
+    /// # Errors
+    /// Returns an error when Windows does not take the keys.
+    pub fn enter(&self, line: &str) -> XResult<()> {
+        write(line)?;
+        strike(&[VK_RETURN])?;
+        thread::sleep(ENTERED);
+        Ok(())
+    }
+
+    /// Types a command that leaves a file and waits for the file.
+    ///
+    /// # Arguments
+    /// * `line` - The command.
+    /// * `proof` - The file.
+    /// * `limit` - How long the command may take.
+    ///
+    /// # Returns
+    /// What the file says.
+    ///
+    /// # Errors
+    /// Returns an error when the file does not appear.
+    pub fn prove(&self, line: &str, proof: &Path, limit: Duration) -> XResult<String> {
+        self.enter(line)?;
+        wait_for(&format!("running `{line}`"), limit, || {
+            let text = fs::read(proof).ok().map(|bytes| readable(&bytes))?;
+            (!text.trim().is_empty()).then(|| text.trim().to_string())
+        })
+    }
+
+    /// Keeps a picture of the window.
+    ///
+    /// # Arguments
+    /// * `name` - The picture's name.
+    ///
+    /// # Returns
+    /// The pixels.
+    ///
+    /// # Errors
+    /// Returns an error when it cannot be taken or written.
+    pub fn picture(&self, name: &str) -> XResult<Vec<u8>> {
+        thread::sleep(Duration::from_millis(600));
+        let (width, pixels) = capture(self.window.area()?)?;
+        fs::write(
+            self.folder.join(format!("{name}.png")),
+            png::encode(width, &pixels),
+        )
+        .map_err(io_context("write a picture"))?;
+        Ok(pixels)
+    }
+
+    /// Closes the window with its own button and waits until nothing it started is left.
+    ///
+    /// # Returns
+    /// How many processes ended.
+    ///
+    /// # Errors
+    /// Returns an error when Rustle or one of its programs stays.
+    pub fn close(mut self) -> XResult<usize> {
+        let family = self.app.family()?;
+        let top = self.named(label(Text::Close))?;
+        let area = top.first().map(|control| control.area).unwrap_or_default();
+        point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
+        click()?;
+        self.app.ended()?;
+        all_gone(&family)?;
+        Ok(family.len())
+    }
+}
+
+/// Waits until some processes have ended.
+///
+/// # Arguments
+/// * `processes` - The processes.
+///
+/// # Errors
+/// Returns an error naming those that stay.
+pub fn all_gone(processes: &[Process]) -> XResult<()> {
+    let ended = wait_for("ending every program", GONE, || {
+        left(processes).ok()?.is_empty().then_some(())
+    });
+    ended.map_err(|error| {
+        let names: Vec<String> = left(processes)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|process| process.name)
+            .collect();
+        format!("{error}: {} stayed", names.join(", "))
+    })
+}
+
+/// Reads the text a shell wrote, whatever its encoding.
+///
+/// # Arguments
+/// * `bytes` - The file's bytes.
+///
+/// # Returns
+/// The text; Windows PowerShell writes UTF-16.
+fn readable(bytes: &[u8]) -> String {
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => {
+            let units: Vec<u16> = rest
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect();
+            String::from_utf16_lossy(&units)
+        }
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shells_file_reads_in_every_encoding() {
+        let wide: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain("año".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        assert_eq!(readable(&wide), "año");
+        assert_eq!(readable("\u{FEFF}año".as_bytes()), "año");
+        assert_eq!(readable("año".as_bytes()), "año");
+    }
+}

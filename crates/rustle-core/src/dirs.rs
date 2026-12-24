@@ -46,7 +46,7 @@ impl AppDirs {
         Self {
             home: self.home,
             settings_home: root.to_path_buf(),
-            config: root.join(CONFIG_DIR),
+            config: root.join(CONFIG_DIR).components().collect(),
             state: root.join("state"),
             cache: root.join("cache"),
             logs: root.join("logs"),

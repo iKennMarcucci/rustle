@@ -14,8 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PCWSTR, w};
 
-use super::app::App;
 use super::desktop::wait_for;
+use super::live::App;
 use crate::util::XResult;
 
 const DIALOG_CLASS: &str = "#32770";

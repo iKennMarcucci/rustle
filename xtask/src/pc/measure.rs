@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use rustle_core::i18n::Text;
 
-use super::app::{App, Session, label};
 use super::desktop::{Desktop, wait_for};
+use super::live::{App, Session, label};
 use super::processes::{Process, private_memory, processor_time};
 use crate::util::XResult;
 

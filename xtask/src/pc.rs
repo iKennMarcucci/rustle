@@ -1,6 +1,7 @@
 mod app;
 mod desktop;
 mod guard;
+mod live;
 mod measure;
 mod no_display;
 mod panes;
@@ -8,6 +9,7 @@ mod pictures;
 mod png;
 mod processes;
 mod shells;
+mod typing;
 
 use std::path::Path;
 use std::process::Command;
@@ -28,7 +30,8 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   shells <rustle.exe> <folder>     types a command in every shell and closes them
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
-  pictures <rustle.exe> <folder>   walks through every window in both languages";
+  pictures <rustle.exe> <folder>   walks through every window in both languages
+  keyboard <rustle.exe>            types with Spanish and international keyboards";
 
 /// Runs one of the suites of the Windows test PC.
 ///
@@ -51,6 +54,7 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["no-display", program] => no_display::check(Path::new(program)),
         ["panes", program, folder] => panes::check(Path::new(program), Path::new(folder)),
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),
+        ["keyboard", program] => typing::check(Path::new(program)),
         _ => Err(USAGE.to_string()),
     }
 }

@@ -1,18 +1,19 @@
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::thread;
 use std::time::Duration;
 
 use rustle_core::i18n::Text;
 use rustle_windows::shells;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VK_V};
 
-use super::app::{Session, label};
-use super::desktop::{Desktop, drag, point_at, strike, wait_for, wheel, write};
+use super::desktop::{Desktop, clipboard, drag, point_at, strike, wait_for, wheel, write};
+use super::live::{Session, label};
 use crate::util::XResult;
 
 const LIMIT: Duration = Duration::from_secs(30);
 const REPLY: Duration = Duration::from_secs(5);
+const PAUSE: Duration = Duration::from_secs(1);
 const WIDE: [i32; 4] = [10, 10, 820, 560];
 const COLOURS: &str = "for i in 1 2 3 4 5 6; do printf \"\\e[3${i}mcolour $i \\e[4${i};30m on $i \\e[0m \"; done; echo; printf '\\e[38;2;255;120;0mtrue colour\\e[0m \\e[1mbold\\e[0m \\e[3mitalic\\e[0m \\e[4munderlined\\e[0m\\n'; ls --color=always /etc | head -20";
 const GIT_BASH: &str = "git-bash";
@@ -202,15 +203,8 @@ fn copy(session: &Session<'_>) -> XResult<()> {
     drag((left, middle), (area.right - 60, middle))?;
     session.picture("selected")?;
     strike(&[VK_CONTROL, VK_C])?;
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-Command",
-            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard",
-        ])
-        .output()
-        .map_err(|error| format!("could not read the clipboard: {error}"))?;
-    let copied = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    thread::sleep(PAUSE);
+    let copied = clipboard()?.trim().to_string();
     println!("panes: copied \"{copied}\"");
     if copied.is_empty() || !row.contains(&copied) {
         return Err("the copied text is not what was selected".to_string());
@@ -237,6 +231,7 @@ fn copy(session: &Session<'_>) -> XResult<()> {
 /// Returns an error when the shell does not come back.
 fn interrupt(session: &Session<'_>) -> XResult<()> {
     session.enter("clear; sleep 600")?;
+    thread::sleep(PAUSE);
     strike(&[VK_CONTROL, VK_C])?;
     let proof = session.app.root().join("interrupted.txt");
     let line = format!("echo $? > '{}'", in_bash(session, "interrupted.txt"));
