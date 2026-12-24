@@ -140,10 +140,11 @@ jobs:
           suite blocks "$program" target/live/pictures pwsh
           suite blocks "$program" target/live/pictures powershell
           suite plain "$program" target/live/pictures
-          limit() { powershell.exe -NoProfile -Command "[Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $1, 'Machine')"; }
-          limit "'4'"
+          export MSYS2_ARG_CONV_EXCL="*"
+          machine='HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+          reg add "$machine" /v __PSLockdownPolicy /d 4 /f
           suite limited "$program" target/live/pictures
-          limit '$null'
+          reg delete "$machine" /v __PSLockdownPolicy /f
           suite no-display "$program"
           suite start "$program"
           suite memory "$program"
