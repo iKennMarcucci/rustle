@@ -10,6 +10,7 @@ mod environment;
 mod file_dialog;
 mod files;
 mod fonts;
+mod identity;
 mod instance;
 mod pipe;
 mod preferences;
