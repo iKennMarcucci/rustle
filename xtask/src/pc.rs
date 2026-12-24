@@ -1,6 +1,7 @@
 mod blocks;
 mod cmd;
 mod desktop;
+mod front;
 mod guard;
 mod hands;
 mod jobs;

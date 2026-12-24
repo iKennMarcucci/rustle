@@ -121,6 +121,15 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path dist/rustle-windows/rustle.exe))
           if (-not $icon) { throw 'the program has no icon' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: rustle-windows
+          path: |
+            dist/rustle-windows-*.zip
+            dist/rustle-windows-*.sha256
+            target/debug/xtask.exe
+          retention-days: 14
       - name: Use the unpacked zip with the keyboard and the mouse
         if: ${{ !cancelled() }}
         timeout-minutes: 75
@@ -171,15 +180,6 @@ jobs:
           name: rustle-windows-live
           path: target/live/pictures
           retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ !cancelled() }}
-        with:
-          name: rustle-windows
-          path: |
-            dist/rustle-windows-*.zip
-            dist/rustle-windows-*.sha256
-            target/debug/xtask.exe
-          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rustle-windows-symbols

@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, Error};
 
+use super::front::{keyboard_is_ours, pointer_is_ours};
 use crate::util::XResult;
 
 const POLL: Duration = Duration::from_millis(100);
@@ -351,7 +352,7 @@ pub fn point_at(x: i32, y: i32) -> XResult<()> {
 /// Presses and releases the left button where the pointer is.
 ///
 /// # Errors
-/// Returns an error when Windows does not take the events.
+/// Returns an error when another program would get the events or Windows does not take them.
 pub fn click() -> XResult<()> {
     press_button(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
 }
@@ -359,7 +360,7 @@ pub fn click() -> XResult<()> {
 /// Presses and releases the right button where the pointer is.
 ///
 /// # Errors
-/// Returns an error when Windows does not take the events.
+/// Returns an error when another program would get the events or Windows does not take them.
 pub fn right_click() -> XResult<()> {
     press_button(MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
 }
@@ -371,7 +372,7 @@ pub fn right_click() -> XResult<()> {
 /// * `up` - The event of the release.
 ///
 /// # Errors
-/// Returns an error when Windows does not take the events.
+/// Returns an error when another program would get the events or Windows does not take them.
 fn press_button(down: MOUSE_EVENT_FLAGS, up: MOUSE_EVENT_FLAGS) -> XResult<()> {
     let event = |flags: MOUSE_EVENT_FLAGS| INPUT {
         r#type: INPUT_MOUSE,
@@ -382,6 +383,7 @@ fn press_button(down: MOUSE_EVENT_FLAGS, up: MOUSE_EVENT_FLAGS) -> XResult<()> {
             },
         },
     };
+    pointer_is_ours()?;
     send(&[event(down)])?;
     thread::sleep(POLL);
     send(&[event(up)])?;
@@ -395,7 +397,7 @@ fn press_button(down: MOUSE_EVENT_FLAGS, up: MOUSE_EVENT_FLAGS) -> XResult<()> {
 /// * `keys` - The keys, modifiers first.
 ///
 /// # Errors
-/// Returns an error when Windows does not take the events.
+/// Returns an error when another program would get the events or Windows does not take them.
 pub fn strike(keys: &[VIRTUAL_KEY]) -> XResult<()> {
     let event = |key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -409,6 +411,7 @@ pub fn strike(keys: &[VIRTUAL_KEY]) -> XResult<()> {
     };
     let down = keys.iter().map(|key| event(*key, KEYBD_EVENT_FLAGS(0)));
     let up = keys.iter().rev().map(|key| event(*key, KEYEVENTF_KEYUP));
+    keyboard_is_ours()?;
     send(&down.chain(up).collect::<Vec<_>>())?;
     thread::sleep(SETTLE);
     Ok(())
