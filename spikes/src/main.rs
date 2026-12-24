@@ -142,12 +142,14 @@ fn every_check(options: &[String]) -> std::io::Result<i32> {
         vec!["cmd", "--part", "shapes"],
         vec!["cmd", "--part", "cases"],
         vec!["cmd", "--part", "prompts"],
+        vec!["cmd", "--part", "ahead"],
+        vec!["cmd", "--part", "answers"],
     ];
     for shell in ["powershell", "pwsh", "cmd", "bash"] {
         let Some(program) = shells::Program::named(shell) else {
             continue;
         };
-        if !program.path().exists() {
+        if !shells::present(&program.path()) {
             log::line(&format!("note  {shell} is not installed"));
             continue;
         }

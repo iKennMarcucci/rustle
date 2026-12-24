@@ -206,16 +206,21 @@ impl Pty {
     /// Finds the console host that serves this program.
     ///
     /// # Returns
-    /// Its image path and private bytes, or `None` for a library that cannot tell.
-    pub fn host(&self) -> Option<(PathBuf, u64)> {
+    /// Its image path and private bytes, or `None` for a library that does not export the question.
+    ///
+    /// # Errors
+    /// Returns the system error when the library has the question and it fails.
+    pub fn host(&self) -> Result<Option<(PathBuf, u64)>> {
+        let Some(ask) = self.library.host else {
+            return Ok(None);
+        };
         let mut handle: HANDLE = std::ptr::null_mut();
-        let ask = self.library.host?;
         let code = unsafe { ask(self.console, PROCESS_QUERY_LIMITED_INFORMATION, &mut handle) };
-        if code < 0 || handle.is_null() {
-            return None;
+        if code < 0 {
+            return Err(Error::from_raw_os_error(code));
         }
         let process = unsafe { OwnedHandle::from_raw_handle(handle) };
-        Some((image(&process)?, private_bytes(&process)))
+        Ok(Some((image(&process)?, private_bytes(&process))))
     }
 
     /// Tells whether the program belongs to the job object it was started in.
@@ -446,15 +451,18 @@ pub fn kill(pid: u32) -> bool {
 /// * `process` - The process.
 ///
 /// # Returns
-/// The path, or `None` when Windows does not tell.
-fn image(process: &OwnedHandle) -> Option<PathBuf> {
+/// The path.
+///
+/// # Errors
+/// Returns the system error.
+fn image(process: &OwnedHandle) -> Result<PathBuf> {
     let mut text = vec![0u16; 1024];
     let mut length = 1024;
-    let asked = unsafe {
+    check(unsafe {
         QueryFullProcessImageNameW(process.as_raw_handle(), 0, text.as_mut_ptr(), &mut length)
-    };
+    })?;
     text.truncate(usize::try_from(length).unwrap_or(0));
-    (asked != 0).then(|| PathBuf::from(String::from_utf16_lossy(&text)))
+    Ok(PathBuf::from(String::from_utf16_lossy(&text)))
 }
 
 /// Reads the private working set of a process, the number Task Manager shows.

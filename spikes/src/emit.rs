@@ -8,6 +8,29 @@ use crate::stream::{self, Step};
 pub const FULL_SCREEN: &str =
     "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?1h\x1b=\x1b[?25l\x1b[31mfull screen";
 pub const LONG_LINE: usize = 74;
+const TABBED: &str = "a       b";
+pub const UNFINISHED: &str = "50 %";
+pub const SAMPLES: [(&str, &str); 16] = [
+    ("accent as a separate character", "e\u{301}x"),
+    ("heart, text form", "\u{2764}x"),
+    ("heart, emoji form", "\u{2764}\u{fe0f}x"),
+    (
+        "family of three",
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}x",
+    ),
+    ("flag", "\u{1f1e8}\u{1f1f4}x"),
+    ("skin tone", "\u{1f44d}\u{1f3fd}x"),
+    ("keycap", "1\u{fe0f}\u{20e3}x"),
+    ("box drawing and signs", "\u{2500}\u{b1}\u{a7}\u{b0}\u{d7}x"),
+    ("soft hyphen", "a\u{ad}bx"),
+    ("zero width space", "a\u{200b}bx"),
+    ("Thai", "\u{e01}\u{e33}x"),
+    ("Devanagari", "\u{915}\u{94d}\u{937}\u{93f}x"),
+    ("Arabic", "\u{633}\u{644}\u{627}\u{645}x"),
+    ("emoji of 2024", "\u{1fae9}x"),
+    ("Nerd Font symbols", "\u{e0b0}\u{f0001}x"),
+    ("narrow katakana", "\u{ff71}\u{ff72}\u{ff73}x"),
+];
 
 /// Runs one of the small programs the checks start inside a pane.
 ///
@@ -35,6 +58,17 @@ pub fn run(args: &[String]) -> Result<i32> {
             print_vt(FULL_SCREEN)?;
             std::thread::sleep(Duration::from_secs(60));
         }
+        ["mixed", id] => mixed(id)?,
+        ["sample", number] => print_vt(
+            SAMPLES
+                .get(self::number::<usize>(number))
+                .map_or("", |sample| sample.1),
+        )?,
+        ["late", pause, text] => {
+            std::thread::sleep(Duration::from_millis(number(pause)));
+            print_vt(if text == "line" { "late\n" } else { UNFINISHED })?;
+        }
+        ["sleep", pause] => std::thread::sleep(Duration::from_millis(number(pause))),
         ["pager", rows] => pager(number(rows))?,
         ["key", limit, enough] => keys(number(limit), number(enough))?,
         ["vt", "off"] => console::turn_vt_off()?,
@@ -199,6 +233,44 @@ pub fn api_lines(id: &str) -> Vec<String> {
         "=".repeat(12),
         "done".to_string(),
     ]
+}
+
+/// Prints what a screen can get wrong: scrolled rows, wrapped lines, wide characters and colours.
+///
+/// # Arguments
+/// * `id` - A text to show.
+///
+/// # Errors
+/// Returns the console's error.
+fn mixed(id: &str) -> Result<()> {
+    console::with_vt(|output| {
+        for (number, line) in mixed_lines(id).iter().enumerate() {
+            let line = if line == TABBED { "a\tb" } else { line };
+            let end = if line.starts_with("end") { "" } else { "\n" };
+            let colour = 31 + number % 6;
+            console::write_text(output, &format!("\x1b[{colour}m{line}\x1b[m{end}"));
+        }
+        Ok(())
+    })
+}
+
+/// Lists what `mixed` leaves in a block.
+///
+/// # Arguments
+/// * `id` - The text given to it.
+///
+/// # Returns
+/// The lines; the last one has no line break.
+pub fn mixed_lines(id: &str) -> Vec<String> {
+    let mut lines: Vec<String> = (1..=20).map(|row| format!("row {row} of {id}")).collect();
+    lines.extend([
+        "漢字 かな 한글 ñandú café € 🙂 🚀".to_string(),
+        format!("{}wrapped", "wrapped ".repeat(24)),
+        format!("x{}", "漢".repeat(75)),
+        TABBED.to_string(),
+        format!("end {id} 漢"),
+    ]);
+    lines
 }
 
 /// Prints rows, shows a full screen until a key is pressed, and leaves it.

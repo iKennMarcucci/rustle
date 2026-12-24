@@ -8,7 +8,7 @@ use crate::pane::{LIMIT, Pane, Start, fixture};
 use crate::report::Report;
 use crate::screen::Phase;
 use crate::screens::{Ran, python_works, sample, spread};
-use crate::shells::Program;
+use crate::shells::{self, Program};
 
 const VI: &str = "Set-PSReadLineOption -EditMode Vi; ";
 const NO_READLINE: &str = "Remove-Module PSReadLine; ";
@@ -101,6 +101,9 @@ pub fn run(host: Option<&Path>, program: Program, count: usize) -> Result<i32> {
     slow_profile(&mut report, &lab)?;
     keys_for_programs(&mut report, &lab)?;
     policies(&mut report, &lab)?;
+    if program == Program::WindowsPowerShell {
+        module_elsewhere(&mut report, &lab)?;
+    }
     replaced_prompts(&mut report, &lab)?;
     python_environment(&mut report, &lab)?;
     if std::env::var_os("GITHUB_ACTIONS").is_some() {
@@ -369,6 +372,18 @@ fn exit_codes(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
         ("1/0", 1),
         ("cmd /c exit 5", 5),
         ("Get-Item nofile -ErrorAction SilentlyContinue", 1),
+        ("cmd /c exit 3", 3),
+        ("Get-Item nofile -ErrorAction Ignore", 1),
+        ("cmd /c exit 3", 3),
+        ("cmd /c exit 3", 3),
+        ("cmd /c exit 6 2>$null", 6),
+        ("cmd /c 'echo x>&2& exit 6' 2>$null", 6),
+        ("cmd /c 'echo x>&2& exit 6' 2>&1", 6),
+        ("cmd /c 'echo x>&2& exit 0' 2>&1", 0),
+        ("cmd /c 'echo x>&2& exit 0' 2>$null", 0),
+        ("git -C $env:SystemRoot status 2>$null", 128),
+        ("cmd /c 'echo x>&2& exit 6' 2>$null; Get-Item nofile", 1),
+        ("$LASTEXITCODE", 0),
     ];
     let mut wrong = Vec::new();
     for (text, code) in cases {
@@ -392,13 +407,15 @@ fn exit_codes(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
             sample(&wrong)
         ),
     );
+    let message = pane.run(
+        "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput('if (', [ref]$null, [ref]$e); $e[0].Message",
+    );
+    let message = text_of(&message);
     let ran = pane.run("if (");
     let next = pane.run("'alive'");
     report.check(
-        "an unfinished text fails at once instead of asking for more",
-        ran.as_ref().is_ok_and(|blocks| {
-            matches!(blocks.as_slice(), [block] if block.exit == Some(1) && !block.lines.is_empty())
-        }) && gave(&next, &["alive"], Some(0)),
+        "an unfinished text fails at once with its error and nothing else",
+        gave(&ran, &[&message], Some(1)) && gave(&next, &["alive"], Some(0)),
         &text_of(&ran),
     );
     let mut interrupted = Vec::new();
@@ -426,6 +443,23 @@ fn exit_codes(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
         "Ctrl+C ends the command and the next one is whole",
         stopped && gave(&next, &["alive"], Some(0)),
         &interrupted.join(", "),
+    );
+    let mut after = Vec::new();
+    for text in ["if (", "1 +* 2", "Get-Item nofile"] {
+        let before = pane.screen.blocks.len();
+        pane.submit("Start-Sleep 30");
+        pane.wait(LIMIT, |screen| screen.phase == Phase::Running);
+        pane.idle(Duration::from_millis(300));
+        pane.press(b"\x03");
+        let _ = pane.finish(before, LIMIT);
+        let ran = pane.run(text);
+        let code = ran.ok().and_then(|blocks| blocks.last()?.exit);
+        after.push(format!("{text}: {code:?}"));
+    }
+    report.check(
+        "a failure right after an interrupted command is a failure",
+        after.iter().all(|text| text.ends_with("Some(1)")),
+        &after.join(", "),
     );
     Ok(())
 }
@@ -502,6 +536,7 @@ fn keys_for_programs(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
 /// # Errors
 /// Returns the system error.
 fn policies(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
+    std::fs::write(lab.folder.join("unsigned.ps1"), "'ran'\r\n")?;
     for policy in ["Restricted", "AllSigned", "RemoteSigned"] {
         let env = [(
             "PSExecutionPolicyPreference".to_string(),
@@ -511,18 +546,74 @@ fn policies(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
         start.env = &env;
         match answer_publisher(start.launch()?) {
             Ok((mut pane, questions)) => {
-                let ran = pane.run(
-                    "\"$env:PSExecutionPolicyPreference PSReadLine $((Get-Module PSReadLine).Version)\"",
-                );
+                let ran = pane.run("\"PSReadLine $((Get-Module PSReadLine).Version)\"");
                 let second = pane.run("cmd /c exit 6");
+                let script = pane.run("& .\\unsigned.ps1");
+                let in_force = if policy == "RemoteSigned" {
+                    gave(&script, &["ran"], Some(0))
+                } else {
+                    script.as_ref().is_ok_and(|blocks| {
+                        matches!(blocks.as_slice(), [block] if block.exit == Some(1) && !block.lines.is_empty() && !block.lines.contains(&"ran".to_string()))
+                    })
+                };
                 report.check(
                     &format!("policy {policy}"),
-                    text_of(&ran).starts_with(policy) && gave(&second, &[], Some(6)),
-                    &format!("{}, {questions} questions before", text_of(&ran)),
+                    in_force
+                        && text_of(&ran).starts_with("PSReadLine")
+                        && gave(&second, &[], Some(6)),
+                    &format!(
+                        "{}, {questions} questions before, an unsigned script gives: {}",
+                        text_of(&ran),
+                        text_of(&script)
+                    ),
                 );
             }
             Err(shown) => report.check(&format!("policy {policy}"), false, &shown),
         }
+    }
+    Ok(())
+}
+
+/// Starts 5.1 with a PSReadLine outside Program Files, as one installed for a user, under each policy.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `lab` - The lab.
+///
+/// # Errors
+/// Returns the system error.
+fn module_elsewhere(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
+    let found =
+        text_of(&lab.open("")?.run("(Get-Module PSReadLine).ModuleBase")).replace(" / ", "");
+    let modules = lab.folder.join("modules");
+    let copy = modules.join("PSReadLine");
+    std::fs::create_dir_all(&copy)?;
+    for file in std::fs::read_dir(&found)?.flatten() {
+        if file.path().is_file() {
+            std::fs::copy(file.path(), copy.join(file.file_name()))?;
+        }
+    }
+    let system = std::env::var("SystemRoot").unwrap_or_default();
+    let path = format!(
+        "{};{system}\\System32\\WindowsPowerShell\\v1.0\\Modules",
+        modules.display()
+    );
+    for policy in ["Restricted", "AllSigned", "RemoteSigned"] {
+        let env = [
+            (
+                "PSExecutionPolicyPreference".to_string(),
+                policy.to_string(),
+            ),
+            ("PSModulePath".to_string(), path.clone()),
+        ];
+        let mut pane = lab.open_with("", &env)?;
+        let loaded = pane.run("\"[$((Get-Module PSReadLine).ModuleBase)]\"");
+        let ran = pane.run("cmd /c exit 6");
+        report.check(
+            &format!("PSReadLine outside Program Files, policy {policy}"),
+            gave(&ran, &[], Some(6)),
+            &format!("loaded from {}", text_of(&loaded)),
+        );
     }
     Ok(())
 }
@@ -815,18 +906,11 @@ fn access_denied(report: &mut Report, lab: &Lab<'_>, before: &str, label: &str) 
 /// # Errors
 /// Returns the system error.
 fn job_object(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
-    let alias = std::env::var("LOCALAPPDATA").map(|folder| {
-        PathBuf::from(folder)
-            .join("Microsoft\\WindowsApps\\Microsoft.PowerShell_8wekyb3d8bbwe\\pwsh.exe")
-    });
+    let alias = Some(shells::store_alias())
+        .filter(|alias| lab.program == Program::Pwsh && shells::present(alias));
     let paths = [
         ("the program", Some(lab.program.path())),
-        (
-            "the Store alias",
-            alias
-                .ok()
-                .filter(|alias| lab.program == Program::Pwsh && alias.symlink_metadata().is_ok()),
-        ),
+        ("the Store alias", alias),
     ];
     for (label, path) in paths {
         let what = format!("{label} starts with console and job object");

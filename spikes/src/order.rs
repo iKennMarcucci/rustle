@@ -1,5 +1,5 @@
 use std::io::Result;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::emit::git_command;
@@ -11,6 +11,7 @@ use crate::stream;
 
 const SEED: u64 = 20_261_223;
 const LIMIT: Duration = Duration::from_secs(240);
+const NOT_EXPORTED: &str = "the library does not export ConptyDuplicateHostProcessHandle";
 
 /// S1: compares everything the host delivers with what the program wrote.
 ///
@@ -49,6 +50,38 @@ pub fn name(host: Option<&Path>) -> String {
         })
 }
 
+/// Checks that the bundled host serves a program, and records its memory.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `host` - The host's folder, or `None` for the inbox one.
+/// * `served` - What the library answered about its host.
+/// * `label` - Which program.
+pub fn check_host(
+    report: &mut Report,
+    host: Option<&Path>,
+    served: &Result<Option<(PathBuf, u64)>>,
+    label: &str,
+) {
+    let what = format!("the console host of {label}");
+    match served {
+        Ok(Some((image, memory))) => report.check(
+            &what,
+            host.is_some_and(|folder| {
+                let bundled = folder.join("OpenConsole.exe");
+                image.as_os_str().eq_ignore_ascii_case(bundled.as_os_str())
+            }),
+            &format!(
+                "{} with {:.1} MB",
+                image.display(),
+                *memory as f64 / 1_048_576.0
+            ),
+        ),
+        Ok(None) => report.note(&what, NOT_EXPORTED),
+        Err(error) => report.check(&what, false, &format!("asking for it failed: {error}")),
+    }
+}
+
 /// Takes the console host away from the library, as an antivirus could, and checks that it shows.
 ///
 /// # Arguments
@@ -62,7 +95,7 @@ fn fallback(report: &mut Report, host: &Path, folder: &Path) -> Result<()> {
     let alone = folder.join("alone");
     std::fs::create_dir_all(&alone)?;
     std::fs::copy(host.join("conpty.dll"), alone.join("conpty.dll"))?;
-    let serving = |folder: &Path| -> Result<String> {
+    let serving = |folder: &Path| -> Result<Option<(PathBuf, u64)>> {
         let pty = Pty::start(
             Some(folder),
             &Spec {
@@ -73,21 +106,22 @@ fn fallback(report: &mut Report, host: &Path, folder: &Path) -> Result<()> {
                 job: false,
             },
         )?;
-        Ok(pty.host().map_or("not told".to_string(), |(image, _)| {
-            image.display().to_string()
-        }))
+        pty.host()
     };
-    let (whole, broken) = (serving(host)?, serving(&alone)?);
     let what = "a missing OpenConsole.exe can be noticed";
-    if whole == "not told" {
-        report.note(what, "no, this version cannot name its host");
-        return Ok(());
+    match (serving(host), serving(&alone)) {
+        (Ok(None), _) => report.note(what, &format!("no, {NOT_EXPORTED}")),
+        (Ok(Some((whole, _))), Ok(Some((broken, _)))) => report.check(
+            what,
+            whole.ends_with("OpenConsole.exe") && broken.ends_with("conhost.exe"),
+            &format!(
+                "with it {}, without it {}",
+                whole.display(),
+                broken.display()
+            ),
+        ),
+        (whole, broken) => report.check(what, false, &format!("{whole:?} and {broken:?}")),
     }
-    report.check(
-        what,
-        whole.ends_with("OpenConsole.exe") && broken.ends_with("conhost.exe"),
-        &format!("with it {whole}, without it {broken}"),
-    );
     Ok(())
 }
 
@@ -131,7 +165,8 @@ fn one(
     let mut screen = Screen::new(Family::PowerShell, stream::NONCE, size);
     let last = stream::marker(count);
     let mut bytes = Vec::new();
-    let mut served = None;
+    let mut served = pty.host();
+    let mut warm = false;
     while begun.elapsed() < LIMIT {
         let Ok((_, part)) = pty.output.recv_timeout(Duration::from_secs(10)) else {
             break;
@@ -140,8 +175,9 @@ fn one(
             pty.write(reply.as_bytes())?;
         }
         bytes.extend_from_slice(&part);
-        if served.is_none() && bytes.len() > 100_000 {
+        if !warm && bytes.len() > 100_000 {
             served = pty.host();
+            warm = true;
         }
         let tail = bytes.len().saturating_sub(part.len() + last.len());
         if bytes[tail..].windows(last.len()).any(|text| text == last) {
@@ -196,19 +232,10 @@ fn one(
     report.note(
         &format!("run, {label}"),
         &format!(
-            "{} bytes in {seconds:.1} s, {questions} cursor questions, {}",
-            bytes.len(),
-            served.map_or(
-                "the library cannot name its host".to_string(),
-                |(image, memory)| {
-                    format!(
-                        "host {} with {:.1} MB",
-                        image.display(),
-                        memory as f64 / 1_048_576.0
-                    )
-                }
-            )
+            "{} bytes in {seconds:.1} s, {questions} cursor questions",
+            bytes.len()
         ),
     );
+    check_host(report, host, &served, &label);
     Ok(())
 }

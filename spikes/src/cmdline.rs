@@ -1,5 +1,6 @@
 use std::io::Result;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::host;
@@ -65,8 +66,8 @@ impl Lab<'_> {
 ///
 /// # Arguments
 /// * `host` - The bundled host's folder, or `None` for the inbox one.
-/// * `part` - `shapes`, `prompts` or `cases`.
-/// * `count` - How many prompts for `prompts`.
+/// * `part` - `shapes`, `prompts`, `ahead`, `answers` or `cases`.
+/// * `count` - How many prompts for `prompts`; a tenth of it is the lines of `ahead`.
 ///
 /// # Returns
 /// The process exit code.
@@ -91,11 +92,23 @@ pub fn run(host: Option<&Path>, part: &str, count: usize) -> Result<i32> {
             prompts(&mut report, &lab, count, 0, false)?;
             waiting_batches(&mut report, &lab)?;
         }
+        "ahead" => {
+            let processors = std::thread::available_parallelism().map_or(4, usize::from);
+            for load in [0, processors] {
+                under_load(load, || lines_ahead(&mut report, &lab, count / 10, load))?;
+            }
+        }
+        "answers" => {
+            for delay in [Some(0), Some(300), Some(450), Some(600), None] {
+                late_answers(&mut report, &lab, delay)?;
+            }
+        }
         _ => {
             typed_ahead(&mut report, &lab)?;
             background(&mut report, &lab)?;
             for hidden in [true, false] {
                 killed_full_screen(&mut report, &lab, hidden)?;
+                killed_vim(&mut report, &lab, hidden)?;
             }
             without_hidden_line(&mut report, &lab)?;
             interrupts(&mut report, &lab)?;
@@ -283,19 +296,145 @@ fn prompts(
     load: usize,
     trust: bool,
 ) -> Result<()> {
-    let busy = std::sync::atomic::AtomicBool::new(true);
+    under_load(load, || prompts_now(report, lab, count, load, trust))
+}
+
+/// Does some work while other threads keep the processor busy.
+///
+/// # Arguments
+/// * `load` - How many threads.
+/// * `work` - The work.
+///
+/// # Returns
+/// What the work returns.
+fn under_load<T>(load: usize, work: impl FnOnce() -> T) -> T {
+    let busy = AtomicBool::new(true);
     std::thread::scope(|scope| {
         for _ in 0..load {
             scope.spawn(|| {
-                while busy.load(std::sync::atomic::Ordering::Relaxed) {
+                while busy.load(Ordering::Relaxed) {
                     std::hint::spin_loop();
                 }
             });
         }
-        let result = prompts_now(report, lab, count, load, trust);
-        busy.store(false, std::sync::atomic::Ordering::Relaxed);
+        let result = work();
+        busy.store(false, Ordering::Relaxed);
         result
     })
+}
+
+/// Types a whole line while a silent program runs; half of the lines start a batch that asks a question.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `lab` - The lab.
+/// * `count` - How many lines.
+/// * `load` - The number of busy threads, for the report.
+///
+/// # Errors
+/// Returns the system error.
+fn lines_ahead(report: &mut Report, lab: &Lab<'_>, count: usize, load: usize) -> Result<()> {
+    let (mut pane, _) = lab.open("lines")?;
+    let mut wrong = Vec::new();
+    let mut early = 0;
+    for number in 0..count {
+        let asks = number % 2 == 1;
+        let before = pane.screen.blocks.len();
+        let ends = pane.screen.prompts.ends;
+        pane.submit(&format!("\"{}\" emit sleep 200", lab.exe));
+        pane.wait(LIMIT, |screen| screen.phase == Phase::Running);
+        pane.press(if asks { b"asks.bat\r" } else { b"echo ahead\r" });
+        if asks {
+            pane.wait(LIMIT, |screen| {
+                screen.phase == Phase::Editing
+                    || screen
+                        .picture()
+                        .rows
+                        .iter()
+                        .any(|row| row.contains("Question?"))
+            });
+            pane.press(b"yes\r");
+        }
+        let ran = pane.finish(before, LIMIT);
+        early += usize::from(pane.screen.prompts.ends != ends + 1);
+        let last = if asks { "got yes" } else { "ahead" };
+        let whole = ran.as_ref().is_ok_and(|blocks| {
+            matches!(blocks.as_slice(), [block] if block.lines.last().is_some_and(|line| line == last))
+        });
+        if !whole {
+            wrong.push(format!("{ran:?}"));
+        }
+        if wrong.len() == 5 {
+            break;
+        }
+    }
+    let late = pane.screen.late_codes;
+    let echoes = &mut pane.screen.prompts.echoes;
+    report.check(
+        &format!("{count} whole lines typed ahead, {load} busy threads"),
+        wrong.is_empty() && early == 0 && late == 0 && echoes.len() >= count,
+        &format!(
+            "{early} hidden lines sent before the typed line ran, {} blocks not whole, {late} late codes {}",
+            wrong.len(),
+            sample(&wrong)
+        ),
+    );
+    let over = echoes.iter().filter(|echo| echo.as_millis() >= 20).count();
+    report.note(
+        &format!("from the cursor answer to the echo of a typed line, {load} busy threads"),
+        &format!(
+            "{} lines, {over} took 20 ms or more, {}",
+            echoes.len(),
+            spread(echoes)
+        ),
+    );
+    Ok(())
+}
+
+/// Answers the host's cursor questions late or never, and looks for output in the wrong place.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `lab` - The lab.
+/// * `delay` - Milliseconds until each answer, or `None` for no answer.
+///
+/// # Errors
+/// Returns the system error.
+fn late_answers(report: &mut Report, lab: &Lab<'_>, delay: Option<u64>) -> Result<()> {
+    let (mut pane, _) = lab.open("answers")?;
+    let label = delay.map_or("never answered".to_string(), |delay| {
+        format!("answered after {delay} ms")
+    });
+    pane.mute = delay.is_none();
+    pane.answer_after = Duration::from_millis(delay.unwrap_or(0));
+    let asked = pane.cursor_questions;
+    let mut wrong = Vec::new();
+    for number in 0..20 {
+        let ran = pane.run(&format!("echo first& \"{}\" emit api {number}", lab.exe));
+        let mut wanted = vec!["first".to_string()];
+        wanted.extend(crate::emit::api_lines(&number.to_string()));
+        let whole = ran.as_ref().is_ok_and(|blocks| {
+            matches!(blocks.as_slice(), [block] if block.lines == wanted && block.exit == Some(0))
+        });
+        if !whole {
+            wrong.push(format!("{ran:?}"));
+        }
+        wrong.extend(unclean(&mut pane));
+    }
+    let detail = format!(
+        "{} of 40 commands wrong, {} questions, {} codes came late {}",
+        wrong.len(),
+        pane.cursor_questions - asked,
+        pane.screen.late_codes,
+        sample(&wrong)
+    );
+    let what = format!("cursor questions {label}");
+    if delay == Some(600) {
+        report.note(&what, &detail);
+    } else {
+        report.check(&what, wrong.is_empty(), &detail);
+    }
+    Ok(())
 }
 
 /// Does the work of `prompts` once the load is running.
@@ -626,6 +765,52 @@ fn killed_full_screen(report: &mut Report, lab: &Lab<'_>, hidden: bool) -> Resul
     Ok(())
 }
 
+/// Ends vim itself from outside, with the hidden line on and off.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `lab` - The lab.
+/// * `hidden` - Whether the hidden line is used.
+///
+/// # Errors
+/// Returns the system error.
+fn killed_vim(report: &mut Report, lab: &Lab<'_>, hidden: bool) -> Result<()> {
+    let (mut pane, _) = lab.open("vim")?;
+    pane.screen.hidden_line = hidden;
+    let programs = std::env::var("ProgramFiles").unwrap_or_default();
+    let text = format!("echo above& \"{programs}\\Git\\usr\\bin\\vim.exe\" -u NONE -N three.txt");
+    let mut wrong = Vec::new();
+    for _ in 0..5 {
+        let before = pane.screen.blocks.len();
+        pane.submit(&text);
+        let shown = pane.wait(LIMIT, |screen| {
+            screen.alternate() && screen.picture().rows.iter().any(|row| row == "three")
+        });
+        let programs = pane.programs();
+        let killed = !programs.is_empty() && programs.into_iter().all(host::kill);
+        let ran = pane.finish(before, LIMIT);
+        let leftovers = pane.screen.leftover_modes();
+        let unclean = unclean(&mut pane);
+        let difference = pane.difference(true);
+        let whole = ran.as_ref().is_ok_and(|blocks| {
+            matches!(blocks.as_slice(), [block] if block.lines == ["above"] && block.exit.is_some() == hidden && block.exit != Some(0))
+        });
+        let right = whole && leftovers.is_empty() && unclean.is_none() && difference.is_none();
+        if !(shown && killed && right) {
+            wrong.push(format!(
+                "shown {shown}, killed {killed}, {ran:?} left on {leftovers:?}, {unclean:?}, screens {difference:?}"
+            ));
+        }
+    }
+    let word = if hidden { "on" } else { "off" };
+    report.check(
+        &format!("vim ended from outside, hidden line {word}, five times"),
+        wrong.is_empty(),
+        &format!("{} wrong {}", wrong.len(), sample(&wrong)),
+    );
+    Ok(())
+}
+
 /// Runs plain commands with the hidden line turned off.
 ///
 /// # Arguments
@@ -728,7 +913,7 @@ fn interrupts(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     report.check(
         "Ctrl+C at the prompt",
         gave(&next, &["clean"], Some(0)),
-        &format!("{next:?}"),
+        &format!("{:?}", pane.screen.blocks),
     );
     Ok(())
 }

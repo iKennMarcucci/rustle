@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::console::HostView;
 use crate::emit;
 use crate::host;
-use crate::order::name;
+use crate::order::{check_host, name};
 use crate::pane::{LIMIT, Pane, Start, describe, fixture};
 use crate::report::Report;
 use crate::screen::{Block, Family, Phase};
@@ -74,27 +74,78 @@ impl Bench {
         }
     }
 
-    /// Runs a program inside the pane that saves the host's screen, and compares it with Rustle's.
+    /// Adds a program to a command that saves the host's screen right after the command's output.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell family.
+    /// * `first` - The command.
+    ///
+    /// # Returns
+    /// The whole line, and the number of the view it saves.
+    fn and_probe(&mut self, shell: Family, first: &str) -> (String, u32) {
+        self.next += 1;
+        let id = self.next;
+        let path = self.view_file(id).display().to_string().replace('\\', "/");
+        let probe = self.call(shell, &format!("probe {path} {id}"));
+        let text = match shell {
+            Family::Cmd => format!("({first}) & {probe}"),
+            Family::PowerShell | Family::Bash => format!("{first}; {probe}"),
+        };
+        (text, id)
+    }
+
+    /// Names the file of a view.
+    ///
+    /// # Arguments
+    /// * `id` - Its number.
+    ///
+    /// # Returns
+    /// The path.
+    fn view_file(&self, id: u32) -> PathBuf {
+        self.folder.join(format!("view-{id}"))
+    }
+
+    /// Runs a command that prints, and compares both screens while its output is still on them.
+    ///
+    /// # Arguments
+    /// * `pane` - The pane.
+    /// * `first` - The command.
+    /// * `mute` - True to compare the host's own cursor.
+    ///
+    /// # Returns
+    /// The block's lines, or what went wrong or differed.
+    fn compare_with(
+        &mut self,
+        pane: &mut Pane,
+        first: &str,
+        mute: bool,
+    ) -> std::result::Result<Vec<String>, String> {
+        let (text, id) = self.and_probe(pane.screen.shell, first);
+        pane.mute = mute;
+        let ran = pane.run(&text);
+        pane.mute = false;
+        let blocks = ran?;
+        match compare_file(pane, &self.view_file(id), id) {
+            Some(difference) => Err(format!("{first}: {difference}")),
+            None => Ok(blocks.into_iter().flat_map(|block| block.lines).collect()),
+        }
+    }
+
+    /// Compares both screens after scrolled rows, wrapped lines, wide characters and colours.
     ///
     /// # Arguments
     /// * `pane` - The pane.
     /// * `mute` - True to compare the host's own cursor.
     ///
     /// # Returns
-    /// `None` when both were equal while the command ran, else both.
-    fn compare_inside(&mut self, pane: &mut Pane, mute: bool) -> Option<String> {
-        self.next += 1;
-        let id = self.next;
-        let file = self.folder.join(format!("view-{id}"));
-        let path = file.display().to_string().replace('\\', "/");
-        let text = self.call(pane.screen.shell, &format!("probe {path} {id}"));
-        pane.mute = mute;
-        let ran = pane.run(&text);
-        pane.mute = false;
-        if let Err(error) = ran {
-            return Some(error);
+    /// `None` when both were equal and the block is whole, else what was wrong.
+    fn compare_mixed(&mut self, pane: &mut Pane, mute: bool) -> Option<String> {
+        let id = format!("m{}", self.next);
+        let first = self.call(pane.screen.shell, &format!("emit mixed {id}"));
+        match self.compare_with(pane, &first, mute) {
+            Ok(lines) => first_difference(&emit::mixed_lines(&id), &lines),
+            Err(error) => Some(error),
         }
-        compare_file(pane, &file, id)
     }
 }
 
@@ -109,7 +160,7 @@ pub fn python_works() -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-/// Compares a saved host view with the picture taken at the same place of the stream.
+/// Compares a saved host view with the picture taken at the same place of the stream, which must show text.
 ///
 /// # Arguments
 /// * `pane` - The pane.
@@ -130,6 +181,9 @@ fn compare_file(pane: &Pane, file: &Path, id: u32) -> Option<String> {
         .find(|(number, _)| *number == id)
         .map(|(_, picture)| picture);
     match (view, own) {
+        (Some(_), Some(own)) if own.rows.iter().all(String::is_empty) => {
+            Some("nothing was on screen".to_string())
+        }
         (Some(view), Some(own)) if view.picture == *own => None,
         (Some(view), Some(own)) => Some(describe(own, &view)),
         (view, own) => Some(format!(
@@ -156,28 +210,22 @@ pub fn run(host: Option<&Path>, program: Program, count: usize) -> Result<i32> {
     let mut report = Report::new(&format!("S2 screens, {program:?}, {}", name(host)));
     let mut bench = Bench::new("screens")?;
     let mut pane = Start::new(host, program, &bench.folder.clone()).open()?;
-    if let Some((image, memory)) = pane.pty.host() {
-        report.note(
-            "host",
-            &format!(
-                "{} with {:.1} MB",
-                image.display(),
-                memory as f64 / 1_048_576.0
-            ),
-        );
-    }
+    check_host(&mut report, host, &pane.pty.host(), "the shell");
     commands(&mut report, &mut bench, &mut pane, count);
+    contents(&mut report, &mut bench, &mut pane, count);
     python(&mut report, &mut bench, &mut pane);
     drop(pane);
     vt_output(&mut report, &mut bench, host, program)?;
     if program.shell() != Family::Cmd {
         between_markers(&mut report, &mut bench, host, program)?;
     }
+    background_text(&mut report, &bench, host, program)?;
     resize_while_printing(&mut report, &mut bench, host, program)?;
     resize_at_prompt(&mut report, &mut bench, host, program)?;
     resize_in_full_screen(&mut report, &mut bench, host, program)?;
     if program == Program::GitBash {
         submit_at_once(&mut report, &bench, host)?;
+        samples(&mut report, &mut bench, host)?;
     }
     Ok(report.finish())
 }
@@ -267,7 +315,7 @@ fn command(bench: &Bench, shell: Family, number: usize) -> Expected {
     }
 }
 
-/// Runs the corpus, comparing both screens after every command and, for some, while it runs.
+/// Runs the corpus, checking every block, and compares both screens at each prompt.
 ///
 /// # Arguments
 /// * `report` - Where results go.
@@ -285,20 +333,13 @@ fn commands(report: &mut Report, bench: &mut Bench, pane: &mut Pane, count: usiz
     let mut times = Vec::new();
     for number in 0..count {
         match number % 20 {
-            10 => {
+            10 | 11 => {
+                let _ = pane.run(&command(bench, shell, 0).text);
                 let had = pane.screen.blocks.len();
                 let cleared = pane.run(clear).is_ok() && pane.screen.blocks.is_empty() && had > 0;
                 tally.block(cleared, || format!("{clear} left blocks"));
             }
-            11 => {
-                let difference = bench.compare_inside(pane, false);
-                tally.screen(difference, "while a command runs");
-            }
-            12 => {
-                let difference = bench.compare_inside(pane, true);
-                tally.screen(difference, "while a command runs, host's own cursor");
-            }
-            13 => {
+            12 | 13 => {
                 let ended = kill_full_screen(bench, pane);
                 tally.block(ended.is_ok(), || format!("{ended:?}"));
             }
@@ -314,7 +355,7 @@ fn commands(report: &mut Report, bench: &mut Bench, pane: &mut Pane, count: usiz
         let leftovers = pane.screen.leftover_modes();
         tally.block(leftovers.is_empty(), || format!("left on: {leftovers:?}"));
         let difference = pane.difference(number % 5 == 0);
-        tally.screen(difference, "at the prompt");
+        tally.screen(difference);
     }
     report.check(
         "blocks",
@@ -326,7 +367,7 @@ fn commands(report: &mut Report, bench: &mut Bench, pane: &mut Pane, count: usiz
         ),
     );
     report.check(
-        "screens equal without a resize",
+        "screens equal at the prompt",
         tally.differences.is_empty(),
         &format!(
             "{} of {} comparisons differ {}",
@@ -342,6 +383,46 @@ fn commands(report: &mut Report, bench: &mut Bench, pane: &mut Pane, count: usiz
     );
 }
 
+/// Compares both screens while the output of a command is on them.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `bench` - The bench.
+/// * `pane` - The pane.
+/// * `count` - How many commands.
+fn contents(report: &mut Report, bench: &mut Bench, pane: &mut Pane, count: usize) {
+    let shell = pane.screen.shell;
+    let mut problems = Vec::new();
+    let mut own_cursor = 0;
+    for number in 0..count {
+        let mute = number % 5 == 0;
+        own_cursor += usize::from(mute);
+        let problem = match number % 8 {
+            0 => bench.compare_mixed(pane, mute),
+            kind => {
+                let kind = if kind == 4 { 0 } else { kind };
+                let first = command(bench, shell, number / 8 * 9 + kind);
+                match bench.compare_with(pane, &first.text, mute) {
+                    Ok(lines) => first
+                        .lines
+                        .and_then(|wanted| first_difference(&wanted, &lines)),
+                    Err(error) => Some(error),
+                }
+            }
+        };
+        problems.extend(problem);
+    }
+    report.check(
+        "screens equal with the output of a command on them",
+        problems.is_empty(),
+        &format!(
+            "{} of {count} comparisons differ, {own_cursor} of them with the host's own cursor {}",
+            problems.len(),
+            sample(&problems)
+        ),
+    );
+}
+
 #[derive(Default)]
 struct Tally {
     compared: usize,
@@ -354,12 +435,9 @@ impl Tally {
     ///
     /// # Arguments
     /// * `difference` - What differed.
-    /// * `moment` - When they were compared.
-    fn screen(&mut self, difference: Option<String>, moment: &str) {
+    fn screen(&mut self, difference: Option<String>) {
         self.compared += 1;
-        if let Some(difference) = difference {
-            self.differences.push(format!("{moment}: {difference}"));
-        }
+        self.differences.extend(difference);
     }
 
     /// Counts one block.
@@ -463,7 +541,7 @@ fn python(report: &mut Report, bench: &mut Bench, pane: &mut Pane) {
     let holds = ended.as_ref().is_ok_and(|blocks| {
         matches!(blocks.as_slice(), [block] if block.lines.iter().any(|line| line == "42"))
     });
-    let after = bench.compare_inside(pane, false);
+    let after = bench.compare_mixed(pane, false);
     report.check(
         "Python prompt",
         asked && holds && after.is_none(),
@@ -531,7 +609,7 @@ fn vt_output(
     Ok(())
 }
 
-/// Compares both screens between the end marker and the ready marker, where the user's prompt runs.
+/// Compares both screens between the end marker and the ready marker, where the user's prompt prints.
 ///
 /// # Arguments
 /// * `report` - Where results go.
@@ -553,7 +631,7 @@ fn between_markers(
     let slashed = views.display().to_string().replace('\\', "/");
     let exe = &bench.exe;
     let before = format!(
-        "$Global:n = 9000; function Global:prompt {{ $Global:n++; & '{exe}' probe ('{slashed}/' + $Global:n) $Global:n; 'x' }}; "
+        "$Global:n = 9000; function Global:prompt {{ $Global:n++; [Console]::WriteLine('noise ' + $Global:n); & '{exe}' probe ('{slashed}/' + $Global:n) $Global:n; 'x' }}; "
     );
     let home = folder.join("home");
     std::fs::create_dir_all(&home)?;
@@ -561,7 +639,7 @@ fn between_markers(
     std::fs::write(
         home.join(".bash_profile"),
         format!(
-            "n=9000\nPROMPT_COMMAND='n=$((n+1)); \"{slashed_exe}\" probe \"{slashed}/$n\" $n'\n"
+            "n=9000\nPROMPT_COMMAND='n=$((n+1)); echo \"noise $n\"; \"{slashed_exe}\" probe \"{slashed}/$n\" $n'\n"
         ),
     )?;
     let env = [("HOME".to_string(), home.display().to_string())];
@@ -592,6 +670,75 @@ fn between_markers(
             differences.len(),
             sample(&differences)
         ),
+    );
+    Ok(())
+}
+
+/// Lets a program print at the prompt, and checks that its text is stored once and in its own block.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `bench` - The bench.
+/// * `host` - The host's folder.
+/// * `program` - The shell.
+///
+/// # Errors
+/// Returns the system error.
+fn background_text(
+    report: &mut Report,
+    bench: &Bench,
+    host: Option<&Path>,
+    program: Program,
+) -> Result<()> {
+    let shell = program.shell();
+    let mut pane = Start::new(host, program, &bench.folder).open()?;
+    let mut wrong = Vec::new();
+    for (kind, shown) in [("line", "late"), ("part", emit::UNFINISHED)] {
+        for blank in [false, true] {
+            let exe = bench.exe.replace('\\', "/");
+            let start = match shell {
+                Family::PowerShell => {
+                    format!("Start-Process -NoNewWindow '{exe}' emit,late,700,{kind}")
+                }
+                Family::Cmd => format!("start /b \"\" \"{exe}\" emit late 700 {kind}"),
+                Family::Bash => format!("('{exe}' emit late 700 {kind} &)"),
+            };
+            let next = match shell {
+                Family::PowerShell => "'a'",
+                Family::Cmd => "echo a",
+                Family::Bash => "(echo a)",
+            };
+            let before = pane.screen.blocks.len();
+            let started = pane.run(&start);
+            let came = pane.wait(LIMIT, |screen| {
+                screen.picture().rows.iter().any(|row| row.contains(shown))
+            });
+            pane.idle(Duration::from_millis(200));
+            if blank && shell != Family::Cmd {
+                let _ = pane.run("");
+            }
+            let ran = pane.run(next);
+            let blocks: Vec<(Option<&str>, Vec<&str>)> = pane.screen.blocks[before..]
+                .iter()
+                .map(|block| {
+                    let lines = block.lines.iter().map(String::as_str).collect();
+                    (block.command.as_deref(), lines)
+                })
+                .collect();
+            let wanted = [
+                (Some(start.as_str()), vec![]),
+                (None, vec![shown]),
+                (Some(next), vec!["a"]),
+            ];
+            if started.is_err() || !came || ran.is_err() || blocks != wanted {
+                wrong.push(format!("{kind}, blank line {blank}: {blocks:?}"));
+            }
+        }
+    }
+    report.check(
+        "text printed at the prompt is stored once, in its own block",
+        wrong.is_empty(),
+        &format!("{} of 4 wrong {}", wrong.len(), sample(&wrong)),
     );
     Ok(())
 }
@@ -633,6 +780,7 @@ fn resize_while_printing(
             pane.resize(SIZE);
             pane.idle(Duration::from_millis(50));
             let before = pane.screen.blocks.len();
+            let (text, id) = bench.and_probe(shell, &text);
             pane.submit(&text);
             let mut turns = 0;
             while pane.screen.phase != Phase::Editing && turns < 200 {
@@ -649,7 +797,12 @@ fn resize_while_printing(
                 },
                 Err(error) => Some(error.clone()),
             };
-            let after = bench.compare_inside(&mut pane, false);
+            let at_end = compare_file(&pane, &bench.view_file(id), id);
+            report.note(
+                &format!("right before the end of the command, {direction}"),
+                &at_end.unwrap_or_else(|| "equal".to_string()),
+            );
+            let after = bench.compare_mixed(&mut pane, false);
             report.check(
                 &format!("resize while {source} prints, {direction}"),
                 problem.is_none() && after.is_none(),
@@ -691,7 +844,7 @@ fn resize_at_prompt(
             let next = command(bench, program.shell(), 0);
             let ran = pane.run(&next.text);
             problems.extend(mismatch(&next, &ran));
-            problems.extend(bench.compare_inside(&mut pane, true));
+            problems.extend(bench.compare_mixed(&mut pane, true));
             if let Some(difference) = at_rest {
                 report.note(
                     &format!("right after the resize, {direction}, before the next marker"),
@@ -750,8 +903,10 @@ fn resize_in_full_screen(
             pane.submit(&text);
             let shown = pane.wait(LIMIT, |screen| screen.alternate());
             pane.idle(Duration::from_millis(300));
+            let inside = pane.difference(true);
             pane.resize(size);
             pane.idle(Duration::from_millis(300));
+            let resized = pane.difference(true);
             pane.press(keys.as_bytes());
             let blocks = pane.finish(before, LIMIT);
             let problem = match &blocks {
@@ -761,18 +916,59 @@ fn resize_in_full_screen(
                 },
                 Err(error) => Some(error.clone()),
             };
-            let after = bench.compare_inside(&mut pane, true);
+            let after = bench.compare_mixed(&mut pane, true);
+            let equal =
+                |difference: Option<String>| difference.unwrap_or_else(|| "equal".to_string());
             report.check(
                 &format!("{direction} inside {label}"),
-                shown && problem.is_none() && after.is_none(),
+                shown && problem.is_none() && inside.is_none() && after.is_none(),
                 &format!(
-                    "block {}, next command {}",
+                    "full screen {}, block {}, next command {}",
+                    equal(inside),
                     problem.unwrap_or_else(|| "whole".to_string()),
-                    after.unwrap_or_else(|| "equal".to_string())
+                    equal(after)
                 ),
+            );
+            report.note(
+                &format!("full screen after the resize, {direction} inside {label}"),
+                &equal(resized),
             );
         }
     }
+    Ok(())
+}
+
+/// Lists the texts whose width Rustle and the host count differently.
+///
+/// # Arguments
+/// * `report` - Where results go.
+/// * `bench` - The bench.
+/// * `host` - The host's folder.
+///
+/// # Errors
+/// Returns the system error.
+fn samples(report: &mut Report, bench: &mut Bench, host: Option<&Path>) -> Result<()> {
+    let mut pane = Start::new(host, Program::GitBash, &bench.folder.clone()).open()?;
+    let mut apart = Vec::new();
+    for (number, (name, _)) in emit::SAMPLES.iter().enumerate() {
+        let first = bench.call(Family::Bash, &format!("emit sample {number}"));
+        if let Err(difference) = bench.compare_with(&mut pane, &first, true) {
+            apart.push(format!("{name}: {difference}"));
+        }
+    }
+    report.note(
+        "texts that move the two cursors apart",
+        &format!("{} of {}", apart.len(), emit::SAMPLES.len()),
+    );
+    for difference in &apart {
+        report.note("apart", difference);
+    }
+    let after = bench.compare_mixed(&mut pane, true);
+    report.check(
+        "both screens are equal again after such texts",
+        after.is_none(),
+        &after.unwrap_or_default(),
+    );
     Ok(())
 }
 
