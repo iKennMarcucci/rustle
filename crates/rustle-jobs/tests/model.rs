@@ -358,10 +358,26 @@ fn a_shell_is_known_by_its_id() {
     for shell in StepShell::ALL {
         assert_eq!(StepShell::from_id(shell.id()), Some(shell));
         for language in [Language::En, Language::Es] {
-            assert!(shell.missing_message(language).starts_with(shell.name()));
+            assert!(
+                shell
+                    .missing_message(language)
+                    .starts_with(shell.name(language))
+            );
         }
     }
     assert_eq!(StepShell::from_id("zsh"), None);
+}
+
+#[test]
+fn only_command_prompt_has_a_name_of_its_own_in_spanish() {
+    for shell in StepShell::ALL {
+        let (en, es) = (shell.name(Language::En), shell.name(Language::Es));
+        assert_eq!(en == es, shell != StepShell::CommandPrompt, "{en} {es}");
+    }
+    assert_eq!(
+        StepShell::CommandPrompt.name(Language::Es),
+        "Símbolo del sistema"
+    );
 }
 
 #[test]

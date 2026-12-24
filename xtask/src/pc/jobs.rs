@@ -235,7 +235,7 @@ pub fn clock(program: &Path, folder: &Path) -> XResult<()> {
     board.press(Text::NewJob)?;
     write("Reloj")?;
     board.press(Text::JobShell)?;
-    board.session.press("Command Prompt")?;
+    board.press(Text::CommandPrompt)?;
     board.command(&format!(
         "echo %TIME% > \"{}\" & echo mañana",
         clock.display()

@@ -78,5 +78,6 @@ impl SettingsView {
             })
             .ok();
         })
+        .label(cx.tr(Text::DefaultShell))
     }
 }

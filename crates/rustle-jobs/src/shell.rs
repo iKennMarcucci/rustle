@@ -1,3 +1,6 @@
+use rustle_core::i18n::{Language, Text, text};
+use rustle_core::platform::Platform;
+
 use crate::template::secret_env;
 
 const CMD_OPERATORS: [char; 8] = ['&', '|', '<', '>', '^', '"', '%', '!'];
@@ -44,13 +47,16 @@ impl StepShell {
 
     /// Names the shell the way people know it.
     ///
+    /// # Arguments
+    /// * `language` - The display language.
+    ///
     /// # Returns
-    /// The name, the same in every language.
-    pub fn name(self) -> &'static str {
+    /// The name; Windows translates only that of Command Prompt.
+    pub fn name(self, language: Language) -> &'static str {
         match self {
             StepShell::PowerShell => "PowerShell 7",
             StepShell::WindowsPowerShell => "Windows PowerShell",
-            StepShell::CommandPrompt => "Command Prompt",
+            StepShell::CommandPrompt => text(Platform::Windows, language, Text::CommandPrompt),
             StepShell::GitBash => "Git Bash",
         }
     }

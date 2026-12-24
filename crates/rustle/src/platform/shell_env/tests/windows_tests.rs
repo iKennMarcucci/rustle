@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use rustle_core::i18n::Language;
 use rustle_jobs::{BaseEnvironment, StepShell};
 use rustle_windows::fresh_environment;
 
@@ -29,7 +30,7 @@ impl Home {
             program: rustle_windows::shells()
                 .into_iter()
                 .find(|found| found.id == shell.id())
-                .unwrap_or_else(|| panic!("{} is not installed", shell.name()))
+                .unwrap_or_else(|| panic!("{} is not installed", shell.name(Language::En)))
                 .program,
             helper: std::env::current_exe()
                 .unwrap()

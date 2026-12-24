@@ -446,6 +446,7 @@ pub enum Text {
     SectionData,
     LanguageDescription,
     ClickSoundDescription,
+    CommandPrompt,
     DefaultShell,
     DefaultShellDescription,
     AppearanceMode,
@@ -1195,6 +1196,7 @@ fn english(key: Text) -> &'static str {
         Text::ClickSoundDescription => {
             "A soft click on buttons, tabs and lists; silent while macOS sound effects are off"
         }
+        Text::CommandPrompt => "Command Prompt",
         Text::DefaultShell => "Default shell",
         Text::DefaultShellDescription => {
             "New sessions open with it. The arrow beside + opens the others"
@@ -1827,6 +1829,7 @@ fn spanish(key: Text) -> &'static str {
         Text::ClickSoundDescription => {
             "Un clic suave en botones, pestañas y listas; calla mientras los efectos de sonido de macOS estén desactivados"
         }
+        Text::CommandPrompt => "Símbolo del sistema",
         Text::DefaultShell => "Shell predeterminado",
         Text::DefaultShellDescription => {
             "Las sesiones nuevas se abren con él. La flecha junto a + abre los demás"

@@ -171,7 +171,7 @@ impl ValueProblem {
             ValueProblem::Multiline => ("Use a single line".into(), "Usa una sola línea".into()),
             ValueProblem::UnsafeInCmd => (
                 "Command Prompt would run part of a secret with & | < > ^ \" % or !; choose PowerShell for this job".into(),
-                "Command Prompt ejecutaría parte de un secreto con & | < > ^ \" % o !; elige PowerShell para esta tarea".into(),
+                "Símbolo del sistema ejecutaría parte de un secreto con & | < > ^ \" % o !; elige PowerShell para esta tarea".into(),
             ),
         };
         pick(language, en, es)
@@ -189,7 +189,7 @@ fn network_folder_message(language: Language) -> String {
     pick(
         language,
         "Command Prompt can't start in a network folder; choose PowerShell".into(),
-        "Command Prompt no puede empezar en una carpeta de red; elige PowerShell".into(),
+        "Símbolo del sistema no puede empezar en una carpeta de red; elige PowerShell".into(),
     )
 }
 
@@ -202,7 +202,7 @@ impl StepShell {
     /// # Returns
     /// One short sentence.
     pub fn missing_message(self, language: Language) -> String {
-        let name = self.name();
+        let name = self.name(language);
         pick(
             language,
             format!("{name} is not installed on this PC"),
