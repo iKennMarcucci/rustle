@@ -6,11 +6,11 @@ use std::time::Duration;
 use rustle_core::i18n::Language;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_LCONTROL, VK_LEFT, VK_MENU, VK_OEM_1,
-    VK_OEM_3, VK_OEM_7, VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE,
+    VK_OEM_3, VK_OEM_7, VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE, VK_UP,
 };
 
 use super::desktop::{Desktop, Shown, click, point_at, wait_for};
-use super::keyboard::{Layout, clipboard, stroke};
+use super::keyboard::{Layout, clipboard, letter, stroke};
 use super::pictures::App;
 use crate::util::{XResult, io_context};
 
@@ -73,17 +73,6 @@ struct Typist {
     window: Shown,
 }
 
-/// Names the key of a letter or digit, which Windows numbers as ASCII does.
-///
-/// # Arguments
-/// * `key` - The upper case letter or the digit.
-///
-/// # Returns
-/// The key.
-const fn letter(key: u8) -> VIRTUAL_KEY {
-    VIRTUAL_KEY(key as u16)
-}
-
 /// Types in a terminal of the real app with several keyboard layouts and checks what its program receives.
 ///
 /// # Arguments
@@ -108,6 +97,7 @@ pub fn check(program: &Path) -> XResult<()> {
         typist.characters(layout)?;
     }
     typist.codes()?;
+    typist.hide_the_sidebar()?;
     typist.copy_or_interrupt()
 }
 
@@ -225,10 +215,12 @@ impl Typist {
     /// # Errors
     /// Returns an error when it saw something else.
     fn codes(&self) -> XResult<()> {
-        let cases: [(&[VIRTUAL_KEY], &str); 4] = [
+        let cases: [(&[VIRTUAL_KEY], &str); 6] = [
             (&[VK_CONTROL, VK_LEFT], "Control LeftArrow"),
             (&[VK_CONTROL, VK_BACK], "Control Backspace"),
             (&[VK_MENU, VK_B], "Alt B"),
+            (&[VK_MENU, VK_LEFT], "Alt LeftArrow"),
+            (&[VK_MENU, VK_UP], "Alt UpArrow"),
             (&[VK_CONTROL, letter(b'E')], "Control E"),
         ];
         for (keys, expected) in cases {
@@ -245,6 +237,19 @@ impl Typist {
             }
         }
         Ok(())
+    }
+
+    /// Hides the sidebar while it has the keyboard and runs a command.
+    ///
+    /// # Errors
+    /// Returns an error when the terminal does not get the keyboard back.
+    fn hide_the_sidebar(&self) -> XResult<()> {
+        stroke(&[VK_CONTROL, letter(b'1')])?;
+        thread::sleep(PAUSE);
+        stroke(&[VK_CONTROL, VK_SHIFT, VK_B])?;
+        thread::sleep(PAUSE);
+        self.run(&format!("Set-Content '{}' 1", self.file("typed").display()))?;
+        self.answer("typed").map(|_| ())
     }
 
     /// Presses Ctrl+C with a selection, which copies, and then without one, which interrupts.

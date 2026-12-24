@@ -1,0 +1,359 @@
+use std::thread;
+use std::time::Duration;
+
+use rustle_core::i18n::Text;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::Accessibility::{UIA_EditControlTypeId, UIA_MenuItemControlTypeId};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_W,
+};
+
+use super::desktop::{Control, Shown, point_at, right_click, strike, wait_for};
+use super::keyboard::{letter, stroke};
+use super::pictures::{NAMED, REPLY, Tour};
+use crate::util::XResult;
+
+const MOST_STOPS: usize = 400;
+const CAPTIONS: [i32; 2] = [150, 45];
+const MENU_REACH: i32 = 80;
+const NOTICE: Duration = Duration::from_secs(1);
+const SESSIONS: [VIRTUAL_KEY; 2] = [VK_CONTROL, letter(b'1')];
+const PAGES: [([VIRTUAL_KEY; 2], Text); 3] = [
+    ([VK_CONTROL, letter(b'2')], Text::NewJob),
+    ([VK_CONTROL, letter(b'3')], Text::NewHost),
+    ([VK_CONTROL, letter(b'4')], Text::NewAlias),
+];
+const IDLE_IN_EMPTY_FORMS: [Text; 4] = [Text::Save, Text::MoveUp, Text::MoveDown, Text::RemoveStep];
+
+/// Tells whether a control is one of the window buttons, which Tab leaves out as in other apps.
+///
+/// # Arguments
+/// * `window` - Where the window is.
+/// * `control` - The control.
+///
+/// # Returns
+/// True in the top right corner.
+fn is_caption(window: RECT, control: &Control) -> bool {
+    let [width, height] = CAPTIONS;
+    control.area.left >= window.right - width && control.area.top < window.top + height
+}
+
+/// Tells whether a control can be seen inside an area.
+///
+/// # Arguments
+/// * `area` - The area.
+/// * `control` - The control.
+///
+/// # Returns
+/// True when its top left corner is inside.
+fn starts_in(area: RECT, control: &Control) -> bool {
+    (area.left..area.right).contains(&control.area.left)
+        && (area.top..area.bottom).contains(&control.area.top)
+}
+
+impl Tour<'_> {
+    /// Presses Tab and waits until something else has the keyboard.
+    ///
+    /// # Returns
+    /// The control that has it now.
+    ///
+    /// # Errors
+    /// Returns an error when nothing else takes it.
+    fn next_stop(&self) -> XResult<Control> {
+        let before = self.desktop.focused().map(|control| control.id);
+        stroke(&[VK_TAB])?;
+        wait_for("moving with Tab", REPLY, || {
+            self.desktop
+                .focused()
+                .filter(|stop| Some(&stop.id) != before.as_ref())
+        })
+    }
+
+    /// Goes round a window with Tab and notes its stops and the controls it misses.
+    ///
+    /// # Arguments
+    /// * `window` - The window.
+    /// * `idle` - The buttons that cannot be used now.
+    /// * `within` - The part Tab stays in, or `None` for the whole window.
+    ///
+    /// # Errors
+    /// Returns an error when Tab does not come back to where it started.
+    pub fn walk(&self, window: Shown, idle: &[Text], within: Option<RECT>) -> XResult<()> {
+        let mut stops: Vec<Control> = Vec::new();
+        while stops.len() < MOST_STOPS {
+            let stop = self.next_stop()?;
+            if stops.first().is_some_and(|first| first.id == stop.id) {
+                return self.note_missed(window, idle, within, &stops);
+            }
+            let line = format!("Tab {}\n", stop.name);
+            self.names.borrow_mut().push_str(&line);
+            stops.push(stop);
+        }
+        Err(format!("Tab made {MOST_STOPS} stops without coming back"))
+    }
+
+    /// Notes the controls where Tab did not stop.
+    ///
+    /// # Arguments
+    /// * `window` - The window.
+    /// * `idle` - The buttons that cannot be used now.
+    /// * `within` - The part Tab stays in, or `None` for the whole window.
+    /// * `stops` - Where it stopped.
+    ///
+    /// # Errors
+    /// Returns an error when the window does not answer.
+    fn note_missed(
+        &self,
+        window: Shown,
+        idle: &[Text],
+        within: Option<RECT>,
+        stops: &[Control],
+    ) -> XResult<()> {
+        let area = window.area()?;
+        let idle: Vec<&str> = idle.iter().map(|name| self.say(*name)).collect();
+        let missed = self
+            .desktop
+            .controls(window)?
+            .into_iter()
+            .filter(|control| control.kind != UIA_MenuItemControlTypeId)
+            .filter(|control| NAMED.contains(&control.kind) && !is_caption(area, control))
+            .filter(|control| within.is_none_or(|within| starts_in(within, control)))
+            .filter(|control| !idle.contains(&control.name.as_str()))
+            .filter(|control| !stops.iter().any(|stop| stop.id == control.id))
+            .map(|control| {
+                let RECT { left, top, .. } = control.area;
+                format!("Tab never stops at {} at {left},{top}", control.name)
+            });
+        self.problems.borrow_mut().extend(missed);
+        Ok(())
+    }
+
+    /// Waits until a control of a given name has the keyboard.
+    ///
+    /// # Arguments
+    /// * `name` - Its text.
+    ///
+    /// # Errors
+    /// Returns an error when something else has it.
+    fn has_keyboard(&self, name: Text) -> XResult<()> {
+        let name = self.say(name);
+        wait_for(&format!("giving the keyboard to \"{name}\""), REPLY, || {
+            self.desktop
+                .focused()
+                .filter(|control| control.name == name)
+                .map(|_| ())
+        })
+    }
+
+    /// Waits until a control is gone.
+    ///
+    /// # Arguments
+    /// * `window` - The window it was in.
+    /// * `name` - Its text.
+    ///
+    /// # Errors
+    /// Returns an error when it stays.
+    fn gone(&self, window: Shown, name: Text) -> XResult<()> {
+        let name = self.say(name);
+        wait_for(&format!("closing \"{name}\""), REPLY, || {
+            let controls = self.desktop.controls(window).ok()?;
+            (!controls.iter().any(|control| control.name == name)).then_some(())
+        })
+    }
+
+    /// Goes round an open dialog twice with Tab.
+    ///
+    /// # Arguments
+    /// * `buttons` - Its buttons.
+    ///
+    /// # Errors
+    /// Returns an error when Tab leaves the dialog.
+    fn stays_among(&self, buttons: [Text; 2]) -> XResult<()> {
+        let names = buttons.map(|name| self.say(name));
+        for _ in 0..2 * names.len() {
+            let stop = self.next_stop()?;
+            if !names.contains(&stop.name.as_str()) {
+                return Err(format!("Tab left the dialog for \"{}\"", stop.name));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks that the menu of a session stays open just below a point.
+    ///
+    /// # Arguments
+    /// * `main` - The main window.
+    /// * `y` - The point's distance from the top of the screen.
+    ///
+    /// # Errors
+    /// Returns an error when it is not there.
+    fn row_menu_at(&self, main: Shown, y: i32) -> XResult<()> {
+        thread::sleep(NOTICE);
+        let top = self.control(main, Text::Rename)?.area.top;
+        if (y..y + MENU_REACH).contains(&top) {
+            Ok(())
+        } else {
+            Err(format!("the menu asked for at {y} opened at {top}"))
+        }
+    }
+
+    /// Opens the menus of two sessions one after the other with the mouse, then one with the keyboard.
+    ///
+    /// # Arguments
+    /// * `main` - The main window.
+    ///
+    /// # Errors
+    /// Returns an error when a menu is missing or far from its row.
+    pub fn rows(&self, main: Shown) -> XResult<()> {
+        strike(&[VK_CONTROL, VK_SHIFT, VK_T])?;
+        let options = self.say(Text::SessionOptions);
+        let mut rows = wait_for("a second session", REPLY, || {
+            let mut rows = self.desktop.controls(main).ok()?;
+            rows.retain(|control| control.name == options);
+            (rows.len() == 2).then_some(rows)
+        })?;
+        rows.sort_by_key(|row| row.area.top);
+        let window = main.area()?;
+        for (row, inset) in rows.iter().zip([110, 60]) {
+            let y = (row.area.top + row.area.bottom) / 2;
+            point_at(window.left + inset, y)?;
+            right_click()?;
+            self.row_menu_at(main, y)?;
+        }
+        self.picture("row-menu", main)?;
+        strike(&[VK_ESCAPE])?;
+        self.gone(main, Text::Rename)?;
+        point_at(window.right - 100, window.bottom - 100)?;
+        strike(&SESSIONS)?;
+        while self.next_stop()?.name != options {}
+        let button = self.control_with_keyboard()?;
+        strike(&[VK_RETURN])?;
+        self.row_menu_at(main, button.area.top)?;
+        self.picture("row-menu-by-keyboard", main)?;
+        strike(&[VK_ESCAPE])?;
+        self.has_keyboard(Text::SessionOptions)
+    }
+
+    /// Reads what has the keyboard.
+    ///
+    /// # Returns
+    /// The control.
+    ///
+    /// # Errors
+    /// Returns an error when nothing has it.
+    fn control_with_keyboard(&self) -> XResult<Control> {
+        self.desktop
+            .focused()
+            .ok_or_else(|| "nothing has the keyboard".to_string())
+    }
+
+    /// Closes a session, so that the history can be deleted, and keeps to the dialog that asks.
+    ///
+    /// # Arguments
+    /// * `main` - The main window.
+    ///
+    /// # Errors
+    /// Returns an error when the dialog loses the keyboard.
+    pub fn delete_all(&self, main: Shown) -> XResult<()> {
+        strike(&[VK_ESCAPE])?;
+        strike(&[VK_CONTROL, VK_SHIFT, VK_W])?;
+        strike(&SESSIONS)?;
+        self.walk(main, &[], None)?;
+        self.press(main, Text::DeleteAll)?;
+        self.control(main, Text::Cancel)?;
+        let buttons = [Text::Cancel, Text::Delete];
+        self.stays_among(buttons)?;
+        strike(&[VK_CONTROL, VK_SHIFT, VK_SPACE])?;
+        self.gone(main, Text::Quit)?;
+        let [(jobs, _), ..] = PAGES;
+        strike(&jobs)?;
+        self.stays_among(buttons)?;
+        self.picture("delete-all", main)?;
+        strike(&[VK_ESCAPE])?;
+        self.gone(main, Text::Cancel)?;
+        strike(&SESSIONS)?;
+        self.has_keyboard(Text::Search)?;
+        strike(&[VK_ESCAPE])
+    }
+
+    /// Goes round the other tabs of the sidebar and the form of each, and leaves a form and comes back.
+    ///
+    /// # Arguments
+    /// * `main` - The main window.
+    ///
+    /// # Errors
+    /// Returns an error when the keyboard is lost.
+    pub fn pages(&self, main: Shown) -> XResult<()> {
+        for (show, create) in PAGES {
+            strike(&show)?;
+            self.has_keyboard(Text::Search)?;
+            self.picture(&format!("{create:?}-tab"), main)?;
+            self.walk(main, &[], None)?;
+            self.press(main, create)?;
+            let first = wait_for("a form", REPLY, || {
+                self.desktop.focused().filter(|control| {
+                    control.kind == UIA_EditControlTypeId && control.name != self.say(Text::Search)
+                })
+            })?;
+            self.picture(&format!("{create:?}-form"), main)?;
+            let back = self.control(main, Text::Back)?.area;
+            let save = self.control(main, Text::Save)?.area;
+            let form = RECT {
+                left: back.left,
+                top: back.top,
+                right: save.right,
+                bottom: save.bottom,
+            };
+            self.walk(main, &IDLE_IN_EMPTY_FORMS, Some(form))?;
+            strike(&SESSIONS)?;
+            self.has_keyboard(Text::Search)?;
+            strike(&show)?;
+            let again = self.control_with_keyboard()?;
+            if again.id != first.id {
+                return Err(format!("coming back to a form gave \"{}\"", again.name));
+            }
+            strike(&[VK_ESCAPE])?;
+            self.gone(main, Text::Save)?;
+        }
+        strike(&SESSIONS)?;
+        strike(&[VK_ESCAPE])
+    }
+
+    /// Goes round the theme editor.
+    ///
+    /// # Arguments
+    /// * `settings` - The Settings window.
+    ///
+    /// # Errors
+    /// Returns an error when it does not open or Tab does not go round.
+    pub fn theme_editor(&self, settings: Shown) -> XResult<()> {
+        self.press(settings, Text::NewTheme)?;
+        self.control(settings, Text::Cancel)?;
+        self.picture("theme-editor", settings)?;
+        self.walk(settings, &[], None)?;
+        self.press(settings, Text::Cancel)?;
+        self.gone(settings, Text::Cancel)
+    }
+
+    /// Asks to reset every shortcut, keeps to the dialog, leaves it with the keyboard and then says yes.
+    ///
+    /// # Arguments
+    /// * `settings` - The Settings window, on the Keyboard section.
+    ///
+    /// # Errors
+    /// Returns an error when the keyboard is lost.
+    pub fn reset_shortcuts(&self, settings: Shown) -> XResult<()> {
+        let buttons = [Text::Cancel, Text::ResetAllShortcutsConfirm];
+        for button in buttons {
+            self.press(settings, Text::ResetAllShortcuts)?;
+            self.control(settings, Text::Cancel)?;
+            self.stays_among(buttons)?;
+            while self.next_stop()?.name != self.say(button) {}
+            self.picture(&format!("reset-{button:?}"), settings)?;
+            strike(&[VK_RETURN])?;
+            self.gone(settings, Text::Cancel)?;
+            self.next_stop()?;
+        }
+        Ok(())
+    }
+}

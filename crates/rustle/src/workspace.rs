@@ -17,10 +17,10 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Axis, Context, DragMoveEvent, Entity,
-    FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
-    Pixels, Render, SharedString, Styled, Subscription, Task, Window, WindowBounds, div,
-    prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent,
+    Entity, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent,
+    ParentElement, Pixels, Render, SharedString, Styled, Subscription, Task, Window, WindowBounds,
+    div, prelude::*, px, relative,
 };
 use rustle_alias::Alias;
 use rustle_core::config::{Frame, SavedWindow, WindowState};
@@ -45,7 +45,7 @@ use rustle_ui::icon::Icon;
 use rustle_ui::input::{InputEvent, TextInput};
 use rustle_ui::layout::{ResizeDrag, ResizeHandle, clamp_panel};
 use rustle_ui::list::{EmptyState, Status, TabSpec, TabStrip};
-use rustle_ui::overlay::{ToastKind, ToastStack, toast_stack};
+use rustle_ui::overlay::{ToastKind, ToastStack, dialog_has_keyboard, toast_stack};
 use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appearance};
 use rustle_update::UpdateState;
 
@@ -328,6 +328,7 @@ type Work = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)
 
 pub struct Workspace {
     focus: FocusHandle,
+    sidebar_focus: FocusHandle,
     ids: IdAllocator,
     sessions: Vec<Session>,
     active: Option<SessionId>,
@@ -363,7 +364,7 @@ pub struct Workspace {
 pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
     [
         history::bindings(),
-        aliases::bindings(),
+        aliases::bindings(platform),
         job_form::bindings(platform),
         host_form::bindings(platform),
         play::bindings(platform),
@@ -394,7 +395,7 @@ impl Workspace {
             window: saved_window(window, cx).or(saved.window),
             sidebar_width: saved.sidebar_width,
         };
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
             }),
@@ -454,10 +455,14 @@ impl Workspace {
                 }
             }),
         ];
+        if cx.platform() == Platform::Windows {
+            subscriptions.push(cx.on_focus_lost(window, Self::recover_focus));
+        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut workspace = Self {
             focus,
+            sidebar_focus: cx.focus_handle(),
             ids: IdAllocator::new(),
             sessions: Vec::new(),
             active: None,
@@ -1094,24 +1099,22 @@ impl Workspace {
         }
     }
 
-    /// Moves keyboard focus to the pane next to the focused one.
+    /// Moves keyboard focus to the pane next to the focused one; without one, Windows gives the key to the program.
     ///
     /// # Arguments
     /// * `direction` - Where to look.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn select_pane(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.active_session() else {
-            return;
-        };
-        let Some(pane) = session
-            .tree
-            .neighbor(session.focused, direction)
-            .and_then(|key| session.pane(key))
-        else {
-            return;
-        };
-        pane.focus_handle(cx).focus(window, cx);
+        let neighbor = self.active_session().and_then(|session| {
+            let key = session.tree.neighbor(session.focused, direction)?;
+            session.pane(key)
+        });
+        match neighbor {
+            Some(pane) => pane.focus_handle(cx).focus(window, cx),
+            None if cx.platform() == Platform::Windows => cx.propagate(),
+            None => {}
+        }
     }
 
     /// Moves a split divider of the visible session while it is dragged.
@@ -1251,11 +1254,23 @@ impl Workspace {
         }
     }
 
+    /// Opens or closes the sidebar; the terminal takes the keyboard from one that closes.
+    ///
+    /// # Arguments
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sidebar_open && self.sidebar_focus.contains_focused(window, cx) {
+            self.focus_active(window, cx);
+        }
+        self.slide_sidebar(cx);
+    }
+
     /// Opens or closes the sidebar with the slow motion step.
     ///
     /// # Arguments
     /// * `cx` - The view's context.
-    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+    fn slide_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_open = !self.sidebar_open;
         let duration = Motion::Slow.duration(cx.reduce_motion());
         self.sidebar_animating = !duration.is_zero();
@@ -1299,12 +1314,12 @@ impl Workspace {
             HostCenter::reload_config(cx);
         }
         if !self.sidebar_open {
-            self.toggle_sidebar(cx);
+            self.slide_sidebar(cx);
         }
         cx.notify();
     }
 
-    /// Shows a tab as its shortcut asks; on Windows the keyboard goes to the sidebar too.
+    /// Shows a tab as its shortcut asks; on Windows the keyboard goes there too, unless a dialog has it.
     ///
     /// # Arguments
     /// * `tab` - The tab to show.
@@ -1312,8 +1327,40 @@ impl Workspace {
     /// * `cx` - The view's context.
     fn show_tab_by_key(&mut self, tab: SidebarTab, window: &mut Window, cx: &mut Context<Self>) {
         self.show_tab(tab, cx);
-        if cx.platform() == Platform::Windows {
-            self.search.focus_handle(cx).focus(window, cx);
+        if cx.platform() == Platform::Windows && !dialog_has_keyboard(window) {
+            self.focus_tab(window, cx);
+        }
+    }
+
+    /// Puts the keyboard in the visible tab: on the first field of its open form, on its page or on the search.
+    ///
+    /// # Arguments
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn focus_tab(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = match self.tab {
+            SidebarTab::Sessions => None,
+            SidebarTab::Alias => self.aliases.name_focus(cx),
+            SidebarTab::Control => self.hosts.form.as_ref().map(|form| form.name_focus(cx)),
+            SidebarTab::Jobs => match (&self.jobs.form, self.jobs.detail) {
+                (Some(form), _) => Some(form.name_focus(cx)),
+                (None, Some(_)) => Some(self.sidebar_focus.clone()),
+                (None, None) => None,
+            },
+        };
+        page.unwrap_or_else(|| self.search.focus_handle(cx))
+            .focus(window, cx);
+    }
+
+    /// Moves the keyboard from a control that is gone to what was around it, so that no key is lost.
+    ///
+    /// # Arguments
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match window.focus_lost_restore_target(cx) {
+            Some(around) if around != self.focus => around.focus(window, cx),
+            _ => self.focus_active(window, cx),
         }
     }
 
@@ -1331,10 +1378,8 @@ impl Workspace {
         match event.keystroke.key.as_str() {
             "tab" if held.shift => window.focus_prev(cx),
             "tab" => window.focus_next(cx),
-            "escape" if self.search.focus_handle(cx).is_focused(window) => {
-                if let Some(pane) = self.active_pane() {
-                    pane.focus_handle(cx).focus(window, cx);
-                }
+            "escape" if self.sidebar_focus.contains_focused(window, cx) => {
+                self.focus_active(window, cx)
             }
             _ => return,
         }
@@ -1414,8 +1459,8 @@ impl Workspace {
                             )
                             .size(ButtonSize::Small)
                             .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.open_add_menu(window.mouse_position(), cx)
+                                |this, event: &ClickEvent, _, cx| {
+                                    this.open_add_menu(event.position(), cx)
                                 },
                             )),
                         )
@@ -1531,7 +1576,9 @@ impl Workspace {
                     .child(
                         IconButton::new("hide-sidebar", Icon::Sidebar, cx.tr(Text::HideSidebar))
                             .size(ButtonSize::Small)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)),
+                            ),
                     ),
             )
             .when(shown.len() > 1, |el| {
@@ -1558,6 +1605,9 @@ impl Workspace {
                     .child(self.render_tab_body(cx))
             });
         let outer = div()
+            .when(cx.platform() == Platform::Windows, |el| {
+                el.track_focus(&self.sidebar_focus).press_keeps_focus()
+            })
             .flex_none()
             .h_full()
             .overflow_hidden()
@@ -1742,6 +1792,7 @@ impl Workspace {
         };
         Some(
             div()
+                .when(cx.platform() == Platform::Windows, |el| el.occlude())
                 .absolute()
                 .top_0()
                 .bottom_0()
@@ -1795,7 +1846,9 @@ impl Workspace {
                                     cx.tr(Text::ShowSidebar),
                                 )
                                 .size(ButtonSize::Small)
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.toggle_sidebar(window, cx),
+                                )),
                             )
                     })
                     .child(
@@ -1855,7 +1908,9 @@ impl Render for Workspace {
             .key_context("Workspace")
             .track_focus(&self.focus)
             .press_keeps_focus()
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(
+                cx.listener(|this, _: &ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)),
+            )
             .on_key_down(cx.listener(Self::walk))
             .on_action(cx.listener(|this, _: &ShowSessions, window, cx| {
                 this.show_tab_by_key(SidebarTab::Sessions, window, cx)
@@ -1905,7 +1960,7 @@ impl Render for Workspace {
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &OpenAppMenu, window, cx| {
-                if let Some(menu) = &this.menu {
+                if let Some(menu) = this.menu.as_ref().filter(|_| !dialog_has_keyboard(window)) {
                     menu.update(cx, |menu, cx| menu.show(window, cx));
                 }
             }))

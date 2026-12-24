@@ -12,6 +12,7 @@ mod plain;
 mod png;
 mod processes;
 mod quit;
+mod rounds;
 mod runner;
 mod sessions;
 mod shells;

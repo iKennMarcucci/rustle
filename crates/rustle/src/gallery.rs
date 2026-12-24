@@ -1322,6 +1322,7 @@ impl Render for Gallery {
                 ],
                 move |window, cx| dismiss(&(), window, cx),
             )
+            .label(cx.tr(Text::SessionOptions))
             .at(position)
         });
         let modal = self.modal_open.then(|| {

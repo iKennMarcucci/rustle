@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Pixels, Point, Styled, Task, Window, div, px,
+    AnyElement, ClickEvent, Context, IntoElement, ParentElement, Pixels, Point, Styled, Task,
+    Window, div, px,
 };
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
@@ -583,12 +584,12 @@ impl Workspace {
                         )
                         .size(ButtonSize::Small)
                         .on_click(cx.listener(
-                            move |this, _, window, cx| {
+                            move |this, event: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.open_run_menu(
                                     menu_summary.clone(),
                                     menu_name.clone(),
-                                    window.mouse_position(),
+                                    event.position(),
                                     cx,
                                 );
                             },

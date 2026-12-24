@@ -168,11 +168,11 @@ impl Workspace {
                     .and_then(|host| host.secret_kind())
                     == Some(*kind);
                 (
-                    Some(masked_input(true, "", cx)),
+                    Some(masked_input(true, "", &dialog.prompt, cx)),
                     save_by_default(*note, matches),
                 )
             }
-            Action::AskOther(_) => (Some(masked_input(true, "", cx)), false),
+            Action::AskOther(_) => (Some(masked_input(true, "", &dialog.prompt, cx)), false),
             Action::ConfirmHostKey(_) | Action::Confirm(_) => (None, false),
             Action::Release(_) | Action::Show(_) | Action::Refuse => {
                 dialog.answer(DialogAnswer::Cancel);
@@ -370,7 +370,8 @@ impl Workspace {
             return;
         };
         let typed = old.read(cx).text().to_string();
-        let input = masked_input(!reveal, &typed, cx);
+        let prompt = self.links.dialogs[index].dialog.prompt.clone();
+        let input = masked_input(!reveal, &typed, &prompt, cx);
         old.update(cx, |old, cx| old.set_text("", cx));
         input.focus_handle(cx).focus(window, cx);
         self.links.dialogs[index].input = Some(input);
@@ -543,14 +544,21 @@ impl Workspace {
 /// # Arguments
 /// * `masked` - True to hide what is typed.
 /// * `value` - The starting text.
+/// * `prompt` - What is asked, which screen readers say.
 /// * `cx` - The view's context.
 ///
 /// # Returns
 /// The field.
-fn masked_input(masked: bool, value: &str, cx: &mut Context<Workspace>) -> Entity<TextInput> {
+fn masked_input(
+    masked: bool,
+    value: &str,
+    prompt: &str,
+    cx: &mut Context<Workspace>,
+) -> Entity<TextInput> {
     cx.new(|cx| {
         let input = TextInput::new("", cx).mono();
         let mut input = if masked { input.masked() } else { input };
+        input.set_name(prompt.trim().to_string(), cx);
         input.set_text(value, cx);
         input
     })
