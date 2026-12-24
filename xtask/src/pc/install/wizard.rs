@@ -21,7 +21,7 @@ const RUNNING: [&str; 2] = ["currently running", "ejecutándose"];
 const OLDER: [&str; 2] = ["older version", "más antigua"];
 const COMPONENTS: [&str; 2] = ["components", "componentes"];
 const HISTORY: [&str; 2] = ["history", "historial"];
-const REMOVED: [&str; 2] = ["successfully removed", "exitosa"];
+const REMOVED: [&str; 2] = ["successfully removed", "se desinstaló"];
 
 struct Wizard<'a> {
     child: Child,

@@ -243,6 +243,14 @@ impl Product {
     }
 }
 
+impl Drop for Product {
+    fn drop(&mut self) {
+        if self.runs.get() > 0 && self.folder().exists() {
+            let _ = self.uninstall();
+        }
+    }
+}
+
 /// Finds this user's application data that stays on this PC.
 ///
 /// # Returns

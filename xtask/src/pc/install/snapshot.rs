@@ -25,17 +25,30 @@ const OWN_KEYS: [&str; 3] = [
     r"HKCU\Software\Classes\Directory",
     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall",
 ];
-const NOISE: [&str; 12] = [
+const NOISE: [&str; 25] = [
     r"file ~\NTUSER.DAT",
     r"file ~\ntuser.",
     r"file ~\AppData\Local\Microsoft\",
     r"folder ~\AppData\Local\Microsoft\",
     r"file ~\AppData\Local\D3DSCache\",
     r"folder ~\AppData\Local\D3DSCache",
+    r"file ~\AppData\Local\Temp\is-",
+    r"folder ~\AppData\Local\Temp\is-",
+    r"folder ~\AppData\Local\VirtualStore",
+    r"file ~\AppData\LocalLow\Microsoft\CryptnetUrlCache\",
+    r"folder ~\AppData\LocalLow\Microsoft",
+    r"file ~\AppData\Roaming\Microsoft\Protect\",
+    r"folder ~\AppData\Roaming\Microsoft\Protect",
+    r"folder ~\AppData\Roaming\Microsoft\Credentials",
+    r"file ~\AppData\Roaming\Microsoft\Windows\Recent\",
+    r"folder ~\AppData\Roaming\Microsoft\Windows\Recent\",
+    r"registry HKEY_CURRENT_USER\System\GameConfigStore\",
     r"registry HKEY_CURRENT_USER\Volatile Environment\",
     r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\",
     r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\",
     r"registry HKEY_CURRENT_USER\Software\Classes\Local Settings\",
+    r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\",
+    r"registry HKEY_CURRENT_USER\Software\Microsoft\SystemCertificates\TrustedPublisher\",
     r"registry HKEY_CURRENT_USER\Software\Microsoft\RestartManager",
     r"registry HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\",
 ];
@@ -211,6 +224,11 @@ fn parse(text: &str) -> BTreeMap<String, String> {
             .and_then(|line| line.strip_suffix(']'))
             .filter(|_| line.starts_with("[HKEY_"))
         {
+            let name = name.replacen(
+                r"HKEY_CURRENT_USER\SOFTWARE",
+                r"HKEY_CURRENT_USER\Software",
+                1,
+            );
             key = format!(r"{name}\");
             found.insert(key.clone(), String::new());
             last = None;

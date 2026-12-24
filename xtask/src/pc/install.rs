@@ -167,6 +167,13 @@ impl Open {
     }
 }
 
+impl Drop for Open {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// Opens an installer for a suite, only when its program is not installed yet.
 ///
 /// # Arguments
