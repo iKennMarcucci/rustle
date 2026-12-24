@@ -146,7 +146,9 @@ fn listen(
                             note(notes, KEY)?;
                             keys += 1;
                             if let Some(screen) = &mut answers {
-                                write!(screen, "\x1b]2;key {keys}\x07")
+                                let title = format!("\x1b]2;key {keys}\x07");
+                                screen
+                                    .write_all(title.as_bytes())
                                     .map_err(io_context("answer a key"))?;
                             }
                         }
