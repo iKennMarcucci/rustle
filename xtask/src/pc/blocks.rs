@@ -4,6 +4,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+use rustle_core::i18n::Text;
 use rustle_core::settings::Settings;
 use rustle_session::{Library, Redactor, Retention};
 use rustle_shell::ShellKind;
@@ -17,7 +18,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use super::desktop::{Desktop, wait_for};
 use super::hands::write;
 use super::keyboard::stroke;
-use super::live::Session;
+use super::live::{Session, label};
 use crate::util::{XResult, io_context};
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -472,10 +473,10 @@ fn names_file(session: &Session<'_>, shell: &str) -> XResult<PathBuf> {
     })
 }
 
-/// Types two lines before the first prompt, which must run in order.
+/// Types two lines before the first prompt of a session, which must run in order.
 ///
 /// # Arguments
-/// * `session` - The run, just opened.
+/// * `session` - The run, with a session just opened.
 ///
 /// # Errors
 /// Returns an error when the second ran without the first.
@@ -491,10 +492,10 @@ fn early(session: &Session<'_>) -> XResult<()> {
     Ok(())
 }
 
-/// Completes a name that only the last run knew.
+/// Completes a name that only the last run knew at the first prompt, before another one makes Rustle look again.
 ///
 /// # Arguments
-/// * `session` - The run, at a prompt.
+/// * `session` - The run, at its first prompt.
 ///
 /// # Errors
 /// Returns an error when Tab does not complete it.
@@ -651,7 +652,7 @@ fn difference((step, block): (&Step, &Block)) -> Option<String> {
         .map(|text| format!("`{}` does not show \"{text}\": {lines:?}", step.line))
 }
 
-/// Opens Rustle again, types at once, continues the stored session and runs its last command again from the history.
+/// Opens Rustle again, uses new sessions, continues the stored one and runs its last command again from the history.
 ///
 /// # Arguments
 /// * `session` - The run, closed.
@@ -663,12 +664,14 @@ fn difference((step, block): (&Step, &Block)) -> Option<String> {
 fn reopen(session: &mut Session<'_>, program: &Path, stored: &Stored) -> XResult<()> {
     let before = prompt_count(session);
     session.open_again(program)?;
-    early(session)?;
-    prompt_after(session, before + 2, "a prompt after the lines typed early")?;
+    prompt_after(session, before, "a prompt after coming back")?;
     learned(session)?;
-    prompt_after(session, before + 4, "a prompt after the learned name")?;
+    prompt_after(session, before + 2, "a prompt after the learned name")?;
+    session.press(label(Text::NewSession))?;
+    early(session)?;
+    prompt_after(session, before + 5, "a prompt after the lines typed early")?;
     session.press(&stored.title)?;
-    prompt_after(session, before + 5, "a prompt of the stored session")?;
+    prompt_after(session, before + 6, "a prompt of the stored session")?;
     session.picture("14-reopened")?;
     let ready = prompt_count(session);
     stroke(&[VK_UP])?;
