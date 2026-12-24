@@ -34,6 +34,7 @@ const POKE: Duration = Duration::from_secs(2);
 const GRACE: Duration = Duration::from_secs(10);
 const ANOTHER_ORDER: &str = "every key came, in another order";
 const BASH_PROMPT: &str = "~$ ";
+const BASH_ERROR: &str = "bash: ";
 const SHOWN_FAILURES: usize = 4;
 const SHOWN_BYTES: usize = 600;
 
@@ -673,7 +674,7 @@ fn change_sizes(pane: &mut Pane, round: &Round) {
     }
 }
 
-/// Tells whether every key arrived but in another order; Enter came early when an empty line ran before.
+/// Tells whether every key arrived but in another order; Enter came early when keys follow a later prompt.
 ///
 /// # Arguments
 /// * `printed` - What bash printed since the first key.
@@ -682,8 +683,15 @@ fn change_sizes(pane: &mut Pane, round: &Round) {
 /// # Returns
 /// False when a key is missing or when nothing tells where Enter went.
 fn swapped(printed: &str, keys: &str) -> bool {
-    if printed.contains(keys) {
-        return printed.matches(BASH_PROMPT).count() > 1;
+    let enter_early = printed
+        .rsplit_once(BASH_PROMPT)
+        .is_some_and(|(before, after)| {
+            !after.is_empty()
+                && keys.contains(after)
+                && (before.contains(BASH_PROMPT) || before.contains(BASH_ERROR))
+        });
+    if enter_early || printed.contains(keys) {
+        return enter_early;
     }
     let sorted = |mut text: Vec<char>| {
         text.sort_unstable();
@@ -706,7 +714,7 @@ fn swapped(printed: &str, keys: &str) -> bool {
 /// The line.
 fn sum(shell: Family, number: usize) -> String {
     match shell {
-        Family::Bash => format!("echo r$(({number}+10000))r"),
+        Family::Bash => format!("echo r$(({number}+10000))_"),
         Family::PowerShell => format!("\"r$({number}+10000)r\""),
         Family::Cmd => format!("set /a {number}+10000"),
     }
@@ -724,7 +732,8 @@ fn total(shell: Family, number: usize) -> String {
     let total = number + 10_000;
     match shell {
         Family::Cmd => total.to_string(),
-        Family::Bash | Family::PowerShell => format!("r{total}r"),
+        Family::Bash => format!("r{total}_"),
+        Family::PowerShell => format!("r{total}r"),
     }
 }
 
@@ -855,5 +864,9 @@ mod tests {
         assert!(swapped("me ~$ me ~$ echo r1", "echo r1"));
         assert!(!swapped("me ~$ echo r1", "echo r1"));
         assert!(!swapped("me ~$ cho r1", "echo r1"));
+        let late = "me ~$ _bash: _: command not foundme ~$ echo r1";
+        assert!(swapped(late, "echo r1_"));
+        let lost = "me ~$ cho r1_bash: cho: command not foundme ~$ ";
+        assert!(!swapped(lost, "echo r1_"));
     }
 }

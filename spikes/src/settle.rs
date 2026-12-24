@@ -95,10 +95,10 @@ impl Settling {
     /// # Returns
     /// The time.
     pub fn due(&self) -> Instant {
-        let next = match (self.asked, self.nudged) {
-            (Some(asked), _) if self.questions > 0 => asked + self.pause,
-            (_, Some(nudged)) => (nudged + NUDGE_AGAIN).min(self.began + NOBODY_ASKS),
-            _ => self.began + NOBODY_ASKS,
+        let silence = self.nudged.unwrap_or(self.began) + NUDGE_AGAIN;
+        let next = match self.asked {
+            Some(asked) if self.questions > 0 => asked + self.pause,
+            _ => silence.min(self.began + NOBODY_ASKS),
         };
         next.min(self.resized + LONGEST)
     }
@@ -119,11 +119,28 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_never_asks_gets_its_input_after_a_second() {
+    fn a_program_that_never_asks_is_nudged_and_gets_its_input_after_a_second() {
         let start = Instant::now();
         let mut settling = Settling::new(start);
+        for nudge in 1..4 {
+            assert_eq!(settling.due(), start + nudge * NUDGE_AGAIN);
+            assert_eq!(settling.step(start + nudge * NUDGE_AGAIN), Step::Nudge);
+        }
         assert_eq!(settling.step(start + 999 * MILLISECOND), Step::Wait);
         assert_eq!(settling.step(start + NOBODY_ASKS), Step::Finished);
+    }
+
+    #[test]
+    fn a_program_that_missed_the_new_size_asks_after_a_nudge() {
+        let start = Instant::now();
+        let mut settling = Settling::new(start);
+        let mut now = start + NUDGE_AGAIN;
+        for _ in 0..CLEAN_NUDGES {
+            assert_eq!(settling.step(now), Step::Nudge);
+            settling.answered(now);
+            now += LONGEST_PAUSE;
+        }
+        assert_eq!(settling.step(now), Step::Finished);
     }
 
     #[test]

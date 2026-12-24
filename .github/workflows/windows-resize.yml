@@ -79,13 +79,13 @@ jobs:
       matrix:
         check:
           - --shell bash --layer program
+          - --shell bash --layer program --steps 8 --pause 33 --seed 2
           - --shell bash --layer program --delay 1000
           - --shell bash --layer plain
           - --shell bash --layer plain --after prompt --delay 0
           - --shell bash --layer plain --late
           - --shell bash --layer blocks --after program --delay 0
           - --shell bash --layer blocks --late
-          - --shell bash --layer blocks --late --after program
     defaults:
       run:
         shell: pwsh
@@ -111,7 +111,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --repair no --load all --count 500 --seconds 300
+          ./check/rustle-check.exe resize ${{ matrix.check }} --repair no --load all --count 1000 --seconds 480
           exit $LASTEXITCODE
       - name: With the repair, busy
         if: always()
