@@ -12,9 +12,9 @@ const EMPTY_LINE: &str =
 const STAY: &str = "/k";
 const RUN: &str = "/c";
 const LIST_MACROS: &str = "chcp 65001>nul&doskey /macros";
-const READY: &str = "%RUSTLE_R%";
-const START: &str = "%RUSTLE_C%";
-const START_VARIABLE: &str = "RUSTLE_C";
+const READY: &str = "%=RUSTLE_R%";
+const START: &str = "%=RUSTLE_C%";
+const START_VARIABLE: &str = "=RUSTLE_C";
 const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
 const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
 const CLEAR_COMMAND: &str = "cls";
@@ -68,15 +68,15 @@ pub(crate) fn variables(nonce: &str) -> Vec<(String, String)> {
     let prompt = format!("{marker}p;$P\x07$P$G{marker}b;\x07");
     [
         (
-            "RUSTLE_R",
+            "=RUSTLE_R",
             format!("echo on&prompt {prompt}&echo {marker}R;\x07{CLEAR}"),
         ),
         (
             START_VARIABLE,
             format!("echo {marker}C;\x07{RESET}{CLEAR}&"),
         ),
-        ("RUSTLE_D", format!("{marker}d;")),
-        ("RUSTLE_E", format!("\x07{RESET}{CLEAR}")),
+        ("=RUSTLE_D", format!("{marker}d;")),
+        ("=RUSTLE_E", format!("\x07{RESET}{CLEAR}")),
         (CLINK_VARIABLE, "1".to_string()),
     ]
     .map(|(name, value)| (name.to_string(), value))
@@ -216,7 +216,7 @@ fn submission(first: Command, ahead: &[Command]) -> CmdSubmission {
 /// Counts the characters the start marker takes from a line once cmd has expanded it.
 ///
 /// # Returns
-/// The length of the text behind `%RUSTLE_C%`.
+/// The length of the text behind `%=RUSTLE_C%`.
 fn start_length() -> usize {
     variables(&"0".repeat(2 * NONCE_BYTES))
         .iter()
@@ -346,7 +346,7 @@ mod tests {
         for (name, value) in variables(NONCE) {
             let value = match name.as_str() {
                 START_VARIABLE => value.strip_suffix('&').unwrap(),
-                "RUSTLE_R" => {
+                "=RUSTLE_R" => {
                     assert_eq!(value.matches('&').count(), 2);
                     &value.replace('&', "")
                 }
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn cmd_stays_open_after_its_own_arguments() {
         let own = ["/d".to_string()];
-        assert_eq!(arguments(&own), ["/d", "/k", "%RUSTLE_R%"]);
+        assert_eq!(arguments(&own), ["/d", "/k", "%=RUSTLE_R%"]);
         assert_eq!(list_macros(&own), ["/d", "/c", LIST_MACROS]);
     }
 
@@ -369,12 +369,12 @@ mod tests {
         assert_eq!(
             submitted("echo a\n\n  \nif 1==1 (\n\techo b\n\n)\r\ndir\n"),
             [
-                pair("echo a", "%RUSTLE_C%echo a\r"),
+                pair("echo a", "%=RUSTLE_C%echo a\r"),
                 pair(
                     "if 1==1 (\n echo b\n\n)",
-                    "%RUSTLE_C%if 1==1 (\r echo b\r\r)\r"
+                    "%=RUSTLE_C%if 1==1 (\r echo b\r\r)\r"
                 ),
-                pair("dir", "%RUSTLE_C%dir\r"),
+                pair("dir", "%=RUSTLE_C%dir\r"),
             ]
         );
         assert_eq!(submitted(" \n"), []);
@@ -385,10 +385,10 @@ mod tests {
         assert_eq!(
             submitted("dir\n@echo off\n\nll a\n(\necho b\n)\nll"),
             [
-                pair("dir", "%RUSTLE_C%dir\r"),
+                pair("dir", "%=RUSTLE_C%dir\r"),
                 pair(
                     "@echo off\nll a\n(\necho b\n)\nll",
-                    "%RUSTLE_C%@echo off\r dir /b a\r(\recho b\r)\r dir /b \r"
+                    "%=RUSTLE_C%@echo off\r dir /b a\r(\recho b\r)\r dir /b \r"
                 ),
             ]
         );
@@ -426,7 +426,7 @@ mod tests {
     fn keys_hold_no_tab_and_no_escape_of_the_users() {
         assert_eq!(
             submitted("echo\ta\u{1b}[31m"),
-            [pair("echo a[31m", "%RUSTLE_C%echo a[31m\r")]
+            [pair("echo a[31m", "%=RUSTLE_C%echo a[31m\r")]
         );
     }
 
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn a_block_keeps_the_text_the_user_typed() {
-        assert_eq!(submitted("mk a"), [pair("mk a", "%RUSTLE_C%md a&cd a\r")]);
+        assert_eq!(submitted("mk a"), [pair("mk a", "%=RUSTLE_C%md a&cd a\r")]);
     }
 
     #[test]

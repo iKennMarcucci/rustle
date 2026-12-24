@@ -370,7 +370,7 @@ fn the_longest_line_that_is_sent_runs_and_a_longer_one_would_not() {
     drop(terminal);
     pane.console
         .handle
-        .write(format!("%RUSTLE_C%echo {longest}y\r").into_bytes());
+        .write(format!("%=RUSTLE_C%echo {longest}y\r").into_bytes());
     let blocks = pane.finish(before);
     println!("one more: {}", describe(blocks.last().unwrap()).len());
     let whole = format!("{longest}y");
@@ -448,6 +448,20 @@ fn commands_that_never_reset_the_code_are_the_ones_said_to_keep_it() {
 }
 
 #[test]
+fn listing_the_variables_is_one_command_without_the_ones_of_rustle() {
+    let pane = CmdStart::default().open();
+    for text in ["set", "cmd /c set", "set P"] {
+        let block = pane.run_one(text);
+        let lines = texts(&block);
+        assert!(lines.contains(&"PROMPT=$P$G"), "{text}: {lines:?}");
+        assert!(!lines.concat().contains("RUSTLE_C"), "{text}: {lines:?}");
+        assert!(text == "set P" || lines.len() > 20, "{text}: {lines:?}");
+        assert_eq!(pane.run_one("cd").info.cwd, block.info.cwd, "{text}");
+    }
+    clean(&pane);
+}
+
+#[test]
 fn without_markers_the_pane_is_a_plain_terminal_until_they_return() {
     let pane = CmdStart::default().open();
     let before = pane.count();
@@ -458,7 +472,7 @@ fn without_markers_the_pane_is_a_plain_terminal_until_they_return() {
     pane.wait("the output", |terminal| {
         terminal.live_lines().iter().any(|line| line == "typed")
     });
-    assert!(pane.press(b"%RUSTLE_R%\r"));
+    assert!(pane.press(b"%=RUSTLE_R%\r"));
     pane.finish(before);
     clean(&pane);
     let before = pane.count();
@@ -490,7 +504,7 @@ fn lines_after_one_that_hides_the_markers_run_with_it_and_never_again() {
         }
         .open();
         let ran = || std::fs::read_to_string(pane.folder.join("ahead.txt")).unwrap_or_default();
-        for (first, back) in [("@echo off", "echo on"), ("prompt mine$G", "%RUSTLE_R%")] {
+        for (first, back) in [("@echo off", "echo on"), ("prompt mine$G", "%=RUSTLE_R%")] {
             let text = format!("{first}\nset AHEAD=one\necho %AHEAD%>>ahead.txt\ncd sub");
             let before = pane.count();
             pane.submit(&text);

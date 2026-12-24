@@ -72,7 +72,7 @@ fn later(milliseconds: u64) -> Instant {
 fn start_with(term: &mut Terminal, text: &str, effects: CmdEffects) {
     assert!(term.submit_to_cmd(text, effects));
     let start = mark(MarkerKind::CommandStart, "");
-    term.feed(format!("%RUSTLE_C%{text}\r\n{start}{RESET}{CLEAR}\r\n").as_bytes());
+    term.feed(format!("%=RUSTLE_C%{text}\r\n{start}{RESET}{CLEAR}\r\n").as_bytes());
     assert_eq!(term.phase(), Some(Phase::Running));
 }
 
@@ -239,7 +239,7 @@ fn a_line_cmd_refuses_becomes_a_failed_block() {
         term.feed(b"late\r\nand more\r\n");
         assert!(term.submit_to_cmd("if", PLAIN));
         let refusal = "The syntax of the command is incorrect.";
-        term.feed(format!("%RUSTLE_C%if\r\n{refusal}\r\n\r\n{}", prompt("C:\\")).as_bytes());
+        term.feed(format!("%=RUSTLE_C%if\r\n{refusal}\r\n\r\n{}", prompt("C:\\")).as_bytes());
         assert_eq!(term.phase(), Some(Phase::Idle));
         assert_eq!(live(&term), [refusal, ""]);
         assert!(term.settle(later(60)));
@@ -282,7 +282,7 @@ fn without_the_hidden_line_rows_are_copied_and_stored_once() {
 fn without_the_hidden_line_a_refused_line_is_marked_failed() {
     let mut term = started(false);
     assert!(term.submit_to_cmd("if", PLAIN));
-    term.feed(format!("%RUSTLE_C%if\r\nwrong\r\n\r\n{}", prompt("C:\\")).as_bytes());
+    term.feed(format!("%=RUSTLE_C%if\r\nwrong\r\n\r\n{}", prompt("C:\\")).as_bytes());
     assert!(!term.settle(later(60)));
     start(&mut term, "echo a");
     term.feed(format!("a\r\n\r\n{}", prompt("C:\\")).as_bytes());
@@ -460,7 +460,7 @@ fn the_echo_of_a_command_that_starts_late_is_no_output() {
     let mut term = started(true);
     let text = format!("echo {}", "long words ".repeat(9));
     assert!(term.submit_to_cmd(&text, PLAIN));
-    term.feed(format!("%RUSTLE_C%{text}").as_bytes());
+    term.feed(format!("%=RUSTLE_C%{text}").as_bytes());
     assert_eq!(live(&term), [""; 0]);
     for (columns, rows) in [(20, 6), (40, 6), (30, 3), (60, 8)] {
         term.resize(grid(columns, rows));
@@ -476,7 +476,7 @@ fn output_after_an_early_echo_belongs_to_the_refused_line() {
     let text = format!("(echo {})", "long words ".repeat(9));
     let mut term = started(true);
     assert!(term.submit_to_cmd(&text, PLAIN));
-    term.feed(format!("%RUSTLE_C%{text}").as_bytes());
+    term.feed(format!("%=RUSTLE_C%{text}").as_bytes());
     term.resize(grid(20, 6));
     term.resize(grid(40, 6));
     term.feed(format!("\r\none\r\ntwo\r\n\r\n{}", prompt("C:\\")).as_bytes());
@@ -492,7 +492,7 @@ fn output_after_an_early_echo_belongs_to_the_refused_line() {
 fn a_question_for_more_input_stays_visible() {
     let mut term = started(true);
     assert!(term.submit_to_cmd("(echo a", PLAIN));
-    term.feed(b"%RUSTLE_C%(echo a\r\nMore? ");
+    term.feed(b"%=RUSTLE_C%(echo a\r\nMore? ");
     assert_eq!(live(&term), ["More?"]);
     assert!(!term.holds_keys());
     term.feed(format!("\r\n{}", prompt("C:\\")).as_bytes());
@@ -618,12 +618,12 @@ fn a_prompt_without_markers_leaves_a_plain_terminal_until_they_return() {
     assert!(!term.holds_keys());
     term.feed(b"echo a\r\na\r\n\r\n>");
     assert_eq!(live(&term), ["", ">echo a", "a", "", ">"]);
-    term.keys_sent(b"%RUSTLE_R%\r");
+    term.keys_sent(b"%=RUSTLE_R%\r");
     let ready = mark(MarkerKind::Ready, "");
-    term.feed(format!("%RUSTLE_R%\r\n{ready}{CLEAR}\r\n{}", prompt("C:\\")).as_bytes());
+    term.feed(format!("%=RUSTLE_R%\r\n{ready}{CLEAR}\r\n{}", prompt("C:\\")).as_bytes());
     assert!(term.settle(later(300)));
     answer(&mut term, 0);
-    let typed = vec!["", ">echo a", "a", "", ">%RUSTLE_R%"];
+    let typed = vec!["", ">echo a", "a", "", ">%=RUSTLE_R%"];
     assert_eq!(stored(&term), [(Some("prompt $G"), typed, Some(0))]);
 }
 
@@ -691,7 +691,7 @@ fn the_title_tells_whether_cmd_still_runs_the_line() {
 fn every_way_of_cutting_the_stream_gives_the_same_blocks() {
     let start = mark(MarkerKind::CommandStart, "");
     let stream = format!(
-        "%RUSTLE_C%loud\r\n{start}{RESET}{CLEAR}\r\n{}echo é\r\né\r\n\r\n{}",
+        "%=RUSTLE_C%loud\r\n{start}{RESET}{CLEAR}\r\n{}echo é\r\né\r\n\r\n{}",
         prompt_text("C:\\"),
         prompt("C:\\")
     );

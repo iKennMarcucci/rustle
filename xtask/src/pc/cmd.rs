@@ -651,7 +651,7 @@ impl<'a> Prompt<'a> {
     fn carried(&mut self) -> XResult<()> {
         for (ran, first, back, picture) in [
             (1, "@echo off", "echo on", "20-carried-by-echo"),
-            (2, "prompt mine$G", "%RUSTLE_R%", "21-carried-by-prompt"),
+            (2, "prompt mine$G", "%=RUSTLE_R%", "21-carried-by-prompt"),
         ] {
             let text = format!("{first}\nset AHEAD=one\necho %AHEAD%>>ahead.txt");
             self.paste(&text)?;
@@ -682,7 +682,7 @@ impl<'a> Prompt<'a> {
         self.stays_open(before, "22-waiting")?;
         self.session.enter("cd sub")?;
         self.session.picture("23-left")?;
-        self.session.enter("%RUSTLE_R%")?;
+        self.session.enter("%=RUSTLE_R%")?;
         let typed = Output::Has("mine>cd sub");
         self.ended(before, "own.bat", Code::Any, typed)?;
         self.stays_open(before + 1, "24-back-in-the-editor")?;
@@ -751,7 +751,7 @@ impl<'a> Prompt<'a> {
         stroke(&[VK_RETURN])?;
         self.holds("count.txt", 3)?;
         self.stays_open(before, "16-typed-by-hand")?;
-        self.session.enter("%RUSTLE_R%")?;
+        self.session.enter("%=RUSTLE_R%")?;
         self.ended(
             before,
             line,
