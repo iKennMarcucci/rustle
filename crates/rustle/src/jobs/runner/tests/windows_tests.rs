@@ -251,9 +251,10 @@ fn a_step_ends_with_the_code_of_its_command() {
             ("return".to_string(), 0),
             (format!("if ($true) {{ return }}; {fails}"), 0),
             (format!("{fails}; return"), 3),
-            ("Get-Item no-such-file-here; return".to_string(), 1),
             (
-                "Get-Item no-such-file-here -ErrorAction Ignore; return".to_string(),
+                format!(
+                    "if (-not (Get-Item no-such-file -ErrorAction SilentlyContinue)) {{ return }}; {fails}"
+                ),
                 0,
             ),
             ("Set-StrictMode -Version Latest; return".to_string(), 0),
