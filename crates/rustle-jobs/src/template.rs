@@ -114,6 +114,109 @@ impl PowerShellText {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PowerShellWriter {
+    out: String,
+    state: PowerShellText,
+    joined: bool,
+    closed: Quote,
+    start: usize,
+    literal: String,
+}
+
+impl PowerShellWriter {
+    /// Starts an empty command.
+    ///
+    /// # Returns
+    /// The writer.
+    fn new() -> Self {
+        Self {
+            out: String::new(),
+            state: PowerShellText::new(),
+            joined: false,
+            closed: Quote::None,
+            start: 0,
+            literal: String::new(),
+        }
+    }
+
+    /// Writes a character so that a double-quoted string holds it as it is.
+    ///
+    /// # Arguments
+    /// * `c` - The character.
+    fn hold(&mut self, c: char) {
+        if c == '`' || c == '$' || DOUBLE_QUOTES.contains(&c) {
+            self.out.push('`');
+        }
+        self.out.push(c);
+    }
+
+    /// Writes the reference to a secret, going on with the string that ends right before it or in a new one.
+    ///
+    /// # Arguments
+    /// * `reference` - The reference.
+    fn secret(&mut self, reference: &str) {
+        if self.state.quote == Quote::None && !self.joined {
+            self.joined = true;
+            match self.closed {
+                Quote::Double => {
+                    self.out.pop();
+                }
+                Quote::Single => {
+                    self.out.truncate(self.start);
+                    self.out.push('"');
+                    let literal = std::mem::take(&mut self.literal);
+                    literal.chars().for_each(|c| self.hold(c));
+                }
+                Quote::None | Quote::Dollar => self.out.push('"'),
+            }
+        }
+        self.out.push_str(reference);
+        self.closed = Quote::None;
+        self.state.escaped = false;
+    }
+
+    /// Writes a character of the command, inside the string of a secret while it touches it.
+    ///
+    /// # Arguments
+    /// * `c` - The character.
+    fn text(&mut self, c: char) {
+        let before = self.state.quote;
+        self.state.read(c);
+        let edge = self.state.quote != before;
+        let outside = before == Quote::None;
+        let doubled = edge && outside && self.closed == self.state.quote;
+        let literal = doubled || (before == Quote::Single && !edge);
+        if self.joined && literal {
+            self.hold(c);
+        } else if !(self.joined && edge) {
+            if self.joined && outside && !c.is_alphanumeric() && !PLAIN_IN_POWERSHELL.contains(c) {
+                self.out.push('"');
+                self.joined = false;
+            }
+            if literal {
+                self.literal.push(c);
+            } else if edge && outside {
+                self.literal.clear();
+                self.start = self.out.len();
+            }
+            self.out.push(c);
+        }
+        self.closed = if edge { before } else { Quote::None };
+    }
+
+    /// Ends the command.
+    ///
+    /// # Returns
+    /// Its text.
+    fn finish(mut self) -> String {
+        if self.joined {
+            self.out.push('"');
+        }
+        self.out
+    }
+}
+
 /// Splits a text into literal text and placeholders, turning `\{{name}}`, or `{{{{name}}}}` on Windows, into the literal `{{name}}`.
 ///
 /// # Arguments
@@ -349,7 +452,7 @@ pub fn render_command(
     }
 }
 
-/// Fills in a command for PowerShell, which reads a variable beside other text as text or as a member unless both are inside one pair of quotes.
+/// Fills in a command for PowerShell, which reads a variable beside other text as text, as a member or as another argument unless both are inside one pair of quotes.
 ///
 /// # Arguments
 /// * `text` - The command.
@@ -357,7 +460,7 @@ pub fn render_command(
 /// * `shell` - Which PowerShell.
 ///
 /// # Returns
-/// The command, with a secret outside quotes and what touches it on the right in quotes of their own.
+/// The command, with a secret outside quotes in one string with the strings that touch it and the text on its right.
 ///
 /// # Errors
 /// `Missing` with the first placeholder that has no value or an empty one.
@@ -366,38 +469,21 @@ fn render_for_powershell(
     bindings: &[Binding],
     shell: StepShell,
 ) -> Result<String, Missing> {
-    let mut out = String::with_capacity(text.len());
-    let mut state = PowerShellText::new();
-    let mut quoted = false;
+    let mut writer = PowerShellWriter::new();
     for piece in pieces(text, Some(shell)) {
-        let text = match piece {
-            Piece::Text(text) => text,
+        match piece {
+            Piece::Text(text) => text.chars().for_each(|c| writer.text(c)),
             Piece::Placeholder(name) => {
                 let binding = bound(bindings, Some(shell), name)?;
                 if binding.secret {
-                    if state.quote == Quote::None && !quoted {
-                        out.push('"');
-                        quoted = true;
-                    }
-                    out.push_str(&secret_reference(Some(shell), &binding.name));
-                    continue;
+                    writer.secret(&secret_reference(Some(shell), &binding.name));
+                } else {
+                    binding.value.chars().for_each(|c| writer.text(c));
                 }
-                binding.value.as_str()
             }
-        };
-        for c in text.chars() {
-            if quoted && !c.is_alphanumeric() && !PLAIN_IN_POWERSHELL.contains(c) {
-                out.push('"');
-                quoted = false;
-            }
-            state.read(c);
-            out.push(c);
         }
     }
-    if quoted {
-        out.push('"');
-    }
-    Ok(out)
+    Ok(writer.finish())
 }
 
 /// Fills in a text with every value as text, secrets included.

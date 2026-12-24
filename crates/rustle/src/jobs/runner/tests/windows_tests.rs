@@ -425,6 +425,46 @@ fn the_environment_the_folder_and_secrets_reach_the_step_but_never_a_command_lin
     }
 }
 
+fn arguments(shell: StepShell, written: &str, secret: bool) -> Vec<String> {
+    let lab = Lab::new();
+    let bindings = [Binding {
+        name: "value".to_string(),
+        value: "V1".to_string(),
+        secret,
+    }];
+    let command = format!("{} {written}", probe::line(shell, "args"));
+    let command = render_command(&command, &bindings, Some(shell)).unwrap();
+    let mut spec = lab.spec(shell, &[(&command, Policy::Stop)]);
+    spec.env
+        .push(("RUSTLE_SECRET_value".to_string(), "V1".to_string()));
+    let mut watch = Watch::start(spec);
+    watch.outcome();
+    probe::said(&lines(&watch.blocks()[0]))
+}
+
+#[test]
+fn a_secret_beside_quoted_parts_stays_in_their_argument() {
+    let mut wrong = Vec::new();
+    for shell in StepShell::ALL {
+        let mut cases = vec![
+            ("\"Bearer \"{{value}}", "Bearer V1"),
+            ("{{value}}\"/x y\"", "V1/x y"),
+            ("\"a \"{{value}}\" b\"/c", "a V1 b/c"),
+        ];
+        if shell != StepShell::CommandPrompt {
+            cases.push(("'Bearer $5 '{{value}}", "Bearer $5 V1"));
+            cases.push(("{{value}}'/x y'", "V1/x y"));
+        }
+        for (written, expected) in cases {
+            let said = arguments(shell, written, true);
+            if said != [expected] {
+                wrong.push(format!("{shell:?}: {written}: {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn a_value_in_any_place_of_an_argument_is_filled_in() {
     let mut wrong = Vec::new();
@@ -439,20 +479,7 @@ fn a_value_in_any_place_of_an_argument_is_filled_in() {
             ("\"{{value}} and more\"", "V1 and more"),
         ] {
             for secret in [true, false] {
-                let lab = Lab::new();
-                let bindings = [Binding {
-                    name: "value".to_string(),
-                    value: "V1".to_string(),
-                    secret,
-                }];
-                let command = format!("{} {written}", probe::line(shell, "args"));
-                let command = render_command(&command, &bindings, Some(shell)).unwrap();
-                let mut spec = lab.spec(shell, &[(&command, Policy::Stop)]);
-                spec.env
-                    .push(("RUSTLE_SECRET_value".to_string(), "V1".to_string()));
-                let mut watch = Watch::start(spec);
-                watch.outcome();
-                let said = probe::said(&lines(&watch.blocks()[0]));
+                let said = arguments(shell, written, secret);
                 if said != [expected] {
                     wrong.push(format!("{shell:?}: {written}, secret {secret}: {said:?}"));
                 }

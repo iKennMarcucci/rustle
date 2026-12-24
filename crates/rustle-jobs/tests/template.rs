@@ -287,6 +287,17 @@ fn powershell_reads_a_secret_and_the_text_around_it_as_one_argument() {
         ("$x = {{a}}, ({{a}})", "$x = \"A\", (\"A\")"),
         ("echo `\"{{a}}", "echo `\"\"A\""),
         ("tool {{b}}", "tool plain"),
+        ("curl -H \"Bearer \"{{a}} x", "curl -H \"Bearer A\" x"),
+        ("curl -H 'Bearer '{{a}}", "curl -H \"Bearer A\""),
+        ("tool 'c' 'it''s $5 '{{a}}", "tool 'c' \"it's `$5 A\""),
+        ("tool 'c' {{a}}", "tool 'c' \"A\""),
+        ("tool “a ”{{a}}", "tool “a A\""),
+        ("tool {{a}}\"/x y\" z", "tool \"A/x y\" z"),
+        ("tool {{a}}\"b\"\"c\"/d", "tool \"Ab`\"c/d\""),
+        ("tool {{a}}'/$x `\"' z", "tool \"A/`$x ```\"\" z"),
+        ("tool \"a \"{{a}}' b'{{a}},c", "tool \"a A bA\",c"),
+        ("\"{{a}}\".Length", "\"A\".Length"),
+        ("tool \"`{{a}}\"{{a}}", "tool \"`AA\""),
     ] {
         for shell in [StepShell::PowerShell, StepShell::WindowsPowerShell] {
             assert_eq!(
