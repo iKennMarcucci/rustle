@@ -19,10 +19,6 @@ if ($env:RUSTLE_NONCE) {
     Busy    = $false
     Names   = $null
     History = $null
-    Moves   = @{
-      UpArrow = '1;{0}A'; DownArrow = '1;{0}B'; RightArrow = '1;{0}C'; LeftArrow = '1;{0}D'
-      Home = '1;{0}H'; End = '1;{0}F'; Delete = '3;{0}~'
-    }
     Submit  = {
       $state = $Global:__Rustle
       if ([IO.File]::Exists($state.RunFile)) {
@@ -84,7 +80,10 @@ if ($env:RUSTLE_NONCE) {
 
   function Global:__Rustle-Typed($Key) {
     $held = [int]$Key.Modifiers
-    $move = $Global:__Rustle.Moves["$($Key.Key)"]
+    $move = @{
+      UpArrow = '1;{0}A'; DownArrow = '1;{0}B'; RightArrow = '1;{0}C'; LeftArrow = '1;{0}D'
+      Home = '1;{0}H'; End = '1;{0}F'; Delete = '3;{0}~'
+    }["$($Key.Key)"]
     if ($move) {
       $number = 1 + ($held -band 4) + 2 * ($held -band 1) + [int](($held -band 2) -ne 0)
       return [char]27 + '[' + ($move -f $number)
@@ -95,17 +94,20 @@ if ($env:RUSTLE_NONCE) {
 
   function Global:__Rustle-Unread {
     __Rustle-Send (__Rustle-Mark 'U' '')
-    $text = [System.Text.StringBuilder]::new()
-    $end = [int][ConsoleKey]::F11
+    $end = [ConsoleKeyInfo]::new([char]0, 'F11', $true, $true, $true)
+    $text = ''
+    $asked = [System.Diagnostics.Stopwatch]::StartNew()
     while ($true) {
-      $asked = [System.Diagnostics.Stopwatch]::StartNew()
-      while (-not [Console]::KeyAvailable) {
-        if ($asked.ElapsedMilliseconds -gt 1000) { return $text.ToString() }
+      if ([Console]::KeyAvailable) {
+        $key = [Console]::ReadKey($true)
+        if ($key.Equals($end)) { return $text }
+        $text += __Rustle-Typed $key
+        $asked.Restart()
+      } elseif ($asked.ElapsedMilliseconds -gt 1000) {
+        return $text
+      } else {
         [System.Threading.Thread]::Sleep(0)
       }
-      $key = [Console]::ReadKey($true)
-      if ([int]$key.Key -eq $end -and [int]$key.Modifiers -eq 7) { return $text.ToString() }
-      [void]$text.Append((__Rustle-Typed $key))
     }
   }
 
