@@ -140,7 +140,6 @@ fn terminal(name: &str, args: &[String]) -> i32 {
             still: args.iter().any(|arg| arg == "--still"),
             storm: args.iter().any(|arg| arg == "--storm"),
             stacks: args.iter().any(|arg| arg == "--stacks"),
-            look: args.iter().any(|arg| arg == "--look"),
             rest: option(args, "--rest").and_then(|text| text.parse().ok()),
             repaired: option(args, "--repair") != Some("no"),
         }),

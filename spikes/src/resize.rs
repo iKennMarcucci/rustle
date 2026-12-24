@@ -37,8 +37,8 @@ const BUSY_RECORD_WAIT: Duration = Duration::from_secs(1);
 const MOST_RECORDS: u16 = 600;
 const PRINTED_LINES: u64 = 40;
 const DEBUGGER: &str = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe";
-const READING: &str = "ReadConsoleInput";
 const ANOTHER_ORDER: &str = "every key came, in another order";
+const WRONG_BLOCKS: &str = "the blocks are";
 const BASH_PROMPT: &str = "~$ ";
 const BASH_ERROR: &str = "bash: ";
 const REDRAWN: &str = "$ ";
@@ -70,7 +70,6 @@ pub struct Options<'a> {
     pub still: bool,
     pub storm: bool,
     pub stacks: bool,
-    pub look: bool,
     pub rest: Option<u64>,
     pub repaired: bool,
 }
@@ -273,7 +272,11 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
                 report.note("  ", &line);
             }
         }
-        let cause = bench.examine(&mut pane, &round, failures);
+        let cause = if problem.starts_with(WRONG_BLOCKS) {
+            "the shell went on, but the blocks are wrong".to_string()
+        } else {
+            bench.examine(&mut pane, &round, failures)
+        };
         *kinds.entry(cause).or_default() += 1;
         drop(pane);
         pane = bench.open()?;
@@ -461,17 +464,6 @@ impl<'a> Bench<'a> {
         if blocks {
             return self.submission(pane, round, before + usize::from(printing));
         }
-        if self.options.look {
-            pane.idle(Duration::from_millis(600));
-            for pid in pane.programs() {
-                for thread in stacks(pid).iter().filter(|text| text.contains(READING)) {
-                    note(
-                        &format!("round {}, a reader of {pid} is stuck", round.number),
-                        thread,
-                    );
-                }
-            }
-        }
         pane.record.clear();
         let keys = self.keys(shell, round);
         if round.key_pause == 0 {
@@ -524,7 +516,7 @@ impl<'a> Bench<'a> {
             Ok(blocks) => {
                 let right = matches!(blocks.as_slice(), [block]
                     if block.command.as_ref() == Some(&text) && block.lines == [format!("r{number}")]);
-                (!right).then(|| format!("the blocks are {blocks:?}"))
+                (!right).then(|| format!("{WRONG_BLOCKS} {blocks:?}"))
             }
         }
     }
@@ -745,26 +737,15 @@ fn received(pane: &Pane, from: usize) -> Vec<u8> {
 /// # Arguments
 /// * `pid` - The process.
 fn show_stacks(pid: u32) {
-    for thread in stacks(pid) {
+    let output = std::process::Command::new(DEBUGGER)
+        .args(["-pv", "-p", &pid.to_string(), "-c", "~*kc 14; q"])
+        .output();
+    for thread in output
+        .iter()
+        .flat_map(|output| threads(&String::from_utf8_lossy(&output.stdout)))
+    {
         note(&format!("stacks of {pid}"), &thread);
     }
-}
-
-/// Asks the debugger of the Windows SDK where every thread of a process stands, without stopping it for long.
-///
-/// # Arguments
-/// * `pid` - The process.
-///
-/// # Returns
-/// The name and the functions of each thread in one line, innermost first; none without the debugger.
-fn stacks(pid: u32) -> Vec<String> {
-    let Ok(output) = std::process::Command::new(DEBUGGER)
-        .args(["-pv", "-p", &pid.to_string(), "-c", "~*kc 14; q"])
-        .output()
-    else {
-        return Vec::new();
-    };
-    threads(&String::from_utf8_lossy(&output.stdout))
 }
 
 /// Reads what the debugger printed about the threads of a process.
@@ -1062,8 +1043,8 @@ mod tests {
         );
         let threads = threads(text);
         assert_eq!(threads.len(), 2);
-        assert!(!threads[0].contains(READING));
+        assert!(!threads[0].contains("ReadConsoleInput"));
         assert!(threads[1].starts_with("\"conssel\" ntdll!NtDeviceIoControlFile "));
-        assert!(threads[1].contains(READING));
+        assert!(threads[1].contains("ReadConsoleInput"));
     }
 }

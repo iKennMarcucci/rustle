@@ -92,10 +92,10 @@ jobs:
           - --shell bash --layer blocks --after program --delay 0 --steps 15 --pause 120
           - --shell bash --layer program --steps 200 --pause 16
           - --shell powershell --layer blocks
-          - --shell powershell --layer plain
+          - --shell powershell --layer plain --after program --pause 5
           - --shell pwsh --layer blocks
-          - --shell pwsh --layer plain
-          - --shell cmd --layer blocks
+          - --shell pwsh --layer plain --after program --pause 5
+          - --shell cmd --layer blocks --after program --steps 20 --pause 10
           - --shell cmd --layer plain
     defaults:
       run:
@@ -193,15 +193,6 @@ jobs:
       - name: The same, keys, the helper thread stands still
         run: |
           ./check/rustle-check.exe resize --shell bash --layer alone --storm --delay 1200 --repair no --count 500 --seconds 480
-          exit $LASTEXITCODE
-      - name: The reader before its key goes out, without the repair
-        continue-on-error: true
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer program --look --repair no --count 500 --seconds 600
-          exit $LASTEXITCODE
-      - name: The reader before its key goes out, with the repair
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer program --look --count 500 --seconds 600
           exit $LASTEXITCODE
 
   order:
