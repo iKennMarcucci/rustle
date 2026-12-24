@@ -13,7 +13,7 @@ use rustle_term::{
 use support::{grid, terminal};
 
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
-const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
+const CLEAR: &str = "\x1b[H\x1b[J\x1b[3J";
 const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
 const QUESTION: &str = "\x1b[6n";
 const LONG_FOLDER: &str = "C:\\a folder with a name\\longer than the window";
@@ -141,6 +141,29 @@ fn a_prompt_longer_than_the_window_is_not_output() {
     assert!(term.settle(later(60)));
     answer(&mut term, 0);
     assert_eq!(stored(&term), [(Some("echo hi"), vec!["hi"], Some(0))]);
+}
+
+#[test]
+fn the_hidden_line_after_a_prompt_as_wide_as_the_window_is_no_output() {
+    for width in 38..=42 {
+        let mut term = started(true);
+        start(&mut term, "cmd /c exit 5");
+        let folder = format!("C:\\{}", "f".repeat(width - 4));
+        term.feed(format!("\r\n{}", prompt(&folder)).as_bytes());
+        assert!(term.settle(later(60)));
+        let (row, column) = if width > 40 {
+            (4, width - 39)
+        } else {
+            (3, (width + 1).min(40))
+        };
+        term.feed(format!("\x1b[{row};{column}H").as_bytes());
+        answer(&mut term, 5);
+        assert_eq!(
+            stored(&term),
+            [(Some("cmd /c exit 5"), vec![], Some(5))],
+            "{width}"
+        );
+    }
 }
 
 #[test]
