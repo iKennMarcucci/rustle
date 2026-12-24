@@ -259,7 +259,7 @@ fn chrome_quads(
     for item in chrome {
         match item.kind {
             ChromeKind::Separator => edges.push((
-                line(top(item.row) - height / 2.0),
+                line(top(item.row) - height * item.rows as f32 / 2.0),
                 theme.border.subtle.hsla(),
             )),
             ChromeKind::Failed => {

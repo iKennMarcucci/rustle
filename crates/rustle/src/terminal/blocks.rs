@@ -767,11 +767,7 @@ impl BlockView {
             let rows = i64::try_from(measure.rows()).unwrap_or(0);
             let row = viewport_row(start);
             if block.info.kind != BlockKind::Background {
-                chrome.push(Chrome {
-                    row,
-                    rows: 1,
-                    kind: ChromeKind::Separator,
-                });
+                chrome.extend(self.separator(row));
             }
             if block.info.exit.is_some_and(|code| code != 0) {
                 chrome.push(Chrome {
@@ -790,13 +786,24 @@ impl BlockView {
         }
         let frozen = self.starts.last().copied().unwrap_or(0);
         if self.live.header > 0 && frozen < bottom {
-            chrome.push(Chrome {
-                row: viewport_row(frozen),
-                rows: 1,
-                kind: ChromeKind::Separator,
-            });
+            chrome.extend(self.separator(viewport_row(frozen)));
         }
         chrome
+    }
+
+    /// Places the line between a block and the one above it.
+    ///
+    /// # Arguments
+    /// * `row` - The block's first row in the viewport.
+    ///
+    /// # Returns
+    /// The line over the blank rows above the block, or `None` when nothing shows above it.
+    fn separator(&self, row: i64) -> Option<Chrome> {
+        (row > 0).then(|| Chrome {
+            row,
+            rows: i64::try_from(self.gap()).unwrap_or(0),
+            kind: ChromeKind::Separator,
+        })
     }
 
     /// Builds the header pinned over the top rows while its block's output scrolls under it.
@@ -1723,6 +1730,25 @@ mod tests {
     fn compose(view: &mut BlockView, term: &mut Terminal, rows: u16) -> Composition {
         let theme = Theme::builtin(Appearance::Dark);
         view.compose(term, rows, 20, &theme, &LABELS, Interaction::default())
+    }
+
+    #[test]
+    fn separators_lie_between_blocks_and_never_over_their_text() {
+        let mut term = session();
+        term.feed(b"sleep 9\r\n");
+        term.feed(&mark(MarkerKind::CommandStart, "sleep 9"));
+        for (compact, expected) in [(false, [(7, 1), (10, 1)]), (true, [(6, 0), (8, 0)])] {
+            let mut view = BlockView::default();
+            view.set_compact(compact);
+            let all = compose(&mut view, &mut term, 40);
+            let found: Vec<(i64, i64)> = all
+                .chrome
+                .iter()
+                .filter(|item| item.kind == ChromeKind::Separator)
+                .map(|item| (item.row, item.rows))
+                .collect();
+            assert_eq!(found, expected, "compact: {compact}");
+        }
     }
 
     #[test]
