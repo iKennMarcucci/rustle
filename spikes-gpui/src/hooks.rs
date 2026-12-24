@@ -38,6 +38,7 @@ static RECORD: Mutex<Record> = Mutex::new(Record {
         width: 0,
         height: 0,
     },
+    draws: 0,
     frames: Vec::new(),
     resizes: Vec::new(),
     turns: 0,
@@ -60,6 +61,7 @@ pub struct Frame {
 
 pub struct Record {
     drawn: Drawn,
+    pub draws: usize,
     pub frames: Vec<Frame>,
     pub resizes: Vec<Instant>,
     pub turns: usize,
@@ -75,7 +77,9 @@ fn record() -> MutexGuard<'static, Record> {
 /// # Arguments
 /// * `drawn` - The content of the frame.
 pub fn drew(drawn: Drawn) {
-    record().drawn = drawn;
+    let mut record = record();
+    record.drawn = drawn;
+    record.draws += 1;
 }
 
 /// Empties the record and returns what it held.
@@ -83,6 +87,7 @@ pub fn take() -> Record {
     let mut record = record();
     Record {
         drawn: record.drawn,
+        draws: std::mem::take(&mut record.draws),
         frames: std::mem::take(&mut record.frames),
         resizes: std::mem::take(&mut record.resizes),
         turns: std::mem::take(&mut record.turns),

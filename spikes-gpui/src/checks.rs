@@ -431,16 +431,17 @@ impl Bench {
         });
         self.rest(Duration::from_secs(15)).await;
         let end = Instant::now();
-        let mut frames = hooks::take().frames;
+        let seen = hooks::take();
+        let mut frames = seen.frames;
         let sent = hold.finish()?;
         let gap = longest_gap(start, end, &frames);
         say(
             name,
             &format!(
-                "{} frames in {}, {} of them with new text, longest gap {}",
+                "{} draws and {} frames in {}, longest gap {}",
+                seen.draws,
                 frames.len(),
                 millis(end - start),
-                fresh(&frames).len(),
                 millis(gap)
             ),
         );
