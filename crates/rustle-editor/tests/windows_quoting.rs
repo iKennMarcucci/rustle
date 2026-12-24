@@ -357,7 +357,7 @@ fn git_bash_and_its_programs_get_what_is_offered() {
             }
         }
     }
-    for typed in ["ls /usr/bin/bash.e", "ls /etc/profi", "ls /bin/bash.e"] {
+    for typed in ["ls /usr/bin/bash.e", "ls /etc/bash.bashr", "ls /bin/bash.e"] {
         let line = offered(ShellKind::Bash, &folder, typed).remove(0).0;
         script.push_str(&format!("{line}\n"));
         expected.push(line["ls ".len()..].trim_end().to_string());

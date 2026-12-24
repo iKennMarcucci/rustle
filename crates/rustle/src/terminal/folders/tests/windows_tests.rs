@@ -4,6 +4,7 @@ use std::process::Command;
 use super::*;
 
 const FILES: usize = 100_000;
+const HANDS: usize = 8;
 const FRAME: Duration = Duration::from_micros(16_667);
 
 fn run(line: &str) {
@@ -27,9 +28,16 @@ fn slowest(cache: &mut FileCache, folder: &Path, asks: usize) -> Duration {
 #[test]
 fn a_folder_of_a_hundred_thousand_files_does_not_hold_up_a_key() {
     let folder = folder("many");
-    for index in 0..FILES {
-        File::create(folder.join(format!("photo-{index:06}.jpg"))).unwrap();
-    }
+    thread::scope(|scope| {
+        for hand in 0..HANDS {
+            let folder = &folder;
+            scope.spawn(move || {
+                for index in (hand..FILES).step_by(HANDS) {
+                    File::create(folder.join(format!("photo-{index:06}.jpg"))).unwrap();
+                }
+            });
+        }
+    });
     let mut cache = FileCache::default();
     let mut arrivals = cache.read_aside();
     let worst = slowest(&mut cache, &folder, 200);

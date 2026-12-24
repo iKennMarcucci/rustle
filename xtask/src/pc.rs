@@ -90,6 +90,7 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["frames" | "held", _, programs @ ..] => {
             PATIENCE * (frames::ROUNDS * programs.len()) as u32
         }
+        ["names-long", ..] => PATIENCE * 2,
         _ => PATIENCE,
     };
     thread::spawn(move || give_up(patience));
