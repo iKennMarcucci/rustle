@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::scanner::encode_hex;
-use crate::screen::{CLEAR, Family, RESET};
+use crate::screen::{CLEAR, Family, HIDDEN_LINE, RESET};
 
 pub const POWERSHELL_KEY: &[u8] = b"\x1b[24;8~";
 pub const ESCAPE_KEY: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
@@ -50,20 +50,59 @@ impl Program {
         }
     }
 
-    /// Finds the program's file in its usual place.
+    /// Finds the program's file in its usual place, or its Store alias.
     ///
     /// # Returns
     /// The path, which may not exist.
     pub fn path(self) -> PathBuf {
         let folder = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_default());
         match self {
-            Self::Pwsh => folder("ProgramFiles").join("PowerShell\\7\\pwsh.exe"),
+            Self::Pwsh => first_present(
+                folder("ProgramFiles").join("PowerShell\\7\\pwsh.exe"),
+                store_alias(),
+            ),
             Self::WindowsPowerShell => {
                 folder("SystemRoot").join("System32\\WindowsPowerShell\\v1.0\\powershell.exe")
             }
             Self::Cmd => folder("SystemRoot").join("System32\\cmd.exe"),
             Self::GitBash => folder("ProgramFiles").join("Git\\bin\\bash.exe"),
         }
+    }
+}
+
+/// Names the alias the Store creates for PowerShell 7.
+///
+/// # Returns
+/// The path, which may not exist.
+pub fn store_alias() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+        .join("Microsoft\\WindowsApps\\Microsoft.PowerShell_8wekyb3d8bbwe\\pwsh.exe")
+}
+
+/// Tells whether a path is there without following it, because a Store alias cannot be followed.
+///
+/// # Arguments
+/// * `path` - The path.
+///
+/// # Returns
+/// True for a file or an alias.
+pub fn present(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// Chooses between two places of the same program.
+///
+/// # Arguments
+/// * `usual` - The first choice.
+/// * `other` - Used only when it is there and the first is not.
+///
+/// # Returns
+/// The path.
+fn first_present(usual: PathBuf, other: PathBuf) -> PathBuf {
+    if !present(&usual) && present(&other) {
+        other
+    } else {
+        usual
     }
 }
 
@@ -194,7 +233,7 @@ pub fn deliver(shell: Family, text: &str, run_file: &Path) -> std::io::Result<Ve
 /// # Returns
 /// The keys, the Escape first.
 pub fn ask_code() -> Vec<u8> {
-    [ESCAPE_KEY, b"echo %RUSTLE_D%%errorlevel%%RUSTLE_E%\r"].concat()
+    [ESCAPE_KEY, HIDDEN_LINE.as_bytes(), b"\r"].concat()
 }
 
 /// Builds a nonce from the clock and the process, enough to tell panes apart in a check.
@@ -226,6 +265,19 @@ mod tests {
             );
             assert!(!body.contains(['{', '}']), "{name}");
         }
+    }
+
+    #[test]
+    fn the_store_alias_is_used_only_without_the_installed_program() {
+        let folder = std::env::temp_dir().join(format!("rustle-alias-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (usual, alias) = (folder.join("pwsh.exe"), folder.join("alias.exe"));
+        assert_eq!(first_present(usual.clone(), alias.clone()), usual);
+        std::fs::write(&alias, "").unwrap();
+        assert_eq!(first_present(usual.clone(), alias.clone()), alias);
+        std::fs::write(&usual, "").unwrap();
+        assert_eq!(first_present(usual.clone(), alias), usual);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

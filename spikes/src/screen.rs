@@ -14,10 +14,12 @@ use crate::scanner::{Marker, Scanner, Stop};
 
 pub const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
 pub const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
+pub const HIDDEN_LINE: &str = "echo %RUSTLE_D%%errorlevel%%RUSTLE_E%";
 const HISTORY: usize = 1_000_000;
 const QUIET: Duration = Duration::from_millis(40);
 const QUIET_BATCH: Duration = Duration::from_millis(150);
 const QUIET_ASKED: Duration = Duration::from_millis(20);
+pub const QUIET_LINE_AHEAD: Duration = Duration::from_millis(500);
 const CODE_WAIT: Duration = Duration::from_millis(500);
 const QUIET_WITHOUT_CODE: Duration = Duration::from_secs(1);
 
@@ -58,9 +60,14 @@ pub enum Action {
     Release,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    row: usize,
+    column: usize,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
-    row: usize,
     alternate: bool,
     at: Instant,
     question: Option<Instant>,
@@ -74,6 +81,7 @@ pub struct Prompts {
     pub lines: usize,
     pub lines_asked: usize,
     pub waits: Vec<Duration>,
+    pub echoes: Vec<Duration>,
 }
 
 struct Running {
@@ -134,13 +142,14 @@ pub struct Screen {
     running: Option<Running>,
     submitted: Option<String>,
     base: usize,
+    recorded: Place,
     prompt_row: usize,
-    prompt_begins: usize,
-    prompt_text: String,
+    prompt_end: Place,
     candidate: Option<Candidate>,
     unanswered: Option<Candidate>,
     asked: Option<Instant>,
     without_code: bool,
+    line_ahead: bool,
     last_text: Instant,
 }
 
@@ -180,13 +189,14 @@ impl Screen {
             running: None,
             submitted: None,
             base: 0,
+            recorded: Place::default(),
             prompt_row: 0,
-            prompt_begins: 0,
-            prompt_text: String::new(),
+            prompt_end: Place::default(),
             candidate: None,
             unanswered: None,
             asked: None,
             without_code: false,
+            line_ahead: false,
             last_text: Instant::now(),
         }
     }
@@ -212,6 +222,12 @@ impl Screen {
             if self.scanner.take_text() {
                 self.last_text = Instant::now();
                 if let Some(candidate) = self.candidate.as_mut() {
+                    if let Some(question) = candidate.question
+                        && self.line_ahead
+                        && !candidate.text
+                    {
+                        self.prompts.echoes.push(question.elapsed());
+                    }
                     candidate.text = true;
                 }
             }
@@ -259,7 +275,7 @@ impl Screen {
             b'P' => self.folder = marker.text(),
             b'p' => {
                 self.folder = marker.text();
-                self.prompt_begins = self.cursor_row();
+                self.prompt_row = self.cursor_row();
             }
             b'B' => self.editor_ready(),
             b'C' => self.command_start(&marker.text()),
@@ -403,43 +419,48 @@ impl Screen {
     /// # Arguments
     /// * `text` - The submitted text.
     pub fn submit(&mut self, text: &str) {
-        let row = self.cursor_row();
-        let above = match self.shell {
-            Family::Cmd => {
-                let mut rows = self.rows_between(self.prompt_row, row + 1);
-                if let Some(first) = rows.first_mut() {
-                    *first = first
-                        .strip_prefix(&self.prompt_text)
-                        .unwrap_or_default()
-                        .to_string();
-                }
-                rows
-            }
-            Family::PowerShell | Family::Bash => self.rows_between(self.base, row),
-        };
+        let above = self.rows_between(self.recorded, self.cursor_row() + 1);
         self.push_background(above);
+        self.recorded = self.cursor_place();
         self.submitted = Some(text.to_string());
         self.phase = Phase::Submitted;
         self.without_code = false;
+        self.line_ahead = false;
+    }
+
+    /// Notes keys that went to the program: an Enter may leave a whole line for cmd to read later.
+    ///
+    /// # Arguments
+    /// * `keys` - The keys.
+    pub fn keys_sent(&mut self, keys: &[u8]) {
+        self.line_ahead |= keys.contains(&b'\r');
+    }
+
+    /// Notes that the host's cursor question was answered now; only then does it echo a line.
+    pub fn question_answered(&mut self) {
+        if let Some(candidate) = self.candidate.as_mut()
+            && candidate.question.is_some()
+        {
+            candidate.question = Some(Instant::now());
+        }
     }
 
     /// Handles cmd's prompt: the command may have ended, or a batch file is about to echo a line.
     fn prompt_seen(&mut self) {
-        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
-        let row = self.prompt_begins;
-        self.prompt_text = self.rows_between(row, self.cursor_row() + 1).concat();
+        self.prompt_end = self.cursor_place();
         match self.phase {
             Phase::Submitted | Phase::Running => {
                 self.candidate = Some(Candidate {
-                    row,
-                    alternate,
+                    alternate: self.alternate(),
                     at: Instant::now(),
                     question: None,
                     text: false,
                 });
             }
             Phase::Starting | Phase::Idle | Phase::Editing => {
-                self.prompt_row = row;
+                let lines = self.rows_between(self.recorded, self.prompt_row);
+                self.push_background(lines);
+                self.recorded = self.prompt_end;
                 self.phase = Phase::Editing;
             }
         }
@@ -450,13 +471,15 @@ impl Screen {
         let Some(candidate) = self.candidate else {
             return;
         };
-        let alternate = self.term.mode().contains(TermMode::ALT_SCREEN);
         let row = self.cursor_row();
-        let same = candidate.alternate == alternate
-            && row >= candidate.row
-            && row < self.after_line(candidate.row).max(candidate.row + 1);
+        let same = candidate.alternate == self.alternate()
+            && row >= self.prompt_row
+            && row < self.after_line(self.prompt_row).max(self.prompt_row + 1);
         if !same && self.asked.is_none() {
-            self.candidate = None;
+            let dropped = self.candidate.take();
+            if self.unanswered.is_some() {
+                self.unanswered = dropped;
+            }
             self.prompts.lines += 1;
             self.prompts.lines_asked += usize::from(candidate.question.is_some());
         }
@@ -483,6 +506,7 @@ impl Screen {
             .max(candidate.question.unwrap_or(candidate.at));
         let patience = match candidate.question {
             _ if !self.trust_question || self.without_code => self.patience(),
+            Some(_) if self.line_ahead => QUIET_LINE_AHEAD,
             Some(_) => QUIET_ASKED,
             None => QUIET_WITHOUT_CODE,
         };
@@ -500,7 +524,9 @@ impl Screen {
             self.asked = Some(now);
             return Some(Action::AskCode);
         }
-        self.end_at_candidate(candidate, None, false);
+        self.end_at_prompt(candidate, None);
+        self.reset_modes();
+        self.recorded = self.cursor_place();
         self.phase = Phase::Editing;
         Some(Action::Release)
     }
@@ -535,46 +561,55 @@ impl Screen {
             self.late_codes += 1;
         }
         self.without_code = false;
+        let mut background = Vec::new();
         if let Some(candidate) = self.candidate.take().or(self.unanswered) {
-            self.end_at_candidate(candidate, code, true);
+            self.end_at_prompt(candidate, code);
+        } else if self.recorded.row < self.prompt_row {
+            background = self.rows_between(self.recorded, self.prompt_row);
+            self.recorded = self.prompt_end;
         }
         self.reset_modes();
+        background.extend(self.beside_hidden_line());
+        self.push_background(background);
         self.take_all();
         self.phase = Phase::Idle;
     }
 
-    /// Ends the block with the rows above cmd's prompt.
+    /// Reads what others printed at cmd's prompt, without the echo of the hidden line.
+    ///
+    /// # Returns
+    /// The lines, empty when only the hidden line was there.
+    fn beside_hidden_line(&self) -> Vec<String> {
+        self.rows_between(self.recorded, self.cursor_row())
+            .into_iter()
+            .map(|line| line.replace(HIDDEN_LINE, ""))
+            .collect()
+    }
+
+    /// Ends the block with the rows above cmd's latest prompt.
     ///
     /// # Arguments
     /// * `candidate` - The prompt.
     /// * `code` - The exit code, when known.
-    /// * `cleared` - True when both screens are emptied right after.
-    fn end_at_candidate(&mut self, candidate: Candidate, code: Option<i32>, cleared: bool) {
+    fn end_at_prompt(&mut self, candidate: Candidate, code: Option<i32>) {
         let first = if let Some(command) = self.submitted.take() {
-            let first = self.after_line(self.prompt_row);
+            let row = self.after_line(self.recorded.row);
             self.begin(command, false);
-            first
+            Place { row, column: 0 }
         } else {
-            self.base
+            self.recorded
         };
-        let lines = if candidate.alternate {
+        let (lines, recorded) = if candidate.alternate {
             self.reset_modes();
-            let bottom = self.base + self.term.grid().history_size() + self.term.screen_lines();
-            self.rows_between(first, bottom)
+            let row = self.bottom();
+            (self.rows_between(first, row), Place { row, column: 0 })
         } else {
-            self.rows_between(first, candidate.row)
+            (self.rows_between(first, self.prompt_row), self.prompt_end)
         };
         self.complete(code, lines, candidate.at);
+        self.recorded = recorded;
         self.candidate = None;
         self.unanswered = None;
-        if !cleared {
-            self.reset_modes();
-            self.prompt_row = if candidate.alternate {
-                self.cursor_row()
-            } else {
-                candidate.row
-            };
-        }
     }
 
     /// Tells whether a key typed now must wait until cmd's prompt is settled.
@@ -594,28 +629,70 @@ impl Screen {
         if size.rows > self.term.screen_lines() || size.columns > self.term.columns() {
             self.keep_history();
         }
-        let start = self.line_start(self.cursor_row());
-        self.term.resize(size);
-        let moved = self.line_start(self.cursor_row());
-        if let Some(candidate) = self.candidate.as_mut() {
-            candidate.row = (candidate.row + moved).saturating_sub(start);
+        if self.alternate() {
+            self.term.resize(size);
+            return;
         }
-        self.prompt_row = (self.prompt_row + moved).saturating_sub(start);
+        let prompt = Place {
+            row: self.prompt_row,
+            column: 0,
+        };
+        let places = [self.recorded, prompt, self.prompt_end].map(|place| self.anchor(place));
+        self.term.resize(size);
+        let [recorded, prompt, end] = places.map(|anchor| self.anchored(anchor));
+        self.recorded = recorded;
+        self.prompt_row = prompt.row;
+        self.prompt_end = end;
+    }
+
+    /// Describes a place in a way that survives a change of width.
+    ///
+    /// # Arguments
+    /// * `place` - A place at or before the cursor's line.
+    ///
+    /// # Returns
+    /// How many logical lines it is above the cursor's, and the cells from its line's start.
+    fn anchor(&self, place: Place) -> (usize, usize) {
+        let top = Place {
+            row: self.base,
+            column: 0,
+        };
+        let place = place.max(top);
+        let row = place.row.min(self.bottom() - 1);
+        let start = self.line_start(row);
+        let lines = (start..self.line_start(self.cursor_row()))
+            .filter(|row| !self.wraps(self.line_of(*row)))
+            .count();
+        (lines, (row - start) * self.term.columns() + place.column)
+    }
+
+    /// Finds a described place again.
+    ///
+    /// # Arguments
+    /// * `anchor` - What `anchor` returned.
+    ///
+    /// # Returns
+    /// The place.
+    fn anchored(&self, (lines, cells): (usize, usize)) -> Place {
+        let mut row = self.line_start(self.cursor_row());
+        for _ in 0..lines {
+            row = self.line_start(row.saturating_sub(1).max(self.base));
+        }
+        Place {
+            row: row + cells / self.term.columns(),
+            column: cells % self.term.columns(),
+        }
     }
 
     /// Moves live history into the running block.
     fn keep_history(&mut self) {
-        if self.term.mode().contains(TermMode::ALT_SCREEN) {
-            return;
-        }
         let history = self.term.grid().history_size();
-        if history == 0 {
+        if self.alternate() || history == 0 {
             return;
         }
-        let first = Line(-signed(history));
-        let last = Line(-1);
-        let lines = self.freeze(first, last);
-        let wraps = self.wraps(last);
+        let end = self.base + history;
+        let lines = self.rows_between(self.recorded, end);
+        let wraps = self.wraps(Line(-1));
         match self.running.as_mut() {
             Some(running) => {
                 append(running, lines);
@@ -624,10 +701,10 @@ impl Screen {
             None => self.push_background(lines),
         }
         self.term.grid_mut().clear_history();
-        self.base += history;
+        self.base = end;
     }
 
-    /// Freezes every row, then empties the grid as the shell empties the host's screen.
+    /// Takes every row that is in no block yet, then empties the grid as the shell empties the host's screen.
     ///
     /// # Returns
     /// The logical lines.
@@ -635,21 +712,21 @@ impl Screen {
         if self.parser.sync_timeout().sync_timeout().is_some() {
             self.parser.stop_sync(&mut self.term);
         }
-        let history = self.term.grid().history_size();
-        let bottom = signed(self.term.screen_lines()) - 1;
-        let mut lines = self.freeze(Line(-signed(history)), Line(bottom));
+        let mut lines = self.rows_between(self.recorded, self.bottom());
         trim_end(&mut lines);
         self.term.clear_screen(ClearMode::All);
         self.term.clear_screen(ClearMode::Saved);
         self.term.goto(0, 0);
         self.base = 0;
+        self.recorded = Place::default();
         self.prompt_row = 0;
+        self.prompt_end = Place::default();
         lines
     }
 
     /// Leaves the alternate screen and undoes modes a program may have left on, keeping the cursor.
     fn reset_modes(&mut self) {
-        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+        if self.alternate() {
             self.term.unset_private_mode(PrivateMode::Named(
                 NamedPrivateMode::SwapScreenAndSetRestoreCursor,
             ));
@@ -709,7 +786,7 @@ impl Screen {
         Picture {
             cursor: (cursor.column.0, usize::try_from(cursor.line.0).unwrap_or(0)),
             rows: (0..self.term.screen_lines())
-                .map(|row| self.row(Line(signed(row))).trim_end().to_string())
+                .map(|row| self.row(Line(signed(row)), 0).trim_end().to_string())
                 .collect(),
         }
     }
@@ -718,13 +795,14 @@ impl Screen {
     ///
     /// # Arguments
     /// * `line` - The grid line.
+    /// * `from` - The first column.
     ///
     /// # Returns
     /// Its characters, skipping the second half of wide ones.
-    fn row(&self, line: Line) -> String {
+    fn row(&self, line: Line, from: usize) -> String {
         let row = &self.term.grid()[line];
         let mut text = String::new();
-        for column in 0..self.term.columns() {
+        for column in from..self.term.columns() {
             let cell = &row[Column(column)];
             if cell
                 .flags
@@ -751,20 +829,27 @@ impl Screen {
             .contains(Flags::WRAPLINE)
     }
 
-    /// Joins rows into logical lines.
+    /// Joins rows into logical lines, from a place counted from the last clear.
     ///
     /// # Arguments
-    /// * `first` - The first grid line.
-    /// * `last` - The last grid line.
+    /// * `from` - The first cell.
+    /// * `to` - The row after the last.
     ///
     /// # Returns
-    /// The lines without trailing blanks.
-    fn freeze(&self, first: Line, last: Line) -> Vec<String> {
+    /// The lines without trailing blanks, none for an empty range.
+    fn rows_between(&self, from: Place, to: usize) -> Vec<String> {
+        let top = Place {
+            row: self.base,
+            column: 0,
+        };
+        let from = from.max(top);
         let mut lines = Vec::new();
         let mut open = false;
-        for line in first.0..=last.0 {
-            let text = self.row(Line(line));
-            let wraps = self.wraps(Line(line));
+        for row in from.row..to.min(self.bottom()) {
+            let line = self.line_of(row);
+            let column = if row == from.row { from.column } else { 0 };
+            let text = self.row(line, column);
+            let wraps = self.wraps(line);
             let text = if wraps {
                 text.as_str()
             } else {
@@ -779,24 +864,6 @@ impl Screen {
         lines
     }
 
-    /// Freezes a range of rows counted from the last clear.
-    ///
-    /// # Arguments
-    /// * `from` - The first row.
-    /// * `to` - The row after the last.
-    ///
-    /// # Returns
-    /// The logical lines, empty for an empty range.
-    fn rows_between(&self, from: usize, to: usize) -> Vec<String> {
-        let top = self.base;
-        let end = top + self.term.grid().history_size() + self.term.screen_lines();
-        let (from, to) = (from.clamp(top, end), to.clamp(top, end));
-        if from >= to {
-            return Vec::new();
-        }
-        self.freeze(self.line_of(from), self.line_of(to - 1))
-    }
-
     /// Finds the row after a logical line.
     ///
     /// # Arguments
@@ -805,9 +872,8 @@ impl Screen {
     /// # Returns
     /// The first row that is not part of it.
     fn after_line(&self, row: usize) -> usize {
-        let end = self.base + self.term.grid().history_size() + self.term.screen_lines();
         let mut row = row.max(self.base);
-        while row + 1 < end && self.wraps(self.line_of(row)) {
+        while row + 1 < self.bottom() && self.wraps(self.line_of(row)) {
             row += 1;
         }
         row + 1
@@ -836,6 +902,26 @@ impl Screen {
     /// The grid line.
     fn line_of(&self, row: usize) -> Line {
         Line(signed(row - self.base) - signed(self.term.grid().history_size()))
+    }
+
+    /// Counts every row since the last clear.
+    ///
+    /// # Returns
+    /// The row after the last one of the grid.
+    fn bottom(&self) -> usize {
+        self.base + self.term.grid().history_size() + self.term.screen_lines()
+    }
+
+    /// Finds where the next character goes.
+    ///
+    /// # Returns
+    /// The cursor's place, past the row's end when the next character wraps.
+    fn cursor_place(&self) -> Place {
+        let cursor = &self.term.grid().cursor;
+        Place {
+            row: self.cursor_row(),
+            column: cursor.point.column.0 + usize::from(cursor.input_needs_wrap),
+        }
     }
 
     /// Counts the rows from the last clear to the cursor.
@@ -1120,5 +1206,158 @@ mod tests {
         screen.feed(format!("{}{RESET}{CLEAR}", mark('D', "0")).as_bytes());
         let wanted: Vec<String> = (0..20).map(|row| format!("row {row}")).collect();
         assert_eq!(screen.blocks[0].lines, wanted);
+    }
+
+    fn end_marker(code: &str) -> String {
+        format!("{}{RESET}{CLEAR}", mark('D', code))
+    }
+
+    fn lines(screen: &Screen) -> Vec<(Option<&str>, Vec<&str>)> {
+        screen
+            .blocks
+            .iter()
+            .map(|block| {
+                (
+                    block.command.as_deref(),
+                    block.lines.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn background_text_before_a_late_start_is_stored_once() {
+        for (text, wanted) in [("late\r\n", "late"), ("50 %", "50 %")] {
+            let mut screen = screen(Family::Bash);
+            screen.feed(text.as_bytes());
+            screen.submit("(echo a)");
+            let late = format!("{}{CLEAR}", mark('E', "(echo a)"));
+            screen.feed(format!("(echo a)\r\na\r\n{late}{}", end_marker("0")).as_bytes());
+            assert_eq!(
+                lines(&screen),
+                [(None, vec![wanted]), (Some("(echo a)"), vec!["a"])]
+            );
+        }
+    }
+
+    #[test]
+    fn background_text_before_a_blank_line_is_stored_once() {
+        let mut screen = screen(Family::PowerShell);
+        screen.feed(b"late\r\n");
+        screen.submit("");
+        screen.feed(format!("\r\n{}{CLEAR}\r", mark('B', "")).as_bytes());
+        assert_eq!(lines(&screen), [(None, vec!["late"])]);
+        assert_eq!(screen.phase, Phase::Editing);
+    }
+
+    #[test]
+    fn background_text_without_a_line_break_is_stored() {
+        let mut screen = screen(Family::PowerShell);
+        screen.feed(b"50 %");
+        screen.submit("dir");
+        screen.feed(format!("\r\n{}{CLEAR}", mark('C', "dir")).as_bytes());
+        screen.feed(end_marker("0").as_bytes());
+        assert_eq!(
+            lines(&screen),
+            [(None, vec!["50 %"]), (Some("dir"), vec![])]
+        );
+    }
+
+    #[test]
+    fn background_text_before_a_syntax_error_is_not_its_output() {
+        let mut screen = screen(Family::Cmd);
+        screen.feed(b"late\r\nand more\r\n");
+        screen.submit("if");
+        screen.feed(format!("%RUSTLE_C%if\r\nwrong\r\n\r\n{}", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+        answer(&mut screen, 0);
+        assert_eq!(
+            lines(&screen),
+            [
+                (None, vec!["late", "and more"]),
+                (Some("if"), vec!["wrong"])
+            ]
+        );
+    }
+
+    #[test]
+    fn text_before_an_answer_that_comes_after_the_block_is_stored() {
+        let mut screen = screen(Family::Cmd);
+        start(&mut screen, "slow");
+        screen.feed(format!("out\r\n\r\n{}", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+        assert_eq!(screen.tick(later(700)), None);
+        screen.feed(format!("\r\nrest\r\n{}", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(2_000)), Some(Action::Release));
+        screen.feed(b"late\r\n");
+        answer(&mut screen, 2);
+        assert_eq!(screen.blocks.len(), 2);
+        assert_eq!(screen.blocks[0].lines.last().unwrap(), "rest");
+        assert_eq!(lines(&screen)[1], (None, vec!["late"]));
+    }
+
+    #[test]
+    fn a_late_answer_ends_the_block_at_the_last_prompt() {
+        let mut screen = screen(Family::Cmd);
+        start(&mut screen, "slow.bat");
+        screen.feed(format!("one\r\n{}", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+        assert_eq!(screen.tick(later(700)), None);
+        screen.feed(format!("\r\ntwo\r\n{}", prompt("C:\\")).as_bytes());
+        answer(&mut screen, 2);
+        assert_eq!(
+            lines(&screen),
+            [(Some("slow.bat"), vec!["one", "C:\\>", "two"])]
+        );
+        assert_eq!(screen.blocks[0].exit, Some(2));
+    }
+
+    #[test]
+    fn text_printed_beside_the_hidden_line_is_stored() {
+        let mut screen = screen(Family::Cmd);
+        start(&mut screen, "start /b late");
+        screen.feed(format!("\r\n{}", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+        screen.feed(b"late\r\n");
+        answer(&mut screen, 0);
+        assert_eq!(
+            lines(&screen),
+            [(Some("start /b late"), vec![]), (None, vec!["late"])]
+        );
+    }
+
+    #[test]
+    fn recorded_rows_stay_recorded_after_a_resize() {
+        for size in [(40, 12), (12, 6), (60, 6)] {
+            let mut screen = screen(Family::Cmd);
+            screen.hidden_line = false;
+            start(&mut screen, "many");
+            let rows: String = (0..9)
+                .map(|row| format!("a row with number {row}\r\n"))
+                .collect();
+            screen.feed(format!("{rows}\r\n{}", prompt("C:\\folder")).as_bytes());
+            assert_eq!(screen.tick(later(60)), Some(Action::Release));
+            screen.resize(size);
+            screen.feed(b"late");
+            screen.submit("echo hi");
+            assert_eq!(screen.blocks.len(), 2, "{size:?} {:?}", lines(&screen));
+            assert_eq!(screen.blocks[0].lines.len(), 9);
+            assert_eq!(screen.blocks[1].lines, ["late"]);
+        }
+    }
+
+    #[test]
+    fn a_whole_line_typed_ahead_has_time_to_start() {
+        let mut screen = screen(Family::Cmd);
+        start(&mut screen, "ping");
+        screen.keys_sent(b"python\r");
+        screen.feed(format!("\r\n{}", prompt("C:\\")).as_bytes());
+        screen.question_answered();
+        assert_eq!(screen.tick(later(100)), None);
+        screen.feed(b"python\r\n>>> ");
+        assert_eq!(screen.tick(later(5_000)), None);
+        assert_eq!(screen.prompts.echoes.len(), 1);
+        screen.feed(format!("\r\n{}", prompt("C:\\")).as_bytes());
+        assert_eq!(screen.tick(later(1_000)), Some(Action::AskCode));
     }
 }

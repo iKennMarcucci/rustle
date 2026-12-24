@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Result, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,7 @@ pub struct Pane {
     pub screen: Screen,
     pub record: Vec<u8>,
     pub mute: bool,
+    pub answer_after: Duration,
     pub cursor_questions: usize,
     pub size: (u16, u16),
     pub closed: bool,
@@ -46,6 +48,7 @@ pub struct Pane {
     pub key: Vec<u8>,
     run_file: PathBuf,
     prober: Option<Prober>,
+    answers: VecDeque<(Instant, String)>,
 }
 
 impl<'a> Start<'a> {
@@ -134,6 +137,7 @@ impl<'a> Start<'a> {
             screen: Screen::new(self.program.shell(), &nonce, self.size),
             record: Vec::new(),
             mute: false,
+            answer_after: Duration::ZERO,
             cursor_questions: 0,
             size: self.size,
             closed: false,
@@ -142,6 +146,7 @@ impl<'a> Start<'a> {
             key: shells::POWERSHELL_KEY.to_vec(),
             run_file,
             prober: None,
+            answers: VecDeque::new(),
         })
     }
 }
@@ -153,7 +158,7 @@ impl Pane {
     /// * `until` - When to give up.
     pub fn pump(&mut self, until: Instant) {
         let left = until.saturating_duration_since(Instant::now());
-        let wait = if self.screen.shell == Family::Cmd {
+        let wait = if self.screen.shell == Family::Cmd || !self.answers.is_empty() {
             left.min(TICK)
         } else {
             left
@@ -164,8 +169,11 @@ impl Pane {
                 for reply in self.screen.feed(&bytes) {
                     let position = reply.starts_with("\x1b[") && reply.ends_with('R');
                     self.cursor_questions += usize::from(position);
-                    if !(position && self.mute) {
+                    if !position {
                         let _ = self.pty.write(reply.as_bytes());
+                    } else if !self.mute {
+                        let due = Instant::now() + self.answer_after;
+                        self.answers.push_back((due, reply));
                     }
                 }
             }
@@ -175,6 +183,10 @@ impl Pane {
                 std::thread::sleep(left.min(TICK));
             }
         }
+        while let Some((_, reply)) = self.answers.pop_front_if(|(due, _)| *due <= Instant::now()) {
+            let _ = self.pty.write(reply.as_bytes());
+            self.screen.question_answered();
+        }
         match self.screen.tick(Instant::now()) {
             Some(Action::AskCode) => {
                 self.returned.append(&mut self.screen.held);
@@ -183,6 +195,7 @@ impl Pane {
             Some(Action::Release) => self.returned.append(&mut self.screen.held),
             None if !self.screen.held.is_empty() && !self.screen.holds_keys() => {
                 let held = std::mem::take(&mut self.screen.held);
+                self.screen.keys_sent(&held);
                 let _ = self.pty.write(&held);
             }
             None => {}
@@ -244,6 +257,7 @@ impl Pane {
         if self.screen.holds_keys() && bytes != b"\x03" {
             self.screen.held.extend_from_slice(bytes);
         } else {
+            self.screen.keys_sent(bytes);
             let _ = self.pty.write(bytes);
         }
     }
@@ -318,14 +332,41 @@ impl Pane {
     /// # Returns
     /// The host's view, or `None` when it cannot be read.
     pub fn host_view(&mut self, mute: bool) -> Option<HostView> {
+        self.mute = mute;
+        let answer = self.ask_watcher(b"look\n");
+        self.mute = false;
+        HostView::decode(&answer?)
+    }
+
+    /// Lists the programs that run in the console beside the shell.
+    ///
+    /// # Returns
+    /// Their process ids, none when they cannot be read.
+    pub fn programs(&mut self) -> Vec<u32> {
+        let answer = self.ask_watcher(b"programs\n").unwrap_or_default();
+        let watcher = self.prober.as_ref().map(|prober| prober.child.id());
+        answer
+            .lines()
+            .filter_map(|line| line.parse().ok())
+            .filter(|id| *id != self.pty.pid && Some(*id) != watcher)
+            .collect()
+    }
+
+    /// Asks the process that watches the console from outside, starting it when needed.
+    ///
+    /// # Arguments
+    /// * `request` - One line.
+    ///
+    /// # Returns
+    /// The answer, or `None` when none comes.
+    fn ask_watcher(&mut self, request: &[u8]) -> Option<String> {
         if self.prober.is_none() {
             self.prober = Prober::start(self.pty.pid).ok();
         }
-        self.mute = mute;
         let mut answer = None;
         if let Some(prober) = self.prober.as_mut()
             && let Some(requests) = prober.child.stdin.as_mut()
-            && requests.write_all(b"look\n").is_ok()
+            && requests.write_all(request).is_ok()
         {
             let until = Instant::now() + LIMIT;
             while answer.is_none() && Instant::now() < until {
@@ -336,8 +377,7 @@ impl Pane {
                     .and_then(|prober| prober.answers.try_recv().ok());
             }
         }
-        self.mute = false;
-        HostView::decode(&answer?)
+        answer
     }
 
     /// Compares both screens now, at rest.

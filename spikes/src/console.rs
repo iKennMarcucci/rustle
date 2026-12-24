@@ -15,10 +15,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Console::{
     AttachConsole, CONSOLE_SCREEN_BUFFER_INFO, COORD, DISABLE_NEWLINE_AUTO_RETURN,
     ENABLE_VIRTUAL_TERMINAL_PROCESSING, FillConsoleOutputCharacterW, FreeConsole, GetConsoleMode,
-    GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, KEY_EVENT, ReadConsoleInputW,
-    ReadConsoleOutputCharacterW, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
-    SetConsoleCursorPosition, SetConsoleMode, SetConsoleOutputCP, SetConsoleTextAttribute,
-    SetConsoleTitleW, WriteConsoleW,
+    GetConsoleProcessList, GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, KEY_EVENT,
+    ReadConsoleInputW, ReadConsoleOutputCharacterW, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    SetConsoleCtrlHandler, SetConsoleCursorPosition, SetConsoleMode, SetConsoleOutputCP,
+    SetConsoleTextAttribute, SetConsoleTitleW, WriteConsoleW,
 };
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
@@ -153,7 +153,20 @@ pub fn probe(path: &str, id: &str) -> Result<()> {
     with_vt(|output| write(output, format!("\x1b]7778;{id}\x07").as_bytes()))
 }
 
-/// Attaches to another program's console and answers each input line with the host's view.
+/// Lists the programs of the console this process is attached to.
+///
+/// # Returns
+/// Their process ids, one on each line, and `end`.
+fn programs() -> String {
+    let mut ids = [0; 64];
+    let count = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), 64) };
+    let count = usize::try_from(count).unwrap_or(0).min(ids.len());
+    let mut text: String = ids[..count].iter().map(|id| format!("{id}\n")).collect();
+    text.push_str("end\n");
+    text
+}
+
+/// Attaches to another program's console and answers each input line: `programs`, or the host's view.
 ///
 /// # Arguments
 /// * `pid` - A process of that console.
@@ -176,10 +189,9 @@ pub fn serve(pid: u32) -> Result<()> {
     }
     answers.write_all(b"ready\n")?;
     for request in requests.lines() {
-        request?;
-        let text = match view() {
-            Ok(view) => view.encode(),
-            Err(error) => format!("{error}\nend\n"),
+        let text = match request?.as_str() {
+            "programs" => programs(),
+            _ => view().map_or_else(|error| format!("{error}\nend\n"), |view| view.encode()),
         };
         answers.write_all(text.as_bytes())?;
     }
