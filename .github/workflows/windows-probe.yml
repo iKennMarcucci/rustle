@@ -63,91 +63,35 @@ jobs:
             "  names ConptyCreatePseudoConsole: $($names.Contains('ConptyCreatePseudoConsole'))"
             "  names ConptyDuplicateHostProcessHandle: $($names.Contains('ConptyDuplicateHostProcessHandle'))"
           }
-      - name: Records of each key
-        if: always()
-        continue-on-error: true
-        run: |
-          target/release/rustle-check.exe resize --shell bash --layer host --count 1
-          exit $LASTEXITCODE
-      - name: A letter first, load 0
+      - name: Only the first key is missing
         if: always()
         continue-on-error: true
         env:
-          PROBE_FIRST: none
+          PROBE_KEYS: missing
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 0 --repair no --count 500 --seconds 200
+          target/release/rustle-check.exe resize --shell bash --layer blocks --repair no --steps 0 --after prompt --count 4
           exit $LASTEXITCODE
-      - name: A letter first, load 3
+      - name: Every key arrives
         if: always()
         continue-on-error: true
         env:
-          PROBE_FIRST: none
+          PROBE_KEYS: whole
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 3 --repair no --count 500 --seconds 200
+          target/release/rustle-check.exe resize --shell bash --layer blocks --repair no --steps 0 --after prompt --count 4
           exit $LASTEXITCODE
-      - name: Ctrl+X first, load 0
+      - name: Only text, sizes change
         if: always()
         continue-on-error: true
         env:
-          PROBE_FIRST: x
+          PROBE_KEYS: text
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 0 --repair no --count 500 --seconds 200
+          target/release/rustle-check.exe resize --shell bash --layer blocks --repair no --after prompt --delay 0 --count 300 --seconds 150
           exit $LASTEXITCODE
-      - name: Ctrl+X first, load 3
+      - name: Whole submissions, sizes change
         if: always()
         continue-on-error: true
         env:
-          PROBE_FIRST: x
+          PROBE_KEYS: whole
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 3 --repair no --count 500 --seconds 200
-          exit $LASTEXITCODE
-      - name: Ctrl+A first, load 0
-        if: always()
-        continue-on-error: true
-        env:
-          PROBE_FIRST: a
-        run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 0 --repair no --count 500 --seconds 200
-          exit $LASTEXITCODE
-      - name: Ctrl+A first, load 3
-        if: always()
-        continue-on-error: true
-        env:
-          PROBE_FIRST: a
-        run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 3 --repair no --count 500 --seconds 200
-          exit $LASTEXITCODE
-      - name: Ctrl+] first, load 0
-        if: always()
-        continue-on-error: true
-        env:
-          PROBE_FIRST: bracket
-        run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 0 --repair no --count 500 --seconds 200
-          exit $LASTEXITCODE
-      - name: Ctrl+] first, load 3
-        if: always()
-        continue-on-error: true
-        env:
-          PROBE_FIRST: bracket
-        run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 3 --repair no --count 500 --seconds 200
-          exit $LASTEXITCODE
-      - name: No change of size, load 4
-        if: always()
-        continue-on-error: true
-        run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --steps 0 --load 4 --repair no --count 3000 --seconds 420
-          exit $LASTEXITCODE
-      - name: No change of size, load 8
-        if: always()
-        continue-on-error: true
-        run: |
-          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --steps 0 --load 8 --repair no --count 3000 --seconds 420
-          exit $LASTEXITCODE
-      - name: No change of size, helper still, load 8
-        if: always()
-        continue-on-error: true
-        run: |
-          target/release/rustle-check.exe resize --shell bash --layer alone --delay 0 --steps 0 --load 8 --repair no --count 3000 --seconds 420
+          target/release/rustle-check.exe resize --shell bash --layer blocks --repair no --after prompt --delay 0 --count 300 --seconds 150
           exit $LASTEXITCODE
