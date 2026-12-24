@@ -201,20 +201,6 @@ fn titled(rig: &Rig) -> Vec<Ran> {
     blocks
 }
 
-fn typed_blocks(rig: &Rig) -> Vec<Ran> {
-    let blocks = rig.blocks();
-    let echoed = |(command, lines): &Ran| {
-        let text = lines.concat();
-        let typed = |(command, _): &Ran| command.contains(&text);
-        PLATFORM == Platform::MacOs && command.is_empty() && blocks.iter().any(typed)
-    };
-    blocks
-        .iter()
-        .filter(|block| !echoed(block))
-        .cloned()
-        .collect()
-}
-
 fn commands(blocks: &[Ran]) -> usize {
     blocks
         .iter()
@@ -222,12 +208,33 @@ fn commands(blocks: &[Ran]) -> usize {
         .count()
 }
 
+fn holds_an_echo(shown: &str, output: &str, typed: &str) -> bool {
+    let [shown, output, typed] =
+        [shown, output, typed].map(|text| text.split_whitespace().collect::<String>());
+    shown.match_indices(&output).any(|(at, _)| {
+        let echo = [&shown[..at], &shown[at + output.len()..]].concat();
+        typed.contains(&echo)
+    })
+}
+
+fn without_warning(lines: &[String]) -> String {
+    lines
+        .iter()
+        .filter_map(|line| line.split("bash: child setpgid (").next())
+        .collect()
+}
+
 fn assert_blocks(rig: &mut Rig, expected: &[Ran], what: &str) {
     finished(rig, commands(expected));
-    let blocks = typed_blocks(rig);
+    let blocks = rig.blocks();
+    let typed: String = expected
+        .iter()
+        .map(|(command, _)| command.as_str())
+        .collect();
     let fits = |(right, block): (&Ran, &Ran)| {
-        let echoed = PLATFORM == Platform::MacOs && !right.0.starts_with("echo");
-        right == block || (echoed && right.0 == block.0 && block.1.starts_with(&right.1))
+        let echoed = PLATFORM == Platform::MacOs
+            && holds_an_echo(&without_warning(&block.1), &right.1.concat(), &typed);
+        right.0 == block.0 && (right.1 == block.1 || echoed)
     };
     assert!(
         blocks.len() == expected.len() && expected.iter().zip(&blocks).all(fits),
@@ -241,6 +248,17 @@ fn finished(rig: &mut Rig, count: usize) {
     rig.settle(SLOW, |rig| {
         rig.terminal().editing() && commands(&rig.blocks()) >= count
     });
+}
+
+#[test]
+fn only_what_was_typed_counts_as_its_echo() {
+    let typed = "echo oneecho twoecho four";
+    assert!(holds_an_echo("oneecho two", "one", typed));
+    assert!(holds_an_echo("echo twoecho foneour", "one", typed));
+    assert!(holds_an_echo("echo two", "", typed));
+    assert!(!holds_an_echo("echo two", "one", typed));
+    assert!(!holds_an_echo("oneecho six", "one", typed));
+    assert!(!holds_an_echo("one%echo two", "one", typed));
 }
 
 #[test]
@@ -432,14 +450,14 @@ fn a_program_gets_what_was_typed_for_it_and_the_rest_comes_back() {
         rig.until("the text that is left", |rig| {
             rig.command.buffer().text() == "echo left"
         });
-        let blocks = typed_blocks(&rig);
+        let blocks = rig.blocks();
         assert_eq!(blocks.len(), 3, "{start:?} {blocks:#?}");
         assert_eq!(blocks[1].0, question);
         assert!(blocks[1].1.concat().contains("<for the program>"));
         assert_eq!(blocks[2], ran("echo after", &["after"]));
         rig.press("\r");
         finished(&mut rig, 4);
-        assert_eq!(typed_blocks(&rig)[3], ran("echo left", &["left"]));
+        assert_eq!(rig.blocks()[3], ran("echo left", &["left"]));
         assert!(!rig.history().concat().contains("for the program"));
     });
 }
@@ -522,16 +540,16 @@ fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
         }
         rig.enter_line("echo again");
         rig.until("the output", |rig| {
-            typed_blocks(rig).last() == Some(&ran("echo again", &["again"]))
+            rig.blocks().last() == Some(&ran("echo again", &["again"]))
         });
-        let count = typed_blocks(&rig).len();
+        let count = rig.blocks().len();
         busy(&mut rig);
         rig.press("\x1b[A");
         rig.press("\x1b[A");
         rig.press("\r");
         rig.open_gate();
         finished(&mut rig, count + 2);
-        assert_eq!(typed_blocks(&rig)[count + 1], ran("echo again", &["again"]));
+        assert_eq!(rig.blocks()[count + 1], ran("echo again", &["again"]));
     });
 }
 
@@ -544,7 +562,7 @@ fn vi_mode_a_changed_prompt_and_own_keys_work_as_before() {
                 busy(&mut rig);
                 type_across(&mut rig, "echo hi", at, round);
                 finished(&mut rig, 2 * round + 2);
-                let blocks = typed_blocks(&rig);
+                let blocks = rig.blocks();
                 assert_eq!(
                     blocks.len(),
                     2 * round + 2,
