@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::util::{XResult, io_context, output, run, workspace_root};
+use crate::util::{XResult, io_context, output, run, target_dir, workspace_root};
 
 const PIN_FILE: &str = "packaging/windows/conpty.toml";
 const FOLDER: &str = "conpty";
@@ -29,7 +29,7 @@ struct Pin {
 pub fn fetch(folders: &[String]) -> XResult<()> {
     let root = workspace_root();
     let pin = read_pin(&root)?;
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or(root.join("target"), PathBuf::from);
+    let target = target_dir();
     let work = target.join("conpty-package").join(&pin.version);
     fs::create_dir_all(&work).map_err(io_context("create the download folder"))?;
     let package = work.join("package.nupkg");
@@ -99,7 +99,7 @@ fn download(url: &str, path: &Path) -> XResult<()> {
 ///
 /// # Errors
 /// Returns an error when the file cannot be read or `certutil` prints no hash.
-fn file_hash(path: &Path) -> XResult<String> {
+pub fn file_hash(path: &Path) -> XResult<String> {
     let text = output(
         Command::new(system_tool("certutil.exe"))
             .arg("-hashfile")
@@ -131,7 +131,7 @@ fn hash_in(text: &str) -> Option<String> {
 ///
 /// # Returns
 /// Its path under `System32`.
-fn system_tool(name: &str) -> PathBuf {
+pub fn system_tool(name: &str) -> PathBuf {
     let root = std::env::var_os("SystemRoot").map_or(PathBuf::from(r"C:\Windows"), PathBuf::from);
     root.join("System32").join(name)
 }

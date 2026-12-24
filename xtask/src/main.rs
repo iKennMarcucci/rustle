@@ -6,6 +6,9 @@ mod deps;
 mod fig;
 #[cfg(unix)]
 mod image;
+mod measure;
+#[cfg(windows)]
+mod package;
 #[cfg(windows)]
 mod pc;
 #[cfg(unix)]
@@ -21,7 +24,7 @@ use std::process::ExitCode;
 #[cfg(unix)]
 const USAGE: &str = "usage: cargo xtask <bundle | dmg [--prebuilt] | size-report [--gate] | check-deps | check-signature | fig-import <package dir>>";
 #[cfg(windows)]
-const USAGE: &str = "usage: cargo xtask <check-deps | fetch-conpty [program folder...] | pc <suite> | fig-import <package dir>>";
+const USAGE: &str = "usage: cargo xtask <check-deps | fetch-conpty [program folder...] | package-windows | pc <suite> | fig-import <package dir>>";
 
 /// Dispatches the xtask subcommand given on the command line.
 ///
@@ -39,6 +42,8 @@ fn main() -> ExitCode {
         Some("check-deps") => deps::check(),
         #[cfg(windows)]
         Some("fetch-conpty") => conpty::fetch(&args[1..]),
+        #[cfg(windows)]
+        Some("package-windows") => package::package(),
         #[cfg(windows)]
         Some("pc") => pc::run(&args[1..]),
         #[cfg(unix)]
