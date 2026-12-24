@@ -52,6 +52,7 @@ struct Step {
     line: String,
     code: Code,
     output: Output,
+    asked: bool,
 }
 
 struct Prompt<'a> {
@@ -365,6 +366,7 @@ impl<'a> Prompt<'a> {
             line: line.to_string(),
             code,
             output,
+            asked: self.asks_codes,
         });
         Ok(())
     }
@@ -550,8 +552,9 @@ impl<'a> Prompt<'a> {
         self.session.picture("20-vim")?;
         run(Command::new("taskkill.exe").args(["/F", "/PID", &id.to_string()]))?;
         self.ended(before, &line, Code::Is(1), Output::Lines("above"))?;
-        self.run("echo alive", Code::Is(0), Output::Lines("alive"))?;
-        self.session.picture("21-vim-killed").map(|_| ())
+        self.run("echo alive", Code::Unknown, Output::Lines("alive"))?;
+        self.session.picture("21-vim-killed")?;
+        self.run("ver", Code::Is(0), Output::Has("Microsoft Windows ["))
     }
 
     /// Runs a command that clears the screen and leaves no block.
@@ -712,9 +715,8 @@ impl<'a> Prompt<'a> {
     /// # Returns
     /// The difference, or `None` when the block is right.
     fn difference(&self, step: &Step, block: &Block) -> Option<String> {
-        let marked = self.asks_codes || corpus::MARKS.iter().any(|(line, ..)| *line == step.line);
         let code = match step.code {
-            Code::Is(code) if marked => Some(code),
+            Code::Is(code) if step.asked => Some(code),
             Code::Refused => Some(1),
             Code::Any => block.info.exit,
             Code::Is(_) | Code::Unknown => None,

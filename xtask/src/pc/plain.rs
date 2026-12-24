@@ -172,7 +172,7 @@ fn no_editor(session: &Session<'_>, before: usize) -> XResult<()> {
     Ok(())
 }
 
-/// Opens a session of a shell.
+/// Opens a session of a shell, which the menu does not name when it is the default one.
 ///
 /// # Arguments
 /// * `session` - The run.
@@ -181,6 +181,9 @@ fn no_editor(session: &Session<'_>, before: usize) -> XResult<()> {
 /// # Errors
 /// Returns an error when the menu does not offer it.
 fn open(session: &Session<'_>, shell: &ShellProfile) -> XResult<()> {
+    if shell.id == OTHER {
+        return session.press(label(Text::NewSession));
+    }
     session.press(label(Text::NewSessionOptions))?;
     let area = wait_for(&format!("offering {}", shell.name), LIMIT, || {
         let found = session.named(&shell.name).ok()?;
