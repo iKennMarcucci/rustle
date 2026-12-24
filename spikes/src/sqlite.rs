@@ -1,6 +1,7 @@
 #![allow(unsafe_code)]
 
 use std::ffi::{CStr, CString, c_char, c_int};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::ptr;
 
@@ -284,11 +285,11 @@ fn check(report: &mut Report, path: &Path) -> Result<(), String> {
     report.check("write-ahead log", journal == "wal", &journal);
     fill(&database)?;
     one("PRAGMA wal_checkpoint(TRUNCATE)")?;
-    let written = residue(path);
+    let written = residue(path)?;
     report.check(
         "the secret is on disk before deleting",
-        written.iter().any(|(_, count)| *count > 0),
-        &format!("{written:?}"),
+        copies(&written) > 0,
+        &described(&written),
     );
     let before = size(path, "");
     database.run(
@@ -315,14 +316,23 @@ fn check(report: &mut Report, path: &Path) -> Result<(), String> {
             size(path, "-wal")
         ),
     );
-    let open = residue(path);
+    let open = residue(path)?;
     let integrity = one("PRAGMA integrity_check")?;
     drop(database);
-    let closed = residue(path);
+    let closed = residue(path)?;
+    let looked = [&open, &closed].iter().all(|files| {
+        files
+            .iter()
+            .any(|file| file.name.is_empty() && file.bytes > 0)
+    });
     report.check(
         "no trace of the secret in any file",
-        open.iter().chain(&closed).all(|(_, count)| *count == 0) && integrity == "ok",
-        &format!("open {open:?}, closed {closed:?}, integrity {integrity}"),
+        looked && copies(&open) + copies(&closed) == 0 && integrity == "ok",
+        &format!(
+            "open: {}; closed: {}; integrity {integrity}",
+            described(&open),
+            described(&closed)
+        ),
     );
     Ok(())
 }
@@ -358,25 +368,71 @@ fn fill(database: &Database) -> Result<(), String> {
     Ok(())
 }
 
+struct Residue {
+    name: &'static str,
+    bytes: usize,
+    copies: usize,
+}
+
 /// Counts how often the secret appears in the database's files.
 ///
 /// # Arguments
 /// * `path` - The database file.
 ///
 /// # Returns
-/// Each file's suffix and count.
-fn residue(path: &Path) -> Vec<(&'static str, usize)> {
-    ["", "-wal", "-shm", "-journal"]
-        .into_iter()
-        .map(|suffix| {
-            let bytes = std::fs::read(beside(path, suffix)).unwrap_or_default();
-            let count = bytes
+/// What each file that exists holds.
+///
+/// # Errors
+/// Returns the reason when a file is there and cannot be read.
+fn residue(path: &Path) -> Result<Vec<Residue>, String> {
+    let mut found = Vec::new();
+    for name in ["", "-wal", "-shm", "-journal"] {
+        let bytes = match std::fs::read(beside(path, name)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("file {name:?} could not be read: {error}")),
+        };
+        found.push(Residue {
+            name,
+            bytes: bytes.len(),
+            copies: bytes
                 .windows(SECRET.len())
                 .filter(|part| *part == SECRET.as_bytes())
-                .count();
-            (suffix, count)
+                .count(),
+        });
+    }
+    Ok(found)
+}
+
+/// Adds up the copies of the secret.
+///
+/// # Arguments
+/// * `files` - The files.
+///
+/// # Returns
+/// The total.
+fn copies(files: &[Residue]) -> usize {
+    files.iter().map(|file| file.copies).sum()
+}
+
+/// Puts what was read into words.
+///
+/// # Arguments
+/// * `files` - The files.
+///
+/// # Returns
+/// The copies and the bytes read of each file.
+fn described(files: &[Residue]) -> String {
+    files
+        .iter()
+        .map(|file| {
+            format!(
+                "database{} {} copies in {} bytes",
+                file.name, file.copies, file.bytes
+            )
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Reads the size of one of the database's files.
