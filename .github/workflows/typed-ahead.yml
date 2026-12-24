@@ -16,39 +16,7 @@ env:
 
 jobs:
   start:
-    name: The first prompt, before and after
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: typed-ahead
-      - run: cargo xtask fetch-conpty
-      - shell: python
-        run: |
-          import os, re, subprocess
-          path = "crates/rustle-shell/scripts/rustle.ps1"
-          new = open(path, encoding="utf-8", newline="").read()
-          old = subprocess.run(["git", "show", "afa33e58f8613ad6f7a21f4be3817d1494360f3d:" + path], capture_output=True).stdout.decode("utf-8")
-          for turn in range(4):
-              for name, text in [("old", old), ("new", new)]:
-                  open(path, "w", encoding="utf-8", newline="").write(text)
-                  run = subprocess.run(["cargo", "test", "--locked", "-p", "rustle-pty", "--test", "powershell_start", "--", "--nocapture"], capture_output=True)
-                  out = (run.stdout + run.stderr).decode("utf-8", "replace")
-                  for line in dict.fromkeys(re.findall(r"(?:Seven|Windows): first prompt [^\r\n]*", out)):
-                      print(turn, name, line, flush=True)
-
-  load:
-    name: Lines typed across the prompt under load
+    name: Enter to the start of a block, before and after
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -66,49 +34,12 @@ jobs:
           shared-key: typed-ahead
       - run: cargo xtask fetch-conpty
       - run: |
-          cargo test --locked -p rustle --bin rustle --no-run
-          for k in 1 2 3 4; do pwsh -NoProfile -Command 'while ($true) {}' & done
+          cp crates/rustle-shell/scripts/rustle.ps1 "$RUNNER_TEMP/new.ps1"
+          git show afa33e58f8613ad6f7a21f4be3817d1494360f3d:crates/rustle-shell/scripts/rustle.ps1 > "$RUNNER_TEMP/old.ps1"
           for turn in 1 2 3 4 5; do
-            cargo test --locked -p rustle --bin rustle ahead -- --nocapture || failed="$failed $turn"
+            for side in old new; do
+              cp "$RUNNER_TEMP/$side.ps1" crates/rustle-shell/scripts/rustle.ps1
+              touch crates/rustle-shell/scripts/rustle.ps1
+              cargo test --locked -p rustle-pty --test powershell a_submission_runs_once -- --nocapture 2>&1 | grep -a "submission to block" | sed "s/^/$side $turn /"
+            done
           done
-          kill $(jobs -p)
-          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
-      - run: cargo test --locked -p rustle-pty --no-fail-fast -- --nocapture
-        if: ${{ !cancelled() }}
-
-  blocks:
-    name: The blocks suite, five times
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [pwsh, powershell]
-    runs-on: windows-2025
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-    env:
-      RUSTLE_BUILD_VERSION: 0.6.0-dev.1
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: typed-ahead-release
-      - run: cargo build --release --locked -p rustle -p rustle-helper
-      - run: cargo xtask package-windows
-      - run: |
-          for turn in 1 2 3 4 5; do
-            echo "== turn $turn"
-            cargo xtask pc blocks dist/rustle-windows/rustle.exe "target/live/$turn" ${{ matrix.shell }} || failed="$failed $turn"
-          done
-          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ !cancelled() }}
-        with:
-          name: typed-ahead-${{ matrix.shell }}
-          path: target/live
-          retention-days: 3
