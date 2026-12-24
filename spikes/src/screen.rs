@@ -19,7 +19,7 @@ const HISTORY: usize = 1_000_000;
 const QUIET: Duration = Duration::from_millis(40);
 const QUIET_BATCH: Duration = Duration::from_millis(150);
 const QUIET_ASKED: Duration = Duration::from_millis(20);
-pub const QUIET_LINE_AHEAD: Duration = Duration::from_millis(500);
+pub const QUIET_LINE_AHEAD: Duration = Duration::from_millis(250);
 const CODE_WAIT: Duration = Duration::from_millis(500);
 const QUIET_WITHOUT_CODE: Duration = Duration::from_secs(1);
 
