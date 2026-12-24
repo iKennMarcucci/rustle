@@ -25,7 +25,7 @@ use super::keyboard::stroke;
 use super::live::{App, Session, all_gone, folders, label, variables};
 use super::open_folder::{self, Verb};
 use super::png;
-use super::processes::{Process, family, left};
+use super::processes::{Process, family, left, of_sessions};
 use super::runner::only_on_a_runner;
 use crate::conpty::system_tool;
 use crate::util::{XResult, io_context, output};
@@ -204,29 +204,6 @@ impl Drop for Open {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-/// Lists a program and what it started, once nothing of that comes or goes for a moment.
-///
-/// # Arguments
-/// * `id` - The program's process.
-///
-/// # Returns
-/// The processes.
-///
-/// # Errors
-/// Returns an error when they go on changing.
-fn settled(id: u32) -> XResult<Vec<Process>> {
-    let mut found = family(id)?;
-    wait_for("settling what the program started", START, || {
-        thread::sleep(SETTLE);
-        let later = family(id).ok()?;
-        let kept = left(&found).ok()?.len();
-        let same = kept == found.len() && kept == later.len();
-        found = later;
-        same.then_some(())
-    })?;
-    Ok(found)
 }
 
 /// Opens an installer for a suite, only when its program is not installed yet.
@@ -990,8 +967,9 @@ fn pages(setup: &Path, folder: &Path, language: &str) -> XResult<()> {
             .into_iter()
             .find_map(|id| Some((id, Shown::find(id, "Rustle")?)))
     })?;
+    thread::sleep(SETTLE);
     let opened = Tree(id);
-    let started = settled(id)?;
+    let started = of_sessions(&family(id)?);
     let installer = product.open_installer()?;
     wizard::cancel_while_open(&product, installer, false, &desktop, folder)?;
     let uninstaller = product.open_uninstaller()?;
