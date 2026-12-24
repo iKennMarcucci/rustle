@@ -14,11 +14,12 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Console::{
     AttachConsole, CONSOLE_SCREEN_BUFFER_INFO, COORD, DISABLE_NEWLINE_AUTO_RETURN,
-    ENABLE_VIRTUAL_TERMINAL_PROCESSING, FillConsoleOutputCharacterW, FreeConsole, GetConsoleMode,
-    GetConsoleProcessList, GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, KEY_EVENT,
+    ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT,
+    FillConsoleOutputCharacterW, FreeConsole, GetConsoleMode, GetConsoleProcessList,
+    GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, KEY_EVENT, PeekConsoleInputW,
     ReadConsoleInputW, ReadConsoleOutputCharacterW, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
     SetConsoleCtrlHandler, SetConsoleCursorPosition, SetConsoleMode, SetConsoleOutputCP,
-    SetConsoleTextAttribute, SetConsoleTitleW, WriteConsoleW,
+    SetConsoleTextAttribute, SetConsoleTitleW, WINDOW_BUFFER_SIZE_EVENT, WriteConsoleW,
 };
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
@@ -166,7 +167,93 @@ fn programs() -> String {
     text
 }
 
-/// Attaches to another program's console and answers each input line: `programs`, or the host's view.
+/// Lists what waits in the console's input, without taking it.
+///
+/// # Returns
+/// The count, the characters and other events in order, and `end`.
+///
+/// # Errors
+/// Returns the system error.
+fn waiting_input() -> Result<String> {
+    let input = open("CONIN$")?;
+    let mut records: Vec<INPUT_RECORD> = vec![unsafe { std::mem::zeroed() }; 512];
+    let mut count = 0;
+    let read =
+        unsafe { PeekConsoleInputW(input.as_raw_handle(), records.as_mut_ptr(), 512, &mut count) };
+    if read == 0 {
+        return Err(Error::last_os_error());
+    }
+    records.truncate(usize::try_from(count).unwrap_or(0));
+    let events: String = records.iter().map(describe).collect();
+    Ok(format!("{count} events: {events}\nend\n"))
+}
+
+/// Writes one input event as text.
+///
+/// # Arguments
+/// * `record` - The event.
+///
+/// # Returns
+/// The character of a key press, nothing for a release, a word for the rest.
+fn describe(record: &INPUT_RECORD) -> String {
+    match u32::from(record.EventType) {
+        KEY_EVENT => {
+            let key = unsafe { record.Event.KeyEvent };
+            let unit = unsafe { key.uChar.UnicodeChar };
+            match (key.bKeyDown != 0, unit) {
+                (false, _) => String::new(),
+                (true, 0) => format!("<key {}>", key.wVirtualKeyCode),
+                (true, unit) => String::from_utf16_lossy(&[unit]).escape_debug().to_string(),
+            }
+        }
+        WINDOW_BUFFER_SIZE_EVENT => {
+            let size = unsafe { record.Event.WindowBufferSizeEvent.dwSize };
+            format!("<size {}x{}>", size.X, size.Y)
+        }
+        other => format!("<event {other}>"),
+    }
+}
+
+/// Prints every character typed until the program is ended, asking for the cursor at each new size.
+///
+/// # Arguments
+/// * `vt` - True to receive keys as text sequences.
+///
+/// # Errors
+/// Returns the system error.
+pub fn listen(vt: bool) -> Result<()> {
+    let input = open("CONIN$")?;
+    let output = open("CONOUT$")?;
+    let vt = if vt { ENABLE_VIRTUAL_TERMINAL_INPUT } else { 0 };
+    unsafe { SetConsoleMode(input.as_raw_handle(), ENABLE_WINDOW_INPUT | vt) };
+    loop {
+        let mut records: [INPUT_RECORD; 64] = unsafe { std::mem::zeroed() };
+        let mut count = 0;
+        let read = unsafe {
+            ReadConsoleInputW(input.as_raw_handle(), records.as_mut_ptr(), 64, &mut count)
+        };
+        if read == 0 {
+            return Err(Error::last_os_error());
+        }
+        for record in &records[..usize::try_from(count).unwrap_or(0)] {
+            match u32::from(record.EventType) {
+                KEY_EVENT => {
+                    let key = unsafe { record.Event.KeyEvent };
+                    let unit = unsafe { key.uChar.UnicodeChar };
+                    if key.bKeyDown != 0 && unit != 0 {
+                        write_text(&output, &String::from_utf16_lossy(&[unit]));
+                    }
+                }
+                WINDOW_BUFFER_SIZE_EVENT => {
+                    cursor(&output);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Attaches to another program's console and answers each input line: `programs`, `input`, or the host's view.
 ///
 /// # Arguments
 /// * `pid` - A process of that console.
@@ -191,6 +278,7 @@ pub fn serve(pid: u32) -> Result<()> {
     for request in requests.lines() {
         let text = match request?.as_str() {
             "programs" => programs(),
+            "input" => waiting_input().unwrap_or_else(|error| format!("{error}\nend\n")),
             _ => view().map_or_else(|error| format!("{error}\nend\n"), |view| view.encode()),
         };
         answers.write_all(text.as_bytes())?;

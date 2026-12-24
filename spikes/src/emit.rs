@@ -67,6 +67,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         ["sleep", pause] => std::thread::sleep(Duration::from_millis(number(pause))),
         ["pager", rows] => pager(number(rows))?,
         ["key", limit, enough] => keys(number(limit), number(enough))?,
+        ["listen", mode] => console::listen(mode == "vt")?,
         ["vt", "off"] => console::turn_vt_off()?,
         _ => return Ok(2),
     }

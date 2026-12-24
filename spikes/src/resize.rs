@@ -1,0 +1,702 @@
+use std::collections::BTreeMap;
+use std::io::Result;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::vte::{Parser, Perform};
+
+use crate::cmdline::under_load;
+use crate::host;
+use crate::order::name;
+use crate::pane::{Event, LIMIT, Pane, Start};
+use crate::report::Report;
+use crate::screen::{Family, Phase};
+use crate::shells::Program;
+use crate::stream::Random;
+
+const SIZES: [(u16, u16); 9] = [
+    (100, 24),
+    (140, 24),
+    (60, 24),
+    (100, 40),
+    (100, 12),
+    (82, 40),
+    (60, 31),
+    (120, 30),
+    (101, 25),
+];
+const DELAYS: [u64; 9] = [0, 1, 3, 10, 20, 50, 100, 150, 200];
+const STEP_PAUSES: [u64; 5] = [0, 5, 16, 33, 120];
+const KEY_PAUSES: [u64; 3] = [0, 1, 8];
+const PATIENCE: Duration = Duration::from_secs(6);
+const POKE: Duration = Duration::from_secs(2);
+const SHOWN_FAILURES: usize = 4;
+const SHOWN_BYTES: usize = 600;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    Blocks,
+    Plain,
+    Program,
+    Host,
+}
+
+pub struct Options<'a> {
+    pub host: Option<&'a Path>,
+    pub program: Program,
+    pub layer: Layer,
+    pub count: usize,
+    pub busy: bool,
+    pub seed: u64,
+}
+
+#[derive(Debug, Clone)]
+struct Round {
+    number: usize,
+    printing: bool,
+    sizes: Vec<(u16, u16)>,
+    step_pause: u64,
+    delay: u64,
+    key_pause: u64,
+}
+
+#[derive(Default)]
+struct Printed(String);
+
+type Poke = (&'static str, fn(&mut Pane));
+
+impl Perform for Printed {
+    fn print(&mut self, c: char) {
+        self.0.push(c);
+    }
+}
+
+impl Layer {
+    /// Finds a layer by the name used on the command line.
+    ///
+    /// # Arguments
+    /// * `name` - `blocks`, `plain`, `program` or `host`.
+    ///
+    /// # Returns
+    /// The layer, or `None`.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "blocks" => Some(Self::Blocks),
+            "plain" => Some(Self::Plain),
+            "program" => Some(Self::Program),
+            "host" => Some(Self::Host),
+            _ => None,
+        }
+    }
+}
+
+impl Round {
+    /// Draws the resizes and the pauses of a round.
+    ///
+    /// # Arguments
+    /// * `random` - The numbers.
+    /// * `number` - The round.
+    /// * `current` - The size the pane has.
+    ///
+    /// # Returns
+    /// The round; its first size differs from the current one.
+    fn draw(random: &mut Random, number: usize, current: (u16, u16)) -> Self {
+        let mut pick = |values: &[u64]| values[random.below(values.len())];
+        let (delay, step_pause, key_pause) = (pick(&DELAYS), pick(&STEP_PAUSES), pick(&KEY_PAUSES));
+        let steps = if random.below(2) == 0 {
+            1
+        } else {
+            2 + random.below(7)
+        };
+        let mut sizes = Vec::new();
+        let mut last = current;
+        for _ in 0..steps {
+            let others: Vec<_> = SIZES.into_iter().filter(|size| *size != last).collect();
+            last = others[random.below(others.len())];
+            sizes.push(last);
+        }
+        Self {
+            number,
+            printing: random.below(3) == 0,
+            sizes,
+            step_pause,
+            delay,
+            key_pause,
+        }
+    }
+
+    /// Names the group a round is counted in.
+    ///
+    /// # Returns
+    /// Where it resizes, in how many steps, and how soon the input follows.
+    fn group(&self) -> String {
+        format!(
+            "{}, {}, input after {}",
+            if self.printing {
+                "after a program"
+            } else {
+                "at the prompt"
+            },
+            if self.sizes.len() == 1 {
+                "one step"
+            } else {
+                "burst"
+            },
+            match self.delay {
+                0..=3 => "0-3 ms",
+                4..=50 => "10-50 ms",
+                _ => "100-200 ms",
+            }
+        )
+    }
+}
+
+/// S7: looks for input that is lost when it follows a change of size.
+///
+/// # Arguments
+/// * `options` - The shell, the layer, the number of rounds and the load.
+///
+/// # Returns
+/// The process exit code.
+///
+/// # Errors
+/// Returns the system error, or what was on screen when a shell does not start.
+pub fn run(options: &Options<'_>) -> Result<i32> {
+    let threads = if options.busy {
+        std::thread::available_parallelism().map_or(4, usize::from)
+    } else {
+        0
+    };
+    let mut report = Report::new(&format!(
+        "S7 input after a resize, {:?}, {:?}, {}, {threads} busy threads, seed {}",
+        options.program,
+        options.layer,
+        name(options.host),
+        options.seed
+    ));
+    under_load(threads, || rounds(&mut report, options))?;
+    Ok(report.finish())
+}
+
+/// Runs the rounds in one pane, opening another after each failure.
+///
+/// # Arguments
+/// * `report` - The results.
+/// * `options` - What to run.
+///
+/// # Errors
+/// Returns the system error, or what was on screen when a shell does not start.
+fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
+    let bench = Bench::new(options)?;
+    let mut random = Random(options.seed);
+    let mut pane = bench.open()?;
+    let mut groups: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    let mut times = Vec::new();
+    let mut failures = 0;
+    for number in 0..options.count {
+        let round = Round::draw(&mut random, number, pane.size);
+        pane.trace.clear();
+        pane.record.clear();
+        let begun = Instant::now();
+        let problem = bench.play(&mut pane, &round);
+        let group = groups.entry(round.group()).or_default();
+        group.0 += 1;
+        let Some(problem) = problem else {
+            times.push(begun.elapsed());
+            continue;
+        };
+        group.1 += 1;
+        failures += 1;
+        report.note(&format!("round {number} failed"), &problem);
+        report.note("  the round", &format!("{round:?}"));
+        if failures <= SHOWN_FAILURES {
+            for line in timeline(&pane) {
+                report.note("  ", &line);
+            }
+        }
+        let cause = bench.examine(&mut pane, &round, failures);
+        *kinds.entry(cause).or_default() += 1;
+        drop(pane);
+        pane = bench.open()?;
+    }
+    for (group, (rounds, failed)) in &groups {
+        report.note(group, &format!("{failed} of {rounds} failed"));
+    }
+    for (kind, count) in &kinds {
+        report.note(&format!("{count} times"), kind);
+    }
+    times.sort_unstable();
+    report.note(
+        "a round that worked took",
+        &format!("{:?} in the middle", times.get(times.len() / 2)),
+    );
+    report.check(
+        "input after a resize",
+        failures == 0,
+        &format!("{failures} of {} rounds failed", options.count),
+    );
+    Ok(())
+}
+
+struct Bench<'a> {
+    options: &'a Options<'a>,
+    exe: String,
+    folder: PathBuf,
+    env: Vec<(String, String)>,
+    command: Option<String>,
+}
+
+impl<'a> Bench<'a> {
+    /// Prepares the folders and the command line of the panes.
+    ///
+    /// # Arguments
+    /// * `options` - What to run.
+    ///
+    /// # Returns
+    /// The bench.
+    ///
+    /// # Errors
+    /// Returns the file error.
+    fn new(options: &'a Options<'a>) -> Result<Self> {
+        let exe = std::env::current_exe()?.display().to_string();
+        let folder = std::env::temp_dir()
+            .join(format!("rustle-check-{}", std::process::id()))
+            .join("resize");
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join(".bash_profile"), "")?;
+        let shell = options.program.path().display().to_string();
+        let command = match (options.layer, options.program.shell()) {
+            (Layer::Blocks, _) => None,
+            (Layer::Host, Family::Bash) => Some(format!("\"{exe}\" emit listen vt")),
+            (Layer::Host, _) => Some(format!("\"{exe}\" emit listen keys")),
+            (_, Family::Bash) => Some(format!("\"{shell}\" --login -i")),
+            (_, Family::Cmd) => Some(format!("\"{shell}\" /d")),
+            (_, Family::PowerShell) => Some(format!(
+                "\"{shell}\" -NoLogo -NoProfile -NoExit -Command \"Set-PSReadLineOption -HistorySaveStyle SaveNothing\""
+            )),
+        };
+        Ok(Self {
+            options,
+            exe,
+            env: vec![("HOME".to_string(), folder.display().to_string())],
+            folder,
+            command,
+        })
+    }
+
+    /// Opens a pane and waits until it answers.
+    ///
+    /// # Returns
+    /// The pane.
+    ///
+    /// # Errors
+    /// Returns the system error, or what was on screen when it does not answer.
+    fn open(&self) -> Result<Pane> {
+        let options = self.options;
+        let mut start = Start::new(options.host, options.program, &self.folder);
+        start.env = &self.env;
+        start.command = self.command.as_deref();
+        if options.layer == Layer::Blocks {
+            return start.open();
+        }
+        let mut pane = start.launch()?;
+        let shell = options.program.shell();
+        let mut ready = true;
+        if options.layer != Layer::Host {
+            pane.send(format!("{}\r", sum(shell, 0)).as_bytes());
+            ready = appears(&mut pane, &total(shell, 0), LIMIT);
+        }
+        if options.layer == Layer::Program {
+            pane.idle(Duration::from_millis(300));
+            pane.send(format!("{}\r", self.reader()).as_bytes());
+            pane.idle(Duration::from_millis(1_500));
+        }
+        if options.layer != Layer::Plain {
+            pane.record.clear();
+            pane.send(b"ready.");
+            ready &= appears(&mut pane, "ready.", LIMIT);
+        }
+        if ready {
+            Ok(pane)
+        } else {
+            let shown = pane.screen.picture().rows.join("\n");
+            Err(std::io::Error::other(format!(
+                "the pane does not answer, it shows:\n{shown}"
+            )))
+        }
+    }
+
+    /// Writes the line that starts a program which prints every key it reads.
+    ///
+    /// # Returns
+    /// The line.
+    fn reader(&self) -> String {
+        match self.options.program.shell() {
+            Family::Bash => "stty raw -echo; cat -v".to_string(),
+            Family::PowerShell => {
+                "while (1) { [Console]::Write([Console]::ReadKey($true).KeyChar) }".to_string()
+            }
+            Family::Cmd => format!("\"{}\" emit listen keys", self.exe),
+        }
+    }
+
+    /// Plays one round.
+    ///
+    /// # Arguments
+    /// * `pane` - The pane.
+    /// * `round` - The round.
+    ///
+    /// # Returns
+    /// What went wrong, or `None`.
+    fn play(&self, pane: &mut Pane, round: &Round) -> Option<String> {
+        let blocks = self.options.layer == Layer::Blocks;
+        let shell = self.options.program.shell();
+        let printing = round.printing && matches!(self.options.layer, Layer::Blocks | Layer::Plain);
+        let before = pane.screen.blocks.len();
+        let finish = format!("line {:05}", 40);
+        if printing {
+            let text = self.printer(shell);
+            if blocks {
+                pane.submit(&text);
+            } else {
+                pane.send(format!("{text}\r").as_bytes());
+            }
+            for size in &round.sizes {
+                pane.idle(Duration::from_millis(round.step_pause.max(5)));
+                pane.resize(*size);
+            }
+            let ended = if blocks {
+                pane.wait(LIMIT, |screen| screen.phase == Phase::Editing)
+            } else {
+                appears(pane, &finish, LIMIT)
+            };
+            if !ended {
+                return Some("the program before did not end".to_string());
+            }
+            let size = if pane.size == SIZES[0] {
+                SIZES[1]
+            } else {
+                SIZES[0]
+            };
+            pane.resize(size);
+        } else {
+            for (step, size) in round.sizes.iter().enumerate() {
+                if step > 0 {
+                    pane.idle(Duration::from_millis(round.step_pause));
+                }
+                pane.resize(*size);
+            }
+        }
+        pane.idle(Duration::from_millis(round.delay));
+        if blocks {
+            return self.submission(pane, round, before + usize::from(printing));
+        }
+        pane.record.clear();
+        let keys = self.keys(shell, round);
+        if round.key_pause == 0 {
+            pane.send(keys.as_bytes());
+        } else {
+            for key in keys.chars() {
+                pane.send(key.to_string().as_bytes());
+                pane.idle(Duration::from_millis(round.key_pause));
+            }
+        }
+        let wanted = self.wanted(shell, round);
+        (!appears(pane, &wanted, PATIENCE)).then(|| {
+            format!(
+                "{wanted:?} never came, it printed {:?}",
+                visible(&pane.record)
+            )
+        })
+    }
+
+    /// Submits a command from the editor and checks its block.
+    ///
+    /// # Arguments
+    /// * `pane` - The pane.
+    /// * `round` - The round.
+    /// * `before` - How many blocks there must be before it.
+    ///
+    /// # Returns
+    /// What went wrong, or `None`.
+    fn submission(&self, pane: &mut Pane, round: &Round, before: usize) -> Option<String> {
+        let number = round.number;
+        let text = match self.options.program.shell() {
+            Family::PowerShell => format!("'r{number}'"),
+            Family::Cmd | Family::Bash => format!("echo r{number}"),
+        };
+        pane.submit(&text);
+        match pane.finish(before, PATIENCE) {
+            Err(error) => Some(error),
+            Ok(blocks) => {
+                let right = matches!(blocks.as_slice(), [block]
+                    if block.command.as_ref() == Some(&text) && block.lines == [format!("r{number}")]);
+                (!right).then(|| format!("the blocks are {blocks:?}"))
+            }
+        }
+    }
+
+    /// Writes the line that prints for a while before the input.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell family.
+    ///
+    /// # Returns
+    /// The line.
+    fn printer(&self, shell: Family) -> String {
+        let exe = &self.exe;
+        match shell {
+            Family::PowerShell => format!("& '{exe}' emit lines 1 40 2"),
+            Family::Cmd => format!("\"{exe}\" emit lines 1 40 2"),
+            Family::Bash => format!("'{}' emit lines 1 40 2", exe.replace('\\', "/")),
+        }
+    }
+
+    /// Chooses the keys of a round in a pane without blocks.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell family.
+    /// * `round` - The round.
+    ///
+    /// # Returns
+    /// The keys.
+    fn keys(&self, shell: Family, round: &Round) -> String {
+        if self.options.layer == Layer::Plain {
+            format!("{}\r", sum(shell, round.number))
+        } else {
+            self.wanted(shell, round)
+        }
+    }
+
+    /// Chooses the text that proves that the keys arrived.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell family.
+    /// * `round` - The round.
+    ///
+    /// # Returns
+    /// The text.
+    fn wanted(&self, shell: Family, round: &Round) -> String {
+        if self.options.layer == Layer::Plain {
+            total(shell, round.number)
+        } else {
+            format!("k{}, all of it.", round.number)
+        }
+    }
+
+    /// Looks at a pane that lost its input, then tries what brings it back.
+    ///
+    /// # Arguments
+    /// * `pane` - The pane.
+    /// * `round` - The round that failed.
+    /// * `failures` - How many there were, to change the order of the attempts.
+    ///
+    /// # Returns
+    /// A short description, the same for the same kind of failure.
+    fn examine(&self, pane: &mut Pane, round: &Round, failures: usize) -> String {
+        let log = |what: &str, detail: &str| crate::log::line(&format!("note    {what}: {detail}"));
+        let input = pane.waiting_input();
+        let mode = pane.host_view(false).map(|view| view.input_mode);
+        log("waiting in the console", input.trim_end());
+        log("input mode", &format!("{mode:x?}"));
+        let programs = pane.programs();
+        let used = |programs: &[u32]| -> Vec<Duration> {
+            programs
+                .iter()
+                .map(|pid| host::processor_time(*pid).unwrap_or_default())
+                .collect()
+        };
+        let before = used(&programs);
+        pane.idle(Duration::from_millis(500));
+        let spent: Vec<Duration> = used(&programs)
+            .iter()
+            .zip(before)
+            .map(|(after, before)| after.saturating_sub(before))
+            .collect();
+        log(
+            "processor time in 500 ms",
+            &format!("{programs:?} {spent:?}"),
+        );
+        let queued = input.starts_with("0 events");
+        let mut pokes: [Poke; 2] = [
+            ("one more size", |pane| {
+                let (columns, rows) = pane.size;
+                pane.resize((columns, rows + 1));
+            }),
+            ("one more key", |pane| pane.send(b"z")),
+        ];
+        if failures.is_multiple_of(2) {
+            pokes.reverse();
+        }
+        let mut back = "nothing brings it back".to_string();
+        for (what, poke) in pokes {
+            let seen = pane.trace.len();
+            poke(pane);
+            let holds = self.arrives(pane, round);
+            let got: Vec<u8> = pane.trace[seen..]
+                .iter()
+                .filter_map(|(_, event)| match event {
+                    Event::Received(bytes) => Some(bytes.as_slice()),
+                    _ => None,
+                })
+                .flatten()
+                .copied()
+                .collect();
+            log(what, &format!("came back {holds}, then {}", shown(&got)));
+            if holds {
+                back = format!("{what} brings it back");
+                break;
+            }
+        }
+        log("waiting at the end", pane.waiting_input().trim_end());
+        format!(
+            "{}, mode {mode:x?}, {back}",
+            if queued {
+                "the console holds nothing"
+            } else {
+                "the console still holds input"
+            }
+        )
+    }
+
+    /// Waits a little for the result that did not come.
+    ///
+    /// # Arguments
+    /// * `pane` - The pane.
+    /// * `round` - The round that failed.
+    ///
+    /// # Returns
+    /// True when it came.
+    fn arrives(&self, pane: &mut Pane, round: &Round) -> bool {
+        if self.options.layer == Layer::Blocks {
+            return pane.wait(POKE, |screen| screen.phase == Phase::Editing);
+        }
+        let wanted = self.wanted(self.options.program.shell(), round);
+        appears(pane, &wanted, POKE)
+    }
+}
+
+/// Writes a line whose result does not appear in it.
+///
+/// # Arguments
+/// * `shell` - The shell family.
+/// * `number` - The round.
+///
+/// # Returns
+/// The line.
+fn sum(shell: Family, number: usize) -> String {
+    match shell {
+        Family::Bash => format!("echo r$(({number}+10000))r"),
+        Family::PowerShell => format!("\"r$({number}+10000)r\""),
+        Family::Cmd => format!("set /a {number}+10000"),
+    }
+}
+
+/// Gives the result of that line.
+///
+/// # Arguments
+/// * `shell` - The shell family.
+/// * `number` - The round.
+///
+/// # Returns
+/// The text it prints.
+fn total(shell: Family, number: usize) -> String {
+    let total = number + 10_000;
+    match shell {
+        Family::Cmd => total.to_string(),
+        Family::Bash | Family::PowerShell => format!("r{total}r"),
+    }
+}
+
+/// Waits for a text in the output of the round.
+///
+/// # Arguments
+/// * `pane` - The pane.
+/// * `text` - The text.
+/// * `limit` - The longest wait.
+///
+/// # Returns
+/// True when it came.
+fn appears(pane: &mut Pane, text: &str, limit: Duration) -> bool {
+    let until = Instant::now() + limit;
+    let mut read = usize::MAX;
+    loop {
+        if pane.record.len() != read {
+            read = pane.record.len();
+            if visible(&pane.record).contains(text) {
+                return true;
+            }
+        }
+        if Instant::now() >= until || pane.closed {
+            return false;
+        }
+        pane.pump(until);
+    }
+}
+
+/// Takes the printed characters out of an output.
+///
+/// # Arguments
+/// * `bytes` - The output.
+///
+/// # Returns
+/// The characters, without control sequences.
+fn visible(bytes: &[u8]) -> String {
+    let mut printed = Printed::default();
+    Parser::new().advance(&mut printed, bytes);
+    printed.0
+}
+
+/// Writes bytes so that a person can read them, cut when they are many.
+///
+/// # Arguments
+/// * `bytes` - The bytes.
+///
+/// # Returns
+/// The text.
+fn shown(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(SHOWN_BYTES)]);
+    let rest = bytes.len().saturating_sub(SHOWN_BYTES);
+    let more = if rest > 0 {
+        format!(" and {rest} bytes more")
+    } else {
+        String::new()
+    };
+    format!("\"{}\"{more}", text.escape_debug())
+}
+
+/// Lists what went both ways during a round, with the time counted from the last resize.
+///
+/// # Arguments
+/// * `pane` - The pane.
+///
+/// # Returns
+/// One line for each event.
+fn timeline(pane: &Pane) -> Vec<String> {
+    let mut events: Vec<&(Instant, Event)> = pane.trace.iter().collect();
+    events.sort_by_key(|(at, _)| *at);
+    let zero = events
+        .iter()
+        .rev()
+        .find(|(_, event)| matches!(event, Event::Resized(..)))
+        .map(|(at, _)| *at);
+    let Some(zero) = zero else {
+        return Vec::new();
+    };
+    events
+        .iter()
+        .map(|(at, event)| {
+            let ahead = at.saturating_duration_since(zero).as_secs_f64() * 1e3;
+            let behind = zero.saturating_duration_since(*at).as_secs_f64() * 1e3;
+            let time = ahead - behind;
+            match event {
+                Event::Sent(bytes, took) => {
+                    format!("{time:>9.2} ms  sent {} in {took:?}", shown(bytes))
+                }
+                Event::Received(bytes) => format!("{time:>9.2} ms  got  {}", shown(bytes)),
+                Event::Resized(size, took) => format!("{time:>9.2} ms  size {size:?} in {took:?}"),
+            }
+        })
+        .collect()
+}

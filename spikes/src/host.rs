@@ -7,9 +7,9 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HANDLE, HMODULE, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{FILETIME, HANDLE, HMODULE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Console::{COORD, HPCON};
 use windows_sys::Win32::System::JobObjects::{CreateJobObjectW, IsProcessInJob};
 use windows_sys::Win32::System::LibraryLoader::{
@@ -22,11 +22,11 @@ use windows_sys::Win32::System::ProcessStatus::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-    OpenProcess, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-    PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
-    QueryFullProcessImageNameW, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    EXTENDED_STARTUPINFO_PRESENT, GetProcessTimes, InitializeProcThreadAttributeList,
+    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_TERMINATE, QueryFullProcessImageNameW, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows_sys::core::HRESULT;
 
@@ -443,6 +443,27 @@ pub fn kill(pid: u32) -> bool {
     }
     let process = unsafe { OwnedHandle::from_raw_handle(handle) };
     unsafe { TerminateProcess(process.as_raw_handle(), 1) != 0 }
+}
+
+/// Reads how much processor time a process has used.
+///
+/// # Arguments
+/// * `pid` - The process.
+///
+/// # Returns
+/// The time, or `None` when it cannot be read.
+pub fn processor_time(pid: u32) -> Option<Duration> {
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut times: [FILETIME; 4] = unsafe { std::mem::zeroed() };
+    let [created, ended, kernel, user] = &mut times;
+    let read = unsafe { GetProcessTimes(process.as_raw_handle(), created, ended, kernel, user) };
+    let ticks =
+        |time: &FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    (read != 0).then(|| Duration::from_nanos((ticks(&times[2]) + ticks(&times[3])) * 100))
 }
 
 /// Reads the path of a process's program.

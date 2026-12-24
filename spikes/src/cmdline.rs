@@ -307,7 +307,7 @@ fn prompts(
 ///
 /// # Returns
 /// What the work returns.
-fn under_load<T>(load: usize, work: impl FnOnce() -> T) -> T {
+pub fn under_load<T>(load: usize, work: impl FnOnce() -> T) -> T {
     let busy = AtomicBool::new(true);
     std::thread::scope(|scope| {
         for _ in 0..load {

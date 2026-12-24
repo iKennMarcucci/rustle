@@ -14,6 +14,8 @@ mod pane;
 #[cfg(windows)]
 mod powershell;
 mod report;
+#[cfg(windows)]
+mod resize;
 #[cfg(any(windows, test))]
 mod scanner;
 #[cfg(any(windows, test))]
@@ -109,6 +111,18 @@ fn terminal(name: &str, args: &[String]) -> i32 {
         ("order", ..) => order::run(host, count(10_000)),
         ("screens", Some(shell), _) => screens::run(host, shell, count(200)),
         ("powershell", Some(shell), _) => powershell::run(host, shell, count(500)),
+        ("resize", Some(program), _) => resize::run(&resize::Options {
+            host,
+            program,
+            layer: option(args, "--layer")
+                .and_then(resize::Layer::named)
+                .unwrap_or(resize::Layer::Blocks),
+            count: count(500),
+            busy: args.iter().any(|arg| arg == "--busy"),
+            seed: option(args, "--seed")
+                .and_then(|text| text.parse().ok())
+                .unwrap_or(1),
+        }),
         ("cmd", ..) => cmdline::run(host, part, count(1_000)),
         ("all", _, [_, rest @ ..]) => every_check(rest),
         _ => return unknown(name),

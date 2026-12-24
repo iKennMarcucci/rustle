@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::console::HostView;
 use crate::host::{Pty, Spec};
 use crate::screen::{Action, Block, Family, Phase, Screen};
-use crate::shells::{self, Program, Request};
+use crate::shells::{self, Launch, Program, Request};
 
 pub const LIMIT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_millis(5);
@@ -21,6 +21,7 @@ pub struct Start<'a> {
     pub host: Option<&'a Path>,
     pub program: Program,
     pub path: Option<&'a Path>,
+    pub command: Option<&'a str>,
     pub folder: &'a Path,
     pub size: (u16, u16),
     pub before: &'a str,
@@ -34,10 +35,17 @@ struct Prober {
     answers: Receiver<String>,
 }
 
+pub enum Event {
+    Sent(Vec<u8>, Duration),
+    Received(Vec<u8>),
+    Resized((u16, u16), Duration),
+}
+
 pub struct Pane {
     pub pty: Pty,
     pub screen: Screen,
     pub record: Vec<u8>,
+    pub trace: Vec<(Instant, Event)>,
     pub mute: bool,
     pub answer_after: Duration,
     pub cursor_questions: usize,
@@ -66,6 +74,7 @@ impl<'a> Start<'a> {
             host,
             program,
             path: None,
+            command: None,
             folder,
             size: (100, 24),
             before: "",
@@ -111,15 +120,21 @@ impl<'a> Start<'a> {
         let path = self
             .path
             .map_or_else(|| self.program.path(), Path::to_path_buf);
-        let launch = shells::launch(&Request {
-            program: self.program,
-            path: &path,
-            nonce: &nonce,
-            scripts: &scripts,
-            run_file: &run_file,
-            before: self.before,
-            profile: self.profile,
-        })?;
+        let launch = match self.command {
+            Some(command) => Launch {
+                command_line: command.to_string(),
+                env: Vec::new(),
+            },
+            None => shells::launch(&Request {
+                program: self.program,
+                path: &path,
+                nonce: &nonce,
+                scripts: &scripts,
+                run_file: &run_file,
+                before: self.before,
+                profile: self.profile,
+            })?,
+        };
         let mut env = launch.env;
         env.extend_from_slice(self.env);
         let pty = Pty::start(
@@ -136,6 +151,7 @@ impl<'a> Start<'a> {
             pty,
             screen: Screen::new(self.program.shell(), &nonce, self.size),
             record: Vec::new(),
+            trace: Vec::new(),
             mute: false,
             answer_after: Duration::ZERO,
             cursor_questions: 0,
@@ -164,13 +180,15 @@ impl Pane {
             left
         };
         match self.pty.output.recv_timeout(wait) {
-            Ok((_, bytes)) => {
+            Ok((at, bytes)) => {
                 self.record.extend_from_slice(&bytes);
-                for reply in self.screen.feed(&bytes) {
+                let replies = self.screen.feed(&bytes);
+                self.trace.push((at, Event::Received(bytes)));
+                for reply in replies {
                     let position = reply.starts_with("\x1b[") && reply.ends_with('R');
                     self.cursor_questions += usize::from(position);
                     if !position {
-                        let _ = self.pty.write(reply.as_bytes());
+                        self.send(reply.as_bytes());
                     } else if !self.mute {
                         let due = Instant::now() + self.answer_after;
                         self.answers.push_back((due, reply));
@@ -184,22 +202,33 @@ impl Pane {
             }
         }
         while let Some((_, reply)) = self.answers.pop_front_if(|(due, _)| *due <= Instant::now()) {
-            let _ = self.pty.write(reply.as_bytes());
+            self.send(reply.as_bytes());
             self.screen.question_answered();
         }
         match self.screen.tick(Instant::now()) {
             Some(Action::AskCode) => {
                 self.returned.append(&mut self.screen.held);
-                let _ = self.pty.write(&shells::ask_code());
+                self.send(&shells::ask_code());
             }
             Some(Action::Release) => self.returned.append(&mut self.screen.held),
             None if !self.screen.held.is_empty() && !self.screen.holds_keys() => {
                 let held = std::mem::take(&mut self.screen.held);
                 self.screen.keys_sent(&held);
-                let _ = self.pty.write(&held);
+                self.send(&held);
             }
             None => {}
         }
+    }
+
+    /// Writes bytes to the console host at once and notes how long the pipe took.
+    ///
+    /// # Arguments
+    /// * `bytes` - The bytes.
+    pub fn send(&mut self, bytes: &[u8]) {
+        let begun = Instant::now();
+        let _ = self.pty.write(bytes);
+        let sent = Event::Sent(bytes.to_vec(), begun.elapsed());
+        self.trace.push((begun, sent));
     }
 
     /// Handles output until a condition holds.
@@ -246,7 +275,7 @@ impl Pane {
                 }
             }
         };
-        let _ = self.pty.write(&keys);
+        self.send(&keys);
     }
 
     /// Types keys the way the pane does while a program runs.
@@ -258,7 +287,7 @@ impl Pane {
             self.screen.held.extend_from_slice(bytes);
         } else {
             self.screen.keys_sent(bytes);
-            let _ = self.pty.write(bytes);
+            self.send(bytes);
         }
     }
 
@@ -321,7 +350,10 @@ impl Pane {
     pub fn resize(&mut self, size: (u16, u16)) {
         self.size = size;
         self.screen.resize(size);
+        let begun = Instant::now();
         self.pty.resize(size);
+        let resized = Event::Resized(size, begun.elapsed());
+        self.trace.push((begun, resized));
     }
 
     /// Reads the console host's own idea of the screen from outside.
@@ -350,6 +382,14 @@ impl Pane {
             .filter_map(|line| line.parse().ok())
             .filter(|id| *id != self.pty.pid && Some(*id) != watcher)
             .collect()
+    }
+
+    /// Reads what waits in the console's input, without taking it.
+    ///
+    /// # Returns
+    /// The characters and other events in order, or nothing when it cannot be read.
+    pub fn waiting_input(&mut self) -> String {
+        self.ask_watcher(b"input\n").unwrap_or_default()
     }
 
     /// Asks the process that watches the console from outside, starting it when needed.

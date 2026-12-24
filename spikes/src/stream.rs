@@ -49,7 +49,7 @@ pub struct Group {
     pub exact: bool,
 }
 
-struct Random(u64);
+pub struct Random(pub u64);
 
 impl Random {
     /// Draws a number.
@@ -59,7 +59,7 @@ impl Random {
     ///
     /// # Returns
     /// A number from 0 up to the limit, not included.
-    fn below(&mut self, below: usize) -> usize {
+    pub fn below(&mut self, below: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
