@@ -1,0 +1,72 @@
+name: First key trial
+
+on:
+  push:
+    branches: [feature/windows-installer]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: First key in cmd, program of ${{ matrix.program }}
+    runs-on: windows-2025
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        program: [before, now]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build
+        run: |
+          python - <<'END'
+          from pathlib import Path
+          file = Path('xtask/src/pc/runner.rs')
+          text = file.read_text(encoding='utf-8')
+          part = '    let said = session.prove(&greeting("cmd", &proof), &proof, LIMIT)?;\n'
+          assert text.count(part) == 1
+          shown = '''    let said = session.prove(&greeting("cmd", &proof), &proof, Duration::from_secs(5));
+              for (at, event) in session.app.trace("frames.txt").iter().filter(|(at, _)| *at > 15_000.0).take(45) {
+                  println!("trace: {at} {event}");
+              }
+              let said = said?;
+          '''
+          file.write_text(text.replace(part, shown), encoding='utf-8', newline='\n')
+          END
+          cargo build --release --locked -p rustle -p rustle-helper
+          cargo xtask package-windows
+          mkdir -p target/trial/program
+          powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/trial/program"
+          cp -r target/trial/program target/trial/now
+          if [ ${{ matrix.program }} = before ]; then
+            git checkout a4b67c5 -- crates
+            cargo build --release --locked -p rustle -p rustle-helper
+            cp target/release/rustle.exe target/release/rustle-helper.exe target/trial/program/
+          fi
+      - name: Try
+        run: |
+          export MSYS2_ARG_CONV_EXCL="*"
+          rounds() {
+            for round in $(seq $2); do
+              if target/debug/xtask.exe pc broken target/trial/program/rustle.exe target/trial/pictures/$1-$round > round.txt 2>&1; then echo "RESULT $1 $round passed"; else echo "RESULT $1 $round FAILED"; fi
+              grep -E "^error|^broken: with|^trace" round.txt || true
+              reg delete 'HKCU\Environment' /v Path /f
+            done
+          }
+          rounds alone 13
+          for part in shells quick odd; do
+            target/debug/xtask.exe pc open-folder target/trial/now/rustle.exe target/trial/pictures/open en $part | tail -2
+          done
+          rounds after 13
