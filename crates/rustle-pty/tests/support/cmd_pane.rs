@@ -212,7 +212,10 @@ impl CmdPane {
 
     pub fn press(&self, keys: &[u8]) -> bool {
         if keys != b"\x03" {
-            self.wait("a settled prompt", |terminal| !terminal.holds_keys());
+            self.wait("a settled prompt", |terminal| {
+                let taken = terminal.editing() || terminal.phase() == Some(Phase::Running);
+                taken && !terminal.holds_keys()
+            });
         }
         let mut terminal = self.console.terminal.lock();
         let for_program = !terminal.editing();

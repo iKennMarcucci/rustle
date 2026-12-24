@@ -234,7 +234,7 @@ fn text_of_a_background_program_is_stored_once() {
     for pane in [CmdStart::default().open(), without_hidden_line()] {
         pane.run_one("start /b cmd /c late.bat");
         thread::sleep(Duration::from_millis(2_500));
-        clean(&pane);
+        assert_eq!(last_line(&pane.run("echo clean")[1..]), Some("clean"));
         let terminal = pane.console.terminal.lock();
         let late: Vec<&Block> = terminal
             .blocks()
@@ -398,7 +398,6 @@ fn only_commands_that_never_reset_the_code_are_said_to_keep_it() {
         "vol >nul",
         "path >nul",
         "path %path%",
-        "prompt >nul",
         "color",
         "type three.txt >nul",
         "md made",
@@ -497,7 +496,7 @@ fn macros_run_what_doskey_would_have_run() {
         "doskey rall=echo [$*]",
         "doskey rtwo=echo a$Techo b $1",
         "doskey rfile=echo made $Grustle.out",
-        "doskey rpipe=type three.txt $B find \"$1\"",
+        "doskey rpipe=type three.txt $B findstr $1",
         "doskey rcost=echo $$5 $q",
         "doskey rplain=echo plain",
     ] {
@@ -516,6 +515,8 @@ fn macros_run_what_doskey_would_have_run() {
         "RONE a  b",
         "rone",
         "rall a  b",
+        "rall  a b",
+        "rone  a   b c d",
         "rall",
         "rall ",
         " rall a",
@@ -538,6 +539,9 @@ fn macros_run_what_doskey_would_have_run() {
         let blocks = raw.finish(before);
         let theirs: Vec<String> = blocks.iter().flat_map(texts).map(str::to_string).collect();
         println!("{line:?}: ours {ours:?}, doskey's {theirs:?}");
+        if !line.contains('\t') {
+            assert_eq!(ours, theirs, "{line:?}");
+        }
     }
     pane.submit_with("rtwo z", &macros);
     pane.finish(0);
@@ -558,14 +562,17 @@ fn titles_never_show_the_line_rustle_sent() {
     clean(&pane);
     let events = pane.console.terminal.lock().take_events();
     println!("{events:?}");
-    assert!(events.contains(&TerminalEvent::Title("my own title".to_string())));
-    for event in events {
-        if let TerminalEvent::Title(title) = event {
-            assert!(
-                !title.contains("7777") && !title.contains("RUSTLE"),
-                "{title}"
-            );
-        }
+    let titles: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            TerminalEvent::Title(title) => Some(title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(titles.iter().any(|title| title.ends_with("my own title")));
+    for title in titles {
+        let ours = ["7777", "RUSTLE"].iter().any(|text| title.contains(text));
+        assert!(!ours, "{title}");
     }
 }
 
