@@ -16,12 +16,15 @@ use windows::core::HSTRING;
 use crate::conpty::system_tool;
 use crate::util::{XResult, io_context, output};
 
-const MACHINE_KEYS: [&str; 9] = [
+const MACHINE_KEYS: [&str; 12] = [
     r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
     r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
     r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
     r"HKLM\SOFTWARE\Microsoft\PowerShell",
-    r"HKLM\SOFTWARE\Microsoft\Windows Defender",
+    r"HKLM\SOFTWARE\Microsoft\Windows Defender\Features",
+    r"HKLM\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection",
+    r"HKLM\SOFTWARE\Microsoft\Windows Defender\Spynet",
+    r"HKLM\SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard",
     r"HKLM\SOFTWARE\Policies",
     r"HKLM\SOFTWARE\Classes\Directory",
     r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
@@ -32,7 +35,7 @@ const OWN_KEYS: [&str; 3] = [
     r"HKCU\Software\Classes\Directory",
     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall",
 ];
-const NOISE: [&str; 26] = [
+const NOISE: [&str; 24] = [
     r"file ~\NTUSER.DAT",
     r"file ~\ntuser.",
     r"file ~\AppData\Local\Microsoft\",
@@ -57,8 +60,6 @@ const NOISE: [&str; 26] = [
     r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\",
     r"registry HKEY_CURRENT_USER\Software\Microsoft\SystemCertificates\TrustedPublisher\",
     r"registry HKEY_CURRENT_USER\Software\Microsoft\RestartManager",
-    r"registry HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Scan\Last",
-    r"registry HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Signature Updates\",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
