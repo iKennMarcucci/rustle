@@ -8,20 +8,17 @@ permissions:
   contents: read
 
 jobs:
-  record:
-    name: record what the console host does
+  live:
+    name: change sizes of the release program
     runs-on: windows-2025
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        seed: [100000, 200000]
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
     env:
-      RUSTLE_CASES: 150
-      RUSTLE_SEED: ${{ matrix.seed }}
+      RUSTLE_BUILD_VERSION: 0.6.0-dev.${{ github.run_number }}
+      CARGO_PROFILE_RELEASE_STRIP: none
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -29,14 +26,19 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo xtask fetch-conpty
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+      - run: cargo xtask package-windows
       - run: |
-          mkdir -p "$PWD/target/recordings"
-          export RUSTLE_RECORDINGS="$(cygpath -w "$PWD/target/recordings")"
-          cargo test --locked -p rustle-pty --test screens -- --ignored --nocapture --exact record_changes_of_size
+          mkdir -p target/live/program
+          powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/live/program"
+          suite() { echo "== $1"; target/debug/xtask.exe pc "$@" || failed="$failed $1"; }
+          program=target/live/program/rustle.exe
+          suite resize "$program" target/live/pictures
+          suite panes "$program" target/live/pictures
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
-          name: recordings-${{ matrix.seed }}
-          path: target/recordings
+          name: sizes-live
+          path: target/live/pictures
           retention-days: 3
