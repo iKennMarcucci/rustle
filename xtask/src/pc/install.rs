@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{Secret, SecretId};
-use rustle_windows::{SecretVault, TEST_COPY_NAME};
+use rustle_windows::{Folder, SecretVault, TEST_COPY_NAME, known_folder};
 
 use super::desktop::{Desktop, Shown, capture, wait_for};
 use super::hands::ask_to_close;
@@ -31,6 +31,7 @@ use user_path::Kind;
 pub const USAGE: &str = "  install cycle <setup.exe> <folder> <en|es>   installs, opens, updates and removes it silently and compares this PC before and after
 these parts of `install` only run on a CI runner, like every use of the real installer:
   install everything <setup.exe> <folder> <en|es>  removes it with its data, saved passwords included
+  install move-desktop                             keeps this user's desktop in another folder from now on, as OneDrive does
   install path <setup.exe> <folder>                adds itself to many kinds of PATH and leaves them as they were
   install versions <setup.exe> <folder>            refuses to replace a newer version
   install pages <setup.exe> <folder> <en|es>       walks through every page and question with pictures
@@ -61,6 +62,9 @@ const STANDARD_PARENTS: [&str; 2] = [
     r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\",
     r"folder ~\.config",
 ];
+const MOVED_DESKTOP: &str = r"OneDrive - Compañía\Escritorio";
+const FOLDERS_KEY: &str =
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
 const VERB_PLACE: &str = r"registry HKEY_CURRENT_USER\Software\Classes\Directory\";
 const PATH_PLACE: &str = r"registry HKEY_CURRENT_USER\Environment\Path";
 
@@ -84,6 +88,7 @@ pub fn run(args: &[&str]) -> XResult<()> {
         ["everything", setup, folder, language] => {
             everything(Path::new(setup), Path::new(folder), language)
         }
+        ["move-desktop"] => move_desktop(),
         ["path", setup, folder] => paths(Path::new(setup), Path::new(folder)),
         ["versions", setup, folder] => versions(Path::new(setup), Path::new(folder)),
         ["pages", setup, folder, language] => pages(Path::new(setup), Path::new(folder), language),
@@ -290,9 +295,8 @@ fn cycle(setup: &Path, folder: &Path, language: &str) -> XResult<()> {
             "the update changed {touched:?} and kept the choices {chosen:?}"
         ));
     }
-    let link = format!(r"file ~\Desktop\{}.lnk", product.name);
-    if updated.get(&link).is_none() {
-        return Err("the update removed the desktop icon".to_string());
+    if let Some(gone) = product.icons().iter().find(|icon| !icon.exists()) {
+        return Err(format!("the update removed {}", gone.display()));
     }
     check_files(&product)?;
     check_shortcut(&product)?;
@@ -315,6 +319,35 @@ fn cycle(setup: &Path, folder: &Path, language: &str) -> XResult<()> {
     }
     println!("install: the removal left only the data of the program");
     Ok(())
+}
+
+/// Moves this user's desktop to another folder, as OneDrive and company policies do.
+///
+/// # Errors
+/// Returns an error outside a CI runner, or when Windows does not take the new place.
+fn move_desktop() -> XResult<()> {
+    only_on_a_runner()?;
+    let place = known_folder(Folder::Profile)
+        .ok_or("the user's folder is unknown")?
+        .join(MOVED_DESKTOP);
+    fs::create_dir_all(&place).map_err(io_context("create the new desktop"))?;
+    let value = format!(r"%USERPROFILE%\{MOVED_DESKTOP}");
+    let kind = ["/v", "Desktop", "/t", "REG_EXPAND_SZ", "/d", &value, "/f"];
+    output(
+        Command::new(system_tool("reg.exe"))
+            .args(["add", FOLDERS_KEY])
+            .args(kind),
+    )?;
+    match known_folder(Folder::Desktop) {
+        Some(desktop) if desktop == place => {
+            println!(
+                "install: the desktop of this user is now {}",
+                desktop.display()
+            );
+            Ok(())
+        }
+        desktop => Err(format!("the desktop is still {desktop:?}")),
+    }
 }
 
 /// Tells how much of the user a suite compares.
@@ -392,11 +425,15 @@ fn own_places(product: &Product) -> Vec<String> {
     let key = product
         .entry()
         .replacen("HKCU", "registry HKEY_CURRENT_USER", 1);
+    let home = known_folder(Folder::Profile).unwrap_or_default();
+    let [desktop, menu] = product
+        .icons()
+        .map(|icon| format!("file {}", snapshot::shown(&icon, &home)));
     vec![
         r"folder ~\AppData\Local\Programs".to_string(),
         format!(r"file ~\AppData\Local\Programs\{name}\"),
-        format!(r"file ~\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\{name}.lnk"),
-        format!(r"file ~\Desktop\{name}.lnk"),
+        menu,
+        desktop,
         format!(r"{key}\"),
     ]
 }

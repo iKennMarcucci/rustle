@@ -221,6 +221,7 @@ jobs:
           suite everything "$rustle" "$pictures\everything" en
           suite everything "$rustle" "$pictures\everything" es
           suite cycle "$rustle" "$pictures\cycle" en
+          suite move-desktop
           suite cycle "$rustle" "$pictures\cycle" es
           suite cycle "$test_copy" "$pictures\test-copy" en
           suite path "$rustle" "$pictures\path"

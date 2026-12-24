@@ -154,7 +154,7 @@ impl Drop for Wizard<'_> {
     }
 }
 
-/// Installs with every choice ticked, page by page, and lets the last page open Rustle.
+/// Installs with some choices ticked, page by page, and lets the last page open Rustle.
 ///
 /// # Arguments
 /// * `product` - What to install.

@@ -6,8 +6,8 @@ use std::ptr;
 use rustle_core::dirs::{AppDirs, CONFIG_DIR};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramFiles,
-    FOLDERID_System, SHGetKnownFolderPath,
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_LocalAppData, FOLDERID_Profile,
+    FOLDERID_ProgramFiles, FOLDERID_Programs, FOLDERID_System, SHGetKnownFolderPath,
 };
 
 use crate::edition::{TEST_COPY, TEST_COPY_NAME};
@@ -21,6 +21,8 @@ pub enum Folder {
     Profile,
     LocalData,
     Documents,
+    Desktop,
+    StartMenu,
     Programs,
     System,
 }
@@ -72,6 +74,8 @@ pub fn known_folder(folder: Folder) -> Option<PathBuf> {
         Folder::Profile => &FOLDERID_Profile,
         Folder::LocalData => &FOLDERID_LocalAppData,
         Folder::Documents => &FOLDERID_Documents,
+        Folder::Desktop => &FOLDERID_Desktop,
+        Folder::StartMenu => &FOLDERID_Programs,
         Folder::Programs => &FOLDERID_ProgramFiles,
         Folder::System => &FOLDERID_System,
     };
@@ -102,6 +106,9 @@ mod tests {
             );
         }
         assert!(known_folder(Folder::Documents).is_some());
+        assert!(known_folder(Folder::Desktop).is_some());
+        let menu = known_folder(Folder::StartMenu).unwrap();
+        assert!(menu.ends_with(r"Start Menu\Programs"), "{menu:?}");
         assert!(
             known_folder(Folder::System)
                 .unwrap()

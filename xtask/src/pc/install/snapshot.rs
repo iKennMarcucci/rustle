@@ -1,3 +1,5 @@
+#![allow(unsafe_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -5,6 +7,11 @@ use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 use rustle_windows::{Folder, known_folder};
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW,
+};
+use windows::core::HSTRING;
 
 use crate::conpty::system_tool;
 use crate::util::{XResult, io_context, output};
@@ -25,7 +32,7 @@ const OWN_KEYS: [&str; 3] = [
     r"HKCU\Software\Classes\Directory",
     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall",
 ];
-const NOISE: [&str; 25] = [
+const NOISE: [&str; 24] = [
     r"file ~\NTUSER.DAT",
     r"file ~\ntuser.",
     r"file ~\AppData\Local\Microsoft\",
@@ -50,7 +57,6 @@ const NOISE: [&str; 25] = [
     r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\",
     r"registry HKEY_CURRENT_USER\Software\Microsoft\SystemCertificates\TrustedPublisher\",
     r"registry HKEY_CURRENT_USER\Software\Microsoft\RestartManager",
-    r"registry HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +81,7 @@ impl Snapshot {
     /// Returns an error when the registry or the tasks cannot be read.
     pub fn take(scope: Scope) -> XResult<Self> {
         let folder = |folder| known_folder(folder).ok_or("a folder of this user is unknown");
-        let (home, local) = (folder(Folder::Profile)?, folder(Folder::LocalData)?);
+        let home = folder(Folder::Profile)?;
         let mut found = BTreeMap::new();
         let roots = match scope {
             Scope::WholeUser => vec![
@@ -84,9 +90,9 @@ impl Snapshot {
                 PathBuf::from(r"C:\Users\Public\Desktop"),
             ],
             Scope::RustlePlaces => vec![
-                local.join("Programs"),
-                home.join(r"AppData\Roaming\Microsoft\Windows\Start Menu"),
-                home.join("Desktop"),
+                folder(Folder::LocalData)?.join("Programs"),
+                folder(Folder::StartMenu)?,
+                folder(Folder::Desktop)?,
             ],
         };
         for root in &roots {
@@ -96,11 +102,15 @@ impl Snapshot {
             Scope::WholeUser => ["HKCU"].into_iter().chain(MACHINE_KEYS).collect(),
             Scope::RustlePlaces => OWN_KEYS.to_vec(),
         };
+        let mut counts = Vec::new();
         for key in keys {
-            for (place, value) in registry(key)? {
+            let values = registry(key)?;
+            counts.push(format!("{} in {key}", values.len()));
+            for (place, value) in values {
                 found.insert(format!("registry {place}"), value);
             }
         }
+        println!("registry entries read: {}", counts.join(", "));
         if scope == Scope::WholeUser {
             let tasks = output(
                 Command::new(system_tool("schtasks.exe")).args(["/Query", "/FO", "CSV", "/NH"]),
@@ -153,10 +163,7 @@ fn list(folder: &Path, home: &Path, found: &mut BTreeMap<String, String>) {
         let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
-        let shown = path.strip_prefix(home).map_or_else(
-            |_| path.display().to_string(),
-            |inside| format!(r"~\{}", inside.display()),
-        );
+        let shown = shown(&path, home);
         if metadata.is_dir() {
             found.insert(format!("folder {shown}"), String::new());
             list(&path, home, found);
@@ -174,6 +181,21 @@ fn list(folder: &Path, home: &Path, found: &mut BTreeMap<String, String>) {
     }
 }
 
+/// Writes a path as the list does.
+///
+/// # Arguments
+/// * `path` - The path.
+/// * `home` - The user's folder.
+///
+/// # Returns
+/// The path with the user's folder as `~`, or whole when it is outside.
+pub fn shown(path: &Path, home: &Path) -> String {
+    path.strip_prefix(home).map_or_else(
+        |_| path.display().to_string(),
+        |inside| format!(r"~\{}", inside.display()),
+    )
+}
+
 /// Reads a registry key and everything under it.
 ///
 /// # Arguments
@@ -183,8 +205,11 @@ fn list(folder: &Path, home: &Path, found: &mut BTreeMap<String, String>) {
 /// Every key, ending in `\`, and value by its full name, with its type and data as `reg export` writes them; nothing for a missing key.
 ///
 /// # Errors
-/// Returns an error when the export cannot be read.
+/// Returns an error when the key is there and cannot be read whole.
 pub fn registry(key: &str) -> XResult<BTreeMap<String, String>> {
+    if is_missing(key) {
+        return Ok(BTreeMap::new());
+    }
     let file = std::env::temp_dir().join(format!("rustle-registry-{}.reg", std::process::id()));
     let exported = Command::new(system_tool("reg.exe"))
         .args(["export", key])
@@ -192,8 +217,9 @@ pub fn registry(key: &str) -> XResult<BTreeMap<String, String>> {
         .arg("/y")
         .output()
         .map_err(io_context("start reg.exe"))?;
-    if !exported.status.success() {
-        return Ok(BTreeMap::new());
+    if !exported.status.success() || !exported.stderr.is_empty() {
+        let said = String::from_utf8_lossy(&exported.stderr);
+        return Err(format!("could not read {key}: {}", said.trim()));
     }
     let bytes = fs::read(&file).map_err(io_context("read the registry export"))?;
     let _ = fs::remove_file(&file);
@@ -204,6 +230,28 @@ pub fn registry(key: &str) -> XResult<BTreeMap<String, String>> {
         .map(|pair| u16::from_le_bytes(*pair))
         .collect();
     Ok(parse(&String::from_utf16_lossy(&units)))
+}
+
+/// Tells whether a registry key does not exist, which is not the same as being refused.
+///
+/// # Arguments
+/// * `key` - The key, starting with `HKCU` or `HKLM`.
+///
+/// # Returns
+/// True only when Windows says that there is none.
+fn is_missing(key: &str) -> bool {
+    let (hive, path) = key.split_once('\\').unwrap_or((key, ""));
+    let hive = if hive == "HKLM" {
+        HKEY_LOCAL_MACHINE
+    } else {
+        HKEY_CURRENT_USER
+    };
+    let mut opened = HKEY::default();
+    let status = unsafe { RegOpenKeyExW(hive, &HSTRING::from(path), None, KEY_READ, &mut opened) };
+    if status.is_ok() {
+        let _ = unsafe { RegCloseKey(opened) };
+    }
+    status == ERROR_FILE_NOT_FOUND
 }
 
 /// Reads the text of a registry export.
@@ -289,6 +337,18 @@ mod tests {
         assert_eq!(get(r"Empty\").unwrap(), "");
         assert_eq!(get(r"Empty\@").unwrap(), "\"\"");
         assert_eq!(found.len(), 6);
+    }
+
+    #[test]
+    fn a_missing_key_is_empty_and_a_refused_one_is_an_error() {
+        assert!(
+            registry(r"HKCU\Software\NoSuchKey-Rustle")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!registry(r"HKCU\Environment").unwrap().is_empty());
+        let refused = registry(r"HKLM\SECURITY").unwrap_err();
+        assert!(refused.contains(r"HKLM\SECURITY"), "{refused}");
     }
 
     #[test]

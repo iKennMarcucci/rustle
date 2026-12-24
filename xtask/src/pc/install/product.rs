@@ -115,6 +115,18 @@ impl Product {
         [own, settings.join(CONFIG_DIR).components().collect()]
     }
 
+    /// Names its icons.
+    ///
+    /// # Returns
+    /// The one on the desktop and the one in the Start menu, wherever Windows keeps those folders.
+    pub fn icons(&self) -> [PathBuf; 2] {
+        [Folder::Desktop, Folder::StartMenu].map(|folder| {
+            known_folder(folder)
+                .unwrap_or_default()
+                .join(format!("{}.lnk", self.name))
+        })
+    }
+
     /// Names its entry in the list of installed apps.
     ///
     /// # Returns
