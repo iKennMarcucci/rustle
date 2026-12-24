@@ -10,7 +10,7 @@ use crate::pc::png;
 use crate::pc::processes::family;
 use crate::util::{XResult, io_context};
 
-const PAGE: Duration = Duration::from_secs(30);
+const PAGE: Duration = Duration::from_secs(90);
 const YES: [&str; 2] = ["Yes", "Sí"];
 const NO: [&str; 2] = ["No", "&No"];
 const OK: [&str; 2] = ["OK", "Aceptar"];
