@@ -1594,12 +1594,7 @@ where
                 capslock: current_capslock(),
             }))
         }
-        // A character that was sent without a key goes to the input handler of the last frame, like any other.
-        // GPUI draws a window that changed before it handles a key event, so that this is the focused one: tell it.
-        VK_PACKET => Some(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-            modifiers,
-            capslock: current_capslock(),
-        })),
+        VK_PACKET => None,
         VK_CAPITAL => {
             let capslock = current_capslock();
             if state
