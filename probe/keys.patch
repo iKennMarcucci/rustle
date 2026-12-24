@@ -1,0 +1,57 @@
+diff --git a/spikes/shells/rustle.bash b/spikes/shells/rustle.bash
+index 207066e..36b5f3c 100644
+--- a/spikes/shells/rustle.bash
++++ b/spikes/shells/rustle.bash
+@@ -236,6 +236,7 @@ __rustle_ready" ;;
+     builtin bind -m vi-command '"\e[5998~": "i\e[5998~"'
+     for map in emacs vi-insert vi-command; do
+       builtin bind -m "$map" -x '"\C-x\C-]": __rustle_aliases_sync submit "$_"'
++      builtin bind -m "$map" -x '"\e[5996~": __rustle_aliases_sync submit "$_"'
+     done
+   }
+ 
+diff --git a/spikes/src/resize.rs b/spikes/src/resize.rs
+index cf0cacd..dbcf1fd 100644
+--- a/spikes/src/resize.rs
++++ b/spikes/src/resize.rs
+@@ -231,6 +231,12 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
+         group.0 += 1;
+         let Some(problem) = problem else {
+             times.push(begun.elapsed());
++            if number < 6 {
++                report.note(&format!("round {number} worked"), &format!("{round:?}"));
++                for line in timeline(&pane) {
++                    report.note("  ", &line);
++                }
++            }
+             spared += usize::from(lost_a_key(&pane));
+             continue;
+         };
+@@ -646,7 +652,8 @@ impl<'a> Bench<'a> {
+ /// # Returns
+ /// True when one is in the output since the round began.
+ fn lost_a_key(pane: &Pane) -> bool {
+-    visible(&pane.record).contains("5998~")
++    let seen = visible(&pane.record);
++    seen.contains("5998~") || seen.contains("5996~")
+ }
+ 
+ /// Writes a line whose result does not appear in it.
+diff --git a/spikes/src/shells.rs b/spikes/src/shells.rs
+index fd46e46..9cca7f0 100644
+--- a/spikes/src/shells.rs
++++ b/spikes/src/shells.rs
+@@ -223,7 +223,12 @@ pub fn deliver(shell: Family, text: &str, run_file: &Path) -> std::io::Result<Ve
+                 let path = run_file.display().to_string().replace('\\', "/");
+                 format!("__rustle_run '{path}'")
+             };
+-            Ok([BASH_SYNC, BASH_KILL_LINE, body.as_bytes(), b"\r"].concat())
++            Ok(match std::env::var("PROBE_KEYS").as_deref() {
++                Ok("escape") => [b"\x1b[5996~", BASH_KILL_LINE, body.as_bytes(), b"\r"].concat(),
++                Ok("none") => [body.as_bytes(), b"\r"].concat(),
++                Ok("kill") => [BASH_KILL_LINE, body.as_bytes(), b"\r"].concat(),
++                _ => [BASH_SYNC, BASH_KILL_LINE, body.as_bytes(), b"\r"].concat(),
++            })
+         }
+         Family::Cmd => Ok(cmd_line(&format!("%RUSTLE_C%{text}"))),
+     }

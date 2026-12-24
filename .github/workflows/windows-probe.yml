@@ -1,0 +1,129 @@
+name: Windows probe
+
+on:
+  push:
+    branches: [feature/windows-spikes]
+    paths: ["probe/**", ".github/workflows/windows-probe.yml"]
+
+concurrency:
+  group: probe-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: spikes
+        shell: pwsh
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: git apply ../probe/keys.patch
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: spikes
+      - run: cargo build --release --no-default-features --locked
+      - name: Download the console hosts and check their hashes
+        run: |
+          $packages = @(
+            @{ version = '1.25.261221001'
+               sha256 = '96fed34fb8bc8b48eca8b092ca5a11ea39235938ad92827490a108877dcff237'
+               url = 'https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.Windows.Console.ConPTY.1.25.261221001.nupkg' }
+          )
+          foreach ($package in $packages) {
+            $file = "$env:RUNNER_TEMP\$($package.version).zip"
+            Invoke-WebRequest $package.url -OutFile $file
+            $sha256 = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            "$($package.version)  $((Get-Item $file).Length) bytes  sha256 $sha256"
+            if ($sha256 -ne $package.sha256) { throw 'wrong hash' }
+            $all = "$env:RUNNER_TEMP\$($package.version)"
+            Expand-Archive $file $all
+            $folder = New-Item -ItemType Directory "target/release/conpty/$($package.version)"
+            Get-ChildItem $all -Recurse -Include conpty.dll, OpenConsole.exe |
+              Where-Object FullName -Match '[\\-]x64\\' |
+              ForEach-Object { Copy-Item $_ $folder }
+            Get-ChildItem $folder | ForEach-Object {
+              $signature = Get-AuthenticodeSignature $_
+              "  $($_.Name)  $($_.Length) bytes  version $($_.VersionInfo.FileVersion)  sha256 $((Get-FileHash $_).Hash.ToLower())"
+              "    signature $($signature.Status)  $($signature.SignerCertificate.Subject)"
+            }
+            $names = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$folder\conpty.dll"))
+            "  names ConptyCreatePseudoConsole: $($names.Contains('ConptyCreatePseudoConsole'))"
+            "  names ConptyDuplicateHostProcessHandle: $($names.Contains('ConptyDuplicateHostProcessHandle'))"
+          }
+      - name: Private escape sequence first, load 0
+        if: always()
+        continue-on-error: true
+        env:
+          PROBE_KEYS: escape
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 0 --repair no --count 400 --seconds 240
+          exit $LASTEXITCODE
+      - name: Private escape sequence first, load 3
+        if: always()
+        continue-on-error: true
+        env:
+          PROBE_KEYS: escape
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 3 --repair no --count 400 --seconds 240
+          exit $LASTEXITCODE
+      - name: Ctrl+X Ctrl+] first, load 0
+        if: always()
+        continue-on-error: true
+        env:
+          PROBE_KEYS: control
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 0 --repair no --count 400 --seconds 240
+          exit $LASTEXITCODE
+      - name: Ctrl+X Ctrl+] first, load 3
+        if: always()
+        continue-on-error: true
+        env:
+          PROBE_KEYS: control
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 3 --repair no --count 400 --seconds 240
+          exit $LASTEXITCODE
+      - name: No key first, load 0
+        if: always()
+        continue-on-error: true
+        env:
+          PROBE_KEYS: none
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 0 --repair no --count 400 --seconds 240
+          exit $LASTEXITCODE
+      - name: No key first, load 3
+        if: always()
+        continue-on-error: true
+        env:
+          PROBE_KEYS: none
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 3 --repair no --count 400 --seconds 240
+          exit $LASTEXITCODE
+      - name: Kill line first, load 0
+        if: always()
+        continue-on-error: true
+        env:
+          PROBE_KEYS: kill
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 0 --repair no --count 400 --seconds 240
+          exit $LASTEXITCODE
+      - name: Kill line first, load 3
+        if: always()
+        continue-on-error: true
+        env:
+          PROBE_KEYS: kill
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 3 --repair no --count 400 --seconds 240
+          exit $LASTEXITCODE
