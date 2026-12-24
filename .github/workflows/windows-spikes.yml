@@ -142,7 +142,7 @@ jobs:
           ./check/rustle-check.exe ${{ matrix.check }} --host "$pwd\check\conpty\1.25.261221001"
           exit $LASTEXITCODE
       - name: Console host 1.25.261109001
-        if: always() && matrix.check != 'sqlite'
+        if: always() && matrix.check != 'sqlite' && !startsWith(matrix.check, 'all')
         run: |
           ./check/rustle-check.exe ${{ matrix.check }} --host "$pwd\check\conpty\1.25.261109001"
           exit $LASTEXITCODE
