@@ -380,7 +380,7 @@ fn the_longest_line_that_is_sent_runs_and_a_longer_one_would_not() {
 }
 
 #[test]
-fn only_commands_that_never_reset_the_code_are_said_to_keep_it() {
+fn commands_that_never_reset_the_code_are_the_ones_said_to_keep_it() {
     let pane = CmdStart::default().open();
     let mut wrong = Vec::new();
     for text in [
@@ -440,7 +440,7 @@ fn only_commands_that_never_reset_the_code_are_said_to_keep_it() {
         let code = texts(&pane.run_one("echo %errorlevel%")).join("");
         let keeps = code == "7";
         println!("{text}: {code}, said to keep it: {}", submission.keeps_code);
-        if submission.keeps_code && !keeps {
+        if submission.keeps_code != keeps {
             wrong.push(text);
         }
     }

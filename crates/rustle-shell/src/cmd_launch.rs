@@ -22,7 +22,7 @@ const PROMPT_COMMAND: &str = "prompt";
 const ECHO_COMMAND: &str = "echo";
 const OFF: &str = "off";
 const KEEPS_CODE: &[&str] = &[
-    "assoc", "break", "cls", "echo", "endlocal", "ftype", "path", "pause", "popd", "rd", "rem",
+    "assoc", "break", "cls", "echo", "endlocal", "ftype", "goto", "path", "pause", "popd", "rd", "rem",
     "rmdir", "set", "setlocal", "shift", "start", "title",
 ];
 
@@ -461,6 +461,7 @@ mod tests {
             ("echo a && dir", false, false),
             ("ECHO a", false, true),
             ("if exist a del a", false, true),
+            ("goto x", false, true),
             ("dir & if 1==2 dir", false, true),
             ("FOR %i in (none*) do del %i", false, true),
         ] {
