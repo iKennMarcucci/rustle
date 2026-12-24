@@ -222,7 +222,7 @@ if ($env:RUSTLE_NONCE) {
   }
 
   function Global:Clear-Host {
-    __Rustle-Send (__Rustle-Mark 'L' '')
+    __Rustle-Send ((__Rustle-Mark 'L' '') + $Global:__Rustle.Clear)
     & $Global:__Rustle.Cls
   }
 

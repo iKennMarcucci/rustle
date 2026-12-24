@@ -21,7 +21,9 @@ const NO_READLINE: &str = "Remove-Module PSReadLine";
 const ESCAPE: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 const INTERRUPTED: i32 = -1_073_741_510;
 const SUBMISSIONS: usize = 60;
-const STARTS: usize = 5;
+const STARTS: usize = 9;
+const ADDED_AT_MOST: Duration = Duration::from_millis(150);
+const RUNNER_NOISE: Duration = Duration::from_millis(50);
 
 fn both(check: impl Fn(Edition) + Sync) {
     thread::scope(|scope| {
@@ -139,8 +141,11 @@ fn a_submission_runs_once_and_starts_its_block_at_once() {
 #[test]
 fn the_integration_adds_little_to_the_first_prompt() {
     for edition in Edition::BOTH {
+        let mut integrated = Start::new(edition);
+        integrated.own_history = false;
         let mut plain = Start::new(edition);
-        plain.scripts = Some(std::env::temp_dir().join("rustle-no-scripts"));
+        plain.own_history = false;
+        plain.integrated = false;
         let mut times = [Vec::new(), Vec::new()];
         for _ in 0..STARTS {
             let begun = Instant::now();
@@ -152,15 +157,20 @@ fn the_integration_adds_little_to_the_first_prompt() {
             });
             times[0].push(begun.elapsed());
             let begun = Instant::now();
-            Start::new(edition).open();
+            integrated.open();
             times[1].push(begun.elapsed());
         }
         let [plain, integrated] = times.map(|mut times| {
             times.sort_unstable();
             times[STARTS / 2]
         });
-        println!("{edition:?}: first prompt {integrated:?}, without the integration {plain:?}");
-        assert!(integrated < plain + Duration::from_millis(300));
+        let measured =
+            format!("{edition:?}: first prompt {integrated:?}, of the bare shell {plain:?}");
+        println!("{measured}");
+        assert!(
+            integrated <= plain + ADDED_AT_MOST + RUNNER_NOISE,
+            "{measured}"
+        );
     }
 }
 
@@ -429,6 +439,83 @@ fn cls_clears_the_blocks_and_both_screens() {
             assert!(pane.screen().iter().all(String::is_empty));
             pane.gives("[Console]::CursorTop", &["0"], 0);
         }
+    });
+}
+
+#[test]
+fn a_command_that_clears_and_goes_on_keeps_what_it_printed_since() {
+    both(|edition| {
+        let mut start = Start::new(edition);
+        let env = [("PSExecutionPolicyPreference", "RemoteSigned")];
+        start.env = &env;
+        let pane = start.open();
+        let script = pane.scratch.join("build.ps1");
+        let lines = "Clear-Host\r\n'building'\r\n'FAILED: 3 errors'\r\nexit 3\r\n";
+        std::fs::write(&script, lines).unwrap();
+        let run_script = format!("& {}", quoted(&script));
+        for (text, lines, code) in [
+            ("'a'; cls; 'b'; [Console]::CursorTop", &["b", "1"][..], 0),
+            (&run_script, &["building", "FAILED: 3 errors"], 3),
+            ("1..200; cls; cmd /c exit 4", &[], 4),
+            ("cls; Get-Item nofile -ErrorAction Ignore", &[], 1),
+        ] {
+            pane.run("'before'");
+            pane.submit(text);
+            pane.wait("the only block", |terminal| {
+                let last = terminal.blocks().last();
+                terminal.editing() && last.is_some_and(|block| block.info.command == text)
+            });
+            assert_eq!(pane.count(), 1, "{text} {}", pane.shown());
+            let block = pane.terminal.lock().blocks()[0].clone();
+            assert_eq!(texts(&block), lines, "{edition:?} {text}");
+            assert_eq!(block.info.exit, Some(code), "{edition:?} {text}");
+        }
+    });
+}
+
+#[test]
+fn text_of_another_program_before_a_command_starts_is_kept() {
+    both(|edition| {
+        let pane = Start::new(edition).open();
+        pane.run("$job = Start-Process cmd -ArgumentList '/c ping -n 3 127.0.0.1 >nul & echo JOB FAILED' -NoNewWindow -PassThru");
+        let before = pane.count();
+        pane.prepare("'next'");
+        pane.wait("the other program's text", |terminal| {
+            terminal
+                .live_lines()
+                .iter()
+                .any(|line| line == "JOB FAILED")
+        });
+        pane.take();
+        pane.wait("both blocks", |terminal| {
+            terminal.editing() && terminal.blocks().len() == before + 2
+        });
+        let blocks = pane.terminal.lock().blocks()[before..].to_vec();
+        assert_eq!(blocks[0].info.kind, BlockKind::Background);
+        assert_eq!(texts(&blocks[0]), ["JOB FAILED"], "{edition:?}");
+        assert_eq!(texts(&blocks[1]), ["next"], "{edition:?}");
+    });
+}
+
+#[test]
+fn a_start_that_refuses_the_script_keeps_all_it_printed() {
+    let before = "1..60 | ForEach-Object { \"loading $_\" }; Start-Sleep 2; $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'";
+    both(|edition| {
+        let pane = Start::before(edition, before).launch();
+        pane.wait("the text of the start", |terminal| {
+            terminal
+                .live_lines()
+                .iter()
+                .any(|line| line == "loading 60")
+        });
+        pane.resize((100, 45));
+        pane.wait("the usual prompt", |terminal| {
+            let last = terminal.live_lines();
+            terminal.phase().is_none() && last.last().is_some_and(|line| line.starts_with("PS "))
+        });
+        let shown = pane.terminal.lock().live_lines();
+        let wanted: Vec<String> = (1..=60).map(|number| format!("loading {number}")).collect();
+        assert_eq!(shown[..60], wanted, "{edition:?}");
     });
 }
 

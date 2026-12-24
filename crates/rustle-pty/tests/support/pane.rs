@@ -34,6 +34,8 @@ pub struct Start<'a> {
     pub folder: PathBuf,
     pub scripts: Option<PathBuf>,
     pub profile: bool,
+    pub own_history: bool,
+    pub integrated: bool,
     pub size: (u16, u16),
 }
 
@@ -68,6 +70,8 @@ impl<'a> Start<'a> {
             folder: std::env::temp_dir(),
             scripts: None,
             profile: false,
+            own_history: true,
+            integrated: true,
             size: (100, 30),
         }
     }
@@ -102,23 +106,29 @@ impl<'a> Start<'a> {
         if !self.profile {
             args.push("-NoProfile".to_string());
         }
-        args.push("-Command".to_string());
-        args.push(format!(
-            "if (Get-Module PSReadLine) {{ Set-PSReadLineOption -HistorySavePath '{}' }}; {}",
-            history.display(),
-            self.before
-        ));
+        if self.own_history {
+            args.push("-Command".to_string());
+            args.push(format!(
+                "if (Get-Module PSReadLine) {{ Set-PSReadLineOption -HistorySavePath '{}' }}; {}",
+                history.display(),
+                self.before
+            ));
+        }
         let program = self.edition.program();
-        let launch = launch(LaunchRequest {
-            program: &program,
-            args: &args,
-            integration_dir: self.scripts.as_deref().unwrap_or(&scratch),
-            nonce: NONCE,
-            inherited_zdotdir: None,
-            aliases: None,
-            run_file: Some(&run_file),
-        });
-        let mut env = launch.env;
+        let mut env = Vec::new();
+        if self.integrated {
+            let launch = launch(LaunchRequest {
+                program: &program,
+                args: &args,
+                integration_dir: self.scripts.as_deref().unwrap_or(&scratch),
+                nonce: NONCE,
+                inherited_zdotdir: None,
+                aliases: None,
+                run_file: Some(&run_file),
+            });
+            args = launch.args;
+            env = launch.env;
+        }
         env.extend(
             self.env
                 .iter()
@@ -129,7 +139,7 @@ impl<'a> Start<'a> {
             purpose: Purpose::Pane,
             program,
             argv0: None,
-            args: launch.args,
+            args,
             cwd: self.folder.clone(),
             env,
             env_remove: vec!["PSModulePath".to_string()],
@@ -220,6 +230,11 @@ impl Pane {
     }
 
     pub fn submit(&self, text: &str) {
+        self.prepare(text);
+        self.take();
+    }
+
+    pub fn prepare(&self, text: &str) {
         let Delivery::File(body) = deliver(text, ShellKind::PowerShell) else {
             panic!("PowerShell takes its text from a file");
         };
@@ -229,6 +244,9 @@ impl Pane {
             "not ready for {text:?}: {}",
             self.shown()
         );
+    }
+
+    pub fn take(&self) {
         self.press(&run_file(
             &self.run_file.to_string_lossy(),
             ShellKind::PowerShell,
