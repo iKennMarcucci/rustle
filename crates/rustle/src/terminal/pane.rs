@@ -2020,13 +2020,15 @@ impl TerminalPane {
     /// # Returns
     /// True with text or a block selected.
     fn copyable(&self) -> bool {
+        if self.editor_active() && !self.command.input().selection().is_empty() {
+            return true;
+        }
         let terminal = self.terminal.lock();
-        (self.editor_active() && !self.command.input().selection().is_empty())
-            || if blocks::active(&terminal) {
-                self.view.has_selection() || self.view.selected_block().is_some()
-            } else {
-                terminal.has_selection()
-            }
+        if blocks::active(&terminal) {
+            self.view.has_selection() || self.view.selected_block().is_some()
+        } else {
+            terminal.has_selection()
+        }
     }
 
     /// Copies the selection to the clipboard.
