@@ -1,16 +1,16 @@
 diff --git a/xtask/src/pc/panes.rs b/xtask/src/pc/panes.rs
-index 411a96d..7492a09 100644
+index e5ed819..5fd7001 100644
 --- a/xtask/src/pc/panes.rs
 +++ b/xtask/src/pc/panes.rs
-@@ -12,7 +12,6 @@ use super::front::{keyboard_is_ours, pointer_is_ours};
- use super::hands::{drag, is_in_front, minimize, wheel, write};
+@@ -13,7 +13,6 @@ use super::front::{keyboard_is_ours, pointer_is_ours};
+ use super::hands::{drag, is_in_front, minimize, scale, wheel, write};
  use super::keyboard::{clipboard, stroke};
  use super::live::{Session, label};
 -use super::resize::after_resize;
- use crate::util::XResult;
+ use crate::util::{XResult, io_context};
  
  const LIMIT: Duration = Duration::from_secs(30);
-@@ -88,7 +87,7 @@ fn size(session: &Session<'_>) -> XResult<()> {
+@@ -93,7 +92,7 @@ fn size(session: &Session<'_>) -> XResult<()> {
              in_bash(session, name)
          );
          let proof = session.app.root().join(name);

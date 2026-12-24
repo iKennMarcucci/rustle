@@ -91,6 +91,12 @@ jobs:
           - --shell bash --layer blocks --after program --delay 0 --steps 200 --pause 16
           - --shell bash --layer blocks --after program --delay 0 --steps 15 --pause 120
           - --shell bash --layer program --steps 200 --pause 16
+          - --shell powershell --layer blocks
+          - --shell powershell --layer plain
+          - --shell pwsh --layer blocks
+          - --shell pwsh --layer plain
+          - --shell cmd --layer blocks
+          - --shell cmd --layer plain
     defaults:
       run:
         shell: pwsh
@@ -241,7 +247,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          ref: 85b701711c8b78ed45882d48a4a5b89ffd1ea54f
+          ref: aa426393f59903247ef326f5397739bf18e88fa9
           path: product
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0

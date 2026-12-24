@@ -639,10 +639,11 @@ impl<'a> Bench<'a> {
                 show_stacks(pid);
             }
         }
-        note(
-            "waiting before more events",
-            pane.waiting_input().trim_end(),
-        );
+        let later = pane.waiting_input();
+        note("waiting before more events", later.trim_end());
+        if waiting(&later).is_some_and(|left| Some(left) < waiting(&input)) {
+            return "it was still reading, only slower than the check waits".to_string();
+        }
         pane.repaired = false;
         pane.storm = false;
         let (records, printed) = self.feed_events(pane);
@@ -802,6 +803,19 @@ fn change_sizes(pane: &mut Pane, round: &Round) {
         }
         pane.resize(*size);
     }
+}
+
+/// Counts the events that waited in the console.
+///
+/// # Arguments
+/// * `input` - What the watcher read, which starts with the count.
+///
+/// # Returns
+/// The count, or `None` when it could not be read.
+fn waiting(input: &str) -> Option<usize> {
+    input
+        .split_once(" events")
+        .and_then(|(count, _)| count.trim().parse().ok())
 }
 
 /// Tells whether every key arrived but in another order.
@@ -1020,6 +1034,14 @@ mod tests {
         assert!(swapped(late, "echo r1_"));
         let lost = "me ~$ cho r1_bash: cho: command not foundme ~$ ";
         assert!(!swapped(lost, "echo r1_"));
+    }
+
+    #[test]
+    fn a_shell_that_reads_slowly_is_told_from_a_stuck_one() {
+        assert!(waiting("53 events: emit lines 1 40 45\r") < waiting("63 events: rustle-check"));
+        assert_eq!(waiting("332 events: <size 82x41>"), Some(332));
+        assert_eq!(waiting("0 events: "), Some(0));
+        assert_eq!(waiting(""), None);
     }
 
     #[test]
