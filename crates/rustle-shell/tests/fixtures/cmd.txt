@@ -1662,7 +1662,7 @@
 = foo | ?bar | ?baz
 > for /f %i in ('foo ^& for /f %j in ^(a.txt^) do bar %j') do baz %i
 + K:for O:/f E:%i K:in P:( P:' C:foo P:& K:for O:/f E:%j K:in P:( A:a.txt^ P:) K:do C:bar E:%j P:' P:) K:do C:baz E:%i
-= foo | bar | ?baz
+= foo | bar | baz
 > for /f %i in ('foo (a^)') do baz %i
 + K:for O:/f E:%i K:in P:( P:' C:foo A:(a^) P:' P:) K:do C:baz E:%i
 = foo | ?baz
