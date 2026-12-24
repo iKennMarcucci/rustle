@@ -112,7 +112,7 @@ fn update_with_sessions<'a>(kit: &'a Kit<'_>) -> XResult<Player<'a>> {
     );
     player.picture("6-updated")?;
     player.prove("powershell", "updated")?;
-    let reopened = player.reopen()?;
+    let reopened = player.reopen(2)?;
     if reopened != ["cmd", "powershell"] {
         return Err(format!("the sessions that came back are {reopened:?}"));
     }

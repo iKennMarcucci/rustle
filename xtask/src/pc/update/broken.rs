@@ -1,7 +1,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -122,7 +122,7 @@ fn not_offered(kit: &Kit<'_>, before: &Listing) -> XResult<()> {
     let server = kit.offer("0.5.0", &older, &signature_of(&older))?.serve()?;
     let mut player = kit.play(&server)?;
     thread::sleep(QUIET);
-    if !server.was_asked() || player.shows(player.say(Text::UpdateNow)) {
+    if !server.was_asked() || player.shows(player.say(Text::UpdateNow))? {
         return Err("an older version was offered, or nobody looked for one".to_string());
     }
     player.settings("older-release", Text::CheckNow)?;
@@ -281,13 +281,14 @@ pub fn read_only(copy: &Installed<'_>) -> XResult<()> {
     let may = |change: &[&str]| {
         run(Command::new(system_tool("icacls.exe"))
             .arg(folder)
-            .args(change))
+            .args(change)
+            .stdout(Stdio::null()))
     };
     may(&["/deny", &format!("{EVERYONE}:(WD,AD)")])?;
     let outcome = (|| {
         let mut player = kit.play(&server)?;
         thread::sleep(QUIET);
-        if player.shows(player.say(Text::UpdateNow)) {
+        if player.shows(player.say(Text::UpdateNow))? {
             return Err("an update was offered where it cannot go in".to_string());
         }
         player.settings("read-only", Text::UpdateManualTitle)?;

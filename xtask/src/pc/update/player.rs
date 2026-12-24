@@ -142,16 +142,20 @@ impl<'a> Player<'a> {
     ///
     /// # Returns
     /// The visible controls, from the top.
-    fn shown(&self, window: Shown, fits: impl Fn(&str) -> bool) -> Vec<Control> {
-        let mut found: Vec<Control> = self
-            .desktop
-            .controls(window)
-            .unwrap_or_default()
+    ///
+    /// # Errors
+    /// Returns an error when the window does not answer or names nothing at all.
+    fn shown(&self, window: Shown, fits: impl Fn(&str) -> bool) -> XResult<Vec<Control>> {
+        let all = self.desktop.controls(window)?;
+        if all.is_empty() {
+            return Err("the window names nothing".to_string());
+        }
+        let mut found: Vec<Control> = all
             .into_iter()
             .filter(|control| fits(&control.name) && control.area.right > control.area.left)
             .collect();
         found.sort_by_key(|control| control.area.top);
-        found
+        Ok(found)
     }
 
     /// Waits until the main window shows something.
@@ -167,6 +171,7 @@ impl<'a> Player<'a> {
     pub fn wait_for(&self, name: &str) -> XResult<Control> {
         wait_for(&format!("showing \"{name}\""), LIMIT, || {
             self.shown(self.window, |found| found == name)
+                .ok()?
                 .into_iter()
                 .next()
         })
@@ -182,8 +187,14 @@ impl<'a> Player<'a> {
     ///
     /// # Returns
     /// True when it does.
-    pub fn shows(&self, name: &str) -> bool {
-        !self.shown(self.window, |found| found == name).is_empty()
+    ///
+    /// # Errors
+    /// Returns an error when the window cannot be read.
+    pub fn shows(&self, name: &str) -> XResult<bool> {
+        wait_for("reading the window", LIMIT, || {
+            self.shown(self.window, |found| found == name).ok()
+        })
+        .map(|found| !found.is_empty())
     }
 
     /// Waits for the message that an update did not work.
@@ -219,7 +230,9 @@ impl<'a> Player<'a> {
     pub fn open_session(&self, name: &str) -> XResult<()> {
         self.press(Text::NewSessionOptions)?;
         let entries = wait_for(&format!("offering {name}"), LIMIT, || {
-            Some(self.shown(self.window, |found| found == name)).filter(|found| !found.is_empty())
+            self.shown(self.window, |found| found == name)
+                .ok()
+                .filter(|found| !found.is_empty())
         })?;
         entries.last().map_or(Ok(()), aim_and_click)
     }
@@ -248,48 +261,66 @@ impl<'a> Player<'a> {
         Ok(())
     }
 
-    /// Lists the sessions an earlier run left, which have no button to close them.
+    /// Waits until the list holds a number of sessions of an earlier run, which have no button to close them.
+    ///
+    /// # Arguments
+    /// * `count` - How many.
     ///
     /// # Returns
     /// The buttons of their menus, from the top.
-    fn stored(&self) -> Vec<Control> {
-        let open = self.shown(self.window, |name| name == self.say(Text::CloseSession));
-        let mut rows = self.shown(self.window, |name| name == self.say(Text::SessionOptions));
-        rows.retain(|row| !open.iter().any(|button| button.area.top == row.area.top));
-        rows
+    ///
+    /// # Errors
+    /// Returns an error when there are more or fewer.
+    fn stored(&self, count: usize) -> XResult<Vec<Control>> {
+        let close = self.say(Text::CloseSession);
+        let wanted = [close, self.say(Text::SessionOptions)];
+        wait_for(&format!("listing {count} stored sessions"), LIMIT, || {
+            let mut rows = self
+                .shown(self.window, |name| wanted.contains(&name))
+                .ok()?;
+            let open: Vec<i32> = rows
+                .iter()
+                .filter(|button| button.name == close)
+                .map(|button| button.area.top)
+                .collect();
+            rows.retain(|row| !open.contains(&row.area.top));
+            Some(rows).filter(|rows| rows.len() == count)
+        })
     }
 
     /// Opens again every session an earlier run left, and runs a command in each.
+    ///
+    /// # Arguments
+    /// * `count` - How many there must be.
     ///
     /// # Returns
     /// The ids of their shells, in order.
     ///
     /// # Errors
-    /// Returns an error when one does not open or does not answer.
-    pub fn reopen(&self) -> XResult<Vec<&'static str>> {
+    /// Returns an error when there are more or fewer, or one does not open or answer.
+    pub fn reopen(&self, count: usize) -> XResult<Vec<&'static str>> {
         let shells = [
             (self.say(Text::CommandPrompt), "cmd"),
             (POWERSHELL, "powershell"),
         ];
         let left = self.window.area()?.left;
         let mut opened = Vec::new();
-        while let Some(row) = self.stored().pop() {
+        for rest in (0..count).rev() {
+            let rows = self.stored(rest + 1)?;
+            let row = rows.last().ok_or("no session is stored")?;
             let middle = (row.area.top + row.area.bottom) / 2;
             let is_name = |name: &str| shells.iter().any(|(shell, _)| *shell == name);
-            let names = self.shown(self.window, is_name);
-            let id = names
+            let id = self
+                .shown(self.window, is_name)?
                 .iter()
                 .filter(|name| name.area.top <= middle && middle <= name.area.bottom)
                 .find_map(|name| shells.iter().find(|(shell, _)| *shell == name.name))
                 .map(|(_, id)| *id)
                 .ok_or("a stored session has the name of no shell")?;
-            let stored = self.stored().len();
             point_at(left + ROW_INSET, middle)?;
             click()?;
-            wait_for("opening a session again", LIMIT, || {
-                (self.stored().len() < stored).then_some(())
-            })?;
-            self.prove(id, &format!("reopened-{stored}"))?;
+            self.stored(rest)?;
+            self.prove(id, &format!("reopened-{}", rest + 1))?;
             opened.push(id);
         }
         opened.sort_unstable();
@@ -314,6 +345,7 @@ impl<'a> Player<'a> {
         let find = |key: Text| {
             wait_for(&format!("showing {key:?} in Settings"), LIMIT, || {
                 self.shown(window, |found| found == self.say(key))
+                    .ok()?
                     .into_iter()
                     .next()
             })
