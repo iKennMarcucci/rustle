@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::i18n::Text;
+use crate::platform::Platform;
 
 const NAMED_KEYS: [&str; 16] = [
     "enter",
@@ -71,6 +72,57 @@ pub const FIXED: [&str; 33] = [
     "ctrl-w",
 ];
 
+pub const WINDOWS_RESERVED: [&str; 7] = [
+    "alt-f4",
+    "alt-tab",
+    "alt-escape",
+    "alt-space",
+    "ctrl-escape",
+    "ctrl-shift-escape",
+    "ctrl-alt-delete",
+];
+
+pub const WINDOWS_FIXED: [&str; 38] = [
+    "ctrl-c",
+    "ctrl-v",
+    "ctrl-x",
+    "ctrl-a",
+    "ctrl-z",
+    "ctrl-y",
+    "ctrl-shift-c",
+    "ctrl-shift-v",
+    "ctrl-shift-a",
+    "ctrl-shift-z",
+    "ctrl-insert",
+    "shift-home",
+    "shift-end",
+    "ctrl-home",
+    "ctrl-end",
+    "ctrl-left",
+    "ctrl-right",
+    "ctrl-shift-left",
+    "ctrl-shift-right",
+    "ctrl-backspace",
+    "ctrl-delete",
+    "alt-backspace",
+    "alt-delete",
+    "alt-enter",
+    "ctrl-enter",
+    "ctrl-b",
+    "ctrl-d",
+    "ctrl-e",
+    "ctrl-f",
+    "ctrl-h",
+    "ctrl-k",
+    "ctrl-l",
+    "ctrl-n",
+    "ctrl-p",
+    "ctrl-r",
+    "ctrl-s",
+    "ctrl-u",
+    "ctrl-w",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Modifier {
     Function,
@@ -106,6 +158,20 @@ impl Modifier {
             Modifier::Alt => "⌥",
             Modifier::Shift => "⇧",
             Modifier::Command => "⌘",
+        }
+    }
+
+    /// Gives the word Windows menus use for the modifier.
+    ///
+    /// # Returns
+    /// The word printed on the key.
+    fn word(self) -> &'static str {
+        match self {
+            Modifier::Function => "Fn",
+            Modifier::Control => "Ctrl",
+            Modifier::Alt => "Alt",
+            Modifier::Shift => "Shift",
+            Modifier::Command => "Win",
         }
     }
 
@@ -193,11 +259,42 @@ impl Shortcut {
         parts.join("-")
     }
 
+    /// Writes the shortcut the way a system's menus show it.
+    ///
+    /// # Arguments
+    /// * `platform` - The system.
+    ///
+    /// # Returns
+    /// Text such as `⇧⌘D` or `Ctrl+Shift+D`.
+    pub fn label(&self, platform: Platform) -> String {
+        match platform {
+            Platform::MacOs => self.symbols(),
+            Platform::Windows => {
+                let mut parts: Vec<String> = self
+                    .modifiers
+                    .iter()
+                    .map(|modifier| modifier.word().to_string())
+                    .collect();
+                parts.push(key_word(&self.key));
+                parts.join("+")
+            }
+        }
+    }
+
+    /// Tells whether the shortcut may type a character on keyboards where AltGr counts as Ctrl and Alt.
+    ///
+    /// # Returns
+    /// True for Ctrl and Alt with a key that prints.
+    pub fn may_type(&self) -> bool {
+        let held = |modifier| self.modifiers.contains(&modifier);
+        held(Modifier::Control) && held(Modifier::Alt) && self.key.chars().count() == 1
+    }
+
     /// Writes the shortcut the way macOS menus show it.
     ///
     /// # Returns
     /// Text such as `⇧⌘D`.
-    pub fn symbols(&self) -> String {
+    fn symbols(&self) -> String {
         let mut text: String = self
             .modifiers
             .iter()
@@ -333,21 +430,59 @@ fn key_symbol(key: &str) -> String {
     symbol.to_string()
 }
 
+/// Gives the word Windows menus use for a key.
+///
+/// # Arguments
+/// * `key` - A normalised key name.
+///
+/// # Returns
+/// The word, or the character it prints in upper case.
+fn key_word(key: &str) -> String {
+    let word = match key {
+        "enter" => "Enter",
+        "escape" => "Esc",
+        "tab" => "Tab",
+        "space" => "Space",
+        "backspace" => "Backspace",
+        "delete" => "Delete",
+        "insert" => "Insert",
+        "left" => "←",
+        "right" => "→",
+        "up" => "↑",
+        "down" => "↓",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" => "PgUp",
+        "pagedown" => "PgDn",
+        "menu" => "Menu",
+        other => return other.to_uppercase(),
+    };
+    word.to_string()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Command {
     pub id: &'static str,
     pub label: Text,
     pub category: Text,
     pub defaults: &'static [&'static str],
+    pub windows: &'static [&'static str],
 }
 
 impl Command {
     /// Parses the command's default shortcuts.
     ///
+    /// # Arguments
+    /// * `platform` - The system.
+    ///
     /// # Returns
     /// The defaults that parse; all of them do, as a test checks.
-    pub fn default_shortcuts(&self) -> Vec<Shortcut> {
-        self.defaults
+    pub fn default_shortcuts(&self, platform: Platform) -> Vec<Shortcut> {
+        let defaults = match platform {
+            Platform::MacOs => self.defaults,
+            Platform::Windows => self.windows,
+        };
+        defaults
             .iter()
             .filter_map(|text| Shortcut::parse(text).ok())
             .collect()
@@ -360,7 +495,8 @@ impl Command {
 /// * `id` - The command id.
 /// * `label` - The command's name.
 /// * `category` - The group it is listed under.
-/// * `defaults` - Its default shortcuts in normalised notation.
+/// * `defaults` - Its default shortcuts on macOS, in normalised notation.
+/// * `windows` - Its default shortcuts on Windows.
 ///
 /// # Returns
 /// The command.
@@ -369,12 +505,14 @@ const fn command(
     label: Text,
     category: Text,
     defaults: &'static [&'static str],
+    windows: &'static [&'static str],
 ) -> Command {
     Command {
         id,
         label,
         category,
         defaults,
+        windows,
     }
 }
 
@@ -384,11 +522,13 @@ pub const COMMANDS: [Command; 31] = [
         Text::Settings,
         Text::CategoryApp,
         &["cmd-,"],
+        &["ctrl-,"],
     ),
     command(
         "app.gallery",
         Text::ComponentGallery,
         Text::CategoryApp,
+        &[],
         &[],
     ),
     command(
@@ -396,17 +536,20 @@ pub const COMMANDS: [Command; 31] = [
         Text::NewSession,
         Text::CategorySessions,
         &["cmd-t"],
+        &["ctrl-shift-t"],
     ),
     command(
         "session.new_incognito",
         Text::NewIncognitoSession,
         Text::CategorySessions,
         &["shift-cmd-n"],
+        &["ctrl-shift-n"],
     ),
     command(
         "session.close",
         Text::CloseSession,
         Text::CategorySessions,
+        &[],
         &[],
     ),
     command(
@@ -414,83 +557,97 @@ pub const COMMANDS: [Command; 31] = [
         Text::ClosePane,
         Text::CategoryPanes,
         &["cmd-w"],
+        &["ctrl-shift-w"],
     ),
     command(
         "pane.split_right",
         Text::SplitRight,
         Text::CategoryPanes,
         &["cmd-d"],
+        &["ctrl-shift-d"],
     ),
     command(
         "pane.split_down",
         Text::SplitDown,
         Text::CategoryPanes,
         &["shift-cmd-d"],
+        &["ctrl-shift-e"],
     ),
     command(
         "pane.focus_left",
         Text::SelectPaneLeft,
         Text::CategoryPanes,
         &["alt-cmd-left"],
+        &["alt-left"],
     ),
     command(
         "pane.focus_right",
         Text::SelectPaneRight,
         Text::CategoryPanes,
         &["alt-cmd-right"],
+        &["alt-right"],
     ),
     command(
         "pane.focus_up",
         Text::SelectPaneAbove,
         Text::CategoryPanes,
         &["alt-cmd-up"],
+        &["alt-up"],
     ),
     command(
         "pane.focus_down",
         Text::SelectPaneBelow,
         Text::CategoryPanes,
         &["alt-cmd-down"],
+        &["alt-down"],
     ),
     command(
         "sidebar.toggle",
         Text::ToggleSidebar,
         Text::CategorySidebar,
         &["cmd-\\"],
+        &["ctrl-shift-b"],
     ),
     command(
         "sidebar.sessions",
         Text::ShowSessionsTab,
         Text::CategorySidebar,
         &["cmd-1"],
+        &["ctrl-1"],
     ),
     command(
         "sidebar.jobs",
         Text::ShowJobsTab,
         Text::CategorySidebar,
         &["cmd-2"],
+        &["ctrl-2"],
     ),
     command(
         "sidebar.control",
         Text::ShowControlTab,
         Text::CategorySidebar,
         &["cmd-3"],
+        &["ctrl-3"],
     ),
     command(
         "sidebar.alias",
         Text::ShowAliasTab,
         Text::CategorySidebar,
         &["cmd-4"],
+        &["ctrl-4"],
     ),
     command(
         "terminal.clear",
         Text::ClearBuffer,
         Text::CategoryTerminal,
         &["cmd-k"],
+        &["ctrl-shift-k"],
     ),
     command(
         "terminal.page_up",
         Text::ScrollPageUp,
         Text::CategoryTerminal,
+        &["shift-pageup"],
         &["shift-pageup"],
     ),
     command(
@@ -498,74 +655,129 @@ pub const COMMANDS: [Command; 31] = [
         Text::ScrollPageDown,
         Text::CategoryTerminal,
         &["shift-pagedown"],
+        &["shift-pagedown"],
     ),
     command(
         "terminal.top",
         Text::ScrollToTop,
         Text::CategoryTerminal,
         &["shift-home", "cmd-home"],
+        &["ctrl-shift-home"],
     ),
     command(
         "terminal.bottom",
         Text::ScrollToBottom,
         Text::CategoryTerminal,
         &["shift-end", "cmd-end"],
+        &["ctrl-shift-end"],
     ),
     command(
         "view.zoom_in",
         Text::ZoomIn,
         Text::CategoryView,
         &["cmd-=", "cmd-+"],
+        &["ctrl-=", "ctrl-+"],
     ),
     command(
         "view.zoom_out",
         Text::ZoomOut,
         Text::CategoryView,
         &["cmd--"],
+        &["ctrl--"],
     ),
     command(
         "view.zoom_reset",
         Text::ActualSize,
         Text::CategoryView,
         &["cmd-0"],
+        &["ctrl-0"],
     ),
     command(
         "view.frame_stats",
         Text::FrameStats,
         Text::CategoryView,
         &["alt-cmd-f"],
+        &[],
     ),
     command(
         "view.system",
         Text::AppearanceSystem,
         Text::CategoryView,
         &[],
+        &[],
     ),
-    command("view.dark", Text::AppearanceDark, Text::CategoryView, &[]),
-    command("view.light", Text::AppearanceLight, Text::CategoryView, &[]),
+    command(
+        "view.dark",
+        Text::AppearanceDark,
+        Text::CategoryView,
+        &[],
+        &[],
+    ),
+    command(
+        "view.light",
+        Text::AppearanceLight,
+        Text::CategoryView,
+        &[],
+        &[],
+    ),
     command(
         "window.close",
         Text::CloseWindow,
         Text::CategoryWindow,
         &["shift-cmd-w"],
+        &[],
     ),
     command(
         "window.minimize",
         Text::Minimize,
         Text::CategoryWindow,
         &["cmd-m"],
+        &[],
     ),
 ];
+
+pub const WINDOWS_COMMANDS: [Command; 2] = [
+    command(
+        "app.menu",
+        Text::OpenAppMenu,
+        Text::CategoryApp,
+        &[],
+        &["ctrl-shift-space"],
+    ),
+    command(
+        "window.full_screen",
+        Text::FullScreen,
+        Text::CategoryWindow,
+        &[],
+        &["f11"],
+    ),
+];
+
+/// Lists the commands of a system; macOS has its own menu bar and full screen button instead of two of them.
+///
+/// # Arguments
+/// * `platform` - The system.
+///
+/// # Returns
+/// The commands, in the order they are listed.
+pub fn commands(platform: Platform) -> impl Iterator<Item = &'static Command> {
+    let own: &[Command] = match platform {
+        Platform::MacOs => &[],
+        Platform::Windows => &WINDOWS_COMMANDS,
+    };
+    COMMANDS.iter().chain(own)
+}
 
 /// Finds a command by id.
 ///
 /// # Arguments
+/// * `platform` - The system.
 /// * `id` - The command id such as `session.new`.
 ///
 /// # Returns
 /// The command, or `None` when no command has that id.
-pub fn find_command(id: &str) -> Option<&'static Command> {
-    COMMANDS.iter().find(|command| command.id == id)
+pub fn find_command(platform: Platform, id: &str) -> Option<&'static Command> {
+    commands(platform).find(|command| command.id == id)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -599,22 +811,49 @@ pub enum KeymapProblem {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Keymap {
+    platform: Platform,
     overrides: BTreeMap<&'static str, Vec<Shortcut>>,
 }
 
 impl Keymap {
+    /// Builds a system's default keymap.
+    ///
+    /// # Arguments
+    /// * `platform` - The system.
+    ///
+    /// # Returns
+    /// The keymap, without overrides.
+    pub fn new(platform: Platform) -> Self {
+        Self {
+            platform,
+            overrides: BTreeMap::new(),
+        }
+    }
+
+    /// Gives the system the keymap is for.
+    ///
+    /// # Returns
+    /// The system.
+    pub fn platform(&self) -> Platform {
+        self.platform
+    }
+
     /// Builds a keymap from the entries of a keymap file, skipping what is unusable.
     ///
     /// # Arguments
+    /// * `platform` - The system the file is for.
     /// * `entries` - Command ids with their shortcut texts; `""` alone means none, all unusable keeps the defaults.
     ///
     /// # Returns
     /// The keymap and one problem per skipped entry or shortcut.
-    pub fn from_entries(entries: &[(String, Vec<String>)]) -> (Self, Vec<KeymapProblem>) {
-        let mut keymap = Self::default();
+    pub fn from_entries(
+        platform: Platform,
+        entries: &[(String, Vec<String>)],
+    ) -> (Self, Vec<KeymapProblem>) {
+        let mut keymap = Self::new(platform);
         let mut problems = Vec::new();
         for (id, texts) in entries {
-            let Some(command) = find_command(id) else {
+            let Some(command) = find_command(platform, id) else {
                 problems.push(KeymapProblem::UnknownCommand(id.clone()));
                 continue;
             };
@@ -622,7 +861,7 @@ impl Keymap {
             let written = texts.iter().filter(|text| !text.trim().is_empty()).count();
             for text in texts.iter().filter(|text| !text.trim().is_empty()) {
                 match Shortcut::parse(text) {
-                    Ok(shortcut) => match fixed_or_reserved(&shortcut) {
+                    Ok(shortcut) => match fixed_or_reserved(platform, &shortcut) {
                         Some(taken) => problems.push(KeymapProblem::Taken {
                             command: command.id,
                             shortcut,
@@ -667,8 +906,8 @@ impl Keymap {
         if let Some(shortcuts) = self.overrides.get(id) {
             return shortcuts.clone();
         }
-        find_command(id)
-            .map(Command::default_shortcuts)
+        find_command(self.platform, id)
+            .map(|command| command.default_shortcuts(self.platform))
             .unwrap_or_default()
     }
 
@@ -680,7 +919,9 @@ impl Keymap {
     /// # Returns
     /// The command's first shortcut as menus show it, or `None` when it has none.
     pub fn label(&self, id: &str) -> Option<String> {
-        self.shortcuts_of(id).first().map(Shortcut::symbols)
+        self.shortcuts_of(id)
+            .first()
+            .map(|shortcut| shortcut.label(self.platform))
     }
 
     /// Tells whether a command still uses its default shortcuts.
@@ -697,13 +938,13 @@ impl Keymap {
     /// Gives a command its shortcuts, dropping the override when they equal the defaults.
     ///
     /// # Arguments
-    /// * `id` - A command id from `COMMANDS`; others are ignored.
+    /// * `id` - The id of a command of the system; others are ignored.
     /// * `shortcuts` - The new shortcuts, possibly none.
     pub fn set(&mut self, id: &str, shortcuts: Vec<Shortcut>) {
-        let Some(command) = find_command(id) else {
+        let Some(command) = find_command(self.platform, id) else {
             return;
         };
-        if shortcuts == command.default_shortcuts() {
+        if shortcuts == command.default_shortcuts(self.platform) {
             self.overrides.remove(command.id);
         } else {
             self.overrides.insert(command.id, shortcuts);
@@ -720,13 +961,13 @@ impl Keymap {
     /// The commands that lost the shortcut.
     ///
     /// # Errors
-    /// Returns the owner when the shortcut is fixed or reserved by macOS; nothing changes.
+    /// Returns the owner when the shortcut is fixed or reserved by the system; nothing changes.
     pub fn assign(&mut self, id: &str, shortcut: Shortcut) -> Result<Vec<&'static str>, Taken> {
-        if let Some(taken) = fixed_or_reserved(&shortcut) {
+        if let Some(taken) = fixed_or_reserved(self.platform, &shortcut) {
             return Err(taken);
         }
         let mut losers = Vec::new();
-        for command in COMMANDS.iter().filter(|command| command.id != id) {
+        for command in commands(self.platform).filter(|command| command.id != id) {
             let mut shortcuts = self.shortcuts_of(command.id);
             if shortcuts.contains(&shortcut) {
                 shortcuts.retain(|other| other != &shortcut);
@@ -751,9 +992,8 @@ impl Keymap {
     /// # Returns
     /// The owner, or `None` when the shortcut is free.
     pub fn owner(&self, shortcut: &Shortcut, except: &str) -> Option<Taken> {
-        fixed_or_reserved(shortcut).or_else(|| {
-            COMMANDS
-                .iter()
+        fixed_or_reserved(self.platform, shortcut).or_else(|| {
+            commands(self.platform)
                 .filter(|command| command.id != except)
                 .find(|command| self.shortcuts_of(command.id).contains(shortcut))
                 .map(|command| Taken::Command(command.id))
@@ -766,7 +1006,7 @@ impl Keymap {
     /// One conflict per shared shortcut, in shortcut order.
     pub fn conflicts(&self) -> Vec<Conflict> {
         let mut by_shortcut: BTreeMap<Shortcut, Vec<&'static str>> = BTreeMap::new();
-        for command in &COMMANDS {
+        for command in commands(self.platform) {
             for shortcut in self.shortcuts_of(command.id) {
                 by_shortcut.entry(shortcut).or_default().push(command.id);
             }
@@ -774,7 +1014,7 @@ impl Keymap {
         by_shortcut
             .into_iter()
             .filter_map(|(shortcut, commands)| {
-                let taken = fixed_or_reserved(&shortcut);
+                let taken = fixed_or_reserved(self.platform, &shortcut);
                 (commands.len() > 1 || taken.is_some()).then_some(Conflict {
                     shortcut,
                     commands,
@@ -789,28 +1029,34 @@ impl Keymap {
     /// # Returns
     /// Command ids and their current shortcuts, in registry order.
     pub fn bindings(&self) -> Vec<(&'static str, Vec<Shortcut>)> {
-        COMMANDS
-            .iter()
+        commands(self.platform)
             .map(|command| (command.id, self.shortcuts_of(command.id)))
             .collect()
     }
 }
 
-/// Tells whether a shortcut belongs to text editing, the terminal or macOS.
+/// Tells whether a shortcut belongs to text editing, the terminal or the system.
 ///
 /// # Arguments
+/// * `platform` - The system; Windows keeps every shortcut with its own key.
 /// * `shortcut` - The shortcut.
 ///
 /// # Returns
 /// `Fixed` or `Reserved`, or `None` when commands may use it.
-pub fn fixed_or_reserved(shortcut: &Shortcut) -> Option<Taken> {
+pub fn fixed_or_reserved(platform: Platform, shortcut: &Shortcut) -> Option<Taken> {
     let matches = |list: &[&str]| {
         list.iter()
             .any(|text| Shortcut::parse(text).is_ok_and(|other| &other == shortcut))
     };
-    if matches(&RESERVED) {
+    let (reserved, fixed): (&[&str], &[&str]) = match platform {
+        Platform::MacOs => (&RESERVED, &FIXED),
+        Platform::Windows => (&WINDOWS_RESERVED, &WINDOWS_FIXED),
+    };
+    let windows_key =
+        platform == Platform::Windows && shortcut.modifiers.contains(&Modifier::Command);
+    if windows_key || matches(reserved) {
         Some(Taken::Reserved)
-    } else if matches(&FIXED) {
+    } else if matches(fixed) {
         Some(Taken::Fixed)
     } else {
         None
@@ -820,6 +1066,8 @@ pub fn fixed_or_reserved(shortcut: &Shortcut) -> Option<Taken> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MAC_SYMBOLS: [char; 12] = ['⌘', '⌥', '⌃', '⇧', '↩', '⎋', '⇥', '⌫', '⌦', '↖', '⇞', '⇟'];
 
     fn parse(text: &str) -> Shortcut {
         Shortcut::parse(text).unwrap()
@@ -968,13 +1216,13 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), COMMANDS.len());
         assert_eq!(
-            find_command("session.new").map(|command| command.label),
+            find_command(Platform::MacOs, "session.new").map(|command| command.label),
             Some(Text::NewSession)
         );
-        assert!(find_command("session.old").is_none());
+        assert!(find_command(Platform::MacOs, "session.old").is_none());
         for command in &COMMANDS {
             assert_eq!(
-                command.default_shortcuts().len(),
+                command.default_shortcuts(Platform::MacOs).len(),
                 command.defaults.len(),
                 "{}",
                 command.id
@@ -988,13 +1236,27 @@ mod tests {
             assert_eq!(&parse(text).notation(), text);
         }
         for command in &COMMANDS {
-            for shortcut in command.default_shortcuts() {
-                assert_eq!(fixed_or_reserved(&shortcut), None, "{}", command.id);
+            for shortcut in command.default_shortcuts(Platform::MacOs) {
+                assert_eq!(
+                    fixed_or_reserved(Platform::MacOs, &shortcut),
+                    None,
+                    "{}",
+                    command.id
+                );
             }
         }
-        assert_eq!(fixed_or_reserved(&parse("cmd-q")), Some(Taken::Reserved));
-        assert_eq!(fixed_or_reserved(&parse("cmd-c")), Some(Taken::Fixed));
-        assert_eq!(fixed_or_reserved(&parse("ctrl-c")), Some(Taken::Fixed));
+        assert_eq!(
+            fixed_or_reserved(Platform::MacOs, &parse("cmd-q")),
+            Some(Taken::Reserved)
+        );
+        assert_eq!(
+            fixed_or_reserved(Platform::MacOs, &parse("cmd-c")),
+            Some(Taken::Fixed)
+        );
+        assert_eq!(
+            fixed_or_reserved(Platform::MacOs, &parse("ctrl-c")),
+            Some(Taken::Fixed)
+        );
     }
 
     #[test]
@@ -1098,7 +1360,7 @@ mod tests {
             ),
             ("sidebar.toggle".to_string(), vec!["cmd-c".to_string()]),
         ];
-        let (keymap, problems) = Keymap::from_entries(&entries);
+        let (keymap, problems) = Keymap::from_entries(Platform::MacOs, &entries);
         assert_eq!(keymap.shortcuts_of("session.new"), vec![parse("cmd-y")]);
         assert!(keymap.shortcuts_of("pane.close").is_empty());
         assert_eq!(
@@ -1122,5 +1384,100 @@ mod tests {
                 },
             ]
         );
+    }
+    #[test]
+    fn windows_labels_use_words_and_no_macos_symbol() {
+        let label = |text| parse(text).label(Platform::Windows);
+        assert_eq!(label("ctrl-shift-t"), "Ctrl+Shift+T");
+        assert_eq!(label("ctrl-alt-shift-k"), "Ctrl+Alt+Shift+K");
+        assert_eq!(label("alt-left"), "Alt+←");
+        assert_eq!(label("shift-pageup"), "Shift+PgUp");
+        assert_eq!(label("ctrl--"), "Ctrl+-");
+        assert_eq!(label("ctrl-+"), "Ctrl++");
+        assert_eq!(label("f11"), "F11");
+        for command in commands(Platform::Windows) {
+            for shortcut in command.default_shortcuts(Platform::Windows) {
+                let label = shortcut.label(Platform::Windows);
+                assert!(!label.contains(MAC_SYMBOLS), "{label}");
+            }
+        }
+        for key in NAMED_KEYS {
+            assert!(!key_word(key).contains(MAC_SYMBOLS), "{key}");
+        }
+        assert_eq!(parse("cmd-t").label(Platform::MacOs), "⌘T");
+    }
+
+    #[test]
+    fn windows_defaults_are_usable_on_every_keyboard() {
+        for command in commands(Platform::Windows) {
+            let shortcuts = command.default_shortcuts(Platform::Windows);
+            assert_eq!(shortcuts.len(), command.windows.len(), "{}", command.id);
+            for (shortcut, text) in shortcuts.iter().zip(command.windows) {
+                assert_eq!(&shortcut.notation(), text, "{}", command.id);
+                assert_eq!(fixed_or_reserved(Platform::Windows, shortcut), None);
+                assert!(!shortcut.may_type(), "{text}");
+                assert!(!text.contains('\\') && !text.contains("cmd"), "{text}");
+            }
+        }
+        let keymap = Keymap::new(Platform::Windows);
+        assert!(keymap.conflicts().is_empty());
+        assert!(keymap.entries().is_empty());
+        assert_eq!(keymap.label("session.new").as_deref(), Some("Ctrl+Shift+T"));
+        assert_eq!(keymap.label("window.minimize"), None);
+        assert_eq!(keymap.label("window.full_screen").as_deref(), Some("F11"));
+    }
+
+    #[test]
+    fn windows_keeps_its_own_shortcuts() {
+        for text in WINDOWS_FIXED.iter().chain(WINDOWS_RESERVED.iter()) {
+            assert_eq!(&parse(text).notation(), text);
+        }
+        let taken = |text| fixed_or_reserved(Platform::Windows, &parse(text));
+        assert_eq!(taken("cmd-e"), Some(Taken::Reserved));
+        assert_eq!(taken("alt-f4"), Some(Taken::Reserved));
+        assert_eq!(taken("ctrl-c"), Some(Taken::Fixed));
+        assert_eq!(taken("shift-home"), Some(Taken::Fixed));
+        assert_eq!(taken("ctrl-shift-y"), None);
+        let mut keymap = Keymap::new(Platform::Windows);
+        assert_eq!(
+            keymap.assign("session.new", parse("cmd-t")),
+            Err(Taken::Reserved)
+        );
+        assert_eq!(
+            keymap.assign("session.new", parse("ctrl-shift-d")),
+            Ok(vec!["pane.split_right"])
+        );
+        keymap.set("session.new", vec![parse("ctrl-shift-t")]);
+        assert!(keymap.is_default("session.new"));
+    }
+
+    #[test]
+    fn altgr_shortcuts_are_recognised() {
+        assert!(parse("ctrl-alt-q").may_type());
+        assert!(parse("ctrl-alt-shift-2").may_type());
+        assert!(!parse("ctrl-alt-left").may_type());
+        assert!(!parse("ctrl-shift-q").may_type());
+        assert!(!parse("alt-q").may_type());
+    }
+
+    #[test]
+    fn commands_only_windows_has_are_unknown_on_macos() {
+        assert_eq!(commands(Platform::MacOs).count(), COMMANDS.len());
+        for command in &WINDOWS_COMMANDS {
+            assert!(command.defaults.is_empty());
+            assert!(find_command(Platform::MacOs, command.id).is_none());
+            assert!(find_command(Platform::Windows, command.id).is_some());
+            assert!(COMMANDS.iter().all(|other| other.id != command.id));
+        }
+        let entries = vec![("app.menu".to_string(), vec!["f9".to_string()])];
+        let (_, problems) = Keymap::from_entries(Platform::MacOs, &entries);
+        assert_eq!(
+            problems,
+            vec![KeymapProblem::UnknownCommand("app.menu".into())]
+        );
+        let (keymap, problems) = Keymap::from_entries(Platform::Windows, &entries);
+        assert!(problems.is_empty());
+        assert_eq!(keymap.platform(), Platform::Windows);
+        assert_eq!(keymap.shortcuts_of("app.menu"), vec![parse("f9")]);
     }
 }

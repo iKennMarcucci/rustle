@@ -12,7 +12,7 @@ use rustle_ui::switch::Switch;
 use rustle_update::{Stage, UpdateState};
 
 use super::SettingsView;
-use crate::platform::INSTALL_COMMAND;
+use crate::platform::{INSTALL_COMMAND, PLATFORM};
 use crate::settings::SettingsCenter;
 use crate::update::{UpdateCenter, now};
 
@@ -42,7 +42,7 @@ pub fn status_line(
         };
         format::update_checked(language, &format::ago(language, millis(now), millis(at)))
     };
-    let text = |key| rustle_core::i18n::text(language, key).to_string();
+    let text = |key| rustle_core::i18n::text(PLATFORM, language, key).to_string();
     match state {
         UpdateState::Idle => last_check.map(checked).unwrap_or_default(),
         UpdateState::Checking { .. } => text(Text::UpdateChecking),
@@ -58,7 +58,7 @@ pub fn status_line(
         UpdateState::Failed { stage, problem, .. } => format::update_problem(
             language,
             *stage == Stage::Check,
-            rustle_core::i18n::text(language, problem.text()),
+            rustle_core::i18n::text(PLATFORM, language, problem.text()),
         ),
     }
 }

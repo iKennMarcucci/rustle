@@ -468,7 +468,7 @@ impl SettingsView {
         let language = cx.language();
         let lines: Vec<String> = problems
             .iter()
-            .map(|problem| file_problem(language, problem))
+            .map(|problem| file_problem(PLATFORM, language, problem))
             .collect();
         let file = SettingsCenter::config_dir(cx).join(file_name(&ConfigFile::Settings));
         let mut banner = Banner::new(

@@ -146,7 +146,10 @@ mod tests {
     fn the_middle_button_says_what_it_does_now() {
         let middle = |maximized| {
             let caption = captions(Platform::Windows, maximized, false)[1];
-            (caption.icon, text(Language::Es, caption.label))
+            (
+                caption.icon,
+                text(Platform::Windows, Language::Es, caption.label),
+            )
         };
         assert_eq!(middle(false), (Icon::CaptionMaximize, "Maximizar"));
         assert_eq!(middle(true), (Icon::CaptionRestore, "Restaurar"));

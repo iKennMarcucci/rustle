@@ -25,6 +25,7 @@ use super::runs::AfterStop;
 use super::{Session, Workspace, recording_uid};
 use crate::actions::{NewIncognitoSession, NewSession};
 use crate::limits::session_retention;
+use crate::platform::PLATFORM;
 use crate::purge;
 use crate::recorder::{Recorder, now_ms};
 use crate::settings::SettingsCenter;
@@ -863,7 +864,7 @@ impl Workspace {
                 let (count, bytes) = closed_totals(&self.history.summaries);
                 (
                     Text::DeleteAllTitle,
-                    format::delete_all_body(language, count, bytes),
+                    format::delete_all_body(PLATFORM, language, count, bytes),
                     Text::Delete,
                 )
             }

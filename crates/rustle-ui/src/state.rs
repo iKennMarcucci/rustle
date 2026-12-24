@@ -184,7 +184,7 @@ impl UiExt for App {
     }
 
     fn tr(&self, key: Text) -> &'static str {
-        text(self.global::<UiState>().language, key)
+        text(self.platform(), self.language(), key)
     }
 
     fn language(&self) -> Language {

@@ -34,7 +34,7 @@ use crate::jobs::secrets::{
     ReadFailure, SecretChanges, needed_secrets, on_keychain, read_secrets, write_secrets,
 };
 use crate::limits::run_retention;
-use crate::platform::{app_dirs, base_environment, home_dir, random_bytes};
+use crate::platform::{PLATFORM, app_dirs, base_environment, home_dir, random_bytes};
 use crate::recorder::{Recorder, now_ms};
 use crate::remote::center::SecretChange;
 use crate::terminal::{TerminalPane, palette};
@@ -178,7 +178,7 @@ impl LiveRun {
     /// The run's state line.
     pub(super) fn line(&self, language: Language) -> String {
         if self.handle.is_none() && !matches!(self.state, State::Finished(_)) {
-            return text(language, Text::RunStarting).to_string();
+            return text(PLATFORM, language, Text::RunStarting).to_string();
         }
         run_line(
             language,
@@ -232,7 +232,7 @@ pub(super) fn run_line(
                 left.as_secs() + u64::from(left.subsec_nanos() > 0),
             )
         }
-        State::Stopping { .. } => text(language, Text::RunStopping).to_string(),
+        State::Stopping { .. } => text(PLATFORM, language, Text::RunStopping).to_string(),
         State::Finished(outcome) => outcome_text(language, outcome),
     }
 }
@@ -247,11 +247,11 @@ pub(super) fn run_line(
 /// Text such as `Succeeded` or `Failed at step 3`.
 pub(super) fn outcome_text(language: Language, outcome: &Outcome) -> String {
     match outcome {
-        Outcome::Succeeded => text(language, Text::Succeeded).to_string(),
-        Outcome::CompletedWithFailures => text(language, Text::WithFailures).to_string(),
+        Outcome::Succeeded => text(PLATFORM, language, Text::Succeeded).to_string(),
+        Outcome::CompletedWithFailures => text(PLATFORM, language, Text::WithFailures).to_string(),
         Outcome::Failed { step } => format::failed_at(language, step + 1),
-        Outcome::Stopped { .. } => text(language, Text::RunStopped).to_string(),
-        Outcome::CouldNotStart { .. } => text(language, Text::CouldNotStart).to_string(),
+        Outcome::Stopped { .. } => text(PLATFORM, language, Text::RunStopped).to_string(),
+        Outcome::CouldNotStart { .. } => text(PLATFORM, language, Text::CouldNotStart).to_string(),
     }
 }
 
@@ -300,7 +300,7 @@ pub(super) fn outcome_status(outcome: &Outcome) -> Status {
 /// Text such as `Succeeded · 2 h ago`, or `Never run`.
 pub(super) fn last_result(language: Language, summary: Option<&RunSummary>, now: i64) -> String {
     let Some(summary) = summary else {
-        return text(language, Text::NeverRun).to_string();
+        return text(PLATFORM, language, Text::NeverRun).to_string();
     };
     let when = format::ago(
         language,
@@ -310,9 +310,9 @@ pub(super) fn last_result(language: Language, summary: Option<&RunSummary>, now:
     let what = match &summary.status {
         RunStatus::Finished(outcome) => outcome_text(language, outcome),
         RunStatus::Running | RunStatus::Interrupted => {
-            text(language, Text::Interrupted).to_string()
+            text(PLATFORM, language, Text::Interrupted).to_string()
         }
-        RunStatus::Skipped { .. } => text(language, Text::Skipped).to_string(),
+        RunStatus::Skipped { .. } => text(PLATFORM, language, Text::Skipped).to_string(),
     };
     format!("{what} · {when}")
 }
@@ -568,7 +568,7 @@ impl Workspace {
                 let remembered = remember.into_iter().map(|(name, _)| name).collect();
                 self.open_play_dialog(job, values, failures, remembered, window, cx);
             } else {
-                let reason = format::keychain_read_problem(cx.language(), name, *error);
+                let reason = format::keychain_read_problem(PLATFORM, cx.language(), name, *error);
                 self.fail_run_start(job, trigger, reason, window, cx);
             }
             return;
@@ -633,8 +633,11 @@ impl Workspace {
             match result {
                 Ok(()) => written.push(name),
                 Err(error) => {
-                    let message =
-                        format::secret_not_saved(language, &name, &error.message(language));
+                    let message = format::secret_not_saved(
+                        language,
+                        &name,
+                        &error.message(PLATFORM, language),
+                    );
                     self.toasts
                         .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));
                 }

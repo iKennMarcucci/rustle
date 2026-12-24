@@ -6,6 +6,7 @@ use gpui::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing, terminal_font};
+use rustle_core::platform::Platform;
 use rustle_core::secret::{SecretProblem, secret_problem};
 use rustle_jobs::{
     EnvVar, Every, Field, Job, JobUid, MAX_ENV, MAX_STEPS, Mode, Policy, Problem, Schedule, Step,
@@ -26,7 +27,8 @@ use super::jobs::{JobChange, JobConfirm};
 use super::schedule::next_run_line;
 use crate::jobs::center::{JobCenter, new_job_uid};
 use crate::jobs::secrets::{SecretChanges, secret_changes};
-use crate::platform::LocalClock;
+use crate::keymap::submit_key;
+use crate::platform::{LocalClock, PLATFORM};
 use crate::recorder::now_ms;
 
 const FORM_CONTEXT: &str = "JobForm";
@@ -268,7 +270,7 @@ pub(super) fn first_message(
     problems
         .iter()
         .find(|problem| owns(problem))
-        .map(|problem| FieldMessage::Error(problem.message(language).into()))
+        .map(|problem| FieldMessage::Error(problem.message(PLATFORM, language).into()))
 }
 
 /// Tells whether a problem belongs to a step's retry count rather than its command.
@@ -565,11 +567,14 @@ impl JobForm {
 
 /// Gives ⌘↩, Escape and Tab inside the job form.
 ///
+/// # Arguments
+/// * `platform` - The system.
+///
 /// # Returns
 /// The bindings.
-pub fn bindings() -> Vec<KeyBinding> {
+pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new("cmd-enter", SaveJob, Some(FORM_CONTEXT)),
+        KeyBinding::new(submit_key(platform), SaveJob, Some(FORM_CONTEXT)),
         KeyBinding::new("escape", CancelJob, Some(FORM_CONTEXT)),
         KeyBinding::new("tab", NextJobField, Some(FORM_CONTEXT)),
         KeyBinding::new("shift-tab", PreviousJobField, Some(FORM_CONTEXT)),
@@ -2037,7 +2042,7 @@ mod tests {
         assert!(message(&|problem| problem.field() == Field::Name).is_none());
         assert_eq!(
             message(&|problem| command_problem(problem, 0)),
-            Some(Problem::CommandEmpty(0).message(Language::En))
+            Some(Problem::CommandEmpty(0).message(PLATFORM, Language::En))
         );
     }
 

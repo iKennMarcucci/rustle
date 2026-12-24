@@ -3,6 +3,7 @@
 mod support;
 
 use rustle_core::i18n::Language;
+use rustle_core::platform::Platform;
 use rustle_jobs::{
     CronError, CronField, Every, Field, Job, MAX_COMMAND_BYTES, MAX_CWD_BYTES,
     MAX_DESCRIPTION_CHARS, MAX_ENV, MAX_NAME_CHARS, MAX_STEPS, MAX_VALUE_BYTES, Policy, Problem,
@@ -365,10 +366,17 @@ fn every_problem_has_a_message_in_both_languages() {
     ];
     let messages = problems
         .iter()
-        .map(|problem| (problem.message(Language::En), problem.message(Language::Es)))
+        .flat_map(|problem| Platform::ALL.map(|platform| (platform, problem)))
+        .map(|(platform, problem)| {
+            (
+                problem.message(platform, Language::En),
+                problem.message(platform, Language::Es),
+            )
+        })
         .chain(cron_errors.iter().map(|error| {
             (
-                Problem::Schedule(ScheduleError::Cron(error.clone())).message(Language::En),
+                Problem::Schedule(ScheduleError::Cron(error.clone()))
+                    .message(Platform::MacOs, Language::En),
                 error.message(Language::Es),
             )
         }))
@@ -386,7 +394,7 @@ fn every_problem_has_a_message_in_both_languages() {
         assert_ne!(en, es);
     }
     assert_eq!(
-        Problem::CommandMultiline(0).message(Language::En),
+        Problem::CommandMultiline(0).message(Platform::MacOs, Language::En),
         "One line: join commands with && or add a step"
     );
 }

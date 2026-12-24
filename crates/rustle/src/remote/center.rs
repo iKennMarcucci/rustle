@@ -16,7 +16,7 @@ use rustle_store::SqliteStore;
 use rustle_ui::state::UiExt;
 
 use crate::jobs::center::Load;
-use crate::platform::random_bytes;
+use crate::platform::{PLATFORM, random_bytes};
 use crate::recorder::Recorder;
 use crate::remote::ssh_config::read_ssh_config;
 
@@ -341,7 +341,7 @@ impl HostCenter {
         let language = cx.language();
         cx.spawn(async move |cx| {
             let Some(reply) = reply else {
-                return Err(text(language, Text::HostStoreUnavailable).to_string());
+                return Err(text(PLATFORM, language, Text::HostStoreUnavailable).to_string());
             };
             match reply.await {
                 Ok(Ok((hosts, value))) => {
@@ -349,10 +349,10 @@ impl HostCenter {
                     Ok(value)
                 }
                 Ok(Err(HostStoreError::UnknownHost)) => {
-                    Err(text(language, Text::HostGone).to_string())
+                    Err(text(PLATFORM, language, Text::HostGone).to_string())
                 }
                 Ok(Err(error)) => Err(error.to_string()),
-                Err(_) => Err(text(language, Text::HostStoreUnavailable).to_string()),
+                Err(_) => Err(text(PLATFORM, language, Text::HostStoreUnavailable).to_string()),
             }
         })
     }

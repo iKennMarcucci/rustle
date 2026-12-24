@@ -5,6 +5,7 @@ mod support;
 use support::terminal;
 
 use rustle_core::color::Rgba;
+use rustle_core::platform::Platform;
 use rustle_term::{
     GridSize, LinkKind, Palette, ScrollTarget, SelectionKind, Side, Terminal, TerminalEvent,
     UnderlineStyle, ViewportPoint,
@@ -281,6 +282,7 @@ fn modes_focus_and_paste() {
     assert!(term.set_focused(true).is_none());
     assert_eq!(term.set_focused(false).unwrap(), b"\x1b[O");
     let up = term.encode_key(
+        Platform::MacOs,
         rustle_term::Key::Named(rustle_term::NamedKey::Up),
         rustle_term::Modifiers::default(),
     );

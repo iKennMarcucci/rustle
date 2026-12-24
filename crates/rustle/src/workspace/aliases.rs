@@ -24,7 +24,7 @@ use super::Workspace;
 use super::history::{fold_header, folded_contains, section};
 use super::rc::{RcPanel, read_user_rc, should_offer};
 use crate::aliases::{AliasBook, RcEntry};
-use crate::platform::app_dirs;
+use crate::platform::{PLATFORM, app_dirs};
 
 const FORM_CONTEXT: &str = "AliasForm";
 const FOLD_AT: usize = 20;
@@ -304,7 +304,7 @@ pub(super) fn problem_text(language: Language, problem: &Problem) -> String {
         Problem::MultilineValue | Problem::MultilineDescription => Text::AliasOneLine,
         Problem::DescriptionTooLong => Text::AliasDescriptionTooLong,
     };
-    text(language, key).to_string()
+    text(PLATFORM, language, key).to_string()
 }
 
 /// Turns a note into the line under a field.

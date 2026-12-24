@@ -112,8 +112,20 @@ impl MenuButton {
     /// * `window` - The window.
     /// * `cx` - The button's context.
     fn toggle(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.pressed_open) && !event.is_keyboard() {
-            return;
+        if !std::mem::take(&mut self.pressed_open) || event.is_keyboard() {
+            self.show(event.is_keyboard(), window, cx);
+        }
+    }
+
+    /// Opens the menu and gives it the keyboard, or closes it when it is open.
+    ///
+    /// # Arguments
+    /// * `by_key` - True to highlight the first entry, as keyboard users need.
+    /// * `window` - The window.
+    /// * `cx` - The button's context.
+    pub fn show(&mut self, by_key: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open.is_some() {
+            return self.close(window, cx);
         }
         let previous = window.focused(cx);
         let item = |name: String, action: Box<dyn Action>, checked: bool| {
@@ -131,7 +143,7 @@ impl MenuButton {
         self.open = Some(OpenMenu {
             entries: arrange(cx.get_menus().unwrap_or_default(), &item),
             cursor: MenuCursor {
-                entry: event.is_keyboard().then_some(0),
+                entry: by_key.then_some(0),
                 ..MenuCursor::default()
             },
             previous,

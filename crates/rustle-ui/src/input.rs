@@ -9,6 +9,7 @@ use gpui::{
     UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use rustle_core::metrics::{font_size, radius, size as metric, spacing, terminal_font};
+use rustle_core::platform::Platform;
 
 use crate::button::focus_ring;
 use crate::line_edit::LineEdit;
@@ -25,6 +26,7 @@ actions!(
         Backspace,
         Delete,
         DeleteWordLeft,
+        DeleteWordRight,
         Left,
         Right,
         WordLeft,
@@ -52,31 +54,49 @@ actions!(
 /// # Arguments
 /// * `cx` - Application context receiving the bindings.
 pub fn bind_input_keys(cx: &mut App) {
-    cx.bind_keys(bindings());
+    cx.bind_keys(bindings(cx.platform()));
 }
 
 /// Gives the text input keys: caret moves, selection, clipboard and undo.
 ///
+/// # Arguments
+/// * `platform` - The system.
+///
 /// # Returns
 /// The bindings, active while a text input has focus.
-pub fn bindings() -> Vec<KeyBinding> {
+pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
     let context = Some(CONTEXT);
-    vec![
+    let shared = vec![
         KeyBinding::new("backspace", Backspace, context),
         KeyBinding::new("delete", Delete, context),
-        KeyBinding::new("alt-backspace", DeleteWordLeft, context),
         KeyBinding::new("left", Left, context),
         KeyBinding::new("right", Right, context),
-        KeyBinding::new("alt-left", WordLeft, context),
-        KeyBinding::new("alt-right", WordRight, context),
         KeyBinding::new("shift-left", SelectLeft, context),
         KeyBinding::new("shift-right", SelectRight, context),
+        KeyBinding::new("home", Home, context),
+        KeyBinding::new("end", End, context),
+    ];
+    let own = match platform {
+        Platform::MacOs => mac_bindings(),
+        Platform::Windows => windows_bindings(),
+    };
+    [shared, own].concat()
+}
+
+/// Gives the text input keys of macOS: ⌥ by word and ⌘ by line.
+///
+/// # Returns
+/// The bindings.
+fn mac_bindings() -> Vec<KeyBinding> {
+    let context = Some(CONTEXT);
+    vec![
+        KeyBinding::new("alt-backspace", DeleteWordLeft, context),
+        KeyBinding::new("alt-left", WordLeft, context),
+        KeyBinding::new("alt-right", WordRight, context),
         KeyBinding::new("alt-shift-left", SelectWordLeft, context),
         KeyBinding::new("alt-shift-right", SelectWordRight, context),
         KeyBinding::new("cmd-left", Home, context),
         KeyBinding::new("cmd-right", End, context),
-        KeyBinding::new("home", Home, context),
-        KeyBinding::new("end", End, context),
         KeyBinding::new("cmd-shift-left", SelectHome, context),
         KeyBinding::new("cmd-shift-right", SelectEnd, context),
         KeyBinding::new("cmd-a", SelectAll, context),
@@ -86,6 +106,41 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-z", Undo, context),
         KeyBinding::new("cmd-shift-z", Redo, context),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
+    ]
+}
+
+/// Gives the text input keys of Windows: Ctrl by word, Home and End by line.
+///
+/// # Returns
+/// The bindings.
+fn windows_bindings() -> Vec<KeyBinding> {
+    let context = Some(CONTEXT);
+    vec![
+        KeyBinding::new("ctrl-backspace", DeleteWordLeft, context),
+        KeyBinding::new("ctrl-delete", DeleteWordRight, context),
+        KeyBinding::new("ctrl-left", WordLeft, context),
+        KeyBinding::new("ctrl-right", WordRight, context),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, context),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, context),
+        KeyBinding::new("shift-home", SelectHome, context),
+        KeyBinding::new("shift-end", SelectEnd, context),
+        KeyBinding::new("ctrl-home", Home, context),
+        KeyBinding::new("ctrl-end", End, context),
+        KeyBinding::new("ctrl-shift-home", SelectHome, context),
+        KeyBinding::new("ctrl-shift-end", SelectEnd, context),
+        KeyBinding::new("ctrl-a", SelectAll, context),
+        KeyBinding::new("ctrl-shift-a", SelectAll, context),
+        KeyBinding::new("ctrl-c", Copy, context),
+        KeyBinding::new("ctrl-shift-c", Copy, context),
+        KeyBinding::new("ctrl-insert", Copy, context),
+        KeyBinding::new("ctrl-x", Cut, context),
+        KeyBinding::new("shift-delete", Cut, context),
+        KeyBinding::new("ctrl-v", Paste, context),
+        KeyBinding::new("ctrl-shift-v", Paste, context),
+        KeyBinding::new("shift-insert", Paste, context),
+        KeyBinding::new("ctrl-z", Undo, context),
+        KeyBinding::new("ctrl-y", Redo, context),
+        KeyBinding::new("ctrl-shift-z", Redo, context),
     ]
 }
 
@@ -316,6 +371,17 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         let target = self.edit.previous_word(self.edit.cursor());
+        self.delete_toward(target, window, cx);
+    }
+
+    /// Handles Ctrl-Delete.
+    fn delete_word_right(
+        &mut self,
+        _: &DeleteWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.edit.next_word(self.edit.cursor());
         self.delete_toward(target, window, cx);
     }
 
@@ -741,6 +807,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::word_left))
@@ -987,7 +1054,84 @@ impl Element for TextElement {
 
 #[cfg(test)]
 mod tests {
+    use gpui::OperatingSystem;
+
     use super::*;
+
+    const MAC: [(&str, &str); 24] = [
+        ("alt-backspace", "DeleteWordLeft"),
+        ("alt-left", "WordLeft"),
+        ("alt-right", "WordRight"),
+        ("alt-shift-left", "SelectWordLeft"),
+        ("alt-shift-right", "SelectWordRight"),
+        ("backspace", "Backspace"),
+        ("cmd-a", "SelectAll"),
+        ("cmd-c", "Copy"),
+        ("cmd-left", "Home"),
+        ("cmd-right", "End"),
+        ("cmd-shift-left", "SelectHome"),
+        ("cmd-shift-right", "SelectEnd"),
+        ("cmd-shift-z", "Redo"),
+        ("cmd-v", "Paste"),
+        ("cmd-x", "Cut"),
+        ("cmd-z", "Undo"),
+        ("ctrl-cmd-space", "ShowCharacterPalette"),
+        ("delete", "Delete"),
+        ("end", "End"),
+        ("home", "Home"),
+        ("left", "Left"),
+        ("right", "Right"),
+        ("shift-left", "SelectLeft"),
+        ("shift-right", "SelectRight"),
+    ];
+
+    fn bound(platform: Platform) -> Vec<(String, String)> {
+        let mut keys: Vec<(String, String)> = bindings(platform)
+            .iter()
+            .map(|binding| {
+                let keys = binding.keystrokes()[0]
+                    .inner()
+                    .unparse(OperatingSystem::Mac);
+                let action = binding.action().name().replace("rustle_input::", "");
+                (keys, action)
+            })
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn macos_text_fields_keep_the_keys_they_always_had() {
+        let expected: Vec<(String, String)> = MAC
+            .iter()
+            .map(|(keys, action)| (keys.to_string(), action.to_string()))
+            .collect();
+        assert_eq!(bound(Platform::MacOs), expected);
+    }
+
+    #[test]
+    fn windows_text_fields_need_no_windows_key_and_bind_each_key_once() {
+        let keys = bound(Platform::Windows);
+        for (index, (key, _)) in keys.iter().enumerate() {
+            assert!(!key.contains("cmd") && !key.contains("alt"), "{key}");
+            assert!(
+                keys[index + 1..].iter().all(|(other, _)| other != key),
+                "{key}"
+            );
+        }
+        let action = |key: &str| {
+            keys.iter()
+                .find(|(keys, _)| keys == key)
+                .map(|(_, action)| action.as_str())
+        };
+        assert_eq!(action("ctrl-left"), Some("WordLeft"));
+        assert_eq!(action("ctrl-delete"), Some("DeleteWordRight"));
+        assert_eq!(action("shift-home"), Some("SelectHome"));
+        assert_eq!(action("ctrl-a"), Some("SelectAll"));
+        assert_eq!(action("ctrl-y"), Some("Redo"));
+        assert_eq!(action("shift-insert"), Some("Paste"));
+        assert_eq!(action("ctrl-insert"), Some("Copy"));
+    }
 
     #[test]
     fn masked_offsets_map_characters_to_bullets_and_back() {

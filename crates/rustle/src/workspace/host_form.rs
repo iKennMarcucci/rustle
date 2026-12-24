@@ -10,6 +10,7 @@ use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing};
 use rustle_core::path_style;
+use rustle_core::platform::Platform;
 use rustle_core::secret::{Secret, SecretProblem};
 use rustle_remote::{
     Auth, ConfigHost, Field, Host, HostUid, Problem, expand_home, identity_problem, parse_port,
@@ -27,6 +28,7 @@ use rustle_ui::switch::Switch;
 use super::Workspace;
 use super::hosts::{Busy, HostChange, HostConfirm};
 use super::job_form::{form_label, message_line};
+use crate::keymap::submit_key;
 use crate::platform::{PLATFORM, choose_file, home_dir};
 use crate::recorder::now_ms;
 use crate::remote::center::{HostCenter, SecretChange, new_host_uid};
@@ -358,11 +360,14 @@ impl HostForm {
 
 /// Gives the host form's keys.
 ///
+/// # Arguments
+/// * `platform` - The system.
+///
 /// # Returns
 /// The bindings.
-pub fn bindings() -> Vec<KeyBinding> {
+pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new("cmd-enter", SaveHost, Some(FORM_CONTEXT)),
+        KeyBinding::new(submit_key(platform), SaveHost, Some(FORM_CONTEXT)),
         KeyBinding::new("escape", CancelHost, Some(FORM_CONTEXT)),
         KeyBinding::new("tab", NextHostField, Some(FORM_CONTEXT)),
         KeyBinding::new("shift-tab", PreviousHostField, Some(FORM_CONTEXT)),
@@ -715,7 +720,9 @@ impl Workspace {
             }
             _ => match (note, HostCenter::keychain_problem(cx)) {
                 (Some(note), _) => FieldMessage::Hint(cx.tr(note).into()),
-                (None, Some(problem)) => FieldMessage::Hint(problem.message(language).into()),
+                (None, Some(problem)) => {
+                    FieldMessage::Hint(problem.message(PLATFORM, language).into())
+                }
                 (None, None) => FieldMessage::Hint(cx.tr(Text::SecretKeychainHint).into()),
             },
         };

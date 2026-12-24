@@ -5,7 +5,9 @@ use std::sync::Arc;
 use rustle_core::config::{
     ConfigFile, FileIssue, FileProblem, Loaded, Stamp, StoreError, StoredTheme, WindowState,
 };
+use rustle_core::config_text::file_name;
 use rustle_core::keymap::Keymap;
+use rustle_core::platform::Platform;
 use rustle_core::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
 use rustle_core::settings::{SettingChange, Settings};
 use rustle_core::theme::{ThemeBase, ThemeProblem, unique_slug};
@@ -19,14 +21,10 @@ use crate::state_file::{read_state, write_state};
 use crate::theme_file::{read_theme, write_theme};
 use crate::update_file::{read_update_memory, write_update_memory};
 
-const SETTINGS_FILE: &str = "config.toml";
-const KEYMAP_FILE: &str = "keymap.toml";
 const THEMES_DIR: &str = "themes";
-const STATE_FILE: &str = "state.toml";
-const UPDATE_FILE: &str = "update.toml";
-const TOML_EXTENSION: &str = "toml";
 
 pub struct DiskConfig {
+    platform: Platform,
     fs: Arc<dyn ConfigFs>,
     config_dir: PathBuf,
     state_dir: PathBuf,
@@ -36,14 +34,21 @@ impl DiskConfig {
     /// Creates the store over a config folder and a state folder.
     ///
     /// # Arguments
+    /// * `platform` - The system whose shortcuts are kept; each has its own file.
     /// * `fs` - The file system.
-    /// * `config_dir` - The folder of `config.toml`, `keymap.toml` and `themes`.
+    /// * `config_dir` - The folder of `config.toml`, the shortcuts and `themes`.
     /// * `state_dir` - The folder of `state.toml`.
     ///
     /// # Returns
     /// The store; nothing is created until something is written.
-    pub fn new(fs: Arc<dyn ConfigFs>, config_dir: PathBuf, state_dir: PathBuf) -> Self {
+    pub fn new(
+        platform: Platform,
+        fs: Arc<dyn ConfigFs>,
+        config_dir: PathBuf,
+        state_dir: PathBuf,
+    ) -> Self {
         Self {
+            platform,
             fs,
             config_dir,
             state_dir,
@@ -66,13 +71,19 @@ impl DiskConfig {
     /// # Returns
     /// Its full path.
     pub fn path(&self, file: &ConfigFile) -> PathBuf {
-        match file {
-            ConfigFile::Settings => self.config_dir.join(SETTINGS_FILE),
-            ConfigFile::Keymap => self.config_dir.join(KEYMAP_FILE),
-            ConfigFile::Theme(slug) => self.themes_dir().join(slug).with_extension(TOML_EXTENSION),
-            ConfigFile::WindowState => self.state_dir.join(STATE_FILE),
-            ConfigFile::UpdateMemory => self.state_dir.join(UPDATE_FILE),
-        }
+        let folder = match file {
+            ConfigFile::Settings | ConfigFile::Keymap(_) | ConfigFile::Theme(_) => &self.config_dir,
+            ConfigFile::WindowState | ConfigFile::UpdateMemory => &self.state_dir,
+        };
+        folder.join(file_name(file))
+    }
+
+    /// Names the file that holds the shortcuts of this system.
+    ///
+    /// # Returns
+    /// The file.
+    fn keymap_file(&self) -> ConfigFile {
+        ConfigFile::Keymap(self.platform)
     }
 
     /// Gives the folder of the user's themes.
@@ -200,15 +211,19 @@ impl SettingsRepo for DiskConfig {
 }
 
 impl KeymapRepo for DiskConfig {
-    /// Reads `keymap.toml`.
+    /// Reads the shortcuts of this system.
     ///
     /// # Returns
     /// The keymap and the skipped entries.
     fn load(&self) -> Loaded<Keymap> {
-        self.load_file(ConfigFile::Keymap, read_keymap, Keymap::default())
+        self.load_file(
+            self.keymap_file(),
+            |text| read_keymap(self.platform, text),
+            Keymap::new(self.platform),
+        )
     }
 
-    /// Writes the overrides into `keymap.toml`.
+    /// Writes the overrides into this system's file.
     ///
     /// # Arguments
     /// * `keymap` - The keymap.
@@ -216,15 +231,15 @@ impl KeymapRepo for DiskConfig {
     /// # Errors
     /// Returns `Broken` when the file does not parse, or the I/O error.
     fn write(&self, keymap: &Keymap) -> Result<(), StoreError> {
-        self.edit_file(ConfigFile::Keymap, |text| write_keymap(text, keymap))
+        self.edit_file(self.keymap_file(), |text| write_keymap(text, keymap))
     }
 
-    /// Stamps `keymap.toml`.
+    /// Stamps this system's shortcut file.
     ///
     /// # Returns
     /// Its size and time.
     fn stamp(&self) -> Stamp {
-        self.stamp_paths(&[self.path(&ConfigFile::Keymap)])
+        self.stamp_paths(&[self.path(&self.keymap_file())])
     }
 }
 

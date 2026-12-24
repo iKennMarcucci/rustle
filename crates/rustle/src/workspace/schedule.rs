@@ -8,7 +8,7 @@ use rustle_jobs::{JobUid, LocalTime, RunUid, Trigger, when};
 use super::Workspace;
 use crate::jobs::center::{JobCenter, Load};
 use crate::jobs::scheduler::{Fire, SEEN_EVERY_MS, Scheduler, default_values, skipped_entry};
-use crate::platform::{LocalClock, random_bytes};
+use crate::platform::{LocalClock, PLATFORM, random_bytes};
 use crate::recorder::now_ms;
 
 #[derive(Default)]
@@ -35,7 +35,7 @@ pub(super) fn next_run_line(language: Language, now_ms: i64, at_ms: i64) -> Stri
         &zone.civil(now_ms.div_euclid(1000)),
         &zone.civil(at_ms.div_euclid(1000)),
     );
-    format!("{}: {moment}", text(language, Text::NextRun))
+    format!("{}: {moment}", text(PLATFORM, language, Text::NextRun))
 }
 
 impl Workspace {

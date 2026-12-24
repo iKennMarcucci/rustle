@@ -19,7 +19,7 @@ use rustle_ui::picker::Picker;
 use rustle_ui::state::{ToHsla, UiExt, play_click};
 
 use super::SettingsView;
-use crate::platform::{choose_file, home_dir};
+use crate::platform::{PLATFORM, choose_file, home_dir};
 use crate::settings::SettingsCenter;
 
 const WARP_THEMES: &str = ".warp/themes";
@@ -46,13 +46,14 @@ pub fn read_import(
 ) -> Result<(ThemeBase, Vec<String>), Vec<String>> {
     let unreadable = |error: std::io::Error| {
         vec![file_issue(
+            PLATFORM,
             language,
             &FileIssue::Unreadable(error.to_string()),
         )]
     };
     let size = std::fs::metadata(path).map_err(unreadable)?.len();
     if size > MAX_IMPORT_BYTES {
-        return Err(vec![text(language, Text::ThemeFileTooBig).into()]);
+        return Err(vec![text(PLATFORM, language, Text::ThemeFileTooBig).into()]);
     }
     let content = std::fs::read_to_string(path).map_err(unreadable)?;
     let name = path
@@ -76,7 +77,9 @@ pub fn read_import(
             let shown = errors
                 .into_iter()
                 .take(SHOWN_PROBLEMS)
-                .map(|(line, issue)| with_line(language, line, file_issue(language, &issue)));
+                .map(|(line, issue)| {
+                    with_line(language, line, file_issue(PLATFORM, language, &issue))
+                });
             Err(shown
                 .chain((hidden > 0).then(|| and_more(language, hidden)))
                 .collect())
@@ -321,7 +324,7 @@ impl SettingsView {
                 cx.tr(Text::ThemeProblemsTitle),
             );
             for problem in problems.iter().take(SHOWN_PROBLEMS) {
-                banner = banner.line(file_problem(language, problem));
+                banner = banner.line(file_problem(PLATFORM, language, problem));
             }
             if problems.len() > SHOWN_PROBLEMS {
                 banner = banner.line(and_more(language, problems.len() - SHOWN_PROBLEMS));
