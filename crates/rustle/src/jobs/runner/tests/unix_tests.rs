@@ -74,6 +74,7 @@ impl Lab {
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect(),
             aliases: self.file("aliases.sh"),
+            first_words: Vec::new(),
             notice: None,
             size: DEFAULT_SIZE,
             palette: palette(),

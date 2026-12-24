@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, Context, Entity, FocusHandle, IntoElement, ParentElement, Styled, Task, Window,
     div, px,
 };
-use rustle_alias::aliases_path;
+use rustle_alias::cmd_aliases;
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::ids::SessionId;
@@ -14,7 +14,7 @@ use rustle_core::metrics::{font_size, size, spacing};
 use rustle_core::secret::SecretError;
 use rustle_jobs::{
     After, Budget, Job, JobStore, JobUid, Mode, NewRun, Outcome, RunStatus, RunSummary, RunUid,
-    State, Trigger, resolve,
+    State, StepShell, Trigger, resolve,
 };
 use rustle_pty::can_pause;
 use rustle_session::PaneTree;
@@ -28,6 +28,7 @@ use rustle_ui::state::{ToHsla, UiExt};
 use super::jobs::JobChange;
 use super::play::PlayDialog;
 use super::{Session, Workspace};
+use crate::aliases::{AliasBook, alias_file};
 use crate::jobs::center::JobCenter;
 use crate::jobs::environment::{EnvCache, job_env, step_shell};
 use crate::jobs::live::{NoticeReceiver, fit_frame, notices};
@@ -801,6 +802,10 @@ impl Workspace {
         let notice = cx.tr(Text::EnvNotCaptured).to_string();
         let show = (job.mode == Mode::Visible).then_some(trigger == Trigger::Manual);
         let env = Arc::clone(&self.runs.env);
+        let first_words = match job.shell {
+            Some(StepShell::CommandPrompt) => cmd_aliases(&AliasBook::aliases(cx)),
+            _ => Vec::new(),
+        };
         let (kind, name, language) = (job.shell, job.name, cx.language());
         cx.spawn_in(window, async move |this, cx| {
             let spec = cx
@@ -818,13 +823,15 @@ impl Workspace {
                         .unwrap_or_else(PoisonError::into_inner)
                         .get(&*step_environment(&shell), Instant::now());
                     let cwd = PathBuf::from(&resolved.cwd);
+                    let aliases = alias_file(&app_dirs(), &shell);
                     Ok(RunSpec {
                         env: job_env(PLATFORM, &login, &name, &cwd, &resolved.env),
                         steps: resolved.steps,
                         kind,
                         shell: shell.program,
                         cwd,
-                        aliases: aliases_path(&app_dirs().settings_home),
+                        aliases,
+                        first_words,
                         notice: (!login.captured).then_some(notice),
                         size,
                         palette,
