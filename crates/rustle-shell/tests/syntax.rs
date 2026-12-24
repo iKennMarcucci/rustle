@@ -211,3 +211,23 @@ fn any_input_gives_ordered_spans_on_character_boundaries() {
         }
     }
 }
+
+#[test]
+fn deep_nesting_is_read_without_ending_the_program() {
+    const LEVELS: usize = 50_000;
+    let closed =
+        |open: &str, close: &str| format!("echo {}x{}", open.repeat(LEVELS), close.repeat(LEVELS));
+    for dialect in [ZSH, BASH] {
+        for open in ["$(", "\"$(", "<(", "("] {
+            assert!(!analyze(&open.repeat(LEVELS), dialect).complete, "{open}");
+        }
+        assert!(analyze(&closed("$(", ")"), dialect).complete);
+        assert!(analyze(&closed("<(", ")"), dialect).complete);
+        let deepest = format!("echo {}`x`{}", "$(".repeat(100), ")".repeat(100));
+        assert!(analyze(&deepest, dialect).complete);
+        let unclosed = format!("echo {}`x{}", "$(".repeat(100), ")".repeat(100));
+        assert!(!analyze(&unclosed, dialect).complete);
+        let command = analyze(&format!("{}git", "$(".repeat(90)), dialect);
+        assert_eq!(command.commands.len(), 91);
+    }
+}
