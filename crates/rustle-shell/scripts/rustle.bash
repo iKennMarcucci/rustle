@@ -25,10 +25,14 @@ if [ -n "$__rustle_nonce" ]; then
   __rustle_folder=
   __rustle_hidden=
   __rustle_count=
+  __rustle_traced=
+  __rustle_typed=
+  __rustle_hook='__rustle_debug_trap "$_"'
   __rustle_hex_limit=512
   if [ "$__rustle_sync" = 1 ]; then
     __rustle_empty=$'\033[H\033[J\033[3J'
     __rustle_reset=$'\033[?1049l\033[?9l\033[?1000l\033[?1002l\033[?1003l\033[?1005l\033[?1006l\033[?1l\033[?66l\033[?25h\033[m\033[r'
+    __rustle_hook="$__rustle_hook || ! :"
     __rustle_hex_limit=16384
     if [ -n "$__rustle_run_file" ] && { builtin : >| "$__rustle_run_file.out"; } 2>/dev/null; then
       __rustle_scratch=$__rustle_run_file.out
@@ -223,15 +227,29 @@ if [ -n "$__rustle_nonce" ]; then
       command stty "$terminal" 2>/dev/null < /dev/tty
     fi
     __rustle_hidden=
-    if [[ $2 =~ (^|\ )read\ (.*\ )?-[a-z]*s ]]; then
-      __rustle_hidden=1
-    fi
+    case " $2" in
+      *\ read\ *) rest=" ${2#*read }" ;;
+      *) return 0 ;;
+    esac
+    while [ "$rest" != "${rest#* -}" ]; do
+      rest=${rest#* -}
+      case ${rest%%[!a-zA-Z]*} in
+        *[nN]*)
+          __rustle_hidden=
+          return 0
+          ;;
+        *s*) __rustle_hidden=1 ;;
+      esac
+    done
   }
 
   __rustle_debug_trap() {
-    __rustle_code=$?
+    __rustle_code=${PIPESTATUS[0]}
     if [ "$__rustle_sync" = 1 ]; then
-      case $BASH_SUBSHELL${FUNCNAME[1]-} in
+      case $BASH_SUBSHELL${FUNCNAME[1]-}/$BASH_COMMAND in
+        0__rustle_run/__rustle_give*|0__rustle_run/'builtin eval "$__rustle_text"') return ;;
+        0__rustle_run/*) [ -n "${__rustle_inside-}" ] || return 0 ;;
+        0/__rustle_run*) __rustle_traced=1 ;;
         [!0]*|0__rustle_*) return ;;
       esac
       __rustle_forget_secret "$__rustle_code" "$BASH_COMMAND"
@@ -274,7 +292,10 @@ if [ -n "$__rustle_nonce" ]; then
       __rustle_wrap_prompt_list
       return
     fi
-    case ${PROMPT_COMMAND-} in
+    if [ "$__rustle_sync" = 1 ]; then
+      PROMPT_COMMAND=${PROMPT_COMMAND-}
+    fi
+    case $PROMPT_COMMAND in
       __rustle_precmd*) ;;
       *) PROMPT_COMMAND="__rustle_precmd${PROMPT_COMMAND:+
 $PROMPT_COMMAND}" ;;
@@ -299,13 +320,16 @@ __rustle_ready" ;;
 
   __rustle_precmd() {
     local code=$? REPLY
+    if [ "$__rustle_sync" = 1 ]; then
+      builtin set +e
+    fi
     if [ -n "$__rustle_running" ]; then
       __rustle_running=
       __rustle_mark D "$code" "$__rustle_reset$__rustle_empty"
     elif [ -n "$__rustle_history_known" ]; then
       __rustle_new_history
       if __rustle_ran || [ -n "$REPLY" ]; then
-        __rustle_mark E "$REPLY" "$__rustle_empty"
+        __rustle_mark E "${__rustle_typed:-$REPLY}" "$__rustle_empty"
         __rustle_mark D "$code" "$__rustle_reset$__rustle_empty"
       fi
     fi
@@ -338,6 +362,7 @@ __rustle_ready" ;;
     local code=$? REPLY
     PS1=
     PS2=
+    __rustle_typed=
     if [ -z "$__rustle_history_known" ]; then
       __rustle_history_known=1
       __rustle_latest_history
@@ -380,8 +405,12 @@ __rustle_ready" ;;
     done
   }
 
+  __rustle_give() {
+    return "$1"
+  }
+
   __rustle_run() {
-    local __rustle_text=
+    local __rustle_last=$? __rustle_inside= __rustle_text=
     if [ -n "$__rustle_run_file" ]; then
       IFS= builtin read -r -d '' __rustle_text < "$__rustle_run_file"
       builtin : >| "$__rustle_run_file"
@@ -391,6 +420,15 @@ __rustle_ready" ;;
     fi
     builtin history -s -- "$__rustle_text"
     builtin set --
+    if [ "$__rustle_sync" = 1 ]; then
+      __rustle_typed=__rustle_run
+      if [ -n "$__rustle_traced" ]; then
+        __rustle_traced=
+        builtin trap "$__rustle_hook" DEBUG
+      fi
+      __rustle_inside=1
+      __rustle_give "$__rustle_last"
+    fi
     builtin eval "$__rustle_text"
   }
 
@@ -435,9 +473,12 @@ elif [ -r "$HOME/.profile" ]; then
 fi
 
 if [ -n "$__rustle_nonce" ]; then
+  if [ "$__rustle_sync" = 1 ]; then
+    builtin set +e
+  fi
   __rustle_user_debug=$(builtin trap -p DEBUG)
   __rustle_user_exit=$(builtin trap -p EXIT)
   __rustle_install "${__rustle_sync:+$(builtin trap -p RETURN)}"
-  builtin trap '__rustle_debug_trap "$_"' DEBUG
+  builtin trap "$__rustle_hook" DEBUG
   builtin trap '__rustle_exit' EXIT
 fi

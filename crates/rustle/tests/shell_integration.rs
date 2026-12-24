@@ -85,6 +85,12 @@ fn palette() -> Palette {
 
 impl Shell {
     fn start(options: Options<'_>) -> Self {
+        let mut shell = Self::launch(options);
+        shell.wait_prompt();
+        shell
+    }
+
+    fn launch(options: Options<'_>) -> Self {
         let dir = TempDir::new();
         let home = dir.0.join("home");
         let integration = dir.0.join("integration");
@@ -185,15 +191,13 @@ impl Shell {
             },
         )
         .unwrap();
-        let mut shell = Self {
+        Self {
             pty,
             terminal,
             markers,
             seen: 0,
             dir,
-        };
-        shell.wait_prompt();
-        shell
+        }
     }
 
     fn home(&self) -> String {
@@ -566,6 +570,24 @@ alias ll='ls -l'
     }
     let order = fs::read_to_string(shell.path("order.log")).unwrap();
     assert_eq!(order, "profile\nexit-trap\nlogout\n");
+}
+
+#[test]
+fn a_strict_startup_file_leaves_bash_a_plain_terminal() {
+    let mut options = Options::new("/bin/bash");
+    options.files = &[("home/.bash_profile", "set -u; PS1='strict$ '")];
+    let shell = Shell::launch(options);
+    shell.wait_until("a prompt", |_| shell.screen().contains("strict$"));
+    shell.pty.write(b"echo cla''ssic\r".to_vec());
+    shell.wait_until("the answer", |_| {
+        shell
+            .screen()
+            .lines()
+            .any(|line| line.trim_end() == "classic")
+    });
+    assert!(shell.markers.lock().unwrap().is_empty());
+    let screen = shell.screen();
+    assert_eq!(screen.matches("unbound variable").count(), 1, "{screen}");
 }
 
 #[test]

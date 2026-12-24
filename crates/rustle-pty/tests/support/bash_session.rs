@@ -128,6 +128,34 @@ fn every_text_arrives_whole_and_runs_once() {
 }
 
 #[test]
+fn what_a_command_leaves_for_the_next_one_is_still_there() {
+    let pane = Start::with("trap 'seen=$BASH_COMMAND' DEBUG").open();
+    let matched = "[[ abc123 =~ ([0-9]+) ]]";
+    let show = "echo \"got ${BASH_REMATCH[1]}\"";
+    pane.gives(&format!("{matched} && {show}"), &["got 123"], 0);
+    pane.gives("[[ abc123 =~ ([a-z]+) ]]", &[], 0);
+    pane.gives(show, &["got abc"], 0);
+    pane.gives(&format!("{matched}\n{show}"), &["got 123"], 0);
+    pane.gives(
+        "touch a.txt b.txt; for f in *.txt; do [[ $f =~ ^(.*)\\.txt$ ]] && mv \"$f\" \"${BASH_REMATCH[1]}.md\"; done; echo *.md",
+        &["a.md b.md"],
+        0,
+    );
+    pane.gives("read <<< mine", &[], 0);
+    pane.gives("echo $REPLY; echo \"$_\"", &["mine", "mine"], 0);
+    if is_modern(&pane) {
+        pane.gives("false | true; echo ${PIPESTATUS[*]}", &["1 0"], 0);
+    }
+    pane.gives("(exit 4)", &[], 4);
+    pane.gives("echo $?\necho two", &["4", "two"], 0);
+    pane.gives(": one\necho \"$seen\"", &["echo \"$seen\""], 0);
+    pane.gives("trap 'mine=$BASH_COMMAND' DEBUG", &[], 0);
+    pane.gives(":\ntrue", &[], 0);
+    pane.gives("trap -p DEBUG", &["trap -- 'mine=$BASH_COMMAND' DEBUG"], 0);
+    pane.gives("(exit 3)", &[], 3);
+}
+
+#[test]
 fn ten_thousand_lines_and_a_last_one_without_its_end_are_kept() {
     let pane = Start::new().open();
     let blocks = pane.run(&format!("seq {ROWS}"));
@@ -222,6 +250,8 @@ fn no_startup_file_takes_codes_or_blocks_away() {
         "PS1=$'\\\\[\\\\e]133;A\\\\a\\\\]two\\nlines '; PS2='... '",
         "set -o vi",
         "set -u",
+        "set -e",
+        "set -euo pipefail",
         "set -o noclobber",
         "set -o ignoreeof",
         "shopt -s nullglob extglob autocd checkwinsize",
@@ -262,6 +292,18 @@ fn no_startup_file_takes_codes_or_blocks_away() {
         assert_eq!(output[0].info.exit, Some(0), "{profile}");
         assert_eq!(commands(&pane).len(), before + 6, "{profile}");
     }
+}
+
+#[test]
+fn a_shell_told_to_end_at_the_first_error_stays_open() {
+    let pane = Start::new().open();
+    for text in ["set -e", "set -eu\ntrue"] {
+        pane.gives(text, &[], 0);
+        pane.gives("(exit 3)", &[], 3);
+        pane.gives("nosuchcommand 2>/dev/null", &[], 127);
+        pane.gives("echo fine", &["fine"], 0);
+    }
+    pane.gives("(set -e; false; echo never)", &[], 1);
 }
 
 #[test]
@@ -401,12 +443,16 @@ fn resizes_while_a_command_prints_lose_and_repeat_no_line() {
 #[test]
 fn a_given_up_question_for_a_password_gives_nothing_back() {
     let pane = Start::new().open();
-    let modern = is_modern(&pane);
     for text in [
         "read -s -t 1 x",
         "read -s -t 1 x; echo gave up",
         "read -r -s -p 'word: ' -t 1 x || echo gave up",
         "{ read -s -t 1 x; echo gave up; } > /dev/null",
+        "if ! read -s -t 1 x; then echo gave up; fi",
+        "until read -t 1 -rs x || (( ++tries > 1 )); do :; done",
+        "read -s -t 1 x\necho gave up",
+        "! read -s -t 1 x\ntrue",
+        "read -s -n 20 -t 1 x",
     ] {
         let before = pane.count();
         pane.submit(text);
@@ -418,7 +464,7 @@ fn a_given_up_question_for_a_password_gives_nothing_back() {
         let shown = texts(&blocks[0]).concat();
         assert!(!shown.contains(SECRET), "{text}: {shown}");
         let back = latest(&pane, MarkerKind::EditorReady).text();
-        assert!(back.is_empty() || !modern, "{text}: {back:?}");
+        assert!(back.is_empty(), "{text}: {back:?}");
     }
     let before = pane.count();
     pane.submit("read -s x; echo ${#x}");

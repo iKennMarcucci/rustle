@@ -676,15 +676,16 @@ impl BlockEngine {
             Phase::Running => self.end(None, term, parser),
             Phase::Idle => {}
         }
-        let command = self.submitted.take().unwrap_or(command);
+        let text = self.submitted.take().unwrap_or_else(|| command.clone());
         let mut output = std::mem::take(&mut self.pending);
         output.extend(self.take_all(term, parser));
-        let echo = match output.first() {
-            Some(line) if self.owner == ScreenOwner::Host && line.text().contains(&command) => 1,
-            _ => echo_lines(output.iter(), &command),
+        let echo = |command: &str| match output.first() {
+            Some(line) if self.owner == ScreenOwner::Host && line.text().contains(command) => 1,
+            _ => echo_lines(output.iter(), command),
         };
+        let echo = echo(&text).max(echo(&command));
         output.drain(..echo);
-        self.begin(BlockKind::Command, command);
+        self.begin(BlockKind::Command, text);
         if let Some(running) = self.running.as_mut() {
             running.spilled = output;
         }
