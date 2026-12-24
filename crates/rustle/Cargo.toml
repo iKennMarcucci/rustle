@@ -32,14 +32,14 @@ futures.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
 
-[build-dependencies]
-embed-resource.workspace = true
-
 [target.'cfg(target_os = "macos")'.dependencies]
 rustle-macos.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rustle-windows.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource.workspace = true
 
 [lints]
 workspace = true
