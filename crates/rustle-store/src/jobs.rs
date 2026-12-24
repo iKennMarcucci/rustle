@@ -1237,6 +1237,79 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    fn rows(store: &SqliteStore) -> Vec<String> {
+        let read = |sql: &str| store.connection.query(sql, &[], |row| row.text(0)).unwrap();
+        let mut found = Vec::new();
+        for table in read("SELECT name FROM sqlite_master WHERE type = 'table'") {
+            let columns = read(&format!("SELECT name FROM pragma_table_info('{table}')"));
+            let columns: Vec<String> = columns
+                .iter()
+                .map(|name| format!("quote({name})"))
+                .collect();
+            let columns = columns.join(" || ', ' || ");
+            for row in read(&format!("SELECT {columns} FROM {table}")) {
+                found.push(format!("{table}: {row}"));
+            }
+        }
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn a_chosen_shell_leaves_all_that_release_050_reads_and_writes_as_it_was() {
+        let root = std::env::temp_dir().join(format!("rustle-jobs-050-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/release-0.5.0/index.sqlite"
+            ),
+            root.join(INDEX_FILE),
+        )
+        .unwrap();
+        let mut store = SqliteStore::open(&root).unwrap();
+        let (tables, content) = (schema(&store), rows(&store));
+        assert!(content.iter().any(|row| row.starts_with("ssh_hosts: ")));
+        let mut chosen = store.jobs().unwrap();
+        assert_eq!(chosen.len(), 2);
+        for job in &mut chosen {
+            job.shell = Some(StepShell::GitBash);
+            store.save(job).unwrap();
+        }
+        let old = |name: &str| !name.starts_with("job_shells");
+        let mut after = schema(&store);
+        after.retain(|(name, _)| old(name));
+        assert_eq!(after, tables);
+        let mut left = rows(&store);
+        left.retain(|row| old(row));
+        assert_eq!(left, content);
+        assert_eq!(version(&store), Some(4));
+
+        let id = store.job_id(&chosen[1].uid).unwrap();
+        for sql in [
+            "INSERT INTO jobs (uid, name, description, cwd, mode, schedule_kind, schedule_value, schedule_anchor, created, updated) SELECT uid, 'Renamed', description, cwd, mode, schedule_kind, schedule_value, schedule_anchor, created, updated FROM jobs WHERE id = ?1 ON CONFLICT(uid) DO UPDATE SET name = excluded.name",
+            "DELETE FROM job_steps WHERE job_id = ?1",
+        ] {
+            store.connection.execute(sql, &[Value::Int(id)]).unwrap();
+        }
+        chosen[1].name = "Renamed".to_string();
+        chosen[1].steps.clear();
+        assert_eq!(store.jobs().unwrap(), chosen);
+        store
+            .connection
+            .execute("DELETE FROM jobs WHERE id = ?1", &[Value::Int(id)])
+            .unwrap();
+        let shells = store
+            .connection
+            .query_int("SELECT COUNT(*) FROM job_shells", &[])
+            .unwrap();
+        assert_eq!(shells, Some(1));
+        assert_eq!(store.jobs().unwrap(), chosen[..1]);
+        drop(store);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn an_interrupted_job_delete_is_finished_by_the_reconciler() {
         let root =
