@@ -30,18 +30,17 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Fetch the programs
-        run: |
-          gh run download 51580700025 -n stalls-programs -D fetched
-          sha256sum fetched/programs/*/rustle.exe
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          clean: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo build --locked -p xtask
+      - name: Fetch the programs
+        run: |
+          gh run download 51580700025 -n stalls-programs -D fetched
+          sha256sum fetched/programs/*/rustle.exe
       - name: Hold a key with output while four programs compute without rest
         run: |
           for each in 1 2 3 4; do python -c "while True: pass" & spinning="$spinning $!"; done
