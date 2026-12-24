@@ -3,7 +3,7 @@ name: Windows spikes
 on:
   push:
     branches: [feature/windows-spikes]
-    paths: [".github/workflows/windows-spikes.yml"]
+    paths: ["spikes/**", ".github/workflows/windows-spikes.yml"]
 
 concurrency:
   group: spikes-${{ github.ref }}

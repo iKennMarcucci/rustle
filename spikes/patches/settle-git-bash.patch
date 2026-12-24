@@ -1,0 +1,605 @@
+diff --git a/crates/rustle-pty/src/lib.rs b/crates/rustle-pty/src/lib.rs
+index 7ac83d2..7381255 100644
+--- a/crates/rustle-pty/src/lib.rs
++++ b/crates/rustle-pty/src/lib.rs
+@@ -1,7 +1,7 @@
+ mod capture;
+ mod sys;
+ 
+-use std::io::{self, Read, Write};
++use std::io::{self, Read};
+ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+ use std::sync::atomic::{AtomicBool, Ordering};
+@@ -51,8 +51,13 @@ pub struct PtyCallbacks {
+     pub exited: ExitCallback,
+ }
+ 
++pub(crate) enum Piece {
++    Bytes(Vec<u8>),
++    Resized,
++}
++
+ #[derive(Clone)]
+-pub struct PtyWriter(Sender<Vec<u8>>);
++pub struct PtyWriter(Sender<Piece>);
+ 
+ impl PtyWriter {
+     /// Queues bytes for the PTY; writes happen in order on the writer thread.
+@@ -63,7 +68,7 @@ impl PtyWriter {
+     /// # Returns
+     /// False when the writer thread has stopped.
+     pub fn write(&self, bytes: Vec<u8>) -> bool {
+-        bytes.is_empty() || self.0.send(bytes).is_ok()
++        bytes.is_empty() || self.0.send(Piece::Bytes(bytes)).is_ok()
+     }
+ }
+ 
+@@ -91,13 +96,13 @@ impl PtyHandle {
+         let Spawned {
+             console,
+             mut reader,
+-            writer: mut sink,
++            writer: sink,
+             mut child,
+             pid,
+             tree,
+         } = sys::spawn(&spec)?;
+         let exited = Arc::new(AtomicBool::new(false));
+-        let (input, queue) = mpsc::channel::<Vec<u8>>();
++        let (input, queue) = mpsc::channel();
+         let writer = PtyWriter(input);
+         let reply_writer = writer.clone();
+         let PtyCallbacks {
+@@ -120,11 +125,7 @@ impl PtyHandle {
+         })?;
+ 
+         spawn_thread("rustle-pty-write", move || {
+-            while let Ok(bytes) = queue.recv() {
+-                if sink.write_all(&bytes).is_err() {
+-                    break;
+-                }
+-            }
++            let _ = sink.serve(&queue);
+         })?;
+ 
+         let exited_flag = Arc::clone(&exited);
+@@ -162,7 +163,9 @@ impl PtyHandle {
+     /// # Errors
+     /// Returns the OS error when the terminal refuses the size.
+     pub fn resize(&self, size: PtySize) -> io::Result<()> {
+-        self.console.resize(size)
++        self.console.resize(size)?;
++        let _ = self.writer.0.send(Piece::Resized);
++        Ok(())
+     }
+ 
+     /// Clears a screen that a console host keeps besides Rustle's, all but the cursor's row, which goes to the top.
+diff --git a/crates/rustle-pty/src/sys/unix.rs b/crates/rustle-pty/src/sys/unix.rs
+index 678eb95..741f3b6 100644
+--- a/crates/rustle-pty/src/sys/unix.rs
++++ b/crates/rustle-pty/src/sys/unix.rs
+@@ -2,15 +2,16 @@
+ 
+ use std::ffi::{CStr, OsString};
+ use std::fs::File;
+-use std::io;
++use std::io::{self, Write};
+ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+ use std::os::unix::ffi::OsStringExt;
+ use std::os::unix::process::{CommandExt, ExitStatusExt};
+ use std::path::PathBuf;
+ use std::process::{Command, ExitStatus, Stdio};
+ use std::ptr;
++use std::sync::mpsc::Receiver;
+ 
+-use crate::{Capture, PtySize, SpawnSpec};
++use crate::{Capture, Piece, PtySize, SpawnSpec};
+ 
+ const FALLBACK_SHELL: &str = "/bin/zsh";
+ const SIGNAL_EXIT_BASE: i32 = 128;
+@@ -25,12 +26,14 @@ pub struct ProcessTree {
+ 
+ pub(crate) struct Console(OwnedFd);
+ 
++pub(crate) struct Writer(File);
++
+ pub(crate) struct Child(std::process::Child);
+ 
+ pub(crate) struct Spawned {
+     pub(crate) console: Console,
+     pub(crate) reader: File,
+-    pub(crate) writer: File,
++    pub(crate) writer: Writer,
+     pub(crate) child: Child,
+     pub(crate) pid: u32,
+     pub(crate) tree: ProcessTree,
+@@ -145,6 +148,24 @@ impl Console {
+     pub(crate) fn clear(&self) {}
+ }
+ 
++impl Writer {
++    /// Writes what is queued in order until nobody can queue more.
++    ///
++    /// # Arguments
++    /// * `queue` - The bytes; the kernel tells the program about sizes by itself.
++    ///
++    /// # Errors
++    /// Returns the OS error when the terminal is gone.
++    pub(crate) fn serve(mut self, queue: &Receiver<Piece>) -> io::Result<()> {
++        for piece in queue {
++            if let Piece::Bytes(bytes) = piece {
++                self.0.write_all(&bytes)?;
++            }
++        }
++        Ok(())
++    }
++}
++
+ impl Child {
+     /// Waits for the program to end.
+     ///
+@@ -196,7 +217,7 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
+     let pid = child.id();
+     Ok(Spawned {
+         reader: File::from(master.try_clone()?),
+-        writer: File::from(master.try_clone()?),
++        writer: Writer(File::from(master.try_clone()?)),
+         console: Console(master),
+         child: Child(child),
+         pid,
+diff --git a/crates/rustle-pty/src/sys/windows.rs b/crates/rustle-pty/src/sys/windows.rs
+index 15b8ef4..7104ef2 100644
+--- a/crates/rustle-pty/src/sys/windows.rs
++++ b/crates/rustle-pty/src/sys/windows.rs
+@@ -3,15 +3,18 @@
+ mod host;
+ mod job;
+ mod launch;
++mod settle;
+ 
+ use std::fs::{File, OpenOptions};
+-use std::io::{self, Read};
++use std::io::{self, Read, Write};
+ use std::os::windows::fs::OpenOptionsExt;
+ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+ use std::path::Path;
+ use std::ptr;
++use std::sync::mpsc::{Receiver, RecvTimeoutError};
+ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+ use std::thread;
++use std::time::Instant;
+ 
+ use windows_sys::Win32::Foundation::{
+     HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+@@ -25,15 +28,17 @@ use windows_sys::Win32::System::Threading::{
+     WaitForSingleObject,
+ };
+ 
+-use crate::{Capture, PtyHandle, PtySize, Purpose, SpawnSpec};
++use crate::{Capture, Piece, PtyHandle, PtySize, Purpose, SpawnSpec};
+ use host::PseudoConsole;
+ use job::{Job, Paused};
+ use launch::{Attributes, Launch, Started, environment_block};
++use settle::{Settling, Step, answers_cursor};
+ 
+ const PIPE_BYTES: u32 = 128 * 1024;
+ const CLOSE_GRACE_MS: u32 = 5_000;
+ const ENDED_BY_RUSTLE: u32 = 1;
+ const UNKNOWN_EXIT: i32 = -1;
++const MSYS_RUNTIMES: [&str; 2] = ["msys-2.0.dll", r"usr\bin\msys-2.0.dll"];
+ const LINUX_LAUNCHERS: [&str; 3] = ["bash", "sh", "wsl"];
+ 
+ static LAUNCHING: Mutex<()> = Mutex::new(());
+@@ -71,6 +76,13 @@ pub(crate) struct Reader {
+     delivery: Arc<Delivery>,
+ }
+ 
++pub(crate) struct Writer {
++    pipe: File,
++    tree: ProcessTree,
++    grid: (u16, u16),
++    settles: bool,
++}
++
+ pub(crate) struct Child {
+     process: OwnedHandle,
+     output: Option<(File, Arc<Delivery>)>,
+@@ -79,7 +91,7 @@ pub(crate) struct Child {
+ pub(crate) struct Spawned {
+     pub(crate) console: Console,
+     pub(crate) reader: Reader,
+-    pub(crate) writer: File,
++    pub(crate) writer: Writer,
+     pub(crate) child: Child,
+     pub(crate) pid: u32,
+     pub(crate) tree: ProcessTree,
+@@ -287,6 +299,73 @@ impl Read for Reader {
+     }
+ }
+ 
++impl Writer {
++    /// Writes what is queued in order; input waits until an MSYS2 program has taken a new size.
++    ///
++    /// # Arguments
++    /// * `queue` - The bytes, and the sizes the host was given.
++    ///
++    /// # Errors
++    /// Returns the Windows error when the host is gone.
++    pub(crate) fn serve(mut self, queue: &Receiver<Piece>) -> io::Result<()> {
++        let mut settling: Option<Settling> = None;
++        let mut input = Vec::new();
++        loop {
++            let due = settling
++                .as_ref()
++                .and_then(|state| state.due(!input.is_empty()));
++            let piece = match due {
++                Some(due) => queue.recv_timeout(due.saturating_duration_since(Instant::now())),
++                None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
++            };
++            let now = Instant::now();
++            match piece {
++                Ok(Piece::Bytes(bytes)) if answers_cursor(&bytes) => {
++                    self.pipe.write_all(&bytes)?;
++                    settling.take_if(|state| state.answered(now));
++                }
++                Ok(Piece::Bytes(bytes)) => input.extend(bytes),
++                Ok(Piece::Resized) if self.settles && self.grid_changed() => {
++                    settling = Some(Settling::new(now));
++                }
++                Ok(Piece::Resized) => {}
++                Err(RecvTimeoutError::Timeout) => {}
++                Err(RecvTimeoutError::Disconnected) => return Ok(()),
++            }
++            match settling.as_mut().map(|state| state.step(now)) {
++                Some(Step::Nudge) => self.nudge()?,
++                Some(Step::Finished) => settling = None,
++                Some(Step::Wait) | None => {}
++            }
++            if !settling.as_ref().is_some_and(|state| state.holds(now)) {
++                self.pipe.write_all(&std::mem::take(&mut input))?;
++            }
++        }
++    }
++
++    /// Compares the host's grid with the one seen last, because a new cell size changes nothing for programs.
++    ///
++    /// # Returns
++    /// True when columns or rows changed.
++    fn grid_changed(&mut self) -> bool {
++        let grid = locked(&self.tree.0.console)
++            .as_ref()
++            .map_or(self.grid, PseudoConsole::grid);
++        std::mem::replace(&mut self.grid, grid) != grid
++    }
++
++    /// Wakes a program that may be stuck after a change of size.
++    ///
++    /// # Errors
++    /// Returns the host's error.
++    fn nudge(&self) -> io::Result<()> {
++        match locked(&self.tree.0.console).as_ref() {
++            Some(console) => console.nudge(),
++            None => Ok(()),
++        }
++    }
++}
++
+ impl Child {
+     /// Waits for the program to end and for its output to be delivered.
+     ///
+@@ -327,6 +406,21 @@ impl Child {
+     }
+ }
+ 
++/// Tells whether a program belongs to an MSYS2 folder, such as Git Bash.
++///
++/// # Arguments
++/// * `program` - The program's path.
++///
++/// # Returns
++/// True when the MSYS2 runtime is beside it or in the `usr` folder next to its own.
++fn uses_msys(program: &Path) -> bool {
++    program
++        .ancestors()
++        .skip(1)
++        .take(2)
++        .any(|folder| MSYS_RUNTIMES.iter().any(|name| folder.join(name).exists()))
++}
++
+ /// Starts a program on a new pseudoconsole, inside a job object of its own unless it is a pane's.
+ ///
+ /// # Arguments
+@@ -381,7 +475,12 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
+             pipe: reader,
+             delivery: Arc::clone(&delivery),
+         },
+-        writer,
++        writer: Writer {
++            pipe: writer,
++            tree: tree.clone(),
++            grid: (spec.size.cols, spec.size.rows),
++            settles: uses_msys(&program),
++        },
+         pid: started.pid,
+         child: Child {
+             process: started.process,
+diff --git a/crates/rustle-pty/src/sys/windows/host.rs b/crates/rustle-pty/src/sys/windows/host.rs
+index d41e971..87c58ff 100644
+--- a/crates/rustle-pty/src/sys/windows/host.rs
++++ b/crates/rustle-pty/src/sys/windows/host.rs
+@@ -1,3 +1,4 @@
++use std::cell::Cell;
+ use std::ffi::{CStr, OsString};
+ use std::fs::File;
+ use std::io;
+@@ -58,6 +59,7 @@ struct Library {
+ pub struct PseudoConsole {
+     handle: HPCON,
+     library: &'static Library,
++    size: Cell<PtySize>,
+ }
+ 
+ impl std::fmt::Debug for PseudoConsole {
+@@ -172,7 +174,11 @@ impl PseudoConsole {
+                 &mut handle,
+             )
+         })?;
+-        Ok(Self { handle, library })
++        Ok(Self {
++            handle,
++            library,
++            size: Cell::new(size),
++        })
+     }
+ 
+     /// Gives the value the process attribute takes.
+@@ -196,6 +202,7 @@ impl PseudoConsole {
+     /// # Errors
+     /// Returns the host's error; a host that has ended is not an error.
+     pub fn resize(&self, size: PtySize) -> io::Result<()> {
++        self.size.set(size);
+         match checked(unsafe { (self.library.resize)(self.handle, coordinates(size)) }) {
+             Err(error)
+                 if matches!(
+@@ -209,6 +216,28 @@ impl PseudoConsole {
+         }
+     }
+ 
++    /// Tells how many columns and rows the host has.
++    ///
++    /// # Returns
++    /// The grid last applied.
++    pub fn grid(&self) -> (u16, u16) {
++        let size = self.size.get();
++        (size.cols, size.rows)
++    }
++
++    /// Adds a row and takes it away, which wakes a program without a change of size.
++    ///
++    /// # Errors
++    /// Returns the host's error.
++    pub fn nudge(&self) -> io::Result<()> {
++        let size = self.size.get();
++        self.resize(PtySize {
++            rows: size.rows + 1,
++            ..size
++        })?;
++        self.resize(size)
++    }
++
+     /// Clears the host's screen, all but the cursor's row, which goes to the top; Windows' own host cannot.
+     pub fn clear(&self) {
+         if let Some(clear) = self.library.clear {
+diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
+new file mode 100644
+index 0000000..f4acb7d
+--- /dev/null
++++ b/crates/rustle-pty/src/sys/windows/settle.rs
+@@ -0,0 +1,206 @@
++use std::time::{Duration, Instant};
++
++const QUIET: Duration = Duration::from_millis(50);
++const PAUSE: Duration = Duration::from_millis(5);
++const PAIR: Duration = Duration::from_millis(20);
++const SILENCE: Duration = Duration::from_millis(100);
++const SILENT_NUDGES: u32 = 6;
++const LONGEST: Duration = Duration::from_secs(1);
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Step {
++    Wait,
++    Nudge,
++    Finished,
++}
++
++#[derive(Debug, Clone)]
++pub struct Settling {
++    resized: Instant,
++    first_answer: Option<Instant>,
++    last_answer: Option<Instant>,
++    nudged: Option<Instant>,
++    nudge_answer: Option<Instant>,
++    silent: u32,
++}
++
++impl Settling {
++    /// Starts to watch how an MSYS2 program takes a new size.
++    ///
++    /// # Arguments
++    /// * `now` - When the size changed.
++    ///
++    /// # Returns
++    /// The state, which lasts until a step says that it is finished.
++    pub fn new(now: Instant) -> Self {
++        Self {
++            resized: now,
++            first_answer: None,
++            last_answer: None,
++            nudged: None,
++            nudge_answer: None,
++            silent: 0,
++        }
++    }
++
++    /// Notes that a cursor question of the console host was answered.
++    ///
++    /// # Arguments
++    /// * `now` - When the answer was written.
++    ///
++    /// # Returns
++    /// True when the program surely reads again: two nudges were noticed sooner than its helper thread can.
++    pub fn answered(&mut self, now: Instant) -> bool {
++        self.first_answer.get_or_insert(now);
++        self.last_answer = Some(now);
++        self.silent = 0;
++        let before = match self.nudged.take() {
++            Some(_) => self.nudge_answer.replace(now),
++            None => None,
++        };
++        before.is_some_and(|before| now.saturating_duration_since(before) < PAIR)
++    }
++
++    /// Decides what to do now.
++    ///
++    /// # Arguments
++    /// * `now` - The time.
++    ///
++    /// # Returns
++    /// The step; a nudge counts as sent.
++    pub fn step(&mut self, now: Instant) -> Step {
++        if self.next_step().is_none_or(|due| now < due) {
++            return Step::Wait;
++        }
++        self.silent += u32::from(self.nudged.is_some());
++        let late = self
++            .first_answer
++            .is_some_and(|first| now >= first + LONGEST);
++        if self.silent >= SILENT_NUDGES || late {
++            return Step::Finished;
++        }
++        self.nudged = Some(now);
++        Step::Nudge
++    }
++
++    /// Finds when to act next.
++    ///
++    /// # Returns
++    /// The time, or `None` as long as no question was answered.
++    fn next_step(&self) -> Option<Instant> {
++        match self.nudged {
++            Some(at) => Some(at + SILENCE),
++            None => self
++                .last_answer
++                .map(|last| (last + PAUSE).max(self.resized + QUIET)),
++        }
++    }
++
++    /// Finds when to look again if nothing else happens.
++    ///
++    /// # Arguments
++    /// * `input` - Whether input waits.
++    ///
++    /// # Returns
++    /// The time, or `None` when only an answer can change anything.
++    pub fn due(&self, input: bool) -> Option<Instant> {
++        let release = input.then_some(self.resized + LONGEST);
++        self.next_step().into_iter().chain(release).min()
++    }
++
++    /// Tells whether input still waits.
++    ///
++    /// # Arguments
++    /// * `now` - The time.
++    ///
++    /// # Returns
++    /// False once the longest wait since the resize is over.
++    pub fn holds(&self, now: Instant) -> bool {
++        now.saturating_duration_since(self.resized) < LONGEST
++    }
++}
++
++/// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
++///
++/// # Arguments
++/// * `bytes` - The bytes on their way to the host.
++///
++/// # Returns
++/// True for an answer, alone or among others.
++pub fn answers_cursor(bytes: &[u8]) -> bool {
++    bytes.split(|byte| *byte == b'\x1b').any(|part| {
++        part.strip_prefix(b"[")
++            .and_then(|part| part.strip_suffix(b"R"))
++            .is_some_and(|place| {
++                place.contains(&b';')
++                    && place
++                        .iter()
++                        .all(|byte| byte.is_ascii_digit() || *byte == b';')
++            })
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const MILLISECOND: Duration = Duration::from_millis(1);
++
++    #[test]
++    fn nothing_is_sent_before_the_program_noticed_the_size() {
++        let start = Instant::now();
++        let mut settling = Settling::new(start);
++        assert_eq!(settling.step(start + 900 * MILLISECOND), Step::Wait);
++        assert!(settling.holds(start + 900 * MILLISECOND));
++        assert_eq!(settling.due(false), None);
++        assert_eq!(settling.due(true), Some(start + LONGEST));
++        assert!(!settling.holds(start + 1_000 * MILLISECOND));
++    }
++
++    #[test]
++    fn two_quick_answers_to_nudges_settle_it() {
++        let start = Instant::now();
++        let mut settling = Settling::new(start);
++        assert!(!settling.answered(start + 10 * MILLISECOND));
++        assert_eq!(settling.step(start + 49 * MILLISECOND), Step::Wait);
++        assert_eq!(settling.step(start + 50 * MILLISECOND), Step::Nudge);
++        assert!(!settling.answered(start + 52 * MILLISECOND));
++        assert_eq!(settling.step(start + 56 * MILLISECOND), Step::Wait);
++        assert_eq!(settling.step(start + 57 * MILLISECOND), Step::Nudge);
++        assert!(settling.answered(start + 67 * MILLISECOND));
++    }
++
++    #[test]
++    fn answers_as_far_apart_as_those_of_the_helper_thread_do_not_settle_it() {
++        let start = Instant::now();
++        let mut settling = Settling::new(start);
++        settling.answered(start);
++        assert_eq!(settling.step(start + 50 * MILLISECOND), Step::Nudge);
++        assert!(!settling.answered(start + 60 * MILLISECOND));
++        assert_eq!(settling.step(start + 65 * MILLISECOND), Step::Nudge);
++        assert!(!settling.answered(start + 91 * MILLISECOND));
++    }
++
++    #[test]
++    fn a_nudge_without_a_question_is_repeated_and_then_given_up() {
++        let start = Instant::now();
++        let mut settling = Settling::new(start);
++        settling.answered(start);
++        for nudge in 0..SILENT_NUDGES {
++            let due = start + QUIET + nudge * SILENCE;
++            assert_eq!(settling.due(false), Some(due));
++            assert_eq!(settling.step(due), Step::Nudge);
++        }
++        let end = start + QUIET + SILENT_NUDGES * SILENCE;
++        assert_eq!(settling.step(end), Step::Finished);
++    }
++
++    #[test]
++    fn only_cursor_reports_count_as_answers() {
++        assert!(answers_cursor(b"\x1b[12;40R"));
++        assert!(answers_cursor(b"\x1b[?1;2c\x1b[1;1R"));
++        for other in [&b"R"[..], b"[1;1R", b"\x1b[R", b"\x1b[1;1H", b"\x1b[1;2R x"] {
++            assert!(!answers_cursor(other), "{other:?}");
++        }
++    }
++}

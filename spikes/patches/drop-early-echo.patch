@@ -1,0 +1,50 @@
+diff --git a/crates/rustle-term/src/blocks.rs b/crates/rustle-term/src/blocks.rs
+index 2a5a22b..11103f1 100644
+--- a/crates/rustle-term/src/blocks.rs
++++ b/crates/rustle-term/src/blocks.rs
+@@ -472,7 +472,7 @@ impl BlockEngine {
+             return;
+         }
+         self.move_out(history, term);
+-        if self.phase == Phase::Idle {
++        if self.phase == Phase::Idle && self.submitted.is_none() {
+             self.push_background();
+         }
+     }
+@@ -514,8 +514,11 @@ impl BlockEngine {
+     /// * `term` - The terminal.
+     /// * `parser` - The parser.
+     fn editor_ready<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
+-        if self.submitted.take().is_some() && self.phase == Phase::Idle {
++        let submitted = self.submitted.take();
++        if let Some(text) = submitted.filter(|_| self.phase == Phase::Idle) {
+             self.take_finished(term, parser);
++            self.drop_early_echo(&text);
++            self.push_background();
+             self.editing = true;
+             return;
+         }
+@@ -562,6 +565,7 @@ impl BlockEngine {
+         let mut above = self.take_finished(term, parser);
+         let command = match self.submitted.take() {
+             Some(text) => {
++                self.drop_early_echo(&text);
+                 above.clear();
+                 text
+             }
+@@ -673,6 +677,15 @@ impl BlockEngine {
+         self.revision += 1;
+     }
+ 
++    /// Drops the echo of a submitted command that left the grid before the command started.
++    ///
++    /// # Arguments
++    /// * `command` - The submitted text.
++    fn drop_early_echo(&mut self, command: &str) {
++        let echo = echo_lines(self.pending.iter(), command);
++        self.pending.drain(..echo);
++    }
++
+     /// Stores pending idle output as a background block when it has content.
+     fn push_background(&mut self) {
+         let mut lines = std::mem::take(&mut self.pending);

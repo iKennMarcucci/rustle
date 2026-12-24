@@ -1,0 +1,134 @@
+diff --git a/crates/rustle-pty/tests/conpty.rs b/crates/rustle-pty/tests/conpty.rs
+index d579c6b..446b339 100644
+--- a/crates/rustle-pty/tests/conpty.rs
++++ b/crates/rustle-pty/tests/conpty.rs
+@@ -31,6 +31,8 @@ const GRACE: Duration = Duration::from_secs(5);
+ const ACCESS_DENIED: u32 = 5;
+ const CREATE_NEW_CONSOLE: u32 = 0x10;
+ const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
++const SLOW_ANSWER: Duration = Duration::from_millis(5);
++const CHANGES: u16 = 60;
+ const HOST_FAREWELL: &str = "\u{1b}[?1004l\u{1b}[?9001l";
+ 
+ struct Session {
+@@ -63,6 +65,16 @@ impl Session {
+         wait_until(|| self.screen().contains(needle), || self.screen());
+     }
+ 
++    fn resize(&self, cols: u16, rows: u16) {
++        self.screen.lock().unwrap().resize(GridSize {
++            columns: cols,
++            rows,
++            cell_width: 8,
++            cell_height: 16,
++        });
++        self.handle.resize(size(cols, rows)).unwrap();
++    }
++
+     fn exit_code(&self) -> i32 {
+         self.exited.recv_timeout(TIMEOUT).unwrap_or_else(|_| {
+             panic!("the program did not end: {:?}", self.screen());
+@@ -168,6 +180,10 @@ fn spec(program: &Path, args: &[&str]) -> SpawnSpec {
+ }
+ 
+ fn start(spec: SpawnSpec) -> Session {
++    start_answering(spec, Duration::ZERO)
++}
++
++fn start_answering(spec: SpawnSpec, delay: Duration) -> Session {
+     bring_console_host();
+     let raw = Arc::new(Mutex::new(Vec::new()));
+     let screen = Arc::new(Mutex::new(terminal(spec.size)));
+@@ -179,7 +195,12 @@ fn start(spec: SpawnSpec) -> Session {
+             raw_sink.lock().unwrap().extend_from_slice(bytes);
+             let mut screen = screen_sink.lock().unwrap();
+             screen.feed(bytes);
+-            writer.write(screen.take_replies());
++            let replies = screen.take_replies();
++            drop(screen);
++            if !replies.is_empty() {
++                thread::sleep(delay);
++            }
++            writer.write(replies);
+         }),
+         closed: Box::new(move || {
+             let _ = closed_sender.send(());
+@@ -305,15 +326,8 @@ fn the_program_sees_its_size_and_every_change() {
+     let session = run("size");
+     session.wait_for("size 100x30");
+     for (cols, rows) in [(132, 40), (60, 12), (100, 30)] {
+-        let grid = GridSize {
+-            columns: cols,
+-            rows,
+-            cell_width: 8,
+-            cell_height: 16,
+-        };
+         session.raw.lock().unwrap().clear();
+-        session.screen.lock().unwrap().resize(grid);
+-        session.handle.resize(size(cols, rows)).unwrap();
++        session.resize(cols, rows);
+         session.wait_for(&format!("size {cols}x{rows}"));
+     }
+ }
+@@ -636,6 +650,21 @@ fn git_bash_speaks_utf8_both_ways() {
+     );
+ }
+ 
++#[test]
++fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
++    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
++    let session = start_answering(bash, SLOW_ANSWER);
++    session.wait_screen("$");
++    for change in 1..=CHANGES {
++        session.resize(100 + change % 2 * 20, 30);
++        let line = format!("echo =$((1000 + {change}))=\r");
++        assert!(session.handle.write(line.into_bytes()));
++        session.wait_screen(&format!("={}=", 1000 + change));
++    }
++    session.handle.write(b"exit 5\r".to_vec());
++    assert_eq!(session.exit_code(), 5);
++}
++
+ fn captured(argv: &[&str], timeout: Duration, limit: usize) -> (Option<Vec<u8>>, Duration) {
+     let argv: Vec<String> = argv.iter().map(|word| word.to_string()).collect();
+     captured_with(&argv, &[], timeout, limit)
+diff --git a/crates/rustle-term/tests/host.rs b/crates/rustle-term/tests/host.rs
+index d3de03c..b278e3c 100644
+--- a/crates/rustle-term/tests/host.rs
++++ b/crates/rustle-term/tests/host.rs
+@@ -398,6 +398,35 @@ fn a_command_reported_late_loses_its_echo() {
+     assert_eq!(term.blocks()[0].info.command, "(echo a)");
+ }
+ 
++#[test]
++fn an_echo_that_left_the_screen_before_its_command_started_is_in_no_block() {
++    let text = "echo a command whose echo takes more rows than a narrow window has";
++    let echoed = || {
++        let mut term = started(80, 4);
++        assert!(term.submit(text));
++        term.feed(text.as_bytes());
++        term.resize(grid(12, 4));
++        term.resize(grid(80, 4));
++        term
++    };
++    let mut term = echoed();
++    term.feed(format!("\r\n{}out\r\n{}{}", begin(text), end("0"), prompt()).as_bytes());
++    assert_eq!(
++        term.blocks().iter().map(texts).collect::<Vec<_>>(),
++        [["out"]]
++    );
++    let mut term = echoed();
++    let late = mark(MarkerKind::LateStart, text);
++    term.feed(format!("\r\nout\r\n{late}{}{}", end("0"), prompt()).as_bytes());
++    assert_eq!(
++        term.blocks().iter().map(texts).collect::<Vec<_>>(),
++        [["out"]]
++    );
++    let mut term = echoed();
++    term.feed(format!("\r\n{}", prompt()).as_bytes());
++    assert!(term.blocks().is_empty());
++}
++
+ #[test]
+ fn a_command_that_ends_without_a_status_still_ends() {
+     let mut term = started(40, 6);

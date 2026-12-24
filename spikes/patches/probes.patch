@@ -1,0 +1,109 @@
+diff --git a/xtask/src/pc/panes.rs b/xtask/src/pc/panes.rs
+index 093cc61..610eab9 100644
+--- a/xtask/src/pc/panes.rs
++++ b/xtask/src/pc/panes.rs
+@@ -34,6 +34,12 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
+         return Err("Git Bash is not installed".to_string());
+     }
+     let desktop = Desktop::connect()?;
++    if std::env::var_os("GROW_ONLY").is_some() {
++        let session = Session::open(program, GIT_BASH, &desktop, folder)?;
++        grow(&session)?;
++        session.close()?;
++        return Ok(());
++    }
+     let session = Session::open(program, GIT_BASH, &desktop, folder)?;
+     size(&session)?;
+     vim(&session)?;
+@@ -284,7 +290,10 @@ fn grow(session: &Session<'_>) -> XResult<()> {
+         session.prove(&line, &proof, LIMIT)?;
+         write("unfinished line")?;
+         session.picture(&format!("grow-{step}"))?;
+-        stroke(&[VK_CONTROL, VK_C])?;
++        match std::env::var_os("CLEAR_WITH_ESCAPE") {
++            Some(_) => stroke(&[VK_ESCAPE])?,
++            None => stroke(&[VK_CONTROL, VK_C])?,
++        }
+     }
+     println!("panes: PowerShell typed after the window grew and shrank, see the pictures");
+     Ok(())
+diff --git a/xtask/src/pc/resize.rs b/xtask/src/pc/resize.rs
+index a93c6f9..63fd6e7 100644
+--- a/xtask/src/pc/resize.rs
++++ b/xtask/src/pc/resize.rs
+@@ -1,5 +1,5 @@
+ use std::path::Path;
+-use std::time::{Duration, Instant};
++use std::time::Duration;
+ 
+ use rustle_windows::shells;
+ 
+@@ -8,8 +8,7 @@ use super::live::Session;
+ use super::shells::greeting;
+ use crate::util::XResult;
+ 
+-const STARTS: usize = 2;
+-const LIMIT: Duration = Duration::from_secs(20);
++const LIMIT: Duration = Duration::from_secs(5);
+ const AREAS: [[i32; 4]; 4] = [
+     [10, 10, 820, 560],
+     [10, 10, 1000, 700],
+@@ -17,42 +16,38 @@ const AREAS: [[i32; 4]; 4] = [
+     [10, 10, 900, 480],
+ ];
+ 
+-/// Changes the size of the window from the moment it opens and types a command after every change, in every shell.
++/// Counts the lines that do not run when they are typed right after a change of size, in every shell.
+ ///
+ /// # Arguments
+ /// * `program` - The program.
+ /// * `folder` - Where the pictures go.
+ ///
+ /// # Errors
+-/// Returns an error when a shell stops answering.
++/// Returns an error when a session cannot be opened or closed.
+ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
+     let desktop = Desktop::connect()?;
+     for shell in shells() {
+-        let mut slowest = Duration::ZERO;
+-        for start in 0..STARTS {
++        let (mut lost, mut tried) = (0, 0);
++        let starts = if shell.id == "git-bash" { 24 } else { 3 };
++        for start in 0..starts {
+             let session = Session::open(program, &shell.id, &desktop, folder)?;
+-            for (step, area) in AREAS.into_iter().enumerate() {
++            for (step, area) in AREAS.into_iter().chain(AREAS).enumerate() {
+                 session.window.place(area)?;
+                 let proof = session.app.root().join(format!("{start}-{step}.txt"));
+-                let asked = Instant::now();
+-                session
+-                    .prove(&after_resize(&greeting(&shell.id, &proof)), &proof, LIMIT)
+-                    .map_err(|error| {
+-                        let _ = session.picture(&format!("stuck-{}", shell.id));
+-                        format!(
+-                            "{} stopped in start {start}, size {step}: {error}",
+-                            shell.name
+-                        )
+-                    })?;
+-                slowest = slowest.max(asked.elapsed());
++                tried += 1;
++                if session
++                    .prove(&greeting(&shell.id, &proof), &proof, LIMIT)
++                    .is_err()
++                {
++                    lost += 1;
++                    let _ = session.picture(&format!("lost-{}-{start}-{step}", shell.id));
++                }
+             }
+             session.close()?;
+         }
+         println!(
+-            "resize: {} answered after {} sizes, in {} ms at most",
+-            shell.name,
+-            STARTS * AREAS.len(),
+-            slowest.as_millis()
++            "resize: {}: {lost} of {tried} lines did not run",
++            shell.name
+         );
+     }
+     Ok(())
