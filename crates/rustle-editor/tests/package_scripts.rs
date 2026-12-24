@@ -71,7 +71,9 @@ fn the_file_found_is_the_one_bash_prints() {
         assert!(printed.status.success());
         let read = package_files(&script(&READER), &cwd)
             .unwrap()
-            .find_map(|file| std::fs::read(file).ok())
+            .find(|file| file.is_file())
+            .map(std::fs::read)
+            .unwrap()
             .unwrap();
         assert_eq!(read, printed.stdout, "{folder}");
     }
