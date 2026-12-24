@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ffi::{CStr, OsString};
 use std::fs::File;
 use std::io;
@@ -58,6 +59,7 @@ struct Library {
 pub struct PseudoConsole {
     handle: HPCON,
     library: &'static Library,
+    size: Cell<PtySize>,
 }
 
 impl std::fmt::Debug for PseudoConsole {
@@ -172,7 +174,11 @@ impl PseudoConsole {
                 &mut handle,
             )
         })?;
-        Ok(Self { handle, library })
+        Ok(Self {
+            handle,
+            library,
+            size: Cell::new(size),
+        })
     }
 
     /// Gives the value the process attribute takes.
@@ -196,6 +202,7 @@ impl PseudoConsole {
     /// # Errors
     /// Returns the host's error; a host that has ended is not an error.
     pub fn resize(&self, size: PtySize) -> io::Result<()> {
+        self.size.set(size);
         match checked(unsafe { (self.library.resize)(self.handle, coordinates(size)) }) {
             Err(error)
                 if matches!(
@@ -207,6 +214,28 @@ impl PseudoConsole {
             }
             result => result,
         }
+    }
+
+    /// Tells how many columns and rows the host has.
+    ///
+    /// # Returns
+    /// The grid last applied.
+    pub fn grid(&self) -> (u16, u16) {
+        let size = self.size.get();
+        (size.cols, size.rows)
+    }
+
+    /// Adds a row and takes it away, which wakes a program without a change of size.
+    ///
+    /// # Errors
+    /// Returns the host's error.
+    pub fn nudge(&self) -> io::Result<()> {
+        let size = self.size.get();
+        self.resize(PtySize {
+            rows: size.rows + 1,
+            ..size
+        })?;
+        self.resize(size)
     }
 
     /// Clears the host's screen, all but the cursor's row, which goes to the top; Windows' own host cannot.

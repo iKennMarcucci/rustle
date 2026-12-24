@@ -32,6 +32,8 @@ const GRACE: Duration = Duration::from_secs(5);
 const ACCESS_DENIED: u32 = 5;
 const CREATE_NEW_CONSOLE: u32 = 0x10;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+const SLOW_ANSWER: Duration = Duration::from_millis(5);
+const CHANGES: u16 = 60;
 const HOST_FAREWELL: &str = "\u{1b}[?1004l\u{1b}[?9001l";
 
 struct Session {
@@ -62,6 +64,16 @@ impl Session {
 
     fn wait_screen(&self, needle: &str) {
         wait_until(|| self.screen().contains(needle), || self.screen());
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        self.screen.lock().unwrap().resize(GridSize {
+            columns: cols,
+            rows,
+            cell_width: 8,
+            cell_height: 16,
+        });
+        self.handle.resize(size(cols, rows)).unwrap();
     }
 
     fn exit_code(&self) -> i32 {
@@ -169,6 +181,10 @@ fn spec(program: &Path, args: &[&str]) -> SpawnSpec {
 }
 
 fn start(spec: SpawnSpec) -> Session {
+    start_answering(spec, Duration::ZERO)
+}
+
+fn start_answering(spec: SpawnSpec, delay: Duration) -> Session {
     bring_console_host();
     let raw = Arc::new(Mutex::new(Vec::new()));
     let screen = Arc::new(Mutex::new(terminal(spec.size)));
@@ -180,7 +196,12 @@ fn start(spec: SpawnSpec) -> Session {
             raw_sink.lock().unwrap().extend_from_slice(bytes);
             let mut screen = screen_sink.lock().unwrap();
             screen.feed(bytes);
-            writer.write(screen.take_replies());
+            let replies = screen.take_replies();
+            drop(screen);
+            if !replies.is_empty() {
+                thread::sleep(delay);
+            }
+            writer.write(replies);
         }),
         closed: Box::new(move || {
             let _ = closed_sender.send(());
@@ -306,15 +327,8 @@ fn the_program_sees_its_size_and_every_change() {
     let session = run("size");
     session.wait_for("size 100x30");
     for (cols, rows) in [(132, 40), (60, 12), (100, 30)] {
-        let grid = GridSize {
-            columns: cols,
-            rows,
-            cell_width: 8,
-            cell_height: 16,
-        };
         session.raw.lock().unwrap().clear();
-        session.screen.lock().unwrap().resize(grid);
-        session.handle.resize(size(cols, rows)).unwrap();
+        session.resize(cols, rows);
         session.wait_for(&format!("size {cols}x{rows}"));
     }
 }
@@ -710,6 +724,28 @@ fn git_bash_speaks_utf8_both_ways() {
         5,
         "exit 5",
     );
+}
+
+#[test]
+fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
+    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
+    let session = start_answering(bash, SLOW_ANSWER);
+    session.wait_screen("$");
+    for change in 1..=CHANGES {
+        let widths: &[u16] = match change % 3 {
+            0 => &[120, 100],
+            1 => &[120],
+            _ => &[100],
+        };
+        for width in widths {
+            session.resize(*width, 30);
+        }
+        let line = format!("echo =$((1000 + {change}))=\r");
+        assert!(session.handle.write(line.into_bytes()));
+        session.wait_screen(&format!("={}=", 1000 + change));
+    }
+    session.handle.write(b"exit 5\r".to_vec());
+    assert_eq!(session.exit_code(), 5);
 }
 
 fn captured(argv: &[&str], timeout: Duration, limit: usize) -> (Option<Vec<u8>>, Duration) {

@@ -1,7 +1,7 @@
 mod capture;
 mod sys;
 
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,8 +51,13 @@ pub struct PtyCallbacks {
     pub exited: ExitCallback,
 }
 
+pub(crate) enum Piece {
+    Bytes(Vec<u8>),
+    Resized,
+}
+
 #[derive(Clone)]
-pub struct PtyWriter(Sender<Vec<u8>>);
+pub struct PtyWriter(Sender<Piece>);
 
 impl PtyWriter {
     /// Queues bytes for the PTY; writes happen in order on the writer thread.
@@ -63,7 +68,7 @@ impl PtyWriter {
     /// # Returns
     /// False when the writer thread has stopped.
     pub fn write(&self, bytes: Vec<u8>) -> bool {
-        bytes.is_empty() || self.0.send(bytes).is_ok()
+        bytes.is_empty() || self.0.send(Piece::Bytes(bytes)).is_ok()
     }
 }
 
@@ -91,13 +96,13 @@ impl PtyHandle {
         let Spawned {
             console,
             mut reader,
-            writer: mut sink,
+            writer: sink,
             mut child,
             pid,
             tree,
         } = sys::spawn(&spec)?;
         let exited = Arc::new(AtomicBool::new(false));
-        let (input, queue) = mpsc::channel::<Vec<u8>>();
+        let (input, queue) = mpsc::channel();
         let writer = PtyWriter(input);
         let reply_writer = writer.clone();
         let PtyCallbacks {
@@ -120,11 +125,7 @@ impl PtyHandle {
         })?;
 
         spawn_thread("rustle-pty-write", move || {
-            while let Ok(bytes) = queue.recv() {
-                if sink.write_all(&bytes).is_err() {
-                    break;
-                }
-            }
+            let _ = sink.serve(&queue);
         })?;
 
         let exited_flag = Arc::clone(&exited);
@@ -162,7 +163,10 @@ impl PtyHandle {
     /// # Errors
     /// Returns the OS error when the terminal refuses the size.
     pub fn resize(&self, size: PtySize) -> io::Result<()> {
-        self.console.resize(size)
+        if self.console.resize(size)? {
+            let _ = self.writer.0.send(Piece::Resized);
+        }
+        Ok(())
     }
 
     /// Clears a screen that a console host keeps besides Rustle's, all but the cursor's row, which goes to the top.
