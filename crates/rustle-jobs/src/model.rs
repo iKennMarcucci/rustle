@@ -198,7 +198,7 @@ impl Job {
                 let mut variable = self
                     .variables
                     .iter()
-                    .find(|variable| same_variable(self.shell, &variable.name, &name))
+                    .find(|variable| self.same_variable(&variable.name, &name))
                     .cloned()
                     .unwrap_or_else(|| Variable::named(&name));
                 if variable.secret {
@@ -230,14 +230,23 @@ impl Job {
             .chain(std::iter::once(self.cwd.as_str()));
         let mut names: Vec<String> = Vec::new();
         for name in texts.flat_map(|text| template::placeholders(text, self.shell)) {
-            if !names
-                .iter()
-                .any(|known| same_variable(self.shell, known, name))
-            {
+            if !names.iter().any(|known| self.same_variable(known, name)) {
                 names.push(name.to_string());
             }
         }
         names
+    }
+
+    /// Tells whether two names stand for one variable of the job; the shells of Windows do not look at their case.
+    ///
+    /// # Arguments
+    /// * `one` - A name.
+    /// * `other` - Another name.
+    ///
+    /// # Returns
+    /// True for the same variable.
+    pub fn same_variable(&self, one: &str, other: &str) -> bool {
+        same_variable(self.shell, one, other)
     }
 
     /// Tells whether a step's command uses a variable.
@@ -251,7 +260,7 @@ impl Job {
         self.steps
             .iter()
             .flat_map(|step| template::placeholders(&step.command, self.shell))
-            .any(|used| same_variable(self.shell, used, name))
+            .any(|used| self.same_variable(used, name))
     }
 
     /// Checks the value of a secret against the shell that reads it.
@@ -278,7 +287,7 @@ impl Job {
         let secret = |name: &str| {
             variables
                 .iter()
-                .any(|variable| variable.secret && same_variable(self.shell, &variable.name, name))
+                .any(|variable| variable.secret && self.same_variable(&variable.name, name))
         };
         let mut problems = Vec::new();
         problems.extend(self.name_problem());
@@ -374,7 +383,7 @@ impl Job {
                 problems.push(Problem::EnvNameReserved(index));
             } else if self.env[..index]
                 .iter()
-                .any(|earlier| same_variable(self.shell, &earlier.name, &env.name))
+                .any(|earlier| self.same_variable(&earlier.name, &env.name))
             {
                 problems.push(Problem::EnvNameDuplicate(index));
             }
@@ -396,10 +405,10 @@ impl Job {
     /// True for the names a job may not use.
     fn reserves(&self, name: &str) -> bool {
         let prefix = name.get(..RESERVED_ENV_PREFIX.len()).unwrap_or_default();
-        same_variable(self.shell, prefix, RESERVED_ENV_PREFIX)
+        self.same_variable(prefix, RESERVED_ENV_PREFIX)
             || RESERVED_ENV
                 .iter()
-                .any(|reserved| same_variable(self.shell, reserved, name))
+                .any(|reserved| self.same_variable(reserved, name))
     }
 
     /// Checks the working folder.

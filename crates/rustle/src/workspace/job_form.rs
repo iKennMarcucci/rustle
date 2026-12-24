@@ -565,7 +565,7 @@ impl JobForm {
                 .map(|row| row.typed(cx).to_string())
                 .unwrap_or_default()
         };
-        secret_changes(&before, &job.variables, typed).ok()
+        secret_changes(&before, job, typed).ok()
     }
 
     /// Collects which parts were edited, to decide which empty-field errors show.
@@ -682,21 +682,17 @@ fn variable_row(variable: &Variable, cx: &mut Context<Workspace>) -> VariableRow
     };
     let placeholder: SharedString = cx.tr(hint).into();
     let value = cx.new(|cx| TextInput::new(placeholder, cx).mono().masked());
-    let name = variable.name.clone();
-    let on_value = cx.subscribe(
-        &value,
-        move |this: &mut Workspace, _, _: &InputEvent, cx| {
-            if let Some(row) = this
-                .jobs
-                .form
-                .as_mut()
-                .and_then(|form| form.variables.iter_mut().find(|row| row.name == name))
-            {
-                row.edited = true;
-            }
-            this.job_input_changed(Source::SecretValue, cx);
-        },
-    );
+    let on_value = cx.subscribe(&value, |this: &mut Workspace, value, _: &InputEvent, cx| {
+        if let Some(row) = this
+            .jobs
+            .form
+            .as_mut()
+            .and_then(|form| form.variables.iter_mut().find(|row| row.value == value))
+        {
+            row.edited = true;
+        }
+        this.job_input_changed(Source::SecretValue, cx);
+    });
     VariableRow {
         name: variable.name.clone(),
         default,
@@ -931,7 +927,8 @@ impl Workspace {
         let Some(form) = self.jobs.form.as_mut() else {
             return;
         };
-        let names = form.draft(cx).variable_names();
+        let draft = form.draft(cx);
+        let names = draft.variable_names();
         let unchanged = names.len() == form.variables.len()
             && names
                 .iter()
@@ -944,10 +941,15 @@ impl Workspace {
         pool.append(&mut form.parked);
         let mut rows = Vec::new();
         for name in &names {
-            match pool.iter().position(|row| row.name == *name) {
-                Some(at) => rows.push(pool.remove(at)),
-                None => rows.push(variable_row(&Variable::named(name), cx)),
-            }
+            let known = pool
+                .iter()
+                .position(|row| draft.same_variable(&row.name, name));
+            let mut row = match known {
+                Some(at) => pool.remove(at),
+                None => variable_row(&Variable::named(name), cx),
+            };
+            row.name.clone_from(name);
+            rows.push(row);
         }
         pool.retain(|row| row.secret || !row.default.read(cx).text().is_empty());
         form.variables = rows;

@@ -15,7 +15,7 @@ pub type ReadFailure = (String, Option<SecretError>);
 ///
 /// # Arguments
 /// * `before` - The variables as saved, empty for a new job.
-/// * `after` - The variables to save; `stored` marks the secrets kept in the Keychain.
+/// * `job` - The job to save; `stored` marks the secrets kept in the Keychain.
 /// * `typed` - The value typed for a variable, empty when none.
 ///
 /// # Returns
@@ -25,13 +25,14 @@ pub type ReadFailure = (String, Option<SecretError>);
 /// The problem of a typed value that cannot be stored.
 pub fn secret_changes(
     before: &[Variable],
-    after: &[Variable],
+    job: &Job,
     typed: impl Fn(&str) -> String,
 ) -> Result<SecretChanges, SecretProblem> {
+    let after = &job.variables;
     let kept = |name: &str| {
-        after
-            .iter()
-            .any(|variable| variable.name == name && variable.secret && variable.stored)
+        after.iter().any(|variable| {
+            job.same_variable(&variable.name, name) && variable.secret && variable.stored
+        })
     };
     let mut changes = Vec::new();
     for variable in after
@@ -213,8 +214,46 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use rustle_core::secret::MemorySecrets;
-    use rustle_jobs::Step;
+    use rustle_core::secret::{MemorySecrets, Service};
+    use rustle_jobs::{Step, StepShell};
+
+    struct CaselessSecrets(MemorySecrets);
+
+    impl SecretStore for CaselessSecrets {
+        fn get(&self, id: &SecretId) -> Result<Option<Secret>, SecretError> {
+            self.0.get(&caseless(id))
+        }
+
+        fn exists(&self, id: &SecretId) -> Result<bool, SecretError> {
+            self.0.exists(&caseless(id))
+        }
+
+        fn set(&self, id: &SecretId, secret: &Secret, label: &str) -> Result<(), SecretError> {
+            self.0.set(&caseless(id), secret, label)
+        }
+
+        fn delete(&self, id: &SecretId) -> Result<bool, SecretError> {
+            self.0.delete(&caseless(id))
+        }
+
+        fn delete_all(&self, service: Service) -> Result<usize, SecretError> {
+            self.0.delete_all(service)
+        }
+    }
+
+    /// Names an item as Windows does, which does not look at the case.
+    ///
+    /// # Arguments
+    /// * `id` - The item.
+    ///
+    /// # Returns
+    /// The id of the item it stands for.
+    fn caseless(id: &SecretId) -> SecretId {
+        SecretId {
+            service: id.service,
+            account: id.account.to_lowercase(),
+        }
+    }
 
     fn secret(name: &str, stored: bool) -> Variable {
         Variable {
@@ -258,12 +297,12 @@ mod tests {
             secret("key", true),
             secret("old", true),
         ];
-        let after = vec![
+        let after = job(vec![
             Variable::named("target"),
             secret("token", true),
             secret("key", false),
             secret("new", true),
-        ];
+        ]);
         let changes = secret_changes(&before, &after, typed(&[("new", "s3cret-value")])).unwrap();
         assert_eq!(
             changes,
@@ -276,7 +315,8 @@ mod tests {
                 ("old".to_string(), SecretChange::Remove),
             ]
         );
-        let replaced = secret_changes(&before, &before, typed(&[("token", "fresh")])).unwrap();
+        let replaced =
+            secret_changes(&before, &job(before.clone()), typed(&[("token", "fresh")])).unwrap();
         assert_eq!(
             replaced,
             vec![(
@@ -288,13 +328,40 @@ mod tests {
             secret_changes(&[], &after, typed(&[("new", "two\nlines")])),
             Err(SecretProblem::Multiline)
         );
-        let plain = vec![Variable {
+        let plain = job(vec![Variable {
             stored: true,
             ..Variable::named("token")
-        }];
+        }]);
         assert_eq!(
             secret_changes(&before[..1], &plain, typed(&[])).unwrap(),
             vec![("token".to_string(), SecretChange::Remove)]
+        );
+    }
+
+    #[test]
+    fn a_name_in_another_case_keeps_its_secret_where_the_system_ignores_case() {
+        let uid = JobUid::from_bytes([7; 16]);
+        let value = |text: &str| SecretChange::Set(Secret::from_text(text).unwrap());
+        let before = [secret("token", true)];
+        let mut renamed = job(vec![secret("TOKEN", true)]);
+        renamed.shell = Some(StepShell::PowerShell);
+        for (written, expected) in [("fresh", "fresh"), ("", "first")] {
+            let store = CaselessSecrets(MemorySecrets::new());
+            let first = vec![("token".to_string(), value("first"))];
+            write_secrets(&store, &uid, "Deploy", first);
+            let changes = secret_changes(&before, &renamed, |_| written.to_string()).unwrap();
+            write_secrets(&store, &uid, "Deploy", changes);
+            let (values, failures) = read_secrets(&store, &uid, &["TOKEN".to_string()]);
+            assert_eq!(values, [("TOKEN".to_string(), expected.to_string())]);
+            assert!(failures.is_empty());
+        }
+        renamed.shell = None;
+        assert_eq!(
+            secret_changes(&before, &renamed, |_| "fresh".to_string()).unwrap(),
+            [
+                ("TOKEN".to_string(), value("fresh")),
+                ("token".to_string(), SecretChange::Remove),
+            ]
         );
     }
 
