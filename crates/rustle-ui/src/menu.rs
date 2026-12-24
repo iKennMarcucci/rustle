@@ -208,6 +208,21 @@ fn next_entry(entries: &[MenuEntry], from: Option<usize>, forward: bool) -> Opti
         .find(|place| entries[*place].is_usable())
 }
 
+/// Decides what a menu highlights when it opens.
+///
+/// # Arguments
+/// * `entries` - The menu's entries.
+/// * `by_keyboard` - True when a key opened it, so there is no pointer to choose with.
+///
+/// # Returns
+/// The first usable entry for the keyboard, nothing for the mouse.
+fn opening_cursor(entries: &[MenuEntry], by_keyboard: bool) -> MenuCursor {
+    next_entry(entries, None, true)
+        .filter(|_| by_keyboard)
+        .map(|entry| MenuCursor::at(entry, false))
+        .unwrap_or_default()
+}
+
 /// Decides what a key does in an open menu.
 ///
 /// # Arguments
@@ -307,12 +322,13 @@ impl MenuState {
     /// Remembers what has the keyboard and takes it once the menu is on screen.
     ///
     /// # Arguments
+    /// * `entries` - The menu's entries.
     /// * `window` - The window.
     /// * `cx` - The state's context.
     ///
     /// # Returns
-    /// The state of a menu that opens with nothing highlighted.
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The state of a menu that opens.
+    fn new(entries: &[MenuEntry], window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
             state
@@ -325,7 +341,7 @@ impl MenuState {
         Self {
             focus: cx.focus_handle(),
             previous: window.focused(cx),
-            cursor: MenuCursor::default(),
+            cursor: opening_cursor(entries, window.last_input_was_keyboard()),
             focused: false,
         }
     }
@@ -701,6 +717,7 @@ fn beside(
 ///
 /// # Arguments
 /// * `id` - The menu's element id.
+/// * `entries` - Its entries.
 /// * `dismiss` - Closes the menu.
 /// * `window` - The window.
 /// * `cx` - Application context.
@@ -709,6 +726,7 @@ fn beside(
 /// The cursor and what closes the menu and gives the keyboard back, or `None` on macOS.
 fn keyboard(
     id: &ElementId,
+    entries: &[MenuEntry],
     dismiss: &ActionHandler,
     window: &mut Window,
     cx: &mut App,
@@ -716,7 +734,9 @@ fn keyboard(
     if cx.platform() == Platform::MacOs {
         return None;
     }
-    let state = window.use_keyed_state(id.clone(), cx, MenuState::new);
+    let state = window.use_keyed_state(id.clone(), cx, |window, cx| {
+        MenuState::new(entries, window, cx)
+    });
     let (focus, cursor, focused) = {
         let state = state.read(cx);
         (state.focus.clone(), state.cursor, state.focused)
@@ -745,7 +765,7 @@ fn keyboard(
 
 impl RenderOnce for PopoverMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let keyboard = keyboard(&self.id, &self.on_dismiss, window, cx);
+        let keyboard = keyboard(&self.id, &self.entries, &self.on_dismiss, window, cx);
         let (nav, dismiss) = match keyboard {
             Some((nav, close)) => (Some(nav), close),
             None => (None, self.on_dismiss),
@@ -861,6 +881,18 @@ mod tests {
         assert_eq!(after(&["down", "end"]), cursor(4, false, None));
         assert_eq!(next_entry(&[MenuEntry::Separator], None, true), None);
         assert_eq!(next_entry(&[], None, false), None);
+    }
+
+    #[test]
+    fn a_menu_opened_with_a_key_starts_on_its_first_usable_entry() {
+        assert_eq!(opening_cursor(&entries(), true), cursor(0, false, None));
+        assert_eq!(opening_cursor(&entries(), false), MenuCursor::default());
+        let greyed = [
+            MenuEntry::Action(action("Copy").disabled(true)),
+            MenuEntry::Action(action("Paste")),
+        ];
+        assert_eq!(opening_cursor(&greyed, true), cursor(1, false, None));
+        assert_eq!(opening_cursor(&greyed[..1], true), MenuCursor::default());
     }
 
     #[test]
