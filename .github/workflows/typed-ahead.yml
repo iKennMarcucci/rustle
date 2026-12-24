@@ -39,58 +39,16 @@ jobs:
           path = "crates/rustle-shell/scripts/rustle.ps1"
           new = open(path, encoding="utf-8", newline="").read()
           old = subprocess.run(["git", "show", "afa33e58f8613ad6f7a21f4be3817d1494360f3d:" + path], capture_output=True).stdout.decode("utf-8")
-          took = os.path.join(os.environ["RUNNER_TEMP"], "took.txt")
-          start = new.index("  function Global:__Rustle-Unread {")
-          end = new.index("  function Global:__Rustle-Ready {")
-          timed = new[:start] + """  function Global:__Rustle-Unread {
-              $all = [System.Diagnostics.Stopwatch]::StartNew()
-              $text = [System.Text.StringBuilder]::new()
-              $a = $all.Elapsed.TotalMilliseconds
-              __Rustle-Send (__Rustle-Mark 'U' '')
-              $b = $all.Elapsed.TotalMilliseconds
-              $turns = 0
-              while (-not [Console]::KeyAvailable) {
-                if ($all.ElapsedMilliseconds -gt 1000) { return $text.ToString() }
-                [System.Threading.Thread]::Sleep(0)
-                $turns++
-              }
-              $c = $all.Elapsed.TotalMilliseconds
-              $key = [Console]::ReadKey($true)
-              $d = $all.Elapsed.TotalMilliseconds
-              $done = $key.Key -eq 'F11' -and [int]$key.Modifiers -eq 7
-              $e = $all.Elapsed.TotalMilliseconds
-              [IO.File]::AppendAllText('TOOK', ('{0} made {1:n1} sent {2:n1} came {3:n1} read {4:n1} known {5:n1} turns {6} {7}' -f $PSVersionTable.PSVersion.Major, $a, $b, $c, $d, $e, $turns, $done) + "`n")
-              return ''
-            }
-
-          """.replace("TOOK", took) + new[end:]
-          light = new[:start] + """  function Global:__Rustle-Unread {
-              $text = ''
-              __Rustle-Send (__Rustle-Mark 'U' '')
-              while ($true) {
-                $asked = [Environment]::TickCount
-                while (-not [Console]::KeyAvailable) {
-                  if ([Environment]::TickCount - $asked -gt 1000) { return $text }
-                  [Threading.Thread]::Sleep(1)
-                }
-                $key = [Console]::ReadKey($true)
-                if ($key.Key -eq 'F11' -and [int]$key.Modifiers -eq 7) { return $text }
-                $text += __Rustle-Typed $key
-              }
-            }
-
-          """ + new[end:]
           for turn in range(4):
-              for name, text in [("old", old), ("new", new), ("light", light), ("timed", timed)]:
+              for name, text in [("old", old), ("new", new)]:
                   open(path, "w", encoding="utf-8", newline="").write(text)
                   run = subprocess.run(["cargo", "test", "--locked", "-p", "rustle-pty", "--test", "powershell_start", "--", "--nocapture"], capture_output=True)
                   out = (run.stdout + run.stderr).decode("utf-8", "replace")
                   for line in dict.fromkeys(re.findall(r"(?:Seven|Windows): first prompt [^\r\n]*", out)):
                       print(turn, name, line, flush=True)
-          print(open(took, encoding="utf-8").read())
 
-  password:
-    name: The password under load
+  load:
+    name: Lines typed across the prompt under load
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -110,14 +68,47 @@ jobs:
       - run: |
           cargo test --locked -p rustle --bin rustle --no-run
           for k in 1 2 3 4; do pwsh -NoProfile -Command 'while ($true) {}' & done
-          for turn in $(seq 1 15); do
-            echo "== as it is $turn"
-            cargo test --locked -p rustle --bin rustle a_password -- --nocapture 2>&1 | grep -a -E "did not come|^test |panicked" || true
-          done
-          sed -i 's/Stop-Process $p;/Stop-Process $p; $p.WaitForExit();/' crates/rustle/src/terminal/ahead/tests.rs
-          git diff --stat
-          for turn in $(seq 1 15); do
-            echo "== after its end $turn"
-            cargo test --locked -p rustle --bin rustle a_password -- --nocapture 2>&1 | grep -a -E "did not come|^test |panicked" || true
+          for turn in 1 2 3 4 5; do
+            cargo test --locked -p rustle --bin rustle ahead -- --nocapture || failed="$failed $turn"
           done
           kill $(jobs -p)
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - run: cargo test --locked -p rustle-pty --no-fail-fast -- --nocapture
+        if: ${{ !cancelled() }}
+
+  blocks:
+    name: The blocks suite, five times
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [pwsh, powershell]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTLE_BUILD_VERSION: 0.6.0-dev.1
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: typed-ahead-release
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+      - run: cargo xtask package-windows
+      - run: |
+          for turn in 1 2 3 4 5; do
+            echo "== turn $turn"
+            cargo xtask pc blocks dist/rustle-windows/rustle.exe "target/live/$turn" ${{ matrix.shell }} || failed="$failed $turn"
+          done
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: typed-ahead-${{ matrix.shell }}
+          path: target/live
+          retention-days: 3
