@@ -321,6 +321,7 @@ struct MenuState {
     previous: Option<FocusHandle>,
     cursor: MenuCursor,
     focused: bool,
+    closed: bool,
 }
 
 impl MenuState {
@@ -348,6 +349,7 @@ impl MenuState {
             previous: window.focused(cx),
             cursor: opening_cursor(entries, window.last_input_was_keyboard()),
             focused: false,
+            closed: false,
         }
     }
 }
@@ -718,7 +720,7 @@ fn beside(
         }))
 }
 
-/// Gives a menu the keyboard on Windows, where menus answer to it; it closes once something else takes it.
+/// Gives a menu the keyboard on Windows, where menus answer to it, until it closes or something else takes it.
 ///
 /// # Arguments
 /// * `id` - The menu's element id.
@@ -742,6 +744,9 @@ fn keyboard(
     let state = window.use_keyed_state(id.clone(), cx, |window, cx| {
         MenuState::new(entries, window, cx)
     });
+    if state.read(cx).closed {
+        state.update(cx, |state, cx| *state = MenuState::new(entries, window, cx));
+    }
     let (focus, cursor, focused) = {
         let state = state.read(cx);
         (state.focus.clone(), state.cursor, state.focused)
@@ -754,7 +759,11 @@ fn keyboard(
         let state = state.clone();
         let dismiss = dismiss.clone();
         move |window, cx| {
-            if let Some(previous) = state.read(cx).previous.clone() {
+            let previous = state.update(cx, |state, _| {
+                state.closed = true;
+                state.previous.clone()
+            });
+            if let Some(previous) = previous {
                 previous.focus(window, cx);
             }
             dismiss(window, cx);
