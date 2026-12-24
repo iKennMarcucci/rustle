@@ -1,0 +1,47 @@
+diff --git a/crates/rustle-term/src/blocks/cmd.rs b/crates/rustle-term/src/blocks/cmd.rs
+index 11be48a..0cfff2d 100644
+--- a/crates/rustle-term/src/blocks/cmd.rs
++++ b/crates/rustle-term/src/blocks/cmd.rs
+@@ -598,6 +598,8 @@ fn without_hidden_line(line: FrozenLine) -> FrozenLine {
+     if line.text().contains(CMD_EXIT_CODE_LINE) {
+         let rest = line.text().replace(CMD_EXIT_CODE_LINE, "");
+         FrozenLine::styled(rest.trim_end(), frozen::PLAIN)
++    } else if line.text().trim_end() == &CMD_EXIT_CODE_LINE[1..] {
++        FrozenLine::styled("", frozen::PLAIN)
+     } else {
+         line
+     }
+diff --git a/crates/rustle-term/tests/cmd.rs b/crates/rustle-term/tests/cmd.rs
+index 0f1940e..3006b19 100644
+--- a/crates/rustle-term/tests/cmd.rs
++++ b/crates/rustle-term/tests/cmd.rs
+@@ -143,6 +143,29 @@ fn a_prompt_longer_than_the_window_is_not_output() {
+     assert_eq!(stored(&term), [(Some("echo hi"), vec!["hi"], Some(0))]);
+ }
+ 
++#[test]
++fn the_hidden_line_after_a_prompt_as_wide_as_the_window_is_no_output() {
++    for width in 38..=42 {
++        let mut term = started(true);
++        start(&mut term, "cmd /c exit 5");
++        let folder = format!("C:\\{}", "f".repeat(width - 4));
++        term.feed(format!("\r\n{}", prompt(&folder)).as_bytes());
++        assert!(term.settle(later(60)));
++        let (row, column) = if width > 40 {
++            (4, width - 39)
++        } else {
++            (3, (width + 1).min(40))
++        };
++        term.feed(format!("\x1b[{row};{column}H").as_bytes());
++        answer(&mut term, 5);
++        assert_eq!(
++            stored(&term),
++            [(Some("cmd /c exit 5"), vec![], Some(5))],
++            "{width}"
++        );
++    }
++}
++
+ #[test]
+ fn a_new_size_has_to_wait_until_a_wrapped_prompt_is_settled() {
+     for waits in [true, false] {

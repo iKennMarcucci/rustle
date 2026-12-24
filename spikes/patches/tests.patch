@@ -1,5 +1,5 @@
 diff --git a/crates/rustle-pty/tests/conpty.rs b/crates/rustle-pty/tests/conpty.rs
-index 2c7da8e..95f9d43 100644
+index 4ebd422..6465e63 100644
 --- a/crates/rustle-pty/tests/conpty.rs
 +++ b/crates/rustle-pty/tests/conpty.rs
 @@ -32,6 +32,8 @@ const GRACE: Duration = Duration::from_secs(5);
@@ -70,7 +70,7 @@ index 2c7da8e..95f9d43 100644
          session.wait_for(&format!("size {cols}x{rows}"));
      }
  }
-@@ -682,6 +696,21 @@ fn git_bash_speaks_utf8_both_ways() {
+@@ -712,6 +726,28 @@ fn git_bash_speaks_utf8_both_ways() {
      );
  }
  
@@ -80,7 +80,14 @@ index 2c7da8e..95f9d43 100644
 +    let session = start_answering(bash, SLOW_ANSWER);
 +    session.wait_screen("$");
 +    for change in 1..=CHANGES {
-+        session.resize(100 + change % 2 * 20, 30);
++        let widths: &[u16] = match change % 3 {
++            0 => &[120, 100],
++            1 => &[120],
++            _ => &[100],
++        };
++        for width in widths {
++            session.resize(*width, 30);
++        }
 +        let line = format!("echo =$((1000 + {change}))=\r");
 +        assert!(session.handle.write(line.into_bytes()));
 +        session.wait_screen(&format!("={}=", 1000 + change));
@@ -93,40 +100,64 @@ index 2c7da8e..95f9d43 100644
      let argv: Vec<String> = argv.iter().map(|word| word.to_string()).collect();
      captured_with(&argv, &[], timeout, limit)
 diff --git a/crates/rustle-term/tests/host.rs b/crates/rustle-term/tests/host.rs
-index 5213862..f789080 100644
+index 5213862..70b747e 100644
 --- a/crates/rustle-term/tests/host.rs
 +++ b/crates/rustle-term/tests/host.rs
-@@ -402,6 +402,35 @@ fn a_command_reported_late_loses_its_echo() {
+@@ -51,14 +51,21 @@ fn print(range: std::ops::Range<usize>) -> String {
+ }
+ 
+ fn hosted(columns: u16, rows: u16) -> Terminal {
+-    let mut term = terminal(columns, rows).with_owner(ScreenOwner::Host);
++    opened(ScreenOwner::Host, columns, rows)
++}
++
++fn opened(owner: ScreenOwner, columns: u16, rows: u16) -> Terminal {
++    let mut term = terminal(columns, rows).with_owner(owner);
+     term.set_marker_nonce(NONCE);
+     term.start_shell_blocks();
+     term
+ }
+ 
+ fn started(columns: u16, rows: u16) -> Terminal {
+-    let mut term = hosted(columns, rows);
++    prompted(hosted(columns, rows))
++}
++
++fn prompted(mut term: Terminal) -> Terminal {
+     term.feed(format!("{}{}", ready(), prompt()).as_bytes());
+     assert!(term.editing());
+     term
+@@ -402,6 +409,35 @@ fn a_command_reported_late_loses_its_echo() {
      assert_eq!(term.blocks()[0].info.command, "(echo a)");
  }
  
 +#[test]
 +fn an_echo_that_left_the_screen_before_its_command_started_is_in_no_block() {
 +    let text = "echo a command whose echo takes more rows than a narrow window has";
-+    let echoed = || {
-+        let mut term = started(80, 4);
-+        assert!(term.submit(text));
-+        term.feed(text.as_bytes());
-+        term.resize(grid(12, 4));
-+        term.resize(grid(80, 4));
-+        term
-+    };
-+    let mut term = echoed();
-+    term.feed(format!("\r\n{}out\r\n{}{}", begin(text), end("0"), prompt()).as_bytes());
-+    assert_eq!(
-+        term.blocks().iter().map(texts).collect::<Vec<_>>(),
-+        [["out"]]
-+    );
-+    let mut term = echoed();
-+    let late = mark(MarkerKind::LateStart, text);
-+    term.feed(format!("\r\nout\r\n{late}{}{}", end("0"), prompt()).as_bytes());
-+    assert_eq!(
-+        term.blocks().iter().map(texts).collect::<Vec<_>>(),
-+        [["out"]]
-+    );
-+    let mut term = echoed();
-+    term.feed(format!("\r\n{}", prompt()).as_bytes());
-+    assert!(term.blocks().is_empty());
++    let begun = format!("{}out\r\n{}", begin(text), end("0"));
++    let late = format!("out\r\n{}{}", mark(MarkerKind::LateStart, text), end("0"));
++    for (owner, ran, blocks) in [
++        (ScreenOwner::Host, &begun, 1),
++        (ScreenOwner::Host, &late, 1),
++        (ScreenOwner::Host, &String::new(), 0),
++        (ScreenOwner::Rustle, &begun, 1),
++        (ScreenOwner::Rustle, &String::new(), 0),
++    ] {
++        for sizes in [[(12, 4), (80, 4)], [(12, 4), (12, 9)], [(40, 2), (80, 4)]] {
++            let mut term = prompted(opened(owner, 80, 4));
++            assert!(term.submit(text));
++            term.feed(text.as_bytes());
++            for (columns, rows) in sizes {
++                term.resize(grid(columns, rows));
++            }
++            term.feed(format!("\r\n{ran}{}", prompt()).as_bytes());
++            assert_eq!(
++                term.blocks().iter().map(texts).collect::<Vec<_>>(),
++                vec![vec!["out"]; blocks],
++                "{owner:?} {sizes:?}"
++            );
++        }
++    }
 +}
 +
  #[test]

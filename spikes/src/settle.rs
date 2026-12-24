@@ -194,6 +194,31 @@ mod tests {
     }
 
     #[test]
+    fn nudges_never_come_closer_than_a_pause() {
+        for delay in [0, 1, 20, 200] {
+            let start = Instant::now();
+            let mut settling = Settling::new(start);
+            let mut question = Some(start);
+            let mut nudges = Vec::new();
+            for step in 0..5_000 {
+                let now = start + step * MILLISECOND;
+                if step % 97 == 0 {
+                    settling = Settling::new(now);
+                }
+                if question.take_if(|due| *due <= now).is_some() {
+                    settling.answered(now);
+                }
+                if settling.step(now) == Step::Nudge {
+                    nudges.push(now);
+                    question = Some(now + delay * MILLISECOND);
+                }
+            }
+            assert!(!nudges.is_empty());
+            assert!(nudges.windows(2).all(|pair| pair[1] - pair[0] >= PAUSE));
+        }
+    }
+
+    #[test]
     fn endless_questions_hold_the_input_for_three_seconds_at_most() {
         let start = Instant::now();
         let mut settling = Settling::new(start);

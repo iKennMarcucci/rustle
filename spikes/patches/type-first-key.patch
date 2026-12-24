@@ -1,0 +1,70 @@
+diff --git a/xtask/src/pc/panes.rs b/xtask/src/pc/panes.rs
+index 411a96d..7492a09 100644
+--- a/xtask/src/pc/panes.rs
++++ b/xtask/src/pc/panes.rs
+@@ -12,7 +12,6 @@ use super::front::{keyboard_is_ours, pointer_is_ours};
+ use super::hands::{drag, is_in_front, minimize, wheel, write};
+ use super::keyboard::{clipboard, stroke};
+ use super::live::{Session, label};
+-use super::resize::after_resize;
+ use crate::util::XResult;
+ 
+ const LIMIT: Duration = Duration::from_secs(30);
+@@ -88,7 +87,7 @@ fn size(session: &Session<'_>) -> XResult<()> {
+             in_bash(session, name)
+         );
+         let proof = session.app.root().join(name);
+-        let said = session.prove(&after_resize(&line), &proof, LIMIT)?;
++        let said = session.prove(&line, &proof, LIMIT)?;
+         let pane = session
+             .app
+             .trace("frames.txt")
+diff --git a/xtask/src/pc/resize.rs b/xtask/src/pc/resize.rs
+index a93c6f9..ae3e9e2 100644
+--- a/xtask/src/pc/resize.rs
++++ b/xtask/src/pc/resize.rs
+@@ -36,7 +36,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
+                 let proof = session.app.root().join(format!("{start}-{step}.txt"));
+                 let asked = Instant::now();
+                 session
+-                    .prove(&after_resize(&greeting(&shell.id, &proof)), &proof, LIMIT)
++                    .prove(&greeting(&shell.id, &proof), &proof, LIMIT)
+                     .map_err(|error| {
+                         let _ = session.picture(&format!("stuck-{}", shell.id));
+                         format!(
+@@ -57,14 +57,3 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
+     }
+     Ok(())
+ }
+-
+-/// Puts a space before a line, because Git Bash itself may drop the first key after a change of size.
+-///
+-/// # Arguments
+-/// * `line` - The line.
+-///
+-/// # Returns
+-/// The line to type.
+-pub fn after_resize(line: &str) -> String {
+-    format!(" {line}")
+-}
+diff --git a/xtask/src/pc/runner.rs b/xtask/src/pc/runner.rs
+index 7865fe7..748fc57 100644
+--- a/xtask/src/pc/runner.rs
++++ b/xtask/src/pc/runner.rs
+@@ -12,7 +12,6 @@ use super::desktop::{Desktop, wait_for};
+ use super::keyboard::stroke;
+ use super::live::{Profile, Session, label};
+ use super::processes::of_sessions;
+-use super::resize::after_resize;
+ use super::shells::{self as greetings, greeting};
+ use crate::util::{XResult, io_context, run};
+ 
+@@ -111,7 +110,7 @@ fn without_git_bash(program: &Path, desktop: &Desktop, folder: &Path) -> XResult
+     let stand_in = &found[0];
+     let mut session = Session::open(program, GIT_BASH, desktop, folder)?;
+     let proof = session.app.root().join("before.txt");
+-    session.prove(&after_resize(&greeting(GIT_BASH, &proof)), &proof, LIMIT)?;
++    session.prove(&greeting(GIT_BASH, &proof), &proof, LIMIT)?;
+     session.pin()?;
+     let _away = Away::hide(bash.program.clone())?;
+     session.restart(program)?;

@@ -1,32 +1,17 @@
 diff --git a/crates/rustle-term/src/blocks.rs b/crates/rustle-term/src/blocks.rs
-index 80ee1a1..15fd3eb 100644
+index 6539940..520a125 100644
 --- a/crates/rustle-term/src/blocks.rs
 +++ b/crates/rustle-term/src/blocks.rs
-@@ -515,7 +515,7 @@ impl BlockEngine {
+@@ -528,7 +528,7 @@ impl BlockEngine {
              return;
          }
          self.move_out(history, term);
--        if self.phase == Phase::Idle {
+-        if self.phase == Phase::Idle && !self.echoing() {
 +        if self.phase == Phase::Idle && self.submitted.is_none() {
              self.push_background();
          }
      }
-@@ -561,10 +561,11 @@ impl BlockEngine {
-         if let Some(text) = self.submitted.take()
-             && self.phase == Phase::Idle
-         {
--            let above = self.take_finished(term, parser);
--            if self.owner == ScreenOwner::Host {
--                self.keep_above(above, &text);
-+            let mut above = self.take_finished(term, parser);
-+            if self.owner == ScreenOwner::Rustle {
-+                above.clear();
-             }
-+            self.keep_above(above, &text);
-             self.editing = true;
-             return;
-         }
-@@ -623,10 +624,10 @@ impl BlockEngine {
+@@ -640,10 +640,10 @@ impl BlockEngine {
      /// # Arguments
      /// * `above` - The lines above the command's output.
      /// * `command` - The command text.

@@ -242,7 +242,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          ref: afa33e58f8613ad6f7a21f4be3817d1494360f3d
+          ref: 85b701711c8b78ed45882d48a4a5b89ffd1ea54f
           path: product
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -268,10 +268,10 @@ jobs:
           mkdir -p old new && cp target/release/rustle.exe old/
       - name: With the edits every test passes
         run: |
-          git apply ../spikes/patches/settle-git-bash.patch ../spikes/patches/drop-early-echo.patch
+          git apply ../spikes/patches/{settle-git-bash,drop-early-echo,cmd-wide-prompt,clear-in-place}.patch
           cargo fmt --all --check
-          cargo clippy --locked -p rustle-pty -p rustle-term --all-targets -- -D warnings
-          cargo test --locked -p rustle-pty -p rustle-term --no-fail-fast
+          cargo clippy --locked -p rustle-pty -p rustle-term -p rustle-shell --all-targets -- -D warnings
+          cargo test --locked -p rustle-pty -p rustle-term -p rustle-shell --no-fail-fast
       - name: With the edits no line is lost, idle and busy
         if: ${{ !cancelled() }}
         run: |
