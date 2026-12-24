@@ -1838,7 +1838,7 @@
 + K:if A:a P:== A:b P:( C:foo P:) K:else P:( C:bar P:)
 = ?foo | bar
 > if not defined A (set A=1) else foo
-! K:if K:not K:defined A:A P:( C:set A:A=1 P:) K:else C:foo
++ K:if K:not K:defined A:A P:( C:set A:A=1 P:) K:else C:foo
 = set | ?foo
 > if %X% equ val foo
 + K:if E:%X% P:equ A:val C:foo
