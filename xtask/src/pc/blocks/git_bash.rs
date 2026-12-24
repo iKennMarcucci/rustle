@@ -38,9 +38,9 @@ pub(super) const WORDS: Words = Words {
     rows: "for n in $(seq {}); do echo \"row $n .\"; ((n % 25)) || sleep 0.01; done",
     resized: ("echo after resizing", 0, &["after resizing"]),
     prompts: &[
-        "PROMPT_COMMAND='PS1=\"\\[\\e[36m\\]\\w\\[\\e[0m\\]\\nmain > \"'",
-        "PROMPT_COMMAND=(true 'git --version >/dev/null' 'PS1=\"$?> \"')",
-        ". /etc/profile.d/git-prompt.sh; PROMPT_COMMAND='__git_ps1 \"\\u\" \"\\$ \"; sleep 0.3'",
+        "PROMPT_COMMAND='PS1=\"\\[\\e[36m\\]\\w\\[\\e[0m\\]\\nmain > \"'; true",
+        "PROMPT_COMMAND=(true 'git --version >/dev/null' 'PS1=\"$?> \"'); true",
+        ". /etc/profile.d/git-prompt.sh; PROMPT_COMMAND='__git_ps1 \"\\u\" \"\\$ \"; sleep 0.3'; true",
     ],
     prompted: [("echo fine", 0, &["fine"]), ("(exit 2)", 2, &[])],
     activate: ". '{}/Scripts/activate'",

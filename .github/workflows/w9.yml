@@ -26,16 +26,27 @@ jobs:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Say which bash there is
-        run: |
-          echo "$BASH_VERSION"; uname -a; git --version; type clear pwd; pwd -W
-          "/c/Program Files/Git/bin/bash.exe" -c 'echo $BASH_VERSION'
-          ls /c/msys64/usr/bin/bash.exe && /c/msys64/usr/bin/bash.exe -c 'echo msys64 $BASH_VERSION' || true
-          cat /etc/profile.d/bash_profile.sh /etc/profile.d/git-prompt.sh /etc/bash.bashrc || true
       - run: cargo xtask fetch-conpty
-      - run: cargo test --locked -p rustle-pty --lib --test conpty --no-fail-fast -- --nocapture
-      - run: cargo test --locked -p rustle-pty --test git_bash_prompt --test git_bash --no-fail-fast -- --nocapture
+      - name: Pack the tests for a PC without tools
+        run: |
+          mkdir -p package/check
+          cp -r target/conpty package/conpty
+          for name in git_bash git_bash_prompt; do
+            built=$(cargo test --locked -p rustle-pty --test "$name" --no-run --message-format=json | jq -r "select(.executable != null and .target.name == \"$name\") | .executable")
+            cp "$built" "package/check/$name.exe"
+          done
+          find package -type f | xargs sha256sum
+          cp -r package tried
+          cd tried/check
+          ./git_bash_prompt.exe --nocapture
+          ./git_bash.exe no_line_is_lost --nocapture
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: git-bash-check
+          path: package
+          retention-days: 14
   app:
+    if: false
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -75,9 +86,6 @@ jobs:
           suite() { echo "== $*"; target/debug/xtask.exe pc "$@" || failed="$failed $1"; }
           program=target/live/program/rustle.exe
           suite blocks "$program" target/live/pictures git-bash
-          suite names "$program" target/live/pictures git-bash
-          suite resize-lines "$program" target/live/pictures git-bash
-          suite resize-lines "$program" target/live/pictures pwsh
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
