@@ -1,0 +1,62 @@
+name: Windows frames
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/windows-app]
+    paths:
+      - vendor/**
+      - crates/rustle/**
+      - xtask/src/pc/**
+      - .github/workflows/windows-frames.yml
+
+concurrency:
+  group: windows-frames-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compare:
+    name: Rustle with plain and with patched GPUI
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build the package with patched GPUI
+        run: |
+          cargo build --release --locked -p rustle -p rustle-helper
+          cargo xtask package-windows
+          mkdir -p target/frames
+          cp -r dist/rustle-windows target/frames/patched
+      - name: Build the same program with GPUI as published
+        env:
+          CRATE: gpui_platform_windows-0.3.0
+          SHA256: 95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700
+        run: |
+          mkdir -p target/published
+          cd target/published
+          curl -fsSL -o "$CRATE.crate" "https://static.crates.io/crates/gpui_platform_windows/$CRATE.crate"
+          echo "$SHA256  $CRATE.crate" | sha256sum -c
+          tar xzf "$CRATE.crate"
+          cd ../..
+          cargo build --release --locked -p rustle --config "patch.crates-io.gpui_platform_windows.path='target/published/$CRATE'"
+          cp -r target/frames/patched target/frames/plain
+          cp target/release/rustle.exe target/frames/plain/
+          sha256sum target/frames/*/rustle.exe
+          ! cmp -s target/frames/plain/rustle.exe target/frames/patched/rustle.exe
+      - name: Measure both, twice each
+        timeout-minutes: 30
+        run: target/debug/xtask.exe pc frames target/frames/pictures target/frames/plain/rustle.exe target/frames/patched/rustle.exe

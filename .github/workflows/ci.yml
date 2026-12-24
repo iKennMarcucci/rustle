@@ -53,6 +53,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo xtask fetch-conpty
       - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo test --locked -p gpui_platform_windows
       - run: cargo xtask check-deps
       - name: Use the real windows with the mouse and take pictures
         if: ${{ !cancelled() }}
@@ -137,6 +138,7 @@ jobs:
           suite panes "$program" target/live/pictures
           suite sessions "$program" target/live/pictures
           suite quit "$program" target/live/pictures
+          suite awake "$program" target/live/pictures
           suite no-display "$program"
           suite start "$program"
           suite memory "$program"
