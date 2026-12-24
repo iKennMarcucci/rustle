@@ -29,6 +29,11 @@ ConPTY and OpenConsole (Windows only, shipped unchanged)
   Licensed under the MIT License.
   https://github.com/microsoft/terminal
 
+windows and windows-sys (Windows only)
+  Copyright (c) Microsoft Corporation.
+  Licensed under either of MIT or Apache-2.0, at your option.
+  https://github.com/microsoft/windows-rs
+
 Fig autocomplete specs (converted data)
   Copyright (c) 2021 Hercules Labs Inc. (Fig).
   Licensed under the MIT License.

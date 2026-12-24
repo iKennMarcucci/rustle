@@ -9,7 +9,7 @@ use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
 use rustle_core::platform::Platform;
 use rustle_core::ports::{SecretStore, SystemPreferences};
-use rustle_core::secret::{KEYCHAIN_VARIABLE, SecretError, Service};
+use rustle_core::secret::{SecretError, Service};
 use rustle_windows::{LOCK_FILE, Preferences, SecretVault, app_dirs, keep_out};
 
 const ATTEMPTS: u32 = 10;
@@ -102,8 +102,8 @@ fn purge(report: &mut Report, language: Language, dirs: &AppDirs, had_state: boo
             report.remove(language, folder, remove);
         }
     }
-    let separate = std::env::var_os(KEYCHAIN_VARIABLE).is_some_and(|prefix| !prefix.is_empty());
-    let secrets = remove_secrets(dirs, separate, &SecretVault::from_env());
+    let vault = SecretVault::from_env();
+    let secrets = remove_secrets(dirs, vault.is_separate(), &vault);
     if had_state {
         report.remove(language, &dirs.state, |state| remove_state(state, lock));
     } else {

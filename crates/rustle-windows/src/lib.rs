@@ -5,6 +5,7 @@ mod click;
 mod console;
 mod crash;
 mod dirs;
+mod edition;
 mod elevation;
 mod environment;
 mod file_dialog;
@@ -18,6 +19,7 @@ mod random;
 mod registry;
 mod secrets;
 mod shells;
+mod signature;
 mod ssh;
 mod text;
 mod time;
@@ -30,6 +32,7 @@ pub use click::ClickPlayer;
 pub use console::attach_parent_console;
 pub use crash::on_native_crash;
 pub use dirs::{Folder, app_dirs, known_folder};
+pub use edition::TEST_COPY_NAME;
 pub use elevation::is_elevated;
 pub use environment::{
     UserEnvironment, base_environment, bash_home, decode_environment, encode_environment,
@@ -47,9 +50,10 @@ pub use random::random_bytes;
 pub use registry::system_name;
 pub use secrets::SecretVault;
 pub use shells::shells;
+pub use signature::{SIGNATURE_SUFFIX, SIGNING_CERTIFICATE, sha256, signed_by};
 pub use ssh::{Access, agent_is_running, distrusted, ssh_program};
 pub use time::{LocalClock, process_started};
-pub use update::{Download, Feed, INSTALL_COMMAND, Install, Probe, Relaunch, Verify};
+pub use update::{Download, Feed, INSTALL_COMMAND, Install, Probe, Relaunch, Verify, signature_of};
 
 pub const TITLE_INSETS: TitleInsets = TitleInsets {
     left: 0.0,

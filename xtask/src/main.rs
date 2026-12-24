@@ -9,6 +9,9 @@ mod image;
 mod measure;
 #[cfg(windows)]
 mod package;
+#[cfg(unix)]
+#[cfg(test)]
+mod packaging_tests;
 #[cfg(windows)]
 mod pc;
 #[cfg(unix)]
@@ -16,7 +19,8 @@ mod sign;
 #[cfg(unix)]
 mod size;
 mod util;
-#[cfg(unix)]
+#[cfg(windows)]
+mod verify;
 mod version;
 
 use std::process::ExitCode;
@@ -24,7 +28,7 @@ use std::process::ExitCode;
 #[cfg(unix)]
 const USAGE: &str = "usage: cargo xtask <bundle | dmg [--prebuilt] | size-report [--gate] | check-deps | check-signature | fig-import <package dir>>";
 #[cfg(windows)]
-const USAGE: &str = "usage: cargo xtask <check-deps | fetch-conpty [program folder...] | package-windows | pc <suite> | fig-import <package dir>>";
+const USAGE: &str = "usage: cargo xtask <check-deps | fetch-conpty [program folder...] | package-windows [--test-copy] | release-windows [--test-copy] | verify-windows <folder> [--certificate <file.der>] | pc <suite> | fig-import <package dir>>";
 
 /// Dispatches the xtask subcommand given on the command line.
 ///
@@ -43,7 +47,11 @@ fn main() -> ExitCode {
         #[cfg(windows)]
         Some("fetch-conpty") => conpty::fetch(&args[1..]),
         #[cfg(windows)]
-        Some("package-windows") => package::package(),
+        Some("package-windows") => package::package(package::Edition::asked(&args[1..])),
+        #[cfg(windows)]
+        Some("release-windows") => package::release(package::Edition::asked(&args[1..])),
+        #[cfg(windows)]
+        Some("verify-windows") => verify::check(&args[1..]),
         #[cfg(windows)]
         Some("pc") => pc::run(&args[1..]),
         #[cfg(unix)]

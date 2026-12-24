@@ -158,20 +158,253 @@ jobs:
             handoff/RELEASE_NOTES.md
           retention-days: 7
 
+  scope:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.scope.outputs.version }}
+      windows: ${{ steps.scope.outputs.windows }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Read the version and whether Windows is part of it
+        id: scope
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          windows=$(packaging/release.sh has-windows "${version}")
+          printf 'version=%s\nwindows=%s\n' "${version}" "${windows}" | tee -a "${GITHUB_OUTPUT}"
+
+  build-windows:
+    runs-on: windows-2025
+    needs: scope
+    if: needs.scope.outputs.windows == 'true'
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: none
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Refuse test overrides
+        run: |
+          if [ -n "${RUSTLE_UPDATE_PIN:-}${RUSTLE_BUILD_VERSION:-}${RUSTLE_TEST_COPY:-}${RUSTLE_SIGN_COMMAND:-}" ]; then
+            echo "RUSTLE_UPDATE_PIN, RUSTLE_BUILD_VERSION, RUSTLE_TEST_COPY and RUSTLE_SIGN_COMMAND are for test builds only"
+            exit 1
+          fi
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo xtask fetch-conpty
+      - run: cargo test --workspace --locked
+      - name: Build the programs with the mark of a release
+        env:
+          RUSTLE_OFFICIAL_BUILD: 1
+          VERSION: ${{ needs.scope.outputs.version }}
+        run: |
+          cargo build --release --locked -p rustle -p rustle-helper
+          grep -qaF "rustle/v${VERSION}/packaging/windows/install.ps1" target/release/rustle.exe
+      - run: cargo xtask package-windows
+      - name: Pack the program folder
+        run: |
+          mkdir -p handoff
+          tar -cf handoff/rustle-windows.tar -C dist rustle-windows
+          cp target/debug/xtask.exe handoff/xtask.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned-windows
+          path: handoff/
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: symbols-windows
+          path: target/release/rustle.pdb
+          retention-days: 90
+
+  package-windows:
+    runs-on: windows-2025
+    needs: build-windows
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-windows
+          path: handoff
+      - name: Unpack the program folder
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -xf handoff/rustle-windows.tar -C dist
+      - name: Prepare a throwaway Windows signature
+        if: github.event_name == 'workflow_dispatch' && !inputs.signed
+        shell: pwsh
+        run: |
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Rustle throwaway' -CertStoreLocation Cert:\CurrentUser\My
+          $tool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\10.*\x64\signtool.exe' | Sort-Object FullName | Select-Object -Last 1
+          "RUSTLE_SIGN_COMMAND=`"$($tool.FullName)`" sign /q /fd SHA256 /sha1 $($certificate.Thumbprint)" >> $env:GITHUB_ENV
+          "THROWAWAY_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+      - name: Make the zip and the installer
+        shell: bash
+        run: handoff/xtask.exe release-windows
+      - name: Check the throwaway Windows signature
+        if: github.event_name == 'workflow_dispatch' && !inputs.signed
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem dist/rustle-windows/*.exe, dist/*-setup.exe)
+          if ($files.Count -ne 3) { throw "expected 3 programs, found $($files.Count)" }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature $file
+            "$($file.Name): $($signature.Status) $($signature.SignerCertificate.Subject)"
+            if ($signature.SignerCertificate.Thumbprint -ne $env:THROWAWAY_THUMBPRINT -or $signature.Status -in 'NotSigned', 'HashMismatch') { throw "$file is not signed" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: packaged-windows
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+          retention-days: 3
+
+  sign-windows:
+    runs-on: macos-latest
+    needs: [build, package-windows]
+    permissions:
+      contents: read
+    environment: ${{ (github.event_name == 'push' || inputs.signed) && 'release' || 'release-dry-run' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: packaged-windows
+          path: dist
+      - name: Sign with a throwaway certificate
+        if: github.event_name == 'workflow_dispatch' && !inputs.signed
+        run: |
+          umask 077
+          throwaway="${RUNNER_TEMP}/throwaway"
+          packaging/throwaway-certificate.sh "${throwaway}"
+          SIGNING_P12="$(cat "${throwaway}/signing.p12.base64")" SIGNING_PASSWORD="$(cat "${throwaway}/password.txt")" \
+            packaging/windows/sign.sh "${throwaway}/certificate.der" dist/*.zip dist/*-setup.exe
+          cp "${throwaway}/certificate.der" dist/throwaway.der
+          rm -rf "${throwaway}"
+      - name: Sign with the release certificate
+        if: github.event_name == 'push' || inputs.signed
+        env:
+          SIGNING_P12: ${{ secrets.RUSTLE_SIGNING_P12 }}
+          SIGNING_PASSWORD: ${{ secrets.RUSTLE_SIGNING_PASSWORD }}
+        run: packaging/windows/sign.sh packaging/signing-certificate.der dist/*.zip dist/*-setup.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-windows
+          path: dist/
+          retention-days: 7
+
+  verify-windows:
+    runs-on: windows-2025
+    needs: sign-windows
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-windows
+          path: handoff
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed-windows
+          path: signed
+      - name: Check the signatures as the app does
+        env:
+          THROWAWAY: ${{ github.event_name == 'workflow_dispatch' && !inputs.signed }}
+        run: |
+          if [ "${THROWAWAY}" = true ]; then
+            handoff/xtask.exe verify-windows signed --certificate signed/throwaway.der
+          else
+            handoff/xtask.exe verify-windows signed
+          fi
+      - name: Install, open, update and remove it as a user without administrator rights
+        run: |
+          folder='C:\Users\Public\rustle-suites'
+          mkdir -p "${folder}"
+          cp handoff/xtask.exe signed/*-setup.exe "${folder}/"
+          setup=$(basename signed/*-setup.exe)
+          "${folder}/xtask.exe" pc ordinary-user "${folder}" install cycle "${folder}\\${setup}" "${folder}\\pictures" en
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: installed-windows
+          path: C:/Users/Public/rustle-suites/pictures
+          retention-days: 7
+
+  files:
+    runs-on: ubuntu-24.04
+    needs: [scope, sign, verify-windows]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.sign.result == 'success' && (needs.scope.outputs.windows == 'false' || needs.verify-windows.result == 'success') }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed
+          path: signed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.scope.outputs.windows == 'true'
+        with:
+          name: signed-windows
+          path: signed/dist
+      - name: Take exactly the files of this kind of release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.scope.outputs.version }}
+        run: |
+          cp signed/handoff/RELEASE_NOTES.md signed/dist/RELEASE_NOTES.md
+          gh api "repos/${REPO}/releases?per_page=100" > releases.json
+          packaging/release.sh gather "${VERSION}" signed/dist releases.json release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: release/
+          retention-days: 7
+
   publish:
     runs-on: macos-latest
-    needs: sign
-    if: github.event_name == 'push'
+    needs: files
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.files.result == 'success' }}
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: signed
-          path: signed
-      - name: Check the checksum again
-        working-directory: signed/dist
-        run: shasum -a 256 -c ./*.sha256
+          name: release
+          path: release
+      - name: Check the checksums again
+        working-directory: release/files
+        run: |
+          shasum -a 256 -c ../SHA256SUMS
+          [ "$(ls | wc -l)" -eq "$(wc -l < ../SHA256SUMS)" ]
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -184,8 +417,8 @@ jobs:
           fi
           prerelease=""
           case "${TAG}" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "${TAG}" signed/dist/*.dmg signed/dist/*.sha256 \
+          gh release create "${TAG}" release/files/* \
             --repo "${REPO}" \
             --title "Rustle ${TAG}" \
-            --notes-file signed/handoff/RELEASE_NOTES.md \
+            --notes-file release/RELEASE_NOTES.md \
             --verify-tag ${prerelease}

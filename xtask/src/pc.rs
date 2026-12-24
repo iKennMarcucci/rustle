@@ -8,6 +8,7 @@ mod frames;
 mod front;
 mod guard;
 mod hands;
+mod install;
 mod jobs;
 mod keyboard;
 mod live;
@@ -146,7 +147,9 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["ssh", program, folder, language] => {
             ssh::check(Path::new(program), Path::new(folder), language)
         }
-        _ => Err(USAGE.to_string()),
+        ["install", part @ ..] => install::run(part),
+        ["ordinary-user", folder, suite @ ..] => install::account::run(Path::new(folder), suite),
+        _ => Err(format!("{USAGE}\n{}", install::USAGE)),
     }
 }
 

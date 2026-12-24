@@ -1,3 +1,5 @@
 * text=auto eol=lf
 crates/rustle-term/tests/fixtures/*.bin binary
 crates/rustle-store/tests/fixtures/** binary
+crates/rustle-windows/tests/signature/* binary
+packaging/*.der binary

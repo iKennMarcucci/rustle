@@ -21,9 +21,14 @@ use windows_sys::Win32::System::Pipes::{
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
+use crate::edition::TEST_COPY;
 use crate::text::wide;
 
-pub const RUNNING_MUTEX: &str = r"Local\io.github.ikennmarcucci.Rustle";
+pub const RUNNING_MUTEX: &str = if TEST_COPY {
+    r"Local\io.github.ikennmarcucci.Rustle.Test"
+} else {
+    r"Local\io.github.ikennmarcucci.Rustle"
+};
 pub const LOCK_FILE: &str = "rustle.lock";
 const REQUEST: &[u8] = b"show";
 const SHOWN: &[u8] = b"shown";

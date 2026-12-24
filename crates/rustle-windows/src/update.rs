@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use rustle_update::{
@@ -6,7 +7,18 @@ use rustle_update::{
     Verifier, Version,
 };
 
-pub const INSTALL_COMMAND: &str = "start https://github.com/iKennMarcucci/rustle/releases";
+use crate::edition::OFFICIAL_BUILD;
+use crate::signature::{SIGNATURE_SUFFIX, SIGNING_CERTIFICATE, sha1, sha256, signed_by};
+
+pub const INSTALL_COMMAND: &str = if OFFICIAL_BUILD {
+    concat!(
+        "irm https://raw.githubusercontent.com/iKennMarcucci/rustle/v",
+        env!("CARGO_PKG_VERSION"),
+        "/packaging/windows/install.ps1 | iex"
+    )
+} else {
+    "start https://github.com/iKennMarcucci/rustle/releases"
+};
 
 pub enum Relaunch {
     Open,
@@ -17,7 +29,9 @@ pub struct Feed;
 
 pub struct Download;
 
-pub struct Verify;
+pub struct Verify {
+    certificate: &'static [u8],
+}
 
 pub struct Install;
 
@@ -55,22 +69,49 @@ impl Downloader for Download {
 }
 
 impl Verify {
-    /// Would check downloads against a certificate, which this version cannot.
+    /// Prepares the check of downloads against the certificate in this program.
     ///
     /// # Arguments
-    /// * `_pin` - The certificate official builds are signed with.
-    /// * `_folder` - Where downloads are opened.
+    /// * `pin` - The SHA-1 of the certificate official builds are signed with.
+    /// * `_folder` - Where macOS opens downloads.
     ///
     /// # Returns
-    /// Always `None`.
-    pub fn new(_pin: &str, _folder: &Path) -> Option<Self> {
-        None
+    /// The verifier, or `None` when the pin names another certificate.
+    pub fn new(pin: &str, _folder: &Path) -> Option<Self> {
+        (sha1(SIGNING_CERTIFICATE)? == pin).then_some(Self {
+            certificate: SIGNING_CERTIFICATE,
+        })
     }
 }
 
+/// Names the detached signature that travels beside a file.
+///
+/// # Arguments
+/// * `file` - The file.
+///
+/// # Returns
+/// Its path with `.p7s` added.
+pub fn signature_of(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(SIGNATURE_SUFFIX);
+    PathBuf::from(name)
+}
+
 impl Verifier for Verify {
-    fn image(&self, _image: &Path, _asset: &Asset) -> Result<(), Problem> {
-        Err(Problem::BadSignature)
+    fn image(&self, image: &Path, asset: &Asset) -> Result<(), Problem> {
+        let content = fs::read(image).map_err(|_| Problem::SizeMismatch)?;
+        if u64::try_from(content.len()).ok() != Some(asset.size) {
+            return Err(Problem::SizeMismatch);
+        }
+        if let Some(expected) = &asset.sha256
+            && sha256(&content).as_ref() != Some(expected)
+        {
+            return Err(Problem::ChecksumMismatch);
+        }
+        fs::read(signature_of(image))
+            .is_ok_and(|signature| signed_by(&content, &signature, self.certificate))
+            .then_some(())
+            .ok_or(Problem::BadSignature)
     }
 
     fn stage(
@@ -134,7 +175,7 @@ impl BundleProbe for Probe {
             bundle: None,
             read_only_volume: false,
             folder_writable: false,
-            official: false,
+            official: OFFICIAL_BUILD,
         }
     }
 }
@@ -143,6 +184,44 @@ impl BundleProbe for Probe {
 mod tests {
     use super::*;
     use rustle_update::{Install as Decision, Reason, decide};
+
+    const PIN: &str = include_str!("../../../packaging/signing-certificate.sha1").trim_ascii();
+    const TEST_CERTIFICATE: &[u8] = include_bytes!("../tests/signature/certificate.der");
+    const FILE: &[u8] = include_bytes!("../tests/signature/file.txt");
+    const SIGNATURE: &[u8] = include_bytes!("../tests/signature/trusted.p7s");
+
+    #[test]
+    fn a_download_needs_its_size_its_digest_and_its_signature() {
+        let folder = std::env::temp_dir().join(format!("rustle-verify-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let image = folder.join("Rustle ñ.zip");
+        fs::write(&image, FILE).unwrap();
+        let asset = |size: usize, sha256: Option<String>| Asset {
+            name: String::new(),
+            url: String::new(),
+            size: size as u64,
+            sha256,
+        };
+        let verify = Verify {
+            certificate: TEST_CERTIFICATE,
+        };
+        let right = asset(FILE.len(), sha256(FILE));
+        assert_eq!(verify.image(&image, &right), Err(Problem::BadSignature));
+        fs::write(signature_of(&image), SIGNATURE).unwrap();
+        assert_eq!(verify.image(&image, &right), Ok(()));
+        assert_eq!(verify.image(&image, &asset(FILE.len(), None)), Ok(()));
+        assert_eq!(
+            verify.image(&image, &asset(FILE.len() + 1, None)),
+            Err(Problem::SizeMismatch)
+        );
+        assert_eq!(
+            verify.image(&image, &asset(FILE.len(), sha256(b"other"))),
+            Err(Problem::ChecksumMismatch)
+        );
+        let real = Verify::new(PIN, &folder).unwrap();
+        assert_eq!(real.image(&image, &right), Err(Problem::BadSignature));
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn this_copy_says_that_it_does_not_update_itself() {
@@ -170,12 +249,12 @@ mod tests {
         );
         assert_eq!(Download.received(place), 0);
         assert!(Verify::new("", place).is_none());
-        assert_eq!(Verify.image(place, &asset), Err(Problem::BadSignature));
+        let verify = Verify::new(PIN, place).unwrap();
         assert_eq!(
-            Verify.stage(place, &version, &version, place),
+            verify.stage(place, &version, &version, place),
             Err(Problem::BadSignature)
         );
-        assert_eq!(Verify.staged(place), None);
+        assert_eq!(verify.staged(place), None);
         let install = Install::new(Relaunch::Open);
         assert_eq!(install.swap(place, place), Err(Problem::InstallFailed));
         assert_eq!(install.relaunch(place, place), Err(Problem::InstallFailed));
