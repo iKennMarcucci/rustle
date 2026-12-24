@@ -12,6 +12,7 @@ pub struct Capture<'a> {
     pub argv: &'a [String],
     pub cwd: &'a Path,
     pub env: &'a [(String, String)],
+    pub clear_env: bool,
     pub timeout: Duration,
     pub limit: usize,
 }
@@ -19,7 +20,7 @@ pub struct Capture<'a> {
 /// Runs a short command without a terminal and returns its output, killing its whole process tree at the deadline.
 ///
 /// # Arguments
-/// * `request` - The command line, folder, extra environment, deadline and output cap.
+/// * `request` - The command line, folder, environment, deadline and output cap.
 ///
 /// # Returns
 /// The output of a successful run, or the first `limit` bytes of a longer one; `None` on failure or timeout.

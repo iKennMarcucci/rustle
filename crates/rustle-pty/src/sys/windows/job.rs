@@ -275,6 +275,14 @@ impl Job {
     }
 }
 
+/// Tells whether this Windows has the functions that pause a process.
+///
+/// # Returns
+/// True when both were found.
+pub fn can_pause() -> bool {
+    PAUSER.is_some()
+}
+
 /// Turns a Windows truth value into an `io::Result`.
 ///
 /// # Arguments

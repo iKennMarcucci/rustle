@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use rustle_core::dirs::CONFIG_DIR;
-use rustle_core::i18n::Text;
+use rustle_core::i18n::{Language, Text};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_COMMA};
 
 use super::desktop::Desktop;
@@ -42,7 +42,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
         .window_titled(label(Text::SettingsWindowTitle))?;
     other.place(SETTINGS_AREA)?;
     session.picture("quit-with-settings")?;
-    let ended = session.finish()?;
+    let ended = session.finish(Language::En)?;
     println!("quit: closing the main window with Settings open ended {ended} programs");
     let (code, said) = session.app.purge(program)?;
     println!("quit: a purge with Rustle closed ended with {code}: {said}");

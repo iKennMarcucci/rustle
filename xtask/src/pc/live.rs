@@ -482,19 +482,36 @@ impl<'a> Session<'a> {
     /// # Errors
     /// Returns an error when Rustle or one of its programs stays.
     pub fn close(mut self) -> XResult<usize> {
-        self.finish()
+        self.finish(Language::En)
     }
 
-    /// Does what `close` does and keeps the folders to look at.
+    /// Closes the window like `close` when its texts are in another language.
+    ///
+    /// # Arguments
+    /// * `language` - The language.
     ///
     /// # Returns
     /// How many processes ended.
     ///
     /// # Errors
     /// Returns an error when Rustle or one of its programs stays.
-    pub fn finish(&mut self) -> XResult<usize> {
+    pub fn close_in(mut self, language: Language) -> XResult<usize> {
+        self.finish(language)
+    }
+
+    /// Does what `close_in` does and keeps the folders to look at.
+    ///
+    /// # Arguments
+    /// * `language` - The language.
+    ///
+    /// # Returns
+    /// How many processes ended.
+    ///
+    /// # Errors
+    /// Returns an error when Rustle or one of its programs stays.
+    pub fn finish(&mut self, language: Language) -> XResult<usize> {
         let family = self.app.family()?;
-        let top = self.named(label(Text::Close))?;
+        let top = self.named(text(Platform::Windows, language, Text::Close))?;
         let area = top.first().map(|control| control.area).unwrap_or_default();
         point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
         click()?;
@@ -532,7 +549,7 @@ pub fn all_gone(processes: &[Process]) -> XResult<()> {
 ///
 /// # Returns
 /// The text; Windows PowerShell writes UTF-16.
-fn readable(bytes: &[u8]) -> String {
+pub fn readable(bytes: &[u8]) -> String {
     match bytes {
         [0xFF, 0xFE, rest @ ..] => {
             let units: Vec<u16> = rest

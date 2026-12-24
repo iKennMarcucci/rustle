@@ -21,7 +21,8 @@ const PLATFORM_FILES: [&str; 11] = [
 const FACADE: &str = "crates/rustle/src/platform.rs";
 const APP: &str = "crates/rustle/";
 const APP_MAIN: &str = "crates/rustle/src/main.rs";
-const CONSOLE_ATTRIBUTE: &str = "#![cfg_attr(windows, windows_subsystem = \"windows\")]";
+const CONSOLE_ATTRIBUTE: &str =
+    "#![cfg_attr(all(windows, not(test)), windows_subsystem = \"windows\")]";
 const PREDICATES: [&str; 5] = [
     "unix",
     "windows",

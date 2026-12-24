@@ -272,6 +272,8 @@ pub enum Text {
     DeleteJobBody,
     NeverRun,
     JobSteps,
+    JobShell,
+    JobProgramsHint,
     AddStep,
     IfItFails,
     PolicyStop,
@@ -720,8 +722,12 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Recordar en el Administrador de credenciales",
         ),
         Text::SecretKeptHint => (
-            "Kept in Credential Manager; runs use it without asking.",
-            "Se guarda en el Administrador de credenciales; las ejecuciones lo usan sin preguntar.",
+            "Saved in Windows Credential Manager. Encrypted for your Windows user; other programs you run can read it. Runs use it without asking.",
+            "Se guarda en el Administrador de credenciales de Windows. Está cifrado para tu usuario; otros programas que ejecutes pueden leerlo. Las ejecuciones lo usan sin preguntar.",
+        ),
+        Text::JobVariablesHint => (
+            "Asked for each time the job runs. To write {{name}} as it is, use {{{{name}}}}.",
+            "Se piden cada vez que la tarea se ejecuta. Para escribir {{name}} tal cual, usa {{{{name}}}}.",
         ),
         Text::JobSecretRemoveFailed => (
             "The job was saved, but its old secret is still in Credential Manager",
@@ -997,6 +1003,10 @@ fn english(key: Text) -> &'static str {
         Text::DeleteJobBody => "The job and its run history are removed.",
         Text::NeverRun => "Never run",
         Text::JobSteps => "Steps",
+        Text::JobShell => "Shell",
+        Text::JobProgramsHint => {
+            "When a step ends, the programs it left in its console close within about 5 seconds. The ones with a window of their own stay open, such as those opened with start or Start-Process. Stop also closes those of the step that is running."
+        }
         Text::AddStep => "Add step",
         Text::IfItFails => "If it fails",
         Text::PolicyStop => "Stop",
@@ -1623,6 +1633,10 @@ fn spanish(key: Text) -> &'static str {
         Text::DeleteJobBody => "Se borran la tarea y su historial de ejecuciones.",
         Text::NeverRun => "Nunca se ejecutó",
         Text::JobSteps => "Pasos",
+        Text::JobShell => "Shell",
+        Text::JobProgramsHint => {
+            "Cuando un paso termina, los programas que dejó en su consola se cierran en unos 5 segundos. Los que tienen su propia ventana siguen abiertos, como los que abres con start o Start-Process. Detener cierra también los del paso en curso."
+        }
         Text::AddStep => "Añadir paso",
         Text::IfItFails => "Si falla",
         Text::PolicyStop => "Detener",
@@ -2048,12 +2062,13 @@ mod tests {
 
     const SOURCE: &str = include_str!("i18n.rs");
 
-    const SAME_IN_BOTH: [&str; 18] = [
+    const SAME_IN_BOTH: [&str; 19] = [
         "AppName",
         "TabControl",
         "TabAlias",
         "MenuApp",
         "MenuTerminal",
+        "JobShell",
         "JobVariables",
         "StepPlaceholder",
         "TriggerManual",
@@ -2069,7 +2084,7 @@ mod tests {
         "CategoryTerminal",
     ];
 
-    const WINDOWS_TEXTS: [Text; 29] = [
+    const WINDOWS_TEXTS: [Text; 30] = [
         Text::MenuView,
         Text::ToggleSidebar,
         Text::IncognitoBody,
@@ -2077,6 +2092,7 @@ mod tests {
         Text::ResetBody,
         Text::RcBody,
         Text::DeleteRunBody,
+        Text::JobVariablesHint,
         Text::SkipAsleep,
         Text::SecretStoredMark,
         Text::HostSecretRemoveFailed,

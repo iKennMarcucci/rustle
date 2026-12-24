@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use rustle_jobs::BaseEnvironment;
+use rustle_core::platform::Platform;
+use rustle_jobs::{BaseEnvironment, SECRET_PREFIX, StepShell};
 
 use crate::platform::login_shell;
 use crate::terminal::{LOCALE_VARIABLES, REMOVED_ENV, default_locale};
@@ -11,6 +13,7 @@ const FALLBACK_SHELL: &str = "/bin/zsh";
 const STEP_SHELLS: [&str; 2] = ["zsh", "bash"];
 const DROPPED: [&str; 4] = ["SHLVL", "PWD", "OLDPWD", "_"];
 const RESERVED_PREFIX: &str = "RUSTLE_";
+const MSYS_KEEPS: &str = "MSYS2_ENV_CONV_EXCL";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginEnv {
@@ -27,7 +30,7 @@ struct CacheEntry {
 
 #[derive(Debug, Clone, Default)]
 pub struct EnvCache {
-    entry: Option<CacheEntry>,
+    entries: HashMap<Option<StepShell>, CacheEntry>,
 }
 
 /// Picks a shell by its file name, falling back to zsh.
@@ -69,7 +72,7 @@ impl EnvCache {
     /// The environment read, or this process's own when it could not be read.
     pub fn get(&mut self, source: &dyn BaseEnvironment, now: Instant) -> LoginEnv {
         let stamps = source.stamps();
-        if let Some(entry) = &self.entry
+        if let Some(entry) = self.entries.get(&source.shell())
             && now.saturating_duration_since(entry.at) < CACHE_AGE
             && entry.stamps == stamps
         {
@@ -85,11 +88,12 @@ impl EnvCache {
                 captured: false,
             },
         };
-        self.entry = Some(CacheEntry {
+        let entry = CacheEntry {
             at: now,
             stamps,
             env: env.clone(),
-        });
+        };
+        self.entries.insert(source.shell(), entry);
         env
     }
 }
@@ -107,14 +111,14 @@ pub fn set_var(env: &mut Vec<(String, String)>, name: &str, value: &str) {
     }
 }
 
-/// Builds what a program in a Rustle terminal starts from: the login environment and the terminal identity.
+/// Names the terminal to programs, over an environment without what another terminal left in it.
 ///
 /// # Arguments
 /// * `login` - The captured login environment.
 ///
 /// # Returns
-/// The login environment without Rustle's and the parent terminal's variables, plus `TERM`, `COLORTERM`, `TERM_PROGRAM…` and a locale.
-pub fn terminal_env(login: &LoginEnv) -> Vec<(String, String)> {
+/// The login environment without Rustle's and the parent terminal's variables, plus `TERM`, `COLORTERM` and `TERM_PROGRAM…`.
+fn identified(login: &LoginEnv) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = login
         .vars
         .iter()
@@ -129,6 +133,18 @@ pub fn terminal_env(login: &LoginEnv) -> Vec<(String, String)> {
     set_var(&mut env, "COLORTERM", "truecolor");
     set_var(&mut env, "TERM_PROGRAM", "Rustle");
     set_var(&mut env, "TERM_PROGRAM_VERSION", crate::version::VERSION);
+    env
+}
+
+/// Builds what a program in a Rustle terminal starts from: the login environment and the terminal identity.
+///
+/// # Arguments
+/// * `login` - The captured login environment.
+///
+/// # Returns
+/// The login environment without Rustle's and the parent terminal's variables, plus `TERM`, `COLORTERM`, `TERM_PROGRAM…` and a locale.
+pub fn terminal_env(login: &LoginEnv) -> Vec<(String, String)> {
+    let mut env = identified(login);
     let has_locale = LOCALE_VARIABLES.iter().any(|locale| {
         env.iter()
             .any(|(name, value)| name == locale && !value.is_empty())
@@ -142,6 +158,7 @@ pub fn terminal_env(login: &LoginEnv) -> Vec<(String, String)> {
 /// Builds the environment every step of a run starts from.
 ///
 /// # Arguments
+/// * `platform` - The system; the shells of Windows read no `PWD` and no locale, but Git Bash would rewrite secrets that look like paths.
 /// * `login` - The captured login environment.
 /// * `job` - The job's name, exported as `RUSTLE_JOB`.
 /// * `cwd` - The step folder, exported as `PWD`.
@@ -150,13 +167,28 @@ pub fn terminal_env(login: &LoginEnv) -> Vec<(String, String)> {
 /// # Returns
 /// The terminal environment plus `PWD`, `RUSTLE_JOB` and `extra`.
 pub fn job_env(
+    platform: Platform,
     login: &LoginEnv,
     job: &str,
     cwd: &Path,
     extra: &[(String, String)],
 ) -> Vec<(String, String)> {
-    let mut env = terminal_env(login);
-    set_var(&mut env, "PWD", &cwd.to_string_lossy());
+    let mut env = match platform {
+        Platform::MacOs => {
+            let mut env = terminal_env(login);
+            set_var(&mut env, "PWD", &cwd.to_string_lossy());
+            env
+        }
+        Platform::Windows => {
+            let mut env = identified(login);
+            let kept = env.iter().find(|(name, _)| name == MSYS_KEEPS);
+            let kept = kept.map_or(SECRET_PREFIX.to_string(), |(_, own)| {
+                format!("{own};{SECRET_PREFIX}")
+            });
+            set_var(&mut env, MSYS_KEEPS, &kept);
+            env
+        }
+    };
     set_var(&mut env, "RUSTLE_JOB", job);
     for (name, value) in extra {
         set_var(&mut env, name, value);
@@ -203,7 +235,13 @@ mod tests {
             ("PATH".to_string(), "/job/bin".to_string()),
             ("RUSTLE_SECRET_token".to_string(), "s3cret".to_string()),
         ];
-        let env = job_env(&login, "Deploy", Path::new("/srv/app"), &extra);
+        let env = job_env(
+            Platform::MacOs,
+            &login,
+            "Deploy",
+            Path::new("/srv/app"),
+            &extra,
+        );
         let names: Vec<&str> = env.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(
             names,
@@ -227,6 +265,7 @@ mod tests {
         assert_eq!(value(&env, "PWD"), Some("/srv/app"));
         assert_eq!(value(&env, "RUSTLE_JOB"), Some("Deploy"));
         let bare = job_env(
+            Platform::MacOs,
             &LoginEnv {
                 vars: Vec::new(),
                 captured: false,
@@ -236,6 +275,42 @@ mod tests {
             &[],
         );
         assert!(value(&bare, "LANG").is_some_and(|lang| lang.ends_with("UTF-8")));
+    }
+
+    #[test]
+    fn steps_on_windows_get_no_unix_variables_and_keep_secrets_as_they_are() {
+        let login = LoginEnv {
+            vars: vec![
+                ("Path".to_string(), r"C:\Windows".to_string()),
+                ("PWD".to_string(), "/c/old".to_string()),
+                ("RUSTLE_TEST_SHELL".to_string(), "1".to_string()),
+            ],
+            captured: true,
+        };
+        let secret = ("RUSTLE_SECRET_token".to_string(), "/s3cret".to_string());
+        let env = job_env(
+            Platform::Windows,
+            &login,
+            "Deploy",
+            Path::new(r"C:\srv"),
+            std::slice::from_ref(&secret),
+        );
+        let names: Vec<&str> = env.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Path",
+                "TERM",
+                "COLORTERM",
+                "TERM_PROGRAM",
+                "TERM_PROGRAM_VERSION",
+                "MSYS2_ENV_CONV_EXCL",
+                "RUSTLE_JOB",
+                "RUSTLE_SECRET_token",
+            ]
+        );
+        assert_eq!(value(&env, "MSYS2_ENV_CONV_EXCL"), Some("RUSTLE_SECRET_"));
+        assert_eq!(env.last(), Some(&secret));
     }
 
     #[test]

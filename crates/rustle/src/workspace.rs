@@ -105,7 +105,7 @@ impl SidebarTab {
     /// * `platform` - The system.
     ///
     /// # Returns
-    /// The tabs; the rest reach Windows with jobs and aliases.
+    /// The tabs; the rest reach Windows with aliases.
     fn shown(platform: Platform) -> &'static [SidebarTab] {
         match platform {
             Platform::MacOs => &[
@@ -114,7 +114,7 @@ impl SidebarTab {
                 SidebarTab::Control,
                 SidebarTab::Alias,
             ],
-            Platform::Windows => &[SidebarTab::Sessions, SidebarTab::Control],
+            Platform::Windows => &[SidebarTab::Sessions, SidebarTab::Jobs, SidebarTab::Control],
         }
     }
 
@@ -502,7 +502,7 @@ impl Workspace {
             workspace.toast(ToastKind::Error, notice, cx);
         }
         workspace.watch_store(opened, cx);
-        JobCenter::start(cx);
+        workspace.with_shells(|_, _, cx| JobCenter::start(cx), window, cx);
         workspace.open_preferred(false, window, cx);
         let entity = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {

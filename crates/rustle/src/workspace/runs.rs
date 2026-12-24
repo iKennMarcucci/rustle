@@ -16,7 +16,9 @@ use rustle_jobs::{
     After, Budget, Job, JobStore, JobUid, Mode, NewRun, Outcome, RunStatus, RunSummary, RunUid,
     State, Trigger, resolve,
 };
+use rustle_pty::can_pause;
 use rustle_session::PaneTree;
+use rustle_shell::ShellProfile;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::Icon;
 use rustle_ui::list::{ListRow, Status, StatusDot};
@@ -34,7 +36,7 @@ use crate::jobs::secrets::{
     ReadFailure, SecretChanges, needed_secrets, on_keychain, read_secrets, write_secrets,
 };
 use crate::limits::run_retention;
-use crate::platform::{PLATFORM, app_dirs, base_environment, home_dir, random_bytes};
+use crate::platform::{PLATFORM, app_dirs, home_dir, random_bytes, shells, step_environment};
 use crate::recorder::{Recorder, now_ms};
 use crate::remote::center::SecretChange;
 use crate::settings::SettingsCenter;
@@ -773,12 +775,18 @@ impl Workspace {
             return false;
         }
         let home = home_dir();
-        let added = resolve(&job, &values, &home.to_string_lossy())
-            .ok()
-            .and_then(|resolved| {
-                let uid = self.add_run(&job, resolved.secrets.clone(), cx)?;
-                Some((uid, resolved))
-            });
+        let resolved = resolve(&job, &values, &home.to_string_lossy());
+        if let (Some(_), Err(errors)) = (job.shell, &resolved)
+            && let Some(error) = errors.first()
+        {
+            let reason = error.message(PLATFORM, cx.language());
+            self.fail_run_start(job, trigger, reason, window, cx);
+            return false;
+        }
+        let added = resolved.ok().and_then(|resolved| {
+            let uid = self.add_run(&job, resolved.secrets.clone(), cx)?;
+            Some((uid, resolved))
+        });
         let Some((uid, resolved)) = added else {
             let message = cx.tr(Text::RunStartFailed);
             self.toasts
@@ -793,27 +801,35 @@ impl Workspace {
         let notice = cx.tr(Text::EnvNotCaptured).to_string();
         let show = (job.mode == Mode::Visible).then_some(trigger == Trigger::Manual);
         let env = Arc::clone(&self.runs.env);
-        let name = job.name;
+        let (kind, name, language) = (job.shell, job.name, cx.language());
         cx.spawn_in(window, async move |this, cx| {
             let spec = cx
                 .background_executor()
                 .spawn(async move {
+                    let shell = match kind {
+                        None => ShellProfile::login(step_shell()),
+                        Some(kind) => shells()
+                            .into_iter()
+                            .find(|shell| shell.id == kind.id())
+                            .ok_or_else(|| kind.missing_message(language))?,
+                    };
                     let login = env
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .get(&base_environment(), Instant::now());
+                        .get(&*step_environment(&shell), Instant::now());
                     let cwd = PathBuf::from(&resolved.cwd);
-                    RunSpec {
-                        env: job_env(&login, &name, &cwd, &resolved.env),
+                    Ok(RunSpec {
+                        env: job_env(PLATFORM, &login, &name, &cwd, &resolved.env),
                         steps: resolved.steps,
-                        shell: step_shell(),
+                        kind,
+                        shell: shell.program,
                         cwd,
                         aliases: aliases_path(&app_dirs().settings_home),
                         notice: (!login.captured).then_some(notice),
                         size,
                         palette,
                         timings: Timings::default(),
-                    }
+                    })
                 })
                 .await;
             this.update_in(cx, |this, window, cx| {
@@ -831,7 +847,7 @@ impl Workspace {
     /// # Arguments
     /// * `uid` - The run.
     /// * `trigger` - Manual or scheduled.
-    /// * `spec` - What to run.
+    /// * `spec` - What to run, or why it cannot.
     /// * `show` - Opens the run's session, giving it the keyboard when true; `None` opens nothing.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
@@ -839,7 +855,7 @@ impl Workspace {
         &mut self,
         uid: RunUid,
         trigger: Trigger,
-        spec: RunSpec,
+        spec: Result<RunSpec, String>,
         show: Option<bool>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -855,7 +871,9 @@ impl Workspace {
         }
         self.record_run_start(uid, trigger, cx);
         let (observer, receiver) = notices();
-        match RunHandle::start(spec, observer) {
+        let started = spec
+            .and_then(|spec| RunHandle::start(spec, observer).map_err(|error| error.to_string()));
+        match started {
             Ok(handle) => {
                 let bridge = self.bridge(uid, receiver, window, cx);
                 if let Some(run) = self.run_mut(uid) {
@@ -867,16 +885,9 @@ impl Workspace {
                     self.open_run_session(uid, activate, window, cx);
                 }
             }
-            Err(error) => {
-                self.run_finished(
-                    uid,
-                    Outcome::CouldNotStart {
-                        step: 0,
-                        reason: error.to_string(),
-                    },
-                    window,
-                    cx,
-                );
+            Err(reason) => {
+                let outcome = Outcome::CouldNotStart { step: 0, reason };
+                self.run_finished(uid, outcome, window, cx);
             }
         }
         cx.notify();
@@ -1489,15 +1500,15 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(spacing::S2))
-            .child(
+            .children(can_pause().then(|| {
                 IconButton::new((id, 0usize), icon, cx.tr(label))
                     .size(ButtonSize::Small)
                     .disabled(!run.paused() && !run.pausable())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.toggle_pause(uid, cx);
-                    })),
-            )
+                    }))
+            }))
             .child(
                 IconButton::new((id, 1usize), Icon::Stop, cx.tr(Text::StopRun))
                     .size(ButtonSize::Small)

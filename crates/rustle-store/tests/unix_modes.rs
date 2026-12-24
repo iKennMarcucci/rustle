@@ -49,6 +49,7 @@ fn run_output_is_private() {
             uid: job,
             name: "Build".to_string(),
             description: String::new(),
+            shell: None,
             steps: vec![Step::new("make")],
             cwd: "~".to_string(),
             variables: Vec::new(),

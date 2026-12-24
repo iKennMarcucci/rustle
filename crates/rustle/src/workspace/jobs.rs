@@ -149,7 +149,7 @@ pub(super) fn job_matches<'a>(jobs: &'a [Job], query: &str) -> Vec<&'a Job> {
         .collect()
 }
 
-/// Sums up a job in one line: steps, where it runs and its schedule.
+/// Sums up a job in one line: its shell when it chose one, steps, where it runs and its schedule.
 ///
 /// # Arguments
 /// * `language` - The display language.
@@ -162,8 +162,10 @@ pub(super) fn job_summary(language: Language, job: &Job) -> String {
         Mode::Visible => Text::SummaryVisible,
         Mode::Background => Text::SummaryBackground,
     };
+    let shell = job.shell.map(|shell| format!("{} · ", shell.name()));
     format!(
-        "{} · {} · {}",
+        "{}{} · {} · {}",
+        shell.unwrap_or_default(),
         format::steps(language, job.steps.len()),
         text(PLATFORM, language, mode),
         describe(&job.schedule, language)
@@ -1144,6 +1146,7 @@ mod tests {
             uid: JobUid::from_bytes([name.len() as u8; 16]),
             name: name.to_string(),
             description: description.to_string(),
+            shell: None,
             steps: commands.iter().map(|command| Step::new(command)).collect(),
             variables: Vec::new(),
             env: Vec::new(),

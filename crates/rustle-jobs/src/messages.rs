@@ -7,7 +7,8 @@ use crate::model::{
     MAX_STEPS, Problem,
 };
 use crate::schedule::ScheduleError;
-use crate::template::{MAX_VALUE_BYTES, ValueProblem};
+use crate::shell::StepShell;
+use crate::template::{MAX_VALUE_BYTES, ResolveError, ValueProblem};
 
 /// Picks the English or the Spanish text.
 ///
@@ -71,10 +72,16 @@ impl Problem {
                 format!("Use at most {MAX_COMMAND_BYTES} bytes"),
                 format!("Usa como máximo {MAX_COMMAND_BYTES} bytes"),
             ),
-            Problem::CommandMultiline(_) => (
-                "One line: join commands with && or add a step".into(),
-                "Una sola línea: une comandos con && o añade un paso".into(),
-            ),
+            Problem::CommandMultiline(_) => match platform {
+                Platform::MacOs => (
+                    "One line: join commands with && or add a step".into(),
+                    "Una sola línea: une comandos con && o añade un paso".into(),
+                ),
+                Platform::Windows => (
+                    "Use one line, or add a step".into(),
+                    "Usa una sola línea o añade un paso".into(),
+                ),
+            },
             Problem::RetriesOutOfRange(_) => (
                 format!("Retry from 1 to {MAX_RETRIES} times"),
                 format!("Reintenta de 1 a {MAX_RETRIES} veces"),
@@ -111,10 +118,17 @@ impl Problem {
                 format!("Use at most {MAX_CWD_BYTES} bytes"),
                 format!("Usa como máximo {MAX_CWD_BYTES} bytes"),
             ),
-            Problem::CwdRelative => (
-                "Use a full path, starting with / or ~".into(),
-                "Usa una ruta completa, que empiece por / o ~".into(),
-            ),
+            Problem::CwdRelative => match platform {
+                Platform::MacOs => (
+                    "Use a full path, starting with / or ~".into(),
+                    "Usa una ruta completa, que empiece por / o ~".into(),
+                ),
+                Platform::Windows => (
+                    r"Use a full path, such as C:\work or ~\work".into(),
+                    r"Usa una ruta completa, como C:\trabajo o ~\trabajo".into(),
+                ),
+            },
+            Problem::CwdNetworkInCmd => return network_folder_message(language),
             Problem::SecretInCwd => (
                 "A secret can't be used in the folder".into(),
                 "Un secreto no puede usarse en la carpeta".into(),
@@ -155,8 +169,70 @@ impl ValueProblem {
                 format!("Usa como máximo {MAX_VALUE_BYTES} bytes"),
             ),
             ValueProblem::Multiline => ("Use a single line".into(), "Usa una sola línea".into()),
+            ValueProblem::UnsafeInCmd => (
+                "Command Prompt would run part of a secret with & | < > ^ \" % or !; choose PowerShell for this job".into(),
+                "Command Prompt ejecutaría parte de un secreto con & | < > ^ \" % o !; elige PowerShell para esta tarea".into(),
+            ),
         };
         pick(language, en, es)
+    }
+}
+
+/// Explains why Command Prompt does not take a network folder.
+///
+/// # Arguments
+/// * `language` - The display language.
+///
+/// # Returns
+/// One short sentence.
+fn network_folder_message(language: Language) -> String {
+    pick(
+        language,
+        "Command Prompt can't start in a network folder; choose PowerShell".into(),
+        "Command Prompt no puede empezar en una carpeta de red; elige PowerShell".into(),
+    )
+}
+
+impl StepShell {
+    /// Says that a job cannot run because its shell is gone.
+    ///
+    /// # Arguments
+    /// * `language` - The display language.
+    ///
+    /// # Returns
+    /// One short sentence.
+    pub fn missing_message(self, language: Language) -> String {
+        let name = self.name();
+        pick(
+            language,
+            format!("{name} is not installed on this PC"),
+            format!("{name} no está instalado en este PC"),
+        )
+    }
+}
+
+impl ResolveError {
+    /// Explains why a run could not be filled in.
+    ///
+    /// # Arguments
+    /// * `platform` - The system the text is shown on.
+    /// * `language` - The display language.
+    ///
+    /// # Returns
+    /// The variable or the folder and what is wrong with it.
+    pub fn message(&self, platform: Platform, language: Language) -> String {
+        match self {
+            ResolveError::Value { name, problem } => {
+                format!("{name}: {}", problem.message(language))
+            }
+            ResolveError::CwdRelative(folder) => format!(
+                "{folder}: {}",
+                Problem::CwdRelative.message(platform, language)
+            ),
+            ResolveError::CwdNetworkInCmd(folder) => {
+                format!("{folder}: {}", network_folder_message(language))
+            }
+        }
     }
 }
 

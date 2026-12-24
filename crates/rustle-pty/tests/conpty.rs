@@ -5,7 +5,9 @@
 #[allow(unsafe_code)]
 mod probe;
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, Once};
 use std::thread;
@@ -13,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use rustle_core::color::Rgba;
 use rustle_pty::{
-    Capture, ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, capture,
+    Capture, ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, can_pause, capture,
     process_alive,
 };
 use rustle_term::{GridSize, Palette, Terminal};
@@ -463,6 +465,51 @@ fn a_paused_tree_prints_nothing_and_goes_on_when_resumed() {
 }
 
 #[test]
+fn a_paused_tree_goes_on_when_rustle_dies() {
+    assert!(can_pause());
+    bring_console_host();
+    let name = format!("rustle-pause-{}", std::process::id());
+    let clocks = ["inside", "outside"].map(|place| probe::clock_file(&format!("{name}-{place}")));
+    let (program, args, (variable, words)) = probe::command(&format!("hold {name}"));
+    let mut rustle = Command::new(program)
+        .args(args)
+        .env(variable, words)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let length = |clock: &PathBuf| std::fs::metadata(clock).map_or(0, |file| file.len());
+    let lengths = || [length(&clocks[0]), length(&clocks[1])];
+    wait_until(
+        || lengths().iter().all(|length| *length > 20),
+        || format!("{:?}", lengths()),
+    );
+    rustle.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+    let said = BufReader::new(rustle.stdout.take().unwrap()).lines();
+    assert!(said.map_while(Result::ok).any(|line| line == "paused"));
+    let paused = lengths();
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(lengths(), paused, "something ran while it was paused");
+    rustle.kill().unwrap();
+    rustle.wait().unwrap();
+    wait_until(
+        || length(&clocks[1]) > paused[1] + 5,
+        || format!("{:?} after {paused:?}", lengths()),
+    );
+    let [inside, outside] = clocks.each_ref().map(|clock| {
+        let text = std::fs::read_to_string(clock).unwrap();
+        text.split(';').next().unwrap().parse::<u32>().unwrap()
+    });
+    gone(&[inside]);
+    assert!(process_alive(outside), "the other window was closed");
+    probe::end(outside);
+    gone(&[outside]);
+    for clock in &clocks {
+        std::fs::remove_file(clock).unwrap();
+    }
+}
+
+#[test]
 fn closing_while_the_program_prints_never_hangs() {
     for _ in 0..5 {
         let session = run("forever");
@@ -658,6 +705,7 @@ fn captured_with(
         argv,
         cwd: &std::env::temp_dir(),
         env,
+        clear_env: false,
         timeout,
         limit,
     });

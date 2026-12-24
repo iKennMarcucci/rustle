@@ -141,6 +141,7 @@ pub fn run(script: &[String], cwd: &Path, home: &Path, path: Option<&str>) -> Ar
                 argv: script,
                 cwd,
                 env: &env,
+                clear_env: false,
                 timeout: TIMEOUT,
                 limit: MAX_OUTPUT,
             })

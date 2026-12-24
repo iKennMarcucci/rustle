@@ -7,10 +7,10 @@ use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing, terminal_font};
 use rustle_core::platform::Platform;
-use rustle_core::secret::{SecretProblem, secret_problem};
+use rustle_core::secret::{SecretProblem, saved_secret_problem};
 use rustle_jobs::{
     EnvVar, Every, Field, Job, JobUid, MAX_ENV, MAX_STEPS, Mode, Policy, Problem, Schedule, Step,
-    Unit, Variable, next_fire,
+    StepShell, Unit, ValueProblem, Variable, next_fire,
 };
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field as LabeledField, FieldMessage};
@@ -18,18 +18,20 @@ use rustle_ui::icon::Icon;
 use rustle_ui::input::{InputEvent, TextInput};
 use rustle_ui::layout::Card;
 use rustle_ui::list::Segmented;
-use rustle_ui::overlay::ToastKind;
+use rustle_ui::overlay::{MenuAction, MenuEntry, PopoverMenu, ToastKind};
+use rustle_ui::picker::Picker;
 use rustle_ui::state::{ToHsla, UiExt};
 use rustle_ui::switch::Switch;
 
 use super::Workspace;
 use super::jobs::{JobChange, JobConfirm};
 use super::schedule::next_run_line;
-use crate::jobs::center::{JobCenter, new_job_uid};
+use crate::jobs::center::{JobCenter, default_shell, new_job_uid};
 use crate::jobs::secrets::{SecretChanges, secret_changes};
 use crate::keymap::submit_key;
 use crate::platform::{LocalClock, PLATFORM};
 use crate::recorder::now_ms;
+use crate::shells::{Shells, missing_entries, shell_catalog};
 
 const FORM_CONTEXT: &str = "JobForm";
 const DEFAULT_RETRIES: &str = "2";
@@ -196,6 +198,7 @@ pub(super) fn seed_job(seed: Seed, fresh: JobUid, language: Language) -> (Option
                 uid: fresh,
                 name: String::new(),
                 description: String::new(),
+                shell: None,
                 steps: vec![Step::new("")],
                 variables: Vec::new(),
                 env: Vec::new(),
@@ -238,7 +241,7 @@ pub(super) fn secret_value_problem(keep: bool, stored: bool, typed: &str) -> Opt
     if typed.is_empty() {
         return (!stored).then_some(SecretProblem::Empty);
     }
-    secret_problem(typed.as_bytes())
+    saved_secret_problem(PLATFORM, typed.as_bytes())
 }
 
 /// Tells whether a secret value's problem shows yet: an empty value waits for an edit or a save attempt.
@@ -344,6 +347,18 @@ impl VariableRow {
     fn value_problem(&self, cx: &App) -> Option<SecretProblem> {
         secret_value_problem(self.secret && self.keep, self.stored, self.typed(cx))
     }
+
+    /// Finds what keeps this row's secret value from reaching the shell of a job.
+    ///
+    /// # Arguments
+    /// * `job` - The job the form describes.
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The problem, or `None`.
+    fn shell_problem(&self, job: &Job, cx: &App) -> Option<ValueProblem> {
+        job.secret_problem(&self.name, self.typed(cx))
+    }
 }
 
 struct EnvRow {
@@ -361,6 +376,8 @@ pub(super) struct JobForm {
     initial: Job,
     name: Entity<TextInput>,
     description: Entity<TextInput>,
+    shell: Option<StepShell>,
+    shell_menu: bool,
     steps: Vec<StepCard>,
     variables: Vec<VariableRow>,
     parked: Vec<VariableRow>,
@@ -418,6 +435,7 @@ impl JobForm {
         let mut job = self.base.clone();
         job.name = read(&self.name).trim().to_string();
         job.description = read(&self.description).trim().to_string();
+        job.shell = self.shell;
         job.steps = self
             .steps
             .iter()
@@ -514,14 +532,15 @@ impl JobForm {
     /// Tells whether every secret kept in the Keychain has a usable value.
     ///
     /// # Arguments
+    /// * `job` - The job the form describes.
     /// * `cx` - Application context.
     ///
     /// # Returns
     /// True when no secret value keeps the form from saving.
-    fn secrets_ready(&self, cx: &App) -> bool {
+    fn secrets_ready(&self, job: &Job, cx: &App) -> bool {
         self.variables
             .iter()
-            .all(|row| row.value_problem(cx).is_none())
+            .all(|row| row.value_problem(cx).is_none() && row.shell_problem(job, cx).is_none())
     }
 
     /// Lists the Keychain writes and removals a save makes.
@@ -546,7 +565,7 @@ impl JobForm {
                 .map(|row| row.typed(cx).to_string())
                 .unwrap_or_default()
         };
-        secret_changes(&before, &job.variables, typed).ok()
+        secret_changes(&before, job, typed).ok()
     }
 
     /// Collects which parts were edited, to decide which empty-field errors show.
@@ -663,21 +682,17 @@ fn variable_row(variable: &Variable, cx: &mut Context<Workspace>) -> VariableRow
     };
     let placeholder: SharedString = cx.tr(hint).into();
     let value = cx.new(|cx| TextInput::new(placeholder, cx).mono().masked());
-    let name = variable.name.clone();
-    let on_value = cx.subscribe(
-        &value,
-        move |this: &mut Workspace, _, _: &InputEvent, cx| {
-            if let Some(row) = this
-                .jobs
-                .form
-                .as_mut()
-                .and_then(|form| form.variables.iter_mut().find(|row| row.name == name))
-            {
-                row.edited = true;
-            }
-            this.job_input_changed(Source::SecretValue, cx);
-        },
-    );
+    let on_value = cx.subscribe(&value, |this: &mut Workspace, value, _: &InputEvent, cx| {
+        if let Some(row) = this
+            .jobs
+            .form
+            .as_mut()
+            .and_then(|form| form.variables.iter_mut().find(|row| row.value == value))
+        {
+            row.edited = true;
+        }
+        this.job_input_changed(Source::SecretValue, cx);
+    });
     VariableRow {
         name: variable.name.clone(),
         default,
@@ -768,6 +783,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        Shells::refresh(cx);
+        self.with_shells(
+            move |this, window, cx| this.show_job_form(seed, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// Shows the job form, once the shells it offers are known.
+    ///
+    /// # Arguments
+    /// * `seed` - New, edit or duplicate.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn show_job_form(&mut self, seed: Seed, window: &mut Window, cx: &mut Context<Self>) {
         let fresh = match &seed {
             Seed::Edit(job) => Some(job.uid),
             Seed::New | Seed::Duplicate(_) => new_job_uid(),
@@ -778,7 +808,8 @@ impl Workspace {
                 .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));
             return;
         };
-        let (editing, base) = seed_job(seed, fresh, cx.language());
+        let (editing, mut base) = seed_job(seed, fresh, cx.language());
+        base.shell = base.shell.or(default_shell(cx));
         let (name_hint, description_hint, cwd_hint) = (
             cx.tr(Text::JobNamePlaceholder).into(),
             cx.tr(Text::DescriptionPlaceholder).into(),
@@ -841,6 +872,8 @@ impl Workspace {
             cron,
             schedule_edited: false,
             opened_ms: now_ms(),
+            shell: base.shell,
+            shell_menu: false,
             base,
             name,
             description,
@@ -909,7 +942,8 @@ impl Workspace {
         let Some(form) = self.jobs.form.as_mut() else {
             return;
         };
-        let names = form.draft(cx).variable_names();
+        let draft = form.draft(cx);
+        let names = draft.variable_names();
         let unchanged = names.len() == form.variables.len()
             && names
                 .iter()
@@ -922,10 +956,15 @@ impl Workspace {
         pool.append(&mut form.parked);
         let mut rows = Vec::new();
         for name in &names {
-            match pool.iter().position(|row| row.name == *name) {
-                Some(at) => rows.push(pool.remove(at)),
-                None => rows.push(variable_row(&Variable::named(name), cx)),
-            }
+            let known = pool
+                .iter()
+                .position(|row| draft.same_variable(&row.name, name));
+            let mut row = match known {
+                Some(at) => pool.remove(at),
+                None => variable_row(&Variable::named(name), cx),
+            };
+            row.name.clone_from(name);
+            rows.push(row);
         }
         pool.retain(|row| row.secret || !row.default.read(cx).text().is_empty());
         form.variables = rows;
@@ -941,8 +980,8 @@ impl Workspace {
             return;
         };
         let touched = form.touched();
-        let shown: Vec<Problem> = form
-            .draft(cx)
+        let draft = form.draft(cx);
+        let shown: Vec<Problem> = draft
             .problems()
             .into_iter()
             .filter(|problem| touched.shows(problem))
@@ -969,7 +1008,8 @@ impl Workspace {
             let value = row
                 .value_problem(cx)
                 .is_some_and(|problem| shows_value_problem(problem, row.edited || form.tried));
-            marks.push((row.value.clone(), value));
+            let unusable = row.shell_problem(&draft, cx).is_some();
+            marks.push((row.value.clone(), value || unusable));
         }
         for (index, row) in form.env.iter().enumerate() {
             marks.push((row.name.clone(), owns(Field::EnvName(index))));
@@ -998,7 +1038,7 @@ impl Workspace {
         let now = now_ms();
         let mut job = form.draft(cx);
         job.schedule = form.schedule_at(cx, now);
-        if !job.problems().is_empty() || !form.secrets_ready(cx) || self.jobs.saving {
+        if !job.problems().is_empty() || !form.secrets_ready(&job, cx) || self.jobs.saving {
             return;
         }
         let Some(secrets) = form.secret_changes(&job, cx) else {
@@ -1066,6 +1106,30 @@ impl Workspace {
     fn job_form_reshaped(&mut self, cx: &mut Context<Self>) {
         self.sync_job_variables(cx);
         self.refresh_job_invalid(cx);
+        cx.notify();
+    }
+
+    /// Picks the shell that runs the steps.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell.
+    /// * `cx` - The view's context.
+    fn set_job_shell(&mut self, shell: StepShell, cx: &mut Context<Self>) {
+        if let Some(form) = self.jobs.form.as_mut() {
+            form.shell = Some(shell);
+        }
+        self.job_form_reshaped(cx);
+    }
+
+    /// Opens or closes the list of shells.
+    ///
+    /// # Arguments
+    /// * `open` - True to show it.
+    /// * `cx` - The view's context.
+    fn show_shell_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        if let Some(form) = self.jobs.form.as_mut() {
+            form.shell_menu = open;
+        }
         cx.notify();
     }
 
@@ -1301,6 +1365,59 @@ impl Workspace {
         }
     }
 
+    /// Renders the choice of the shell that runs the steps.
+    ///
+    /// # Arguments
+    /// * `chosen` - The shell in use.
+    /// * `open` - True while its list shows.
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The field, with an error when the shell is no longer installed.
+    fn render_shell_choice(
+        &self,
+        chosen: StepShell,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let catalog = shell_catalog(cx);
+        let installed = catalog.shells().iter().any(|shell| shell.id == chosen.id());
+        let missing =
+            (!installed).then(|| FieldMessage::Error(chosen.missing_message(cx.language()).into()));
+        let menu = open.then(|| {
+            let mut entries: Vec<MenuEntry> = catalog
+                .shells()
+                .iter()
+                .filter_map(|shell| StepShell::from_id(&shell.id))
+                .map(|shell| {
+                    let view = cx.entity().downgrade();
+                    let action = MenuAction::new(shell.name(), move |_, cx| {
+                        view.update(cx, |this, cx| this.set_job_shell(shell, cx))
+                            .ok();
+                    });
+                    MenuEntry::Action(action.checked(shell == chosen))
+                })
+                .collect();
+            entries.extend(missing_entries(&catalog, cx));
+            let view = cx.entity().downgrade();
+            PopoverMenu::new("job-shell-menu", entries, move |_, cx| {
+                view.update(cx, |this, cx| this.show_shell_menu(false, cx))
+                    .ok();
+            })
+        });
+        let picker = div()
+            .child(
+                Picker::new("job-shell", chosen.name())
+                    .named(cx.tr(Text::JobShell))
+                    .invalid(!installed)
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_shell_menu(!open, cx))),
+            )
+            .children(menu);
+        LabeledField::new(cx.tr(Text::JobShell), picker)
+            .message(missing)
+            .into_any_element()
+    }
+
     /// Renders the card of one step.
     ///
     /// # Arguments
@@ -1425,6 +1542,7 @@ impl Workspace {
     /// # Arguments
     /// * `index` - The variable's position.
     /// * `row` - The row.
+    /// * `unusable` - What keeps the shell from using its secret value.
     /// * `shown` - The problems the form shows.
     /// * `cx` - The view's context.
     ///
@@ -1434,6 +1552,7 @@ impl Workspace {
         &self,
         index: usize,
         row: &VariableRow,
+        unusable: Option<ValueProblem>,
         shown: &[Problem],
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1483,7 +1602,9 @@ impl Workspace {
                 let value_message = row
                     .value_problem(cx)
                     .filter(|problem| shows_value_problem(*problem, row.edited || tried))
-                    .map(|problem| FieldMessage::Error(problem.message(language).into()));
+                    .map(|problem| problem.message(language))
+                    .or_else(|| unusable.map(|problem| problem.message(language)))
+                    .map(|line| FieldMessage::Error(line.into()));
                 let hint = if row.keep {
                     Text::SecretKeptHint
                 } else {
@@ -1575,13 +1696,23 @@ impl Workspace {
     /// The form, or nothing when it is closed.
     pub(super) fn render_job_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let banner = self.render_jobs_banner(cx);
+        let shell = self
+            .jobs
+            .form
+            .as_ref()
+            .and_then(|form| Some((form.shell?, form.shell_menu)))
+            .map(|(shell, open)| self.render_shell_choice(shell, open, cx));
         let Some(form) = self.jobs.form.as_ref() else {
             return div().into_any_element();
         };
         let theme = cx.theme().clone();
         let language = cx.language();
-        let problems = form.draft(cx).problems();
-        let can_save = problems.is_empty() && form.secrets_ready(cx);
+        let draft = form.draft(cx);
+        let problems = draft.problems();
+        let can_save = problems.is_empty() && form.secrets_ready(&draft, cx);
+        let programs_hint = shell
+            .is_some()
+            .then(|| FieldMessage::Hint(cx.tr(Text::JobProgramsHint).into()));
         let touched = form.touched();
         let shown: Vec<Problem> = problems
             .into_iter()
@@ -1600,7 +1731,10 @@ impl Workspace {
             .variables
             .iter()
             .enumerate()
-            .map(|(index, row)| self.render_variable_row(index, row, &shown, cx))
+            .map(|(index, row)| {
+                let unusable = row.shell_problem(&draft, cx);
+                self.render_variable_row(index, row, unusable, &shown, cx)
+            })
             .collect();
         let env: Vec<AnyElement> = form
             .env
@@ -1699,12 +1833,14 @@ impl Workspace {
                         LabeledField::new(cx.tr(Text::Description), form.description.clone())
                             .message(message(Field::Description)),
                     )
+                    .children(shell)
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(spacing::S6))
                             .child(form_label(cx.tr(Text::JobSteps), cx))
+                            .children(message_line(programs_hint, cx))
                             .children(message_line(message(Field::Steps), cx))
                             .children(steps)
                             .child(

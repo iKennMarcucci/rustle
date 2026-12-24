@@ -51,6 +51,7 @@ fn full_job(seed: u8) -> Job {
         uid: job_uid(seed),
         name: "Deploy ✓".to_string(),
         description: "Builds and ships".to_string(),
+        shell: None,
         steps: vec![
             Step::new("make build"),
             Step {

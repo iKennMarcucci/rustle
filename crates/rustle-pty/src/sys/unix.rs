@@ -204,7 +204,7 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
 /// Starts a program without a terminal, reading its output through a pipe.
 ///
 /// # Arguments
-/// * `request` - The command line, folder and extra environment.
+/// * `request` - The command line, folder and environment.
 ///
 /// # Returns
 /// The program, its output and its process tree.
@@ -216,7 +216,11 @@ pub(crate) fn spawn_hidden(request: &Capture<'_>) -> io::Result<Hidden> {
         .argv
         .split_first()
         .ok_or(io::ErrorKind::InvalidInput)?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    if request.clear_env {
+        command.env_clear();
+    }
+    let mut child = command
         .args(args)
         .current_dir(request.cwd)
         .envs(request.env.iter().map(|(key, value)| (key, value)))
@@ -418,6 +422,14 @@ fn close_inherited_descriptors() {
 fn signal_group(group: i32, signal: libc::c_int) -> io::Result<()> {
     check(unsafe { libc::killpg(group, signal) })?;
     Ok(())
+}
+
+/// Tells whether a process tree can be paused.
+///
+/// # Returns
+/// Always true: `SIGSTOP` reaches the whole group.
+pub fn can_pause() -> bool {
+    true
 }
 
 /// Tells whether a process exists and can be signaled.
