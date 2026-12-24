@@ -195,6 +195,38 @@ fn output_that_lands_in_the_input_area_is_kept_apart_from_the_command() {
 }
 
 #[test]
+fn the_echo_of_text_that_comes_back_is_no_output() {
+    let unread = "echo two\recho three\rls";
+    let shown = |output: &str, above: &str| {
+        let mut term = started(40, 6);
+        let mut bytes = launch("echo one", output);
+        bytes.extend(mark(MarkerKind::CommandEnd, "0"));
+        bytes.extend(above.as_bytes());
+        bytes.extend(mark(MarkerKind::EditorReady, unread));
+        term.feed(&bytes);
+        assert!(term.editing());
+        summary(&term)
+            .into_iter()
+            .skip(1)
+            .flat_map(|block| block.3)
+            .collect::<Vec<_>>()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(shown("one\r\n", "echo two\r\necho three\r\nls"), none);
+    assert_eq!(shown("one\r\n", "echo two\r\nech"), none);
+    assert_eq!(shown("one\r\necho t", "wo\r\necho three\r\nls"), none);
+    assert_eq!(shown("one\r\n", "s\r\n"), none);
+    assert_eq!(shown("one\r\n", "three\r\n"), none);
+    assert_eq!(shown("one\r\n", "tw\r\n"), ["tw"]);
+    assert_eq!(shown("one\r\n", "two!\r\n"), ["two!"]);
+    assert_eq!(
+        shown("one\r\n", "done\r\necho two\r\n"),
+        ["done", "echo two"]
+    );
+    assert_eq!(shown("one\r\n", "ls\r\ndone\r\n"), ["ls", "done"]);
+}
+
+#[test]
 fn a_prompt_prefixed_or_multi_line_echo_is_not_background_output() {
     let mut term = started(40, 6);
     let mut bytes = b"\xe2\x9d\xaf for i in 1 2; do\r\necho $i\r\ndone\r\n".to_vec();

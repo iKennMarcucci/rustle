@@ -140,5 +140,7 @@ fn the_question_for_unread_keys_gets_its_answer_and_is_not_reported() {
             vec![expected(MarkerKind::EditorReady, "ls\r")]
         );
         assert!(term.take_replies().is_empty());
+        term.feed(&marker(MarkerKind::Unread, "line"));
+        assert_eq!(term.take_replies(), [UNREAD_END, b"\r"].concat());
     }
 }

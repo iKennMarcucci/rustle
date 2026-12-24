@@ -11,7 +11,7 @@ if [[ -o interactive && -n $__rustle_nonce ]]; then
   typeset -gi __rustle_running=0 __rustle_started=0
   typeset -g __rustle_fingerprint= __rustle_aliases_text=
   typeset -ga __rustle_aliases_names=()
-  typeset -g POWERLEVEL9K_INSTANT_PROMPT=off
+  typeset -g POWERLEVEL9K_INSTANT_PROMPT=off PROMPT_EOL_MARK=
 
   __rustle_hex() {
     emulate -L zsh
