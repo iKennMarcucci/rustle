@@ -1,7 +1,12 @@
 use std::path::{Path, PathBuf};
 
+use rustle_core::path_style::is_absolute;
+use rustle_core::platform::Platform;
+
 use crate::ids::HostUid;
-use crate::model::{Auth, Host, MAX_NAME_CHARS, Problem, address_problem, identity_problem};
+use crate::model::{
+    Auth, Host, MAX_NAME_CHARS, Problem, address_problem, identity_problem, under_home,
+};
 
 pub const MAX_FILE_BYTES: usize = 1024 * 1024;
 pub const MAX_FILES: usize = 64;
@@ -56,6 +61,7 @@ pub enum ReadProblemKind {
     TooManyFiles,
     TooManyHosts,
     TooDeep,
+    Exposed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +93,7 @@ enum Scope {
 }
 
 struct Reader<'a> {
+    platform: Platform,
     fs: &'a dyn ConfigFs,
     home: &'a Path,
     scopes: Vec<Scope>,
@@ -109,19 +116,18 @@ impl ConfigHost {
     /// Creates an editable Rustle host from the entry, keeping the alias as its address.
     ///
     /// # Arguments
+    /// * `platform` - Whose paths the file holds.
     /// * `uid` - The new host's id.
     /// * `now_ms` - Creation time, Unix milliseconds.
     ///
     /// # Returns
     /// The host: a key host with the entry's first identity file when it is a plain path, else an agent host.
-    pub fn to_host(&self, uid: HostUid, now_ms: i64) -> Host {
+    pub fn to_host(&self, platform: Platform, uid: HostUid, now_ms: i64) -> Host {
         let name: String = self.alias.chars().take(MAX_NAME_CHARS).collect();
         let mut host = Host::new(uid, &name, &self.alias, now_ms);
-        if let Some(identity) = self
-            .identity
-            .as_ref()
-            .filter(|identity| identity_problem(identity).is_none() && !identity.contains('%'))
-        {
+        if let Some(identity) = self.identity.as_ref().filter(|identity| {
+            identity_problem(platform, identity).is_none() && !identity.contains('%')
+        }) {
             host.auth = Auth::Key;
             host.identity = identity.clone();
         }
@@ -132,14 +138,16 @@ impl ConfigHost {
 /// Reads the hosts a user's ssh config file names, following its `Include`s.
 ///
 /// # Arguments
+/// * `platform` - Whose paths the files hold.
 /// * `root` - The config file, usually `~/.ssh/config`.
 /// * `home` - The home folder, for `~` and for includes relative to `~/.ssh`.
 /// * `fs` - The file reader.
 ///
 /// # Returns
 /// Every listed alias with the settings ssh would use for it, and what could not be read.
-pub fn read_config(root: &Path, home: &Path, fs: &dyn ConfigFs) -> ConfigHosts {
+pub fn read_config(platform: Platform, root: &Path, home: &Path, fs: &dyn ConfigFs) -> ConfigHosts {
     let mut reader = Reader {
+        platform,
         fs,
         home,
         scopes: vec![Scope::All],
@@ -276,9 +284,9 @@ impl Reader<'_> {
     /// # Returns
     /// The files, sorted.
     fn expand_include(&self, arg: &str) -> Vec<PathBuf> {
-        let path = if let Some(rest) = arg.strip_prefix("~/") {
+        let path = if let Some(rest) = under_home(self.platform, arg) {
             self.home.join(rest)
-        } else if arg.starts_with('/') {
+        } else if is_absolute(self.platform, arg) {
             PathBuf::from(arg)
         } else {
             self.home.join(".ssh").join(arg)
@@ -572,7 +580,7 @@ mod tests {
     const ROOT: &str = "/home/ana/.ssh/config";
 
     fn read(fs: &FakeFs) -> ConfigHosts {
-        read_config(Path::new(ROOT), Path::new("/home/ana"), fs)
+        read_config(Platform::MacOs, Path::new(ROOT), Path::new("/home/ana"), fs)
     }
 
     fn aliases(hosts: &ConfigHosts) -> Vec<&str> {
@@ -767,7 +775,7 @@ mod tests {
             line: 1,
         };
         let uid = HostUid::from_bytes([3; 16]);
-        let host = entry.to_host(uid, 42);
+        let host = entry.to_host(Platform::MacOs, uid, 42);
         assert_eq!(host.name, "web");
         assert_eq!(host.address, "web");
         assert_eq!(host.user, "");
@@ -781,12 +789,12 @@ mod tests {
             identity: Some("~/.ssh/id_%h".into()),
             ..entry.clone()
         };
-        assert_eq!(tokens.to_host(uid, 0).auth, Auth::Agent);
+        assert_eq!(tokens.to_host(Platform::MacOs, uid, 0).auth, Auth::Agent);
         let relative = ConfigHost {
             identity: Some("id_rsa".into()),
             ..entry.clone()
         };
-        assert_eq!(relative.to_host(uid, 0).auth, Auth::Agent);
+        assert_eq!(relative.to_host(Platform::MacOs, uid, 0).auth, Auth::Agent);
         assert_eq!(entry.problem(), None);
         let bad = ConfigHost {
             alias: "-x".into(),

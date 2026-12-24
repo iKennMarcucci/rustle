@@ -571,6 +571,25 @@ pub fn connection_failed(language: Language, name: &str) -> String {
     }
 }
 
+/// Explains why ssh will not use a key file and what to do about it.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `accounts` - Who else may open the file.
+///
+/// # Returns
+/// Two short sentences.
+pub fn key_exposed(language: Language, accounts: &str) -> String {
+    match language {
+        Language::En => format!(
+            "ssh refuses this key because others can open it: {accounts}. In its Properties → Security, leave only your user."
+        ),
+        Language::Es => format!(
+            "ssh rechaza esta llave porque otros pueden abrirla: {accounts}. En Propiedades → Seguridad, deja solo tu usuario."
+        ),
+    }
+}
+
 /// Prefixes a Keychain failure so the reader knows where it comes from.
 ///
 /// # Arguments

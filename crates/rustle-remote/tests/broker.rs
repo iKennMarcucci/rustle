@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use rustle_core::platform::Platform;
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{MemorySecrets, Secret, SecretId};
 use rustle_core::secret_worker::SecretWorker;
@@ -167,6 +168,7 @@ impl Harness {
         let id = self.broker.register(Registration {
             token,
             expected: vec![Expected {
+                platform: Platform::MacOs,
                 host: host(),
                 user: "ana".into(),
                 hostname: "web.example".into(),

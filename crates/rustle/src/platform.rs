@@ -12,6 +12,7 @@ mod login_env;
 mod system {
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::sync::Arc;
 
     use rustle_core::dirs::AppDirs;
@@ -140,6 +141,50 @@ mod system {
         })
     }
 
+    /// Finds the ssh that comes with the system.
+    ///
+    /// # Returns
+    /// Its path; macOS always has it.
+    pub fn ssh_program() -> Option<PathBuf> {
+        Some(PathBuf::from("/usr/bin/ssh"))
+    }
+
+    /// Tells whether an ssh agent answers.
+    ///
+    /// # Returns
+    /// True: macOS starts one when it is needed.
+    pub fn agent_is_running() -> bool {
+        true
+    }
+
+    /// Names the accounts that keep ssh from trusting a key file.
+    ///
+    /// # Arguments
+    /// * `_key` - The file.
+    ///
+    /// # Returns
+    /// Nothing: ssh says it itself, with the command that fixes it.
+    pub fn key_readers(_key: &Path) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Names the accounts that keep ssh from trusting its settings.
+    ///
+    /// # Arguments
+    /// * `_config` - The file.
+    ///
+    /// # Returns
+    /// Nothing, as for keys.
+    pub fn config_writers(_config: &Path) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Does nothing: programs open no window of their own.
+    ///
+    /// # Arguments
+    /// * `_command` - The program about to start.
+    pub fn hide_window(_command: &mut Command) {}
+
     /// Returns the program ssh runs to ask for a password.
     ///
     /// # Returns
@@ -165,7 +210,9 @@ mod system {
 
 #[cfg(windows)]
 mod system {
+    use std::os::windows::process::CommandExt;
     use std::path::Path;
+    use std::process::Command;
     use std::sync::Arc;
 
     use rustle_core::format;
@@ -176,19 +223,21 @@ mod system {
     use rustle_pty::{ConsoleHost, PtyHandle};
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
-    use rustle_windows::{Instance, Launch};
+    use rustle_windows::{Access, Instance, Launch, distrusted};
 
     use super::MissingShell;
 
     pub use rustle_windows::{
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
-        Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, app_dirs as system_dirs,
-        askpass_helper, base_environment, choose_file, command_name, create_private_file,
-        create_private_folder, family_installed, host_name, is_elevated, monospaced_families,
-        on_native_crash, process_started, random_bytes, run_as_helper, shells, system_name,
+        Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, agent_is_running,
+        app_dirs as system_dirs, askpass_helper, base_environment, choose_file, command_name,
+        create_private_file, create_private_folder, family_installed, host_name, is_elevated,
+        monospaced_families, on_native_crash, process_started, random_bytes, run_as_helper, shells,
+        ssh_program, system_name,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const GIT_BASH: MissingShell = MissingShell {
         id: "git-bash",
         name: "Git Bash",
@@ -267,6 +316,36 @@ mod system {
     pub fn members_of(ssh: &PtyHandle) -> Members {
         let tree = ssh.tree().clone();
         Arc::new(move |pid| tree.contains(pid))
+    }
+
+    /// Names the accounts that keep ssh from trusting a key file.
+    ///
+    /// # Arguments
+    /// * `key` - The file.
+    ///
+    /// # Returns
+    /// Whoever else may open it, empty when ssh accepts it.
+    pub fn key_readers(key: &Path) -> Vec<String> {
+        distrusted(key, Access::Any)
+    }
+
+    /// Names the accounts that keep ssh from trusting its settings.
+    ///
+    /// # Arguments
+    /// * `config` - The file.
+    ///
+    /// # Returns
+    /// Whoever else may change it, empty when ssh accepts it.
+    pub fn config_writers(config: &Path) -> Vec<String> {
+        distrusted(config, Access::Writing)
+    }
+
+    /// Keeps a program from opening a console window while it runs.
+    ///
+    /// # Arguments
+    /// * `command` - The program about to start.
+    pub fn hide_window(command: &mut Command) {
+        command.creation_flags(CREATE_NO_WINDOW);
     }
 
     /// Tells whether opening a file runs it instead of showing it.

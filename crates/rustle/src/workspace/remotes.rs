@@ -36,13 +36,14 @@ use crate::jobs::environment::set_var;
 use crate::jobs::live::{NoticeReceiver, notices};
 use crate::jobs::runner::DEFAULT_SIZE;
 use crate::platform::{
-    AskpassEndpoint, PLATFORM, askpass_helper, base_environment, home_dir, members_of, random_bytes,
+    AskpassEndpoint, PLATFORM, askpass_helper, base_environment, home_dir, members_of,
+    random_bytes, ssh_program,
 };
 use crate::recorder::{Recorder, now_ms};
 use crate::remote::center::{HostCenter, Keychain};
 use crate::remote::connection::{Attempt, ConnectionHandle, ConnectionNotice, FAILED_TO_START};
 use crate::remote::plan::{
-    ConfigInputs, Inputs, Plan, config_title, connection_title, plan, plan_config,
+    ConfigInputs, Inputs, Plan, config_title, connection_title, local_user, plan, plan_config,
     resolve_effective,
 };
 use crate::terminal::{TerminalPane, palette};
@@ -794,8 +795,11 @@ impl Workspace {
         let config_file = std::env::var(SSH_CONFIG_VARIABLE)
             .ok()
             .filter(|path| !path.is_empty());
-        let local_user = std::env::var("USER").unwrap_or_default();
+        let local_user = local_user(PLATFORM);
         let title = connection_title(&host, &local_user);
+        let Some(ssh) = ssh_program() else {
+            return self.ssh_missing(key, &title, cx);
+        };
         cx.spawn_in(window, async move |this, cx| {
             let planned = cx
                 .background_executor()
@@ -805,6 +809,8 @@ impl Workspace {
                         .unwrap_or_else(PoisonError::into_inner)
                         .get(&base_environment(), Instant::now());
                     let inputs = Inputs {
+                        platform: PLATFORM,
+                        ssh: &ssh.to_string_lossy(),
                         host: &host,
                         all: &all,
                         home: &home,
@@ -844,8 +850,11 @@ impl Workspace {
         let config_file = std::env::var(SSH_CONFIG_VARIABLE)
             .ok()
             .filter(|path| !path.is_empty());
-        let local_user = std::env::var("USER").unwrap_or_default();
+        let local_user = local_user(PLATFORM);
         let title = config_title(&entry, &local_user);
+        let Some(ssh) = ssh_program() else {
+            return self.ssh_missing(key, &title, cx);
+        };
         cx.spawn_in(window, async move |this, cx| {
             let planned = cx
                 .background_executor()
@@ -855,6 +864,8 @@ impl Workspace {
                         .unwrap_or_else(PoisonError::into_inner)
                         .get(&base_environment(), Instant::now());
                     plan_config(&ConfigInputs {
+                        platform: PLATFORM,
+                        ssh: &ssh.to_string_lossy(),
                         entry: &entry,
                         home: &home,
                         config_file: config_file.as_deref(),
@@ -869,6 +880,20 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// Says in the connection's block that this system has no ssh, and where to add it.
+    ///
+    /// # Arguments
+    /// * `key` - The connection.
+    /// * `title` - The block's title.
+    /// * `cx` - The view's context.
+    fn ssh_missing(&mut self, key: LinkKey, title: &str, cx: &mut Context<Self>) {
+        let reason = cx.tr(Text::SshMissing);
+        if let Some(link) = self.link_mut(key) {
+            link.handle.fail(title, reason);
+        }
+        cx.notify();
     }
 
     /// Hands plain ssh to the connection's thread.

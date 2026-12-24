@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
+use rustle_core::platform::Platform;
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{MemorySecrets, Secret, SecretError, SecretId, Service};
 use rustle_core::secret_worker::SecretWorker;
@@ -25,6 +26,7 @@ use rustle_remote::{
 };
 
 const HELPER: &str = env!("CARGO_BIN_EXE_rustle");
+const SSH: &str = "/usr/bin/ssh";
 const WAIT: Duration = Duration::from_secs(20);
 const READY: &str = "RUSTLE-READY";
 const SIZE: PtySize = PtySize {
@@ -231,6 +233,8 @@ impl Scratch {
     fn expected(&self, host: &Host, hops: &[&Host], stored: bool) -> Expected {
         let (home, config) = self.options();
         let options = CommandOptions {
+            platform: Platform::MacOs,
+            ssh: SSH,
             home: &home,
             config_file: Some(&config),
         };
@@ -246,7 +250,15 @@ impl Scratch {
         );
         let effective = parse_effective(&String::from_utf8_lossy(&output.stdout));
         assert_eq!(effective.port, host.port);
-        expected_for(host, &effective, &home, &self.user, stored, false)
+        expected_for(
+            Platform::MacOs,
+            host,
+            &effective,
+            &home,
+            &self.user,
+            stored,
+            false,
+        )
     }
 
     fn trust_container(&self, container: &Container) {
@@ -483,6 +495,8 @@ impl Harness {
             target,
             hops,
             &CommandOptions {
+                platform: Platform::MacOs,
+                ssh: SSH,
                 home: &home,
                 config_file: Some(&config),
             },
@@ -1089,6 +1103,7 @@ fn simulated_password_prompts_are_released_or_asked_by_principal() {
     harness.save(&host, "right");
     let expected = || {
         vec![Expected {
+            platform: Platform::MacOs,
             host: host.uid,
             user: "ana".to_string(),
             hostname: "db.example".to_string(),

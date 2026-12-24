@@ -6,12 +6,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustle_core::format::keychain_label;
+use rustle_core::platform::Platform;
 use rustle_remote::{
     CommandOptions, ConfigHost, Effective, Expected, Host, HostUid, Problem, SshCommand, chain,
-    config_command, effective_command, expected_for, parse_effective, ssh_command,
+    config_command, effective_command, expected_for, parse_effective, reaches_ssh, ssh_command,
 };
 
 use crate::jobs::environment::{LoginEnv, set_var, terminal_env};
+use crate::platform::hide_window;
 
 pub const EFFECTIVE_TIMEOUT: Duration = Duration::from_secs(2);
 const EFFECTIVE_POLL: Duration = Duration::from_millis(20);
@@ -28,6 +30,8 @@ pub struct Plan {
 }
 
 pub struct Inputs<'a> {
+    pub platform: Platform,
+    pub ssh: &'a str,
     pub host: &'a Host,
     pub all: &'a [Host],
     pub home: &'a str,
@@ -36,6 +40,37 @@ pub struct Inputs<'a> {
     pub stored: &'a HashSet<HostUid>,
     pub suspects: &'a HashSet<HostUid>,
     pub login: &'a LoginEnv,
+}
+
+/// Returns the user ssh logs in as when nothing names another.
+///
+/// # Arguments
+/// * `platform` - The system.
+///
+/// # Returns
+/// The name the system gave this session, in lower case on Windows as its ssh writes it.
+pub fn local_user(platform: Platform) -> String {
+    let user = |variable| std::env::var(variable).unwrap_or_default();
+    match platform {
+        Platform::MacOs => user("USER"),
+        Platform::Windows => user("USERNAME").to_lowercase(),
+    }
+}
+
+/// Builds the environment ssh starts from.
+///
+/// # Arguments
+/// * `platform` - The system.
+/// * `login` - The login environment.
+/// * `home` - The home folder.
+///
+/// # Returns
+/// The variables, without an agent this system's ssh cannot use.
+fn ssh_env(platform: Platform, login: &LoginEnv, home: &str) -> Vec<(String, String)> {
+    let mut env = terminal_env(login);
+    env.retain(|(name, value)| reaches_ssh(platform, name, value));
+    set_var(&mut env, "PWD", home);
+    env
 }
 
 /// Names the user and address a connection's block shows.
@@ -56,6 +91,8 @@ pub fn connection_title(host: &Host, local_user: &str) -> String {
 }
 
 pub struct ConfigInputs<'a> {
+    pub platform: Platform,
+    pub ssh: &'a str,
     pub entry: &'a ConfigHost,
     pub home: &'a str,
     pub config_file: Option<&'a str>,
@@ -89,12 +126,13 @@ pub fn config_title(entry: &ConfigHost, local_user: &str) -> String {
 /// The alias's problem.
 pub fn plan_config(inputs: &ConfigInputs<'_>) -> Result<Plan, Problem> {
     let options = CommandOptions {
+        platform: inputs.platform,
+        ssh: inputs.ssh,
         home: inputs.home,
         config_file: inputs.config_file,
     };
     let command = config_command(&inputs.entry.alias, &options)?;
-    let mut env = terminal_env(inputs.login);
-    set_var(&mut env, "PWD", inputs.home);
+    let mut env = ssh_env(inputs.platform, inputs.login, inputs.home);
     for (name, value) in &command.env {
         set_var(&mut env, name, value);
     }
@@ -126,12 +164,13 @@ pub fn plan(
 ) -> Result<Plan, Problem> {
     let hops = chain(inputs.host, inputs.all)?;
     let options = CommandOptions {
+        platform: inputs.platform,
+        ssh: inputs.ssh,
         home: inputs.home,
         config_file: inputs.config_file,
     };
     let command = ssh_command(inputs.host, &hops, &options)?;
-    let mut base = terminal_env(inputs.login);
-    set_var(&mut base, "PWD", inputs.home);
+    let base = ssh_env(inputs.platform, inputs.login, inputs.home);
     let principal = |host: &Host, before: &[&Host]| -> Result<Expected, Problem> {
         let probe = effective_command(host, before, &options)?;
         let mut env = base.clone();
@@ -140,6 +179,7 @@ pub fn plan(
         }
         let effective = resolve(&probe, &env);
         Ok(expected_for(
+            inputs.platform,
             host,
             &effective,
             inputs.home,
@@ -183,15 +223,16 @@ pub fn plan(
 /// # Returns
 /// What ssh resolved, or nothing when it failed or took longer than the deadline.
 pub fn resolve_effective(command: &SshCommand, env: &[(String, String)]) -> Effective {
-    let spawned = Command::new(&command.program)
+    let mut probe = Command::new(&command.program);
+    probe
         .args(&command.args)
         .env_clear()
         .envs(env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = spawned else {
+        .stderr(Stdio::null());
+    hide_window(&mut probe);
+    let Ok(mut child) = probe.spawn() else {
         return Effective::default();
     };
     let reader = child.stdout.take().map(|mut stdout| {
@@ -271,6 +312,8 @@ mod tests {
         let prod = entry("prod");
         let login = login();
         let inputs = |entry| ConfigInputs {
+            platform: Platform::MacOs,
+            ssh: "/usr/bin/ssh",
             entry,
             home: "/Users/someone",
             config_file: Some("/scratch/ssh_config"),
@@ -313,6 +356,8 @@ mod tests {
         let seen = Mutex::new(Vec::new());
         let plan = plan(
             &Inputs {
+                platform: Platform::MacOs,
+                ssh: "/usr/bin/ssh",
                 host: &web,
                 all: &all,
                 home: "/Users/someone",
@@ -389,6 +434,8 @@ mod tests {
         let login = login();
         let result = plan(
             &Inputs {
+                platform: Platform::MacOs,
+                ssh: "/usr/bin/ssh",
                 host: &web,
                 all: &all,
                 home: "/Users/someone",

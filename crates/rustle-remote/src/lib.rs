@@ -21,8 +21,8 @@ pub use broker::{
     EventSink, Members, REQUIRE_VARIABLE, Refusal, Registration, ReleaseFailure,
 };
 pub use command::{
-    CommandOptions, Effective, SSH_PROGRAM, SshCommand, Word, config_command, double_percent,
-    effective_command, parse_effective, proxy_words, quote, render, ssh_command,
+    CommandOptions, Effective, SshCommand, Word, config_command, double_percent, effective_command,
+    parse_effective, proxy_words, quote, reaches_ssh, render, ssh_command,
 };
 pub use config::{
     ConfigFs, ConfigHost, ConfigHosts, ConfigRead, MAX_DEPTH, MAX_FILE_BYTES, MAX_FILES, MAX_HOSTS,

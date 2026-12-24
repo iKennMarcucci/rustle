@@ -143,6 +143,10 @@ impl ReadProblemKind {
                 format!("Includes nested more than {MAX_DEPTH} levels are not followed"),
                 format!("No se siguen Include anidados más de {MAX_DEPTH} niveles"),
             ),
+            ReadProblemKind::Exposed(accounts) => (
+                format!("ssh refuses it because others can change it: {accounts}"),
+                format!("ssh lo rechaza porque otros pueden cambiarlo: {accounts}"),
+            ),
         };
         pick(language, en, es)
     }
@@ -188,6 +192,7 @@ mod tests {
             ReadProblemKind::TooManyFiles,
             ReadProblemKind::TooManyHosts,
             ReadProblemKind::TooDeep,
+            ReadProblemKind::Exposed("x".into()),
         ] {
             assert_ne!(
                 kind.message(Language::En),

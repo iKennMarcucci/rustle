@@ -13,7 +13,7 @@ use rustle_core::path_style;
 use rustle_core::platform::Platform;
 use rustle_core::secret::{Secret, SecretProblem};
 use rustle_remote::{
-    Auth, ConfigHost, Field, Host, HostUid, Problem, expand_home, identity_problem, parse_port,
+    Auth, ConfigHost, Field, Host, HostUid, Problem, identity_problem, parse_port,
 };
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field as LabeledField, FieldMessage};
@@ -29,9 +29,10 @@ use super::Workspace;
 use super::hosts::{Busy, HostChange, HostConfirm};
 use super::job_form::{form_label, message_line};
 use crate::keymap::submit_key;
-use crate::platform::{PLATFORM, choose_file, home_dir};
+use crate::platform::{PLATFORM, agent_is_running, choose_file, home_dir, key_readers};
 use crate::recorder::now_ms;
 use crate::remote::center::{HostCenter, SecretChange, new_host_uid};
+use crate::remote::plan::local_user;
 
 const FORM_CONTEXT: &str = "HostForm";
 const MAX_TAB_HOPS: usize = 512;
@@ -59,6 +60,12 @@ enum Source {
     Port,
     Identity,
     Secret,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeyTrouble {
+    Missing,
+    Exposed(String),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -113,7 +120,7 @@ pub(super) fn seed_host(
 ) -> (Option<HostUid>, bool, Host) {
     match seed {
         HostSeed::New => (None, false, Host::new(fresh, "", "", 0)),
-        HostSeed::Config(entry) => (None, false, entry.to_host(fresh, 0)),
+        HostSeed::Config(entry) => (None, false, entry.to_host(PLATFORM, fresh, 0)),
         HostSeed::Edit(host) => (Some(host.uid), false, host),
         HostSeed::Duplicate(mut host) => {
             host.uid = fresh;
@@ -266,6 +273,46 @@ fn key_folder(home: &Path) -> PathBuf {
     }
 }
 
+/// Looks at the key file a form names, unless it is on another computer, which may take long to answer.
+///
+/// # Arguments
+/// * `platform` - Whose path it is.
+/// * `key` - The file's full path.
+///
+/// # Returns
+/// Why ssh would not use it, `None` when it would.
+fn look_at_key(platform: Platform, key: &str) -> Option<KeyTrouble> {
+    let elsewhere = platform == Platform::Windows
+        && key.starts_with(|character| path_style::is_separator(platform, character));
+    if elsewhere {
+        return None;
+    }
+    let key = Path::new(key);
+    if !key.exists() {
+        return Some(KeyTrouble::Missing);
+    }
+    let readers = key_readers(key);
+    (!readers.is_empty()).then(|| KeyTrouble::Exposed(readers.join(", ")))
+}
+
+fn source_label(source: Source) -> Text {
+    match source {
+        Source::Name => Text::Name,
+        Source::Address => Text::HostAddress,
+        Source::User => Text::HostUser,
+        Source::Port => Text::HostPort,
+        Source::Identity => Text::IdentityFile,
+        Source::Secret => Text::AuthPassword,
+    }
+}
+
+fn secret_label(auth: Auth) -> Text {
+    match auth {
+        Auth::Key => Text::Passphrase,
+        Auth::Agent | Auth::Password => Text::AuthPassword,
+    }
+}
+
 fn auth_label(auth: Auth) -> Text {
     match auth {
         Auth::Agent => Text::AuthAgent,
@@ -290,7 +337,8 @@ pub(super) struct HostForm {
     jump: Option<HostUid>,
     save_output: bool,
     remove_secret: bool,
-    identity_missing: bool,
+    key_trouble: Option<KeyTrouble>,
+    agent_off: bool,
     touched: Touched,
     _subscriptions: Vec<Subscription>,
 }
@@ -380,6 +428,7 @@ fn host_input(
     source: Source,
     cx: &mut Context<Workspace>,
 ) -> (Entity<TextInput>, Subscription) {
+    let name = cx.tr(source_label(source));
     let input = cx.new(|cx| {
         let input = TextInput::new(placeholder, cx);
         let mut input = match source {
@@ -388,6 +437,7 @@ fn host_input(
             Source::Name | Source::Address | Source::User | Source::Port => input,
         };
         input.set_text(value, cx);
+        input.set_name(name, cx);
         input
     });
     let subscription = cx.subscribe(
@@ -422,7 +472,7 @@ impl Workspace {
         };
         let (editing, copy, base) = seed_host(seed, fresh, cx.language());
         let port = base.port.map(|port| port.to_string()).unwrap_or_default();
-        let local_user = std::env::var("USER").unwrap_or_default();
+        let local_user = local_user(PLATFORM);
         let (name, on_name) = host_input(
             cx.tr(Text::HostNamePlaceholder).into(),
             &base.name,
@@ -466,7 +516,8 @@ impl Workspace {
             identity,
             secret,
             remove_secret: false,
-            identity_missing: false,
+            key_trouble: None,
+            agent_off: false,
             touched: Touched::default(),
             _subscriptions: vec![
                 on_name,
@@ -499,7 +550,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Updates error marks, the secret placeholder and the key file hint.
+    /// Updates error marks, the secret's name and placeholder, and what is wrong with the key file or the agent.
     ///
     /// # Arguments
     /// * `cx` - The view's context.
@@ -511,7 +562,7 @@ impl Workspace {
         let draft = form.draft(cx);
         let touched = form.touched;
         let shown: Vec<Problem> = draft
-            .problems(&all)
+            .problems(PLATFORM, &all)
             .into_iter()
             .filter(|problem| touched.shows(*problem))
             .collect();
@@ -532,15 +583,20 @@ impl Workspace {
         } else {
             Text::SecretOptionalPlaceholder
         };
-        form.identity_missing = draft.auth == Auth::Key
-            && identity_problem(&draft.identity).is_none()
-            && !Path::new(&expand_home(&draft.identity, &home())).exists();
+        let usable =
+            draft.auth == Auth::Key && identity_problem(PLATFORM, &draft.identity).is_none();
+        form.key_trouble = usable
+            .then(|| look_at_key(PLATFORM, &draft.identity_path(PLATFORM, &home())))
+            .flatten();
+        form.agent_off = draft.auth == Auth::Agent && !agent_is_running();
         let secret = form.secret.clone();
         for (input, invalid) in marks {
             input.update(cx, |input, cx| input.set_invalid(invalid, cx));
         }
         let placeholder = cx.tr(placeholder);
+        let label = cx.tr(secret_label(draft.auth));
         secret.update(cx, |input, cx| {
+            input.set_name(label, cx);
             input.set_invalid(secret_bad, cx);
             input.set_placeholder(placeholder, cx);
         });
@@ -639,7 +695,8 @@ impl Workspace {
             return;
         };
         let mut host = form.draft(cx);
-        if !host.problems(&HostCenter::hosts(cx)).is_empty() || self.hosts.busy != Busy::Idle {
+        let problems = host.problems(PLATFORM, &HostCenter::hosts(cx));
+        if !problems.is_empty() || self.hosts.busy != Busy::Idle {
             return;
         }
         let change = secret_change(
@@ -702,10 +759,7 @@ impl Workspace {
         let typed = form.typed_secret(cx);
         let stored = form.stored(cx);
         let stale = secret_is_stale(draft, form.before());
-        let label = match draft.auth {
-            Auth::Key => Text::Passphrase,
-            Auth::Agent | Auth::Password => Text::AuthPassword,
-        };
+        let label = secret_label(draft.auth);
         let note = secret_note(
             draft,
             form.before(),
@@ -771,7 +825,7 @@ impl Workspace {
         let language = cx.language();
         let all = HostCenter::hosts(cx);
         let draft = form.draft(cx);
-        let problems = draft.problems(&all);
+        let problems = draft.problems(PLATFORM, &all);
         let secret_ok =
             Secret::from_text(form.typed_secret(cx)).is_ok() || form.typed_secret(cx).is_empty();
         let busy = self.hosts.busy;
@@ -787,8 +841,12 @@ impl Workspace {
                 .map(|problem| FieldMessage::Error(problem.message(language).into()))
         };
         let identity_message = message(Field::Identity).or_else(|| {
-            form.identity_missing
-                .then(|| FieldMessage::Hint(cx.tr(Text::IdentityMissing).into()))
+            form.key_trouble.as_ref().map(|trouble| match trouble {
+                KeyTrouble::Missing => FieldMessage::Hint(cx.tr(Text::IdentityMissing).into()),
+                KeyTrouble::Exposed(accounts) => {
+                    FieldMessage::Error(format::key_exposed(language, accounts).into())
+                }
+            })
         });
         let auths = AUTHS
             .iter()
@@ -814,7 +872,12 @@ impl Workspace {
         let agent_note = (form.auth == Auth::Agent).then(|| {
             let stored_note =
                 secret_note(&draft, form.before(), form.stored(cx), false, false, false);
-            let text = stored_note.unwrap_or(Text::AgentHint);
+            let hint = if form.agent_off {
+                Text::AgentOff
+            } else {
+                Text::AgentHint
+            };
+            let text = stored_note.unwrap_or(hint);
             message_line(Some(FieldMessage::Hint(cx.tr(text).into())), cx)
         });
         let save_hint = if form.save_output {
@@ -1095,7 +1158,7 @@ mod tests {
             false,
         );
         assert_eq!(bad.port, Some(0));
-        assert!(bad.field_problems().contains(&Problem::PortInvalid));
+        assert!(bad.field_problems(PLATFORM).contains(&Problem::PortInvalid));
     }
 
     #[test]
