@@ -21,9 +21,10 @@ use super::runner::only_on_a_runner;
 use crate::conpty::system_tool;
 use crate::util::{XResult, io_context, output};
 use player::Player;
-use server::{Offer, Pace, Server};
+use server::{Offer, PAUSE, Pace, Server};
 
-pub const USAGE: &str = "these update the real program, so they only run on a CI runner; <files> holds the archive of the newer version, `other.p7s` by another certificate, `older.zip` and `outside.zip`, signed:
+pub const USAGE: &str = "  update unzipped <files> <folder> <en|es>             updates a copy unpacked by hand, with sessions open
+these update an installed Rustle, so they only run on a CI runner; <files> holds the archive of the newer version, `other.p7s` by another certificate, `older.zip` and `outside.zip`, signed:
   update whole <setup.exe> <files> <folder> <en|es>    updates with sessions open, then uninstalls
   update running <setup.exe> <files> <folder> <en|es>  replaces every file of a running copy and goes on using it
   update refused <setup.exe> <files> <folder> <en|es>  offers wrong and broken downloads
@@ -35,6 +36,9 @@ const ARCHIVE_END: &str = "-windows-x64.zip";
 const STAGING: &str = ".update";
 const JOURNAL: &str = "swap";
 const PROGRAM: &str = "rustle.exe";
+const OLDER: &str = "older.zip";
+const OUTSIDE: &str = "outside.zip";
+const DATA: &str = "data";
 const HELPER: &str = "rustle-helper.exe";
 const UNINSTALLER: &str = "unins000";
 const EVERYONE: &str = "*S-1-1-0";
@@ -48,7 +52,7 @@ const MOMENTS: [u64; 10] = [
 type Listing = BTreeMap<String, String>;
 
 struct Kit<'a> {
-    product: Product,
+    folder: PathBuf,
     desktop: Desktop,
     language: Language,
     files: &'a Path,
@@ -59,14 +63,29 @@ struct Kit<'a> {
     clean: Snapshot,
 }
 
+struct Installed<'a> {
+    kit: Kit<'a>,
+    product: Product,
+}
+
 /// Runs one part of the updater's suite.
 ///
 /// # Arguments
 /// * `args` - The part and its arguments.
 ///
 /// # Errors
-/// Returns an error outside a CI runner, for an unknown part or when it fails.
+/// Returns an error for an unknown part, when it fails, or when it needs the installer and this is no CI runner.
 pub fn run(args: &[&str]) -> XResult<()> {
+    if let ["unzipped", files, folder, language] = args {
+        let kit = Kit::unzip(
+            Path::new(files),
+            &Path::new(folder).join("unzipped"),
+            language,
+        )?;
+        let outcome = unzipped(&kit);
+        let _ = fs::remove_dir_all(&kit.root);
+        return outcome;
+    }
     let [part, setup, files, folder, language] = args else {
         return Err(format!("usage:\n{USAGE}"));
     };
@@ -80,14 +99,14 @@ pub fn run(args: &[&str]) -> XResult<()> {
         _ => return Err(format!("usage:\n{USAGE}")),
     };
     only_on_a_runner()?;
-    let kit = Kit::open(
+    let copy = Installed::open(
         Path::new(setup),
         Path::new(files),
         &Path::new(folder).join(part),
         language,
     )?;
-    let outcome = check(&kit);
-    let _ = fs::remove_dir_all(&kit.root);
+    let outcome = check(&copy);
+    let _ = fs::remove_dir_all(&copy.kit.root);
     outcome
 }
 
@@ -121,6 +140,34 @@ fn listing(folder: &Path) -> XResult<Listing> {
         }
     }
     Ok(found)
+}
+
+/// Names the folder where a part keeps what it makes.
+///
+/// # Returns
+/// A folder of this process, with a space and an accent.
+fn own_folder() -> PathBuf {
+    std::env::temp_dir().join(format!("rustle update ñ {}", std::process::id()))
+}
+
+/// Unpacks an archive as a user would.
+///
+/// # Arguments
+/// * `archive` - The archive.
+/// * `folder` - Where to, made when it is missing.
+///
+/// # Errors
+/// Returns an error when `tar` fails.
+fn unpack(archive: &Path, folder: &Path) -> XResult<()> {
+    fs::create_dir_all(folder).map_err(io_context("create a folder"))?;
+    output(
+        Command::new(system_tool("tar.exe"))
+            .args(["-x", "-f"])
+            .arg(archive)
+            .arg("-C")
+            .arg(folder),
+    )
+    .map(|_| ())
 }
 
 /// Leaves out of a listing what is not part of a release.
@@ -171,24 +218,20 @@ fn same(when: &str, expected: &Listing, found: &Listing) -> XResult<()> {
 }
 
 impl<'a> Kit<'a> {
-    /// Installs the older version and finds the newer one.
+    /// Finds the newer version and prepares folders of its own.
     ///
     /// # Arguments
-    /// * `setup` - The older version's installer.
+    /// * `folder` - The program folder to update.
     /// * `files` - The folder with the archives.
-    /// * `folder` - Where logs and pictures go.
+    /// * `pictures` - Where pictures go.
     /// * `language` - `en` or `es`.
     ///
     /// # Returns
     /// What a part needs.
     ///
     /// # Errors
-    /// Returns an error when something is missing, Rustle is installed already or the installer fails.
-    fn open(setup: &Path, files: &'a Path, folder: &Path, language: &str) -> XResult<Self> {
-        let product = Product::open(setup, folder, language)?;
-        if product.is_test_copy() || !product.details()?.is_empty() || product.folder().exists() {
-            return Err("this needs the installer of Rustle, not installed yet".to_string());
-        }
+    /// Returns an error when no archive is there, the language is unknown or a folder cannot be made.
+    fn new(folder: PathBuf, files: &'a Path, pictures: &Path, language: &str) -> XResult<Self> {
         let (archive, version) = fs::read_dir(files)
             .map_err(io_context("read the folder with the archives"))?
             .flatten()
@@ -200,29 +243,45 @@ impl<'a> Kit<'a> {
                 Some((entry.path(), version.to_string()))
             })
             .ok_or("there is no archive of a newer version")?;
-        let root = std::env::temp_dir().join(format!("rustle update ñ {}", std::process::id()));
-        let kit = Self {
-            language: if product.in_spanish() {
-                Language::Es
-            } else {
-                Language::En
-            },
+        let root = own_folder();
+        fs::create_dir_all(&root).map_err(io_context("create a folder"))?;
+        Ok(Self {
+            folder,
             desktop: Desktop::connect()?,
-            product,
+            language: match language {
+                "en" => Language::En,
+                "es" => Language::Es,
+                _ => return Err(format!("{language} is not en or es")),
+            },
             files,
             archive,
             version,
-            pictures: folder.to_path_buf(),
+            pictures: pictures.to_path_buf(),
             root,
             clean: Snapshot::take(Scope::RustlePlaces)?,
-        };
-        match kit.product.install(&[&format!("/TASKS={EVERY_TASK}")])? {
-            0 => Ok(kit),
-            code => Err(format!("the installer ended with {code}")),
-        }
+        })
     }
 
-    /// Lists what is installed.
+    /// Unpacks the older version by hand, in a folder of its own.
+    ///
+    /// # Arguments
+    /// * `files` - The folder with the archives.
+    /// * `pictures` - Where pictures go.
+    /// * `language` - `en` or `es`.
+    ///
+    /// # Returns
+    /// What the part needs.
+    ///
+    /// # Errors
+    /// Returns an error when something is missing or cannot be unpacked.
+    fn unzip(files: &'a Path, pictures: &Path, language: &str) -> XResult<Self> {
+        let folder = own_folder().join("Rustle by hand");
+        let kit = Self::new(folder, files, pictures, language)?;
+        unpack(&files.join(OLDER), &kit.folder)?;
+        Ok(kit)
+    }
+
+    /// Lists the program folder.
     ///
     /// # Returns
     /// Every file, a waiting update and the uninstaller too.
@@ -230,7 +289,7 @@ impl<'a> Kit<'a> {
     /// # Errors
     /// Returns an error when a file cannot be read.
     fn installed(&self) -> XResult<Listing> {
-        listing(&self.product.folder())
+        listing(&self.folder)
     }
 
     /// Lists the files of the newer version as its archive holds them.
@@ -247,7 +306,7 @@ impl<'a> Kit<'a> {
         found
     }
 
-    /// Unpacks the newer version outside the installed folder.
+    /// Unpacks the newer version outside the program folder.
     ///
     /// # Returns
     /// The folder.
@@ -257,14 +316,7 @@ impl<'a> Kit<'a> {
     fn unpacked(&self) -> XResult<PathBuf> {
         let folder = self.root.with_extension("newer");
         let _ = fs::remove_dir_all(&folder);
-        fs::create_dir_all(&folder).map_err(io_context("create a folder"))?;
-        output(
-            Command::new(system_tool("tar.exe"))
-                .args(["-x", "-f"])
-                .arg(&self.archive)
-                .arg("-C")
-                .arg(&folder),
-        )?;
+        unpack(&self.archive, &folder)?;
         Ok(folder)
     }
 
@@ -297,7 +349,7 @@ impl<'a> Kit<'a> {
         self.offer(&self.version, &self.archive, &signature_of(&self.archive))
     }
 
-    /// Opens the installed Rustle.
+    /// Opens the older version.
     ///
     /// # Arguments
     /// * `server` - Where it looks for updates.
@@ -309,16 +361,16 @@ impl<'a> Kit<'a> {
     /// Returns an error when no window opens.
     fn play(&self, server: &Server) -> XResult<Player<'_>> {
         Player::open(
-            &self.product,
+            &self.folder.join(PROGRAM),
             &self.desktop,
-            &self.root,
+            &self.root.join(DATA),
             &self.pictures,
             self.language,
             &server.address,
         )
     }
 
-    /// Opens the installed Rustle and downloads the newer version.
+    /// Opens the older version and downloads the newer version.
     ///
     /// # Arguments
     /// * `server` - Where it looks for updates.
@@ -333,6 +385,33 @@ impl<'a> Kit<'a> {
         player.press(Text::UpdateNow)?;
         player.wait_for(player.say(Text::RestartToUpdate))?;
         Ok(player)
+    }
+}
+
+impl<'a> Installed<'a> {
+    /// Installs the older version with everything the installer offers.
+    ///
+    /// # Arguments
+    /// * `setup` - Its installer.
+    /// * `files` - The folder with the archives.
+    /// * `folder` - Where logs and pictures go.
+    /// * `language` - `en` or `es`.
+    ///
+    /// # Returns
+    /// The installed copy and what a part needs.
+    ///
+    /// # Errors
+    /// Returns an error when something is missing, Rustle is installed already or the installer fails.
+    fn open(setup: &Path, files: &'a Path, folder: &Path, language: &str) -> XResult<Self> {
+        let product = Product::open(setup, folder, language)?;
+        if product.is_test_copy() || !product.details()?.is_empty() || product.folder().exists() {
+            return Err("this needs the installer of Rustle, not installed yet".to_string());
+        }
+        let kit = Kit::new(product.folder(), files, folder, language)?;
+        match product.install(&[&format!("/TASKS={EVERY_TASK}")])? {
+            0 => Ok(Self { kit, product }),
+            code => Err(format!("the installer ended with {code}")),
+        }
     }
 
     /// Checks that 'Installed apps' shows a version.
@@ -360,15 +439,17 @@ impl<'a> Kit<'a> {
     }
 }
 
-/// Updates with PowerShell and Command Prompt open, looks at every step, and uninstalls.
+/// Updates with PowerShell and Command Prompt open and looks at every step.
 ///
 /// # Arguments
 /// * `kit` - What it needs.
 ///
+/// # Returns
+/// The new version, still open.
+///
 /// # Errors
 /// Returns the first thing that is not as it should be.
-fn whole(kit: &Kit<'_>) -> XResult<()> {
-    let started = kit.installed()?;
+fn update_with_sessions<'a>(kit: &'a Kit<'_>) -> XResult<Player<'a>> {
     let server = Offer {
         pace: Pace::Slow,
         ..kit.good()?
@@ -376,10 +457,10 @@ fn whole(kit: &Kit<'_>) -> XResult<()> {
     .serve()?;
     let mut player = kit.play(&server)?;
     player.prove("powershell", "before")?;
-    player.open_session("Command Prompt")?;
-    player.prove("cmd", "before")?;
     player.wait_for(player.say(Text::UpdateNow))?;
     player.picture("1-available")?;
+    player.open_session("Command Prompt")?;
+    player.prove("cmd", "before")?;
     player.settings("2-settings-available", Text::WhatsNew)?;
     let asked = Instant::now();
     player.press(Text::UpdateNow)?;
@@ -391,13 +472,12 @@ fn whole(kit: &Kit<'_>) -> XResult<()> {
     player.prove("cmd", "ready")?;
     let asked = Instant::now();
     player.restart_to_update()?;
-    let restarted = asked.elapsed();
     println!(
-        "update: {} to {}: ready {} ms after the click, 4,000 of them the feed's own wait; the new window {} ms after 'Restart to Update'",
-        kit.product.version,
+        "update: to {}: ready {} ms after the click, {} of them a wait of the feed; the new window {} ms after 'Restart to Update'",
         kit.version,
         ready.as_millis(),
-        restarted.as_millis()
+        PAUSE.as_millis(),
+        asked.elapsed().as_millis()
     );
     player.picture("6-updated")?;
     player.prove("powershell", "updated")?;
@@ -407,27 +487,53 @@ fn whole(kit: &Kit<'_>) -> XResult<()> {
     }
     player.picture("7-sessions-back")?;
     player.settings("8-settings-updated", Text::CheckNow)?;
-    let now = kit.installed()?;
     same(
         "after the update",
         &kit.newer()?,
-        &program_files(now.clone()),
+        &program_files(kit.installed()?),
     )?;
-    let uninstaller = |all: &Listing| -> Listing {
-        all.iter()
-            .filter(|(name, _)| name.starts_with(UNINSTALLER))
-            .map(|(name, digest)| (name.clone(), digest.clone()))
-            .collect()
+    Ok(player)
+}
+
+/// Updates an installed copy, then uninstalls it.
+///
+/// # Arguments
+/// * `copy` - The installed copy.
+///
+/// # Errors
+/// Returns the first thing that is not as it should be.
+fn whole(copy: &Installed<'_>) -> XResult<()> {
+    let kit = &copy.kit;
+    let uninstaller = || -> XResult<Listing> {
+        let mut all = kit.installed()?;
+        all.retain(|name, _| name.starts_with(UNINSTALLER));
+        Ok(all)
     };
-    same(
-        "after the update",
-        &uninstaller(&started),
-        &uninstaller(&now),
-    )?;
-    kit.is_listed_as(&kit.version)?;
+    let before = uninstaller()?;
+    let mut player = update_with_sessions(kit)?;
+    same("after the update", &before, &uninstaller()?)?;
+    copy.is_listed_as(&kit.version)?;
     player.close()?;
     print_listing("installed after the update", &kit.installed()?);
-    remove(kit)
+    remove(copy)
+}
+
+/// Updates a copy that was unpacked by hand, which touches nothing outside its folder.
+///
+/// # Arguments
+/// * `kit` - What it needs.
+///
+/// # Errors
+/// Returns the first thing that is not as it should be.
+fn unzipped(kit: &Kit<'_>) -> XResult<()> {
+    let mut player = update_with_sessions(kit)?;
+    player.close()?;
+    let changed = kit.clean.changes(&Snapshot::take(Scope::RustlePlaces)?);
+    if !changed.is_empty() {
+        return Err(format!("it also changed {changed:?}"));
+    }
+    println!("update: a copy unpacked by hand updated itself and nothing outside its folder");
+    Ok(())
 }
 
 /// Prints a listing.
@@ -445,12 +551,13 @@ fn print_listing(what: &str, files: &Listing) {
 /// Uninstalls an updated copy and checks that everything the installer had added is gone.
 ///
 /// # Arguments
-/// * `kit` - What it needs.
+/// * `copy` - The installed copy.
 ///
 /// # Errors
 /// Returns an error naming what stays.
-fn remove(kit: &Kit<'_>) -> XResult<()> {
-    match kit.product.uninstall()? {
+fn remove(copy: &Installed<'_>) -> XResult<()> {
+    let kit = &copy.kit;
+    match copy.product.uninstall()? {
         0 => {}
         code => return Err(format!("the uninstaller ended with {code}")),
     }
@@ -470,18 +577,19 @@ fn remove(kit: &Kit<'_>) -> XResult<()> {
 /// Replaces every file of a copy that runs with sessions open, as an update does, and goes on using it.
 ///
 /// # Arguments
-/// * `kit` - What it needs.
+/// * `copy` - The installed copy.
 ///
 /// # Errors
 /// Returns the first thing that did not work.
-fn under_a_running_copy(kit: &Kit<'_>) -> XResult<()> {
+fn under_a_running_copy(copy: &Installed<'_>) -> XResult<()> {
+    let kit = &copy.kit;
     let server = kit.good()?.serve()?;
     let mut player = kit.play(&server)?;
     player.prove("powershell", "before")?;
     player.open_session("Command Prompt")?;
     player.prove("cmd", "before")?;
     let newer = kit.unpacked()?;
-    let folder = kit.product.folder();
+    let folder = &kit.folder;
     let aside = folder.join(STAGING).join("aside");
     let before = program_files(kit.installed()?);
     for name in before.keys() {
@@ -528,11 +636,12 @@ fn under_a_running_copy(kit: &Kit<'_>) -> XResult<()> {
 /// Offers downloads that are wrong in every way, one after the other, and uses the version that stays.
 ///
 /// # Arguments
-/// * `kit` - What it needs.
+/// * `copy` - The installed copy.
 ///
 /// # Errors
 /// Returns an error when one is taken, gives another reason or changes a file.
-fn refused(kit: &Kit<'_>) -> XResult<()> {
+fn refused(copy: &Installed<'_>) -> XResult<()> {
+    let kit = &copy.kit;
     let before = kit.installed()?;
     print_listing("installed", &before);
     let good = kit.good()?;
@@ -565,7 +674,7 @@ fn refused(kit: &Kit<'_>) -> XResult<()> {
         ),
         (
             "older-under-a-newer-number",
-            kit.offer(&kit.version, &named("older.zip"), &beside("older.zip"))?,
+            kit.offer(&kit.version, &named(OLDER), &beside(OLDER))?,
             Problem::WrongVersion,
         ),
         (
@@ -578,12 +687,12 @@ fn refused(kit: &Kit<'_>) -> XResult<()> {
         ),
         (
             "file-outside",
-            kit.offer(&kit.version, &named("outside.zip"), &beside("outside.zip"))?,
+            kit.offer(&kit.version, &named(OUTSIDE), &beside(OUTSIDE))?,
             Problem::WrongApp,
         ),
     ];
     for (name, offer, problem) in cases {
-        let _ = fs::remove_dir_all(&kit.root);
+        let _ = fs::remove_dir_all(kit.root.join(DATA));
         let mut player = kit.play(&offer.serve()?)?;
         player.press(Text::UpdateNow)?;
         player.told(problem)?;
@@ -611,8 +720,8 @@ fn refused(kit: &Kit<'_>) -> XResult<()> {
 /// # Errors
 /// Returns an error when it is offered or a file changes.
 fn not_offered(kit: &Kit<'_>, before: &Listing) -> XResult<()> {
-    let _ = fs::remove_dir_all(&kit.root);
-    let older = kit.files.join("older.zip");
+    let _ = fs::remove_dir_all(kit.root.join(DATA));
+    let older = kit.files.join(OLDER);
     let server = kit.offer("0.5.0", &older, &signature_of(&older))?.serve()?;
     let mut player = kit.play(&server)?;
     thread::sleep(QUIET);
@@ -648,15 +757,16 @@ fn hold(path: &Path) -> XResult<File> {
 /// Updates while another program holds a file, which calls it off, and again once the file is free.
 ///
 /// # Arguments
-/// * `kit` - What it needs.
+/// * `copy` - The installed copy.
 ///
 /// # Errors
 /// Returns the first thing that is not as it should be.
-fn held(kit: &Kit<'_>) -> XResult<()> {
+fn held(copy: &Installed<'_>) -> XResult<()> {
+    let kit = &copy.kit;
     let before = program_files(kit.installed()?);
     let server = kit.good()?.serve()?;
     let mut player = kit.ready(&server)?;
-    let file = hold(&kit.product.folder().join(HELPER))?;
+    let file = hold(&kit.folder.join(HELPER))?;
     let asked = Instant::now();
     player.restart_to_update()?;
     let restarted = asked.elapsed();
@@ -667,7 +777,7 @@ fn held(kit: &Kit<'_>) -> XResult<()> {
         &before,
         &program_files(kit.installed()?),
     )?;
-    kit.is_listed_as(&kit.product.version)?;
+    copy.is_listed_as(&copy.product.version)?;
     player.prove("powershell", "called-off")?;
     println!(
         "update: with {HELPER} held the same {} files stay, the old version is back after {} ms and says why",
@@ -684,7 +794,7 @@ fn held(kit: &Kit<'_>) -> XResult<()> {
         &kit.newer()?,
         &program_files(kit.installed()?),
     )?;
-    kit.is_listed_as(&kit.version)?;
+    copy.is_listed_as(&kit.version)?;
     println!("update: once it is free the waiting update goes in without another download");
     player.close()
 }
@@ -692,16 +802,17 @@ fn held(kit: &Kit<'_>) -> XResult<()> {
 /// Ends Rustle at many moments of an update, as a power cut does, and starts it again after each.
 ///
 /// # Arguments
-/// * `kit` - What it needs.
+/// * `copy` - The installed copy.
 ///
 /// # Errors
 /// Returns an error when a start does not leave one whole version.
-fn halfway(kit: &Kit<'_>) -> XResult<()> {
+fn halfway(copy: &Installed<'_>) -> XResult<()> {
+    let kit = &copy.kit;
     let older = program_files(kit.installed()?);
     let newer = kit.newer()?;
     let server = kit.good()?.serve()?;
     let mut player = kit.ready(&server)?;
-    let journal = kit.product.folder().join(STAGING).join(JOURNAL);
+    let journal = kit.folder.join(STAGING).join(JOURNAL);
     let mut cut = 0;
     for moment in MOMENTS {
         let family = player.family()?;
@@ -732,7 +843,7 @@ fn halfway(kit: &Kit<'_>) -> XResult<()> {
             if journal.exists() {
                 None
             } else if differences(&older, &found).is_empty() {
-                Some(&kit.product.version)
+                Some(&copy.product.version)
             } else if differences(&newer, &found).is_empty() {
                 Some(&kit.version)
             } else {
@@ -744,7 +855,7 @@ fn halfway(kit: &Kit<'_>) -> XResult<()> {
             "update: stopped {moment} µs after it began, {}: {from_old} files unlike the old version, {from_new} unlike the new; the next start is {expected}, whole",
             if open { "half-way" } else { "at its end" }
         );
-        kit.is_listed_as(expected)?;
+        copy.is_listed_as(expected)?;
         if *expected == kit.version {
             break;
         }
@@ -761,18 +872,19 @@ fn halfway(kit: &Kit<'_>) -> XResult<()> {
 /// Opens a copy whose folder this user may not write to, which says how to update instead.
 ///
 /// # Arguments
-/// * `kit` - What it needs.
+/// * `copy` - The installed copy.
 ///
 /// # Errors
 /// Returns an error when it offers to update itself or changes a file.
-fn read_only(kit: &Kit<'_>) -> XResult<()> {
+fn read_only(copy: &Installed<'_>) -> XResult<()> {
+    let kit = &copy.kit;
     let before = kit.installed()?;
     let server = kit.good()?.serve()?;
-    let folder = kit.product.folder();
+    let folder = &kit.folder;
     let may = |change: &[&str]| {
         output(
             Command::new(system_tool("icacls.exe"))
-                .arg(&folder)
+                .arg(folder)
                 .args(change),
         )
         .map(|_| ())

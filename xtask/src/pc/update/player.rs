@@ -15,7 +15,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_COMMA, VK_R
 use crate::conpty::system_tool;
 use crate::pc::desktop::{Control, Desktop, Shown, capture, click, point_at, wait_for};
 use crate::pc::hands::{ask_to_close, write};
-use crate::pc::install::product::Product;
 use crate::pc::keyboard::stroke;
 use crate::pc::live::{all_gone, readable};
 use crate::pc::png;
@@ -35,7 +34,7 @@ const SHELLS: [(&str, &str); 2] = [("cmd.exe", "cmd"), ("powershell.exe", "power
 const ROW_INSET: i32 = 110;
 
 pub struct Player<'a> {
-    product: &'a Product,
+    program: PathBuf,
     desktop: &'a Desktop,
     language: Language,
     root: PathBuf,
@@ -44,13 +43,14 @@ pub struct Player<'a> {
     child: Option<Child>,
     process: u32,
     window: Shown,
+    over: bool,
 }
 
 impl<'a> Player<'a> {
-    /// Opens the installed Rustle on data of its own, told where to look for updates.
+    /// Opens a copy of Rustle on data of its own, told where to look for updates.
     ///
     /// # Arguments
-    /// * `product` - The installed product.
+    /// * `program` - The program.
     /// * `desktop` - The connection to UI Automation.
     /// * `root` - Its data, kept from an earlier run when there is any.
     /// * `pictures` - Where pictures go.
@@ -63,7 +63,7 @@ impl<'a> Player<'a> {
     /// # Errors
     /// Returns an error when its window does not open.
     pub fn open(
-        product: &'a Product,
+        program: &Path,
         desktop: &'a Desktop,
         root: &Path,
         pictures: &Path,
@@ -73,27 +73,27 @@ impl<'a> Player<'a> {
         let settings = root.join(CONFIG_DIR);
         fs::create_dir_all(&settings).map_err(io_context("create the settings folder"))?;
         fs::create_dir_all(pictures).map_err(io_context("create the picture folder"))?;
-        fs::write(
-            settings.join("config.toml"),
-            format!(
+        let settings = settings.join("config.toml");
+        if !settings.exists() {
+            let text = format!(
                 "[general]\nlanguage = \"{}\"\n\n[shell]\ndefault = \"powershell\"\n",
                 code(language)
-            ),
-        )
-        .map_err(io_context("write the settings"))?;
-        let mut child = Command::new(product.program())
+            );
+            fs::write(settings, text).map_err(io_context("write the settings"))?;
+        }
+        let mut child = Command::new(program)
             .env(DATA_ROOT_VARIABLE, root)
             .env(KEYCHAIN_VARIABLE, SECRETS)
             .env(TEST_SHELL_VARIABLE, "1")
             .env(FEED_VARIABLE, feed)
             .spawn()
-            .map_err(io_context("start the installed program"))?;
+            .map_err(io_context("start Rustle"))?;
         let process = child.id();
         let window = open_window(process).inspect_err(|_| {
             let _ = child.kill();
         })?;
         Ok(Self {
-            product,
+            program: program.to_path_buf(),
             desktop,
             language,
             root: root.to_path_buf(),
@@ -102,6 +102,7 @@ impl<'a> Player<'a> {
             child: Some(child),
             process,
             window,
+            over: false,
         })
     }
 
@@ -111,7 +112,7 @@ impl<'a> Player<'a> {
     /// Returns an error when its window does not open.
     pub fn open_again(&mut self) -> XResult<()> {
         let next = Self::open(
-            self.product,
+            &self.program,
             self.desktop,
             &self.root,
             &self.pictures,
@@ -398,11 +399,16 @@ impl<'a> Player<'a> {
     pub fn close(&mut self) -> XResult<()> {
         let started = self.family()?;
         self.ask_to_close();
-        all_gone(&started)
+        all_gone(&started)?;
+        self.over = true;
+        Ok(())
     }
 
     /// Ends the process without asking it, as a power cut would.
     pub fn kill(&mut self) {
+        if std::mem::replace(&mut self.over, true) {
+            return;
+        }
         match &mut self.child {
             Some(child) => {
                 let _ = child.kill();

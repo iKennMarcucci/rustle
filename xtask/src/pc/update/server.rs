@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::util::{XResult, io_context};
 
-const PAUSE: Duration = Duration::from_secs(4);
+pub const PAUSE: Duration = Duration::from_secs(4);
 const PATIENCE: Duration = Duration::from_secs(10);
 const ONLY_MACOS: &str = "99.0.0";
 const LIST: &str = "/releases.json";
