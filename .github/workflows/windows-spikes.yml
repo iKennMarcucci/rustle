@@ -96,6 +96,9 @@ jobs:
               "  $($_.Name)  $($_.Length) bytes  version $($_.VersionInfo.FileVersion)  sha256 $((Get-FileHash $_).Hash.ToLower())"
               "    signature $($signature.Status)  $($signature.SignerCertificate.Subject)"
             }
+            $names = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$folder\conpty.dll"))
+            "  names ConptyCreatePseudoConsole: $($names.Contains('ConptyCreatePseudoConsole'))"
+            "  names ConptyDuplicateHostProcessHandle: $($names.Contains('ConptyDuplicateHostProcessHandle'))"
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -122,6 +125,8 @@ jobs:
           - powershell --shell powershell
           - cmd --part shapes
           - cmd --part prompts
+          - cmd --part ahead
+          - cmd --part answers
           - cmd --part cases
           - sqlite
           - all --count 20
