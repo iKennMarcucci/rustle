@@ -1237,10 +1237,12 @@ impl WindowsPlatformInner {
         if msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN {
             return false;
         }
-        self.paint_starved_windows();
 
-        self.window_from_hwnd(msg.hwnd)
-            .is_some_and(|window| window.handle_keydown_msg(msg.wParam, msg.lParam) == Some(0))
+        let handled = self
+            .window_from_hwnd(msg.hwnd)
+            .is_some_and(|window| window.handle_keydown_msg(msg.wParam, msg.lParam) == Some(0));
+        unsafe { UpdateWindow(msg.hwnd) }.ok().log_err();
+        handled
     }
 
     /// Calls `project` to project to the corresponding callback field, removes it from callbacks, calls `f` with the callback and then puts the callback back.
@@ -1350,20 +1352,6 @@ impl WindowsPlatformInner {
     pub(crate) fn unregister_window(&self, hwnd: HWND) {
         if let Some(windows) = self.raw_window_handles.upgrade() {
             windows.write().retain(|window| window.as_raw() != hwnd);
-        }
-    }
-
-    /// Paints before a key when keys keep the queue from emptying, which `WM_PAINT` waits for.
-    fn paint_starved_windows(&self) {
-        if !self.state.draw_coordinator.is_starved() {
-            return;
-        }
-        let Some(windows) = self.raw_window_handles.upgrade() else {
-            return;
-        };
-        let windows: SmallVec<[HWND; 4]> = windows.read().iter().map(|it| it.as_raw()).collect();
-        for hwnd in windows {
-            unsafe { UpdateWindow(hwnd) }.ok().log_err();
         }
     }
 

@@ -1,9 +1,4 @@
-use std::{
-    cell::Cell,
-    rc::Rc,
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
 
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -50,24 +45,13 @@ pub(crate) struct DrawCoordinator {
     /// nest GPUI draws. Nested draws are wasted work whose output is
     /// immediately redrawn, so we defer them instead.
     drawing: Cell<bool>,
-    last_draw: Cell<Option<Instant>>,
 }
-
-const LONGEST_PAINT_WAIT: Duration = Duration::from_millis(50);
 
 impl DrawCoordinator {
     pub(crate) fn new() -> Self {
         Self {
             drawing: Cell::new(false),
-            last_draw: Cell::new(None),
         }
-    }
-
-    /// Whether no window has drawn for so long that a paint goes ahead of the next key.
-    pub(crate) fn is_starved(&self) -> bool {
-        self.last_draw
-            .get()
-            .is_none_or(|last_draw| last_draw.elapsed() >= LONGEST_PAINT_WAIT)
     }
 
     fn try_begin_draw(&self) -> Option<DrawWindowGuard<'_>> {
@@ -92,7 +76,6 @@ struct DrawWindowGuard<'a> {
 impl Drop for DrawWindowGuard<'_> {
     fn drop(&mut self) {
         self.coordinator.drawing.set(false);
-        self.coordinator.last_draw.set(Some(Instant::now()));
     }
 }
 
