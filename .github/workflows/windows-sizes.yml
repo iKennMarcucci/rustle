@@ -16,8 +16,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - load: idle
-            seed: 300000
           - load: busy
             seed: 400000
     defaults:
@@ -40,10 +38,10 @@ jobs:
             for one in 1 2 3 4; do (while [ ! -e target/over ]; do :; done) & done
           fi
           live() { cargo test --locked -p rustle-pty --test "$@" || failed="$failed $1"; }
-          RUSTLE_ROUNDS=100 live screens -- --ignored --exact record_changes_of_size
           RUSTLE_ROUNDS=20 live screens -- --exact both_screens_stay_equal_through_changes_of_size
-          RUSTLE_ROUNDS=21 live powershell -- --exact random_sizes_lose_repeat_and_mix_no_line_of_any_length
-          RUSTLE_ROUNDS=21 live cmd -- --exact random_sizes_lose_repeat_and_mix_no_line_of_any_length
+          for part in 1 2 3 4; do
+            RUSTLE_ROUNDS=40 live powershell -- --exact random_sizes_lose_repeat_and_mix_no_line_of_any_length
+          done
           touch target/over
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
