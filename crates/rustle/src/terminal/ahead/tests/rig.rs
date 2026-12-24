@@ -272,9 +272,10 @@ impl Rig {
         let (blocks, terminal) = (self.blocks(), self.terminal());
         assert!(
             came,
-            "{what} did not come: {:?} {:?} {blocks:#?}",
+            "{what} did not come: {:?} {:?} {:?} {blocks:#?}",
             terminal.phase(),
             terminal.live_lines(),
+            self.command.buffer().text(),
         );
     }
 
