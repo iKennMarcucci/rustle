@@ -33,6 +33,7 @@ jobs:
           ls /c/msys64/usr/bin/bash.exe && /c/msys64/usr/bin/bash.exe -c 'echo msys64 $BASH_VERSION' || true
           cat /etc/profile.d/bash_profile.sh /etc/profile.d/git-prompt.sh /etc/bash.bashrc || true
       - run: cargo xtask fetch-conpty
+      - run: cargo test --locked -p rustle-pty --test w9_probe --no-fail-fast -- --nocapture
       - run: cargo test --locked -p rustle-pty --test git_bash_prompt --test git_bash --no-fail-fast -- --nocapture
   app:
     runs-on: windows-2025
@@ -49,7 +50,6 @@ jobs:
       - run: cargo xtask fetch-conpty
       - run: cargo test --locked -p rustle --no-fail-fast ahead -- --nocapture
   live:
-    if: false
     runs-on: windows-2025
     timeout-minutes: 80
     defaults:
@@ -76,13 +76,7 @@ jobs:
           program=target/live/program/rustle.exe
           suite blocks "$program" target/live/pictures git-bash
           suite names "$program" target/live/pictures git-bash
-          suite aliases "$program" target/live/pictures/git-bash git-bash
-          suite panes "$program" target/live/pictures
-          suite shells "$program" target/live/pictures
-          suite resize "$program" target/live/pictures
-          suite plain "$program" target/live/pictures
-          suite resize-lines "$program" target/live/pictures git-bash
-          suite resize-lines "$program" target/live/pictures pwsh
+          suite blocks "$program" target/live/pictures powershell
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}

@@ -8,7 +8,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_D, VK_ESCAPE, VK_RETURN, VK_SHIFT,
 };
 
-use super::{Case, LIMIT, PAUSE, Step, Words, blocks, follow, prompt_after, prompt_count, run};
+use super::{
+    Case, LIMIT, PAUSE, Step, Words, blocks, follow, prompt_after, prompt_count, run, vim,
+};
 use crate::pc::desktop::{Desktop, wait_for};
 use crate::pc::hands::write;
 use crate::pc::jobs::holding;
@@ -211,21 +213,26 @@ fn pager(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 /// # Errors
 /// Returns an error when the prompt does not come back.
 fn killed(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
-    let line = "echo above; vim -u NONE -n";
+    let Some(vim) = vim() else {
+        return Err("Git Bash has no vim".to_string());
+    };
+    let note = session.app.root().join("vim.pid");
+    let line = format!(
+        "echo above; vim -u NONE -n -c \"call writefile([getpid()], '{}')\"",
+        note.display()
+    );
     let before = prompt_count(session);
-    write(line)?;
+    write(&line)?;
     stroke(&[VK_RETURN])?;
     let id = wait_for("starting vim", LIMIT, || {
-        let family = session.app.family().ok()?;
-        let vim = family
-            .iter()
-            .find(|process| process.name.eq_ignore_ascii_case("vim.exe"));
-        vim.map(|process| process.id)
+        let text = fs::read_to_string(&note).ok()?;
+        text.ends_with('\n').then(|| text.trim().to_string())
     })?;
-    thread::sleep(PAUSE * 3);
-    start(Command::new("taskkill.exe").args(["/F", "/PID", &id.to_string()]))?;
+    thread::sleep(PAUSE);
+    session.picture("08-vim")?;
+    start(Command::new(vim.with_file_name("kill.exe")).args(["-9", &id]))?;
     prompt_after(session, before, "a prompt after a program was killed")?;
-    steps.push(Step::new(line, None, &["above"]));
+    steps.push(Step::new(&line, Some(137), &["above"]));
     session.picture("08-vim-killed")?;
     follow(session, steps, &[("echo alive", 0, &["alive"])])
 }

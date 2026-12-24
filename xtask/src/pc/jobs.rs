@@ -639,7 +639,10 @@ pub(super) fn holding(folder: &Path, needles: &[&[u8]]) -> XResult<Vec<PathBuf>>
             continue;
         }
         let bytes = fs::read(&path).unwrap_or_else(|error| {
-            println!("job-secret: could not read {}: {error}", path.display());
+            println!(
+                "looking for a secret: could not read {}: {error}",
+                path.display()
+            );
             Vec::new()
         });
         let mut parts = saved(&bytes)?;

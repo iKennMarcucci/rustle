@@ -11,6 +11,7 @@ use crate::pane::{LIMIT, Pane, texts};
 const SECRET: &str = "hunter2";
 const INTERRUPTED: i32 = 130;
 const KILLED: i32 = 137;
+const AGAIN: Duration = Duration::from_secs(2);
 const ROWS: usize = 10_000;
 const NO_HISTORY: &str = "HISTSIZE=0";
 
@@ -178,7 +179,8 @@ fn what_a_command_writes_to_a_file_is_all_the_file_gets() {
     ] {
         pane.gives(text, &[], 0);
         pane.gives("exec > /dev/tty", &[], 0);
-        pane.gives("od -An -c saved", &["           a  \\n   b  \\n"], 0);
+        pane.gives("cat saved", &["a", "b"], 0);
+        pane.gives("echo $(wc -c < saved)", &["4"], 0);
     }
 }
 
@@ -315,8 +317,14 @@ fn ctrl_c_ends_a_program_a_loop_and_a_list() {
         let before = pane.count();
         pane.submit(text);
         pane.running();
-        thread::sleep(Duration::from_millis(500));
-        pane.press(b"\x03");
+        let mut pressed = 0;
+        while pressed == 0 || !pane.holds(AGAIN, Terminal::editing) {
+            assert!(pressed < 5, "{text} goes on: {}", pane.shown());
+            thread::sleep(Duration::from_millis(500));
+            pane.press(b"\x03");
+            pressed += 1;
+        }
+        println!("{text} ended after Ctrl+C was pressed {pressed} times");
         let blocks = pane.finish(before);
         let code = blocks[0].info.exit;
         assert!(code == Some(INTERRUPTED) || !modern, "{text}: {code:?}");

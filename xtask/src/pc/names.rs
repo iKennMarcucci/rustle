@@ -406,11 +406,11 @@ impl<'a> Typist<'a> {
     /// # Errors
     /// Returns an error when the command does not open the file.
     fn shown_by_the_shell(&self) -> XResult<()> {
-        let show = match self.kind {
-            ShellKind::Bash => "cat",
-            _ => "type",
+        let (show, parts) = match self.kind {
+            ShellKind::Bash => ("cat", vec!["06", "22"]),
+            _ => ("type", vec!["06", "-d", "22"]),
         };
-        for part in ["06", "-d", "22"] {
+        for part in parts {
             self.pick(&format!("{show} {part}"), &[VK_TAB])?;
             self.run("> shown.txt")?;
             let shown = self.work.join("shown.txt");
