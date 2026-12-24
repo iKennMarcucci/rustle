@@ -11,7 +11,6 @@ use super::{
 };
 use crate::frozen::{self, FrozenLine};
 use crate::owner::{self, Place, ScreenOwner};
-use crate::terminal::GridSize;
 
 const QUIET_AFTER_QUESTION: Duration = Duration::from_millis(20);
 const QUIET_AFTER_ENTER: Duration = Duration::from_millis(250);
@@ -116,7 +115,7 @@ impl CmdPrompt {
     ///
     /// # Returns
     /// The places of the latest prompt, of the candidate and of the one a hidden line was sent for.
-    fn places(&mut self) -> Vec<&mut Place> {
+    pub(super) fn places(&mut self) -> Vec<&mut Place> {
         [&mut self.candidate, &mut self.owed]
             .into_iter()
             .flatten()
@@ -385,31 +384,6 @@ impl BlockEngine {
             Some(_) if self.submitted.is_some() => owner::line_end(term, self.place(term).row),
             Some(cmd) => usize::from(cmd.blank && owner::first_row_is_clear(term)),
             None => 0,
-        }
-    }
-
-    /// Changes the size and finds the recorded place and the prompts again.
-    ///
-    /// # Arguments
-    /// * `size` - The new size.
-    /// * `term` - The terminal.
-    pub(super) fn resize_cmd<T: EventListener>(&mut self, size: GridSize, term: &mut Term<T>) {
-        if is_alternate(term) {
-            term.resize(size);
-            return;
-        }
-        let rows = term.grid().history_size() + term.screen_lines();
-        let cursor = owner::cursor_place(term);
-        let mut places = self.cmd.as_mut().map_or_else(Vec::new, |cmd| cmd.places());
-        places.push(&mut self.recorded);
-        let anchors: Vec<(usize, usize)> = places
-            .iter()
-            .map(|place| if place.row < rows { **place } else { cursor })
-            .map(|place| owner::anchor(term, place))
-            .collect();
-        term.resize(size);
-        for (place, anchor) in places.into_iter().zip(anchors) {
-            *place = owner::anchored(term, anchor);
         }
     }
 

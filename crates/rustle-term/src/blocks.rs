@@ -13,6 +13,7 @@ use rustle_core::shell::{MarkerKind, ShellMarker};
 
 use crate::frozen::{self, FrozenLine};
 use crate::owner::{self, Place, ScreenOwner};
+use crate::reflow::Reflow;
 use crate::terminal::GridSize;
 
 pub use cmd::CmdEffects;
@@ -487,22 +488,23 @@ impl BlockEngine {
     /// # Arguments
     /// * `size` - The new size.
     /// * `term` - The terminal.
-    pub fn resize<T: EventListener>(&mut self, size: GridSize, term: &mut Term<T>) {
+    /// * `reflow` - How a host's screen follows a new size.
+    pub(crate) fn resize<T: EventListener>(
+        &mut self,
+        size: GridSize,
+        term: &mut Term<T>,
+        reflow: &mut Reflow,
+    ) {
         match self.owner {
             ScreenOwner::Rustle => term.resize(size),
+            ScreenOwner::Host if term.mode().contains(TermMode::ALT_SCREEN) => {
+                reflow.resize(term, size, true, &mut []);
+            }
             ScreenOwner::Host => {
-                if size.screen_lines() > term.screen_lines() || size.columns() > term.columns() {
-                    self.empty_history(term);
-                }
-                if self.cmd.is_some() {
-                    self.resize_cmd(size, term);
-                } else if self.recorded(term) == 0 || term.mode().contains(TermMode::ALT_SCREEN) {
-                    term.resize(size);
-                } else {
-                    let recorded = owner::anchor(term, self.place(term));
-                    term.resize(size);
-                    self.recorded = owner::anchored(term, recorded);
-                }
+                self.empty_history(term);
+                let mut places = self.cmd.as_mut().map_or_else(Vec::new, CmdPrompt::places);
+                places.push(&mut self.recorded);
+                reflow.resize(term, size, true, &mut places);
             }
         }
         self.spill(term);
@@ -518,7 +520,7 @@ impl BlockEngine {
         self.empty_history(term);
     }
 
-    /// Moves the whole history out of the main grid once the shell has loaded, so that a growing window pulls nothing back.
+    /// Moves the whole history out of the main grid once the shell has loaded, because a host keeps none.
     ///
     /// # Arguments
     /// * `term` - The terminal.

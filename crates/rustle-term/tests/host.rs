@@ -274,6 +274,22 @@ fn a_growing_window_pulls_nothing_back_while_a_program_prints() {
 }
 
 #[test]
+fn an_answer_stays_behind_its_question_when_the_window_gets_narrower() {
+    let mut term = started(40, 10);
+    term.submit("ask");
+    let question = "Should this answer go behind the text?";
+    term.feed(format!("{}first\r\n{question}", begin("ask")).as_bytes());
+    term.resize(grid(20, 10));
+    assert_eq!(live(&mut term), ["first", &question[..20], &question[20..]]);
+    term.feed(b"\x1b[3;19Hyes\r\n");
+    term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+    assert_eq!(
+        texts(&term.blocks()[0]),
+        ["first", &format!("{question}yes")]
+    );
+}
+
+#[test]
 fn a_line_cut_by_a_growing_window_is_whole_again_in_its_block() {
     let mut term = started(10, 3);
     term.submit("wide");

@@ -23,6 +23,7 @@ use crate::links::{LinkFinder, LinkKind};
 use crate::markers::{MarkerScanner, Piece, Stop, Watch};
 use crate::owner::{self, ScreenOwner};
 use crate::palette::{ColorResolver, Palette, to_rgb};
+use crate::reflow::Reflow;
 use crate::snapshot::{
     self, CursorShape, CursorSnapshot, LinkMarks, Row, Snapshot, line_to_viewport, viewport_to_line,
 };
@@ -140,6 +141,7 @@ pub struct Terminal {
     scanner: Option<MarkerScanner>,
     markers: Vec<ShellMarker>,
     engine: Option<BlockEngine>,
+    reflow: Reflow,
     replies: Vec<u8>,
     notices: Vec<TerminalEvent>,
     size: GridSize,
@@ -175,6 +177,7 @@ impl Terminal {
             scanner: None,
             markers: Vec::new(),
             engine: None,
+            reflow: Reflow::default(),
             replies: Vec::new(),
             notices: Vec::new(),
             size,
@@ -212,6 +215,24 @@ impl Terminal {
     /// * `bytes` - Bytes read from the PTY.
     /// * `arrived` - The earliest moment they can have been written.
     pub fn feed_since(&mut self, bytes: &[u8], arrived: Instant) {
+        let mut rest = bytes;
+        while let Some((at, redraw)) = self.reflow.redraw_in(rest) {
+            self.parse(&rest[..at], arrived);
+            let end = at + redraw.length();
+            if self.reflow.follow(&mut self.term, &redraw) {
+                self.parse(&rest[at..end], arrived);
+            }
+            rest = &rest[end..];
+        }
+        self.parse(rest, arrived);
+    }
+
+    /// Parses program output and handles the markers in it.
+    ///
+    /// # Arguments
+    /// * `bytes` - Bytes read from the PTY.
+    /// * `arrived` - The earliest moment they can have been written.
+    fn parse(&mut self, bytes: &[u8], arrived: Instant) {
         self.expire_sync();
         let Self {
             carry,
@@ -884,7 +905,10 @@ impl Terminal {
         if size != self.size {
             self.size = size;
             match self.engine.as_mut() {
-                Some(engine) => engine.resize(size, &mut self.term),
+                Some(engine) => engine.resize(size, &mut self.term, &mut self.reflow),
+                None if self.owner == ScreenOwner::Host => {
+                    self.reflow.resize(&mut self.term, size, false, &mut []);
+                }
                 None => self.term.resize(size),
             }
             self.dirty = true;
