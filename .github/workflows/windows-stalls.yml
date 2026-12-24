@@ -13,11 +13,57 @@ permissions:
   contents: read
   actions: read
 
+env:
+  CARGO_TERM_COLOR: always
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  PROGRAMS_RUN: ""
+  ROUNDS: "12"
+
 jobs:
-  compare:
-    name: Before and after the join, machine ${{ matrix.machine }}
+  build:
+    name: Build the program with symbols and the watchdog
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: none
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build or fetch the program
+        run: |
+          mkdir -p stalls/programs
+          if [ -n "$PROGRAMS_RUN" ]; then
+            gh run download "$PROGRAMS_RUN" -n stalls-programs -D fetched
+            cp -r fetched/programs stalls/
+            cargo build --locked -p xtask
+          else
+            cargo build --release --locked -p rustle -p rustle-helper
+            cargo xtask package-windows
+            cp -r dist/rustle-windows stalls/programs/after
+            cp target/release/rustle.pdb stalls/programs/after/
+          fi
+          cp target/debug/xtask.exe stalls/
+          sha256sum stalls/programs/*/rustle.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: stalls-programs
+          path: stalls
+          retention-days: 3
+
+  watch:
+    name: Hold a key with output, machine ${{ matrix.machine }}
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -25,43 +71,17 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
-      - name: Fetch both programs
-        run: |
-          gh run download 51548067011 -n rustle-windows-frames -D before
-          gh run download 51554913012 -n rustle-windows-frames -D after
-          mkdir programs
-          cp -r before/dist/frames/patched programs/before
-          cp -r after/dist/frames/patched programs/after
-          sha256sum programs/*/rustle.exe
+      - name: Fetch the programs
+        run: gh run download "$GITHUB_RUN_ID" -n stalls-programs -D .
       - name: Hold a key with output, in turns
         run: |
-          cat > sleeper.py <<'PY'
-          import time
-          last = time.time()
-          with open("sleeper.txt", "w", buffering=1) as notes:
-              while True:
-                  time.sleep(0.005)
-                  now = time.time()
-                  if now - last > 0.05:
-                      notes.write(f"{last:.3f} {1000 * (now - last):.0f}\n")
-                  last = now
-          PY
-          python sleeper.py & sleeper=$!
-          for turn in 1 2; do
-            date +%s.%N
-            after/target/debug/xtask.exe pc held "traces/$turn" programs/before/rustle.exe programs/after/rustle.exe || true
-          done
-          kill $sleeper
-          cat sleeper.txt
+          mkdir traces
+          ls programs/*
+          ./xtask.exe pc stalls traces "$ROUNDS" programs/*/rustle.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
           name: stalls-${{ matrix.machine }}
-          path: |
-            traces/**/*.txt
-            sleeper.txt
+          path: traces/**/*.txt
           retention-days: 7

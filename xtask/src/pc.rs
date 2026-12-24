@@ -27,6 +27,7 @@ mod shells;
 mod sight;
 mod ssh;
 mod typing;
+mod watch;
 
 use std::path::Path;
 use std::process::Command;
@@ -82,6 +83,7 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["frames" | "held", _, programs @ ..] => {
             PATIENCE * (frames::ROUNDS * programs.len()) as u32
         }
+        ["stalls", ..] => PATIENCE * 20,
         _ => PATIENCE,
     };
     thread::spawn(move || give_up(patience));
@@ -97,6 +99,9 @@ pub fn run(args: &[String]) -> XResult<()> {
         }
         ["held", folder, programs @ ..] if !programs.is_empty() => {
             frames::check_held(Path::new(folder), programs)
+        }
+        ["stalls", folder, rounds, programs @ ..] if !programs.is_empty() => {
+            frames::check_stalls(Path::new(folder), rounds.parse().unwrap_or(1), programs)
         }
         ["awake", program, folder] => awake::check(Path::new(program), Path::new(folder)),
         ["load", notes, seconds, manner] => load::run(Path::new(notes), seconds, manner),

@@ -17,6 +17,7 @@ use super::load::{DONE, KEY, LOUD, QUIET, READY, SIZE};
 use super::measure;
 use super::meter::{Clock, Effort, colours, drawn_area, hold, set_size, tap};
 use super::sight::{Look, Sight};
+use super::watch::Watch;
 use crate::measure::write_step_summary;
 use crate::util::{XResult, io_context};
 
@@ -124,6 +125,37 @@ pub fn check_held(folder: &Path, programs: &[&str]) -> XResult<()> {
         Ok(figures)
     })?;
     complete(missing)
+}
+
+/// Holds a key with output again and again, each time in a new copy, and samples every silence.
+///
+/// # Arguments
+/// * `folder` - Where the traces and the samples go.
+/// * `rounds` - How often.
+/// * `programs` - Copies of Rustle, in turns.
+///
+/// # Errors
+/// Returns an error when Rustle does not do what it is asked.
+pub fn check_stalls(folder: &Path, rounds: usize, programs: &[&str]) -> XResult<()> {
+    let desktop = Desktop::connect()?;
+    for round in 1..=rounds {
+        for program in programs {
+            let program = Path::new(program);
+            let title = format!("{} {round:02}", name_of(program));
+            let bench = Bench::open(program, SHELL, &desktop, folder)?;
+            let trace = bench.session.app.root().join("frames.txt");
+            let notes = folder.join(format!("{title} samples.txt"));
+            let watch = Watch::on(bench.session.window, program, &trace, bench.clock, notes)?;
+            let figures = bench.held_with_output();
+            watch.end()?;
+            bench.keep_trace(&title)?;
+            for figure in figures? {
+                println!("{title}: {}: {}", figure.name, figure.text());
+            }
+            bench.session.close()?;
+        }
+    }
+    Ok(())
 }
 
 /// Turns figures that are missing into an error.
