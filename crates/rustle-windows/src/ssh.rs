@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
+use rustle_remote::{AGENT_VARIABLE, agent_pipe};
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, LocalFree};
 use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
@@ -19,13 +20,12 @@ use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 
 use crate::dirs::{Folder, known_folder};
+use crate::environment::fresh_environment;
 use crate::identity::{own_user, sid_text};
 use crate::text::wide;
 
 const SSH: &str = r"OpenSSH\ssh.exe";
 const AGENT: &str = r"\\.\pipe\openssh-ssh-agent";
-const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
-const PIPES: &str = r"\\.\pipe\";
 const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 const WRITING: u32 = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES;
 const LONGEST_NAME: usize = 256;
@@ -63,11 +63,26 @@ pub fn ssh_program() -> Option<PathBuf> {
 /// # Returns
 /// False while the agent's service is off, as Windows leaves it.
 pub fn agent_is_running() -> bool {
-    let pipe = std::env::var(AGENT_VARIABLE)
-        .ok()
-        .filter(|address| address.starts_with(PIPES))
-        .unwrap_or_else(|| AGENT.to_string());
-    pipe_exists(&pipe)
+    let address = fresh_environment()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(AGENT_VARIABLE));
+    agent_answers(address.as_ref().map(|(_, address)| address.as_str()))
+}
+
+/// Tells whether the agent at an address answers, or the one of Windows when it names no pipe.
+///
+/// # Arguments
+/// * `address` - What the user set for ssh, if anything.
+///
+/// # Returns
+/// False when nobody serves its pipe.
+fn agent_answers(address: Option<&str>) -> bool {
+    pipe_exists(
+        &address
+            .and_then(agent_pipe)
+            .unwrap_or_else(|| AGENT.to_string()),
+    )
 }
 
 /// Names the accounts that keep ssh from trusting a file.
@@ -249,17 +264,21 @@ mod tests {
     }
 
     #[test]
-    fn a_pipe_is_there_only_while_a_program_serves_it() {
+    fn an_agent_answers_only_while_a_program_serves_its_pipe() {
         let name = format!(r"\\.\pipe\rustle-agent-{}", std::process::id());
-        assert!(!pipe_exists(&name));
+        let slashed = name.replace('\\', "/");
+        assert!(!agent_answers(Some(&name)) && !agent_answers(Some(&slashed)));
         let kind = PIPE_ACCESS_DUPLEX;
         let pipe = owned(unsafe {
             CreateNamedPipeW(wide(&name).as_ptr(), kind, 0, 1, 0, 0, 0, ptr::null())
         })
         .unwrap();
-        assert!(pipe_exists(&name));
+        assert!(agent_answers(Some(&name)) && agent_answers(Some(&slashed)));
         drop(pipe);
-        assert!(!pipe_exists(&name));
+        assert!(!agent_answers(Some(&name)) && !agent_answers(Some(&slashed)));
+        for other in [None, Some("/tmp/ssh-x/agent.1")] {
+            assert_eq!(agent_answers(other), pipe_exists(AGENT));
+        }
     }
 
     #[test]

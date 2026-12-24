@@ -4,7 +4,7 @@ use crate::model::{Auth, Host, Problem, address_problem};
 
 const PROXY_SHELL: &str = "/bin/sh";
 const PROXY_TARGET: &str = "[%h]:%p";
-const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
+pub const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const PIPES: &str = r"\\.\pipe\";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,6 +224,20 @@ pub fn quote(platform: Platform, text: &str) -> String {
     }
 }
 
+/// Reads an agent's address as the ssh of Windows does, which only talks to agents on a pipe of this PC.
+///
+/// # Arguments
+/// * `address` - The value of `SSH_AUTH_SOCK`.
+///
+/// # Returns
+/// The pipe's name with backslashes, or `None` for any other address, as the ones of Git Bash.
+pub fn agent_pipe(address: &str) -> Option<String> {
+    let pipe = address.replace('/', "\\");
+    pipe.get(..PIPES.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(PIPES))
+        .then_some(pipe)
+}
+
 /// Tells whether ssh should inherit a variable: on Windows an agent of Git Bash is of no use to it.
 ///
 /// # Arguments
@@ -236,7 +250,7 @@ pub fn quote(platform: Platform, text: &str) -> String {
 pub fn reaches_ssh(platform: Platform, name: &str, value: &str) -> bool {
     platform != Platform::Windows
         || !name.eq_ignore_ascii_case(AGENT_VARIABLE)
-        || value.replace('/', "\\").starts_with(PIPES)
+        || agent_pipe(value).is_some()
 }
 
 /// Escapes `%` so ssh's token expansion gives the text back.
@@ -513,6 +527,26 @@ mod tests {
         }
         assert!(!reaches_ssh(Platform::Windows, "ssh_auth_sock", "/tmp/a"));
         assert!(reaches_ssh(Platform::Windows, "Path", "/tmp/a"));
+    }
+
+    #[test]
+    fn the_pipe_of_an_agent_is_named_the_same_however_it_was_written() {
+        for address in [r"\\.\pipe\other", "//./pipe/other", r"\\./pipe\other"] {
+            assert_eq!(agent_pipe(address).as_deref(), Some(r"\\.\pipe\other"));
+        }
+        assert_eq!(
+            agent_pipe(r"\\.\PIPE\other").as_deref(),
+            Some(r"\\.\PIPE\other")
+        );
+        for address in [
+            "",
+            "/tmp/ssh-x/agent.1",
+            r"\\far\pipe\other",
+            r"C:\pipe",
+            "ñ",
+        ] {
+            assert_eq!(agent_pipe(address), None, "{address}");
+        }
     }
 
     #[test]
