@@ -71,6 +71,8 @@ struct Menu {
     completion: Completion,
     selected: usize,
     first: usize,
+    explicit: bool,
+    chosen: bool,
     text: String,
     cursor: usize,
 }
@@ -478,7 +480,7 @@ impl CommandLine {
         self.generation += 1;
     }
 
-    /// Computes suggestions for the word at the caret and opens the menu when they add something.
+    /// Computes suggestions for the word at the caret and opens the menu when they add something, or refreshes it as it was asked for and picked from.
     ///
     /// # Arguments
     /// * `cwd` - The shell's folder.
@@ -488,6 +490,9 @@ impl CommandLine {
     /// # Returns
     /// The generators whose output is missing or old in this folder, to run off the main thread.
     pub fn suggest(&mut self, cwd: &Path, home: &Path, explicit: bool) -> Vec<Vec<String>> {
+        let answered = self.has_answered();
+        let chosen = self.chosen();
+        let explicit = explicit || (self.is_as_suggested() && self.follows_tab());
         self.menu = None;
         self.waiting = None;
         self.dismissed = false;
@@ -539,19 +544,54 @@ impl CommandLine {
         if completion.items.is_empty() || !(explicit || worth_showing(&completion, text)) {
             return stale;
         }
-        if explicit && !late && completion.items.len() == 1 {
+        if explicit && !late && !answered && completion.items.len() == 1 {
             self.apply(&completion, 0);
             return self.suggest(cwd, home, false);
         }
         let text = text.to_string();
+        let items = &completion.items;
+        let found = chosen.and_then(|(insert, row)| {
+            let place = items.iter().position(|item| item.insert == insert)?;
+            Some((place, place.saturating_sub(row)))
+        });
+        let (selected, first) = found.unwrap_or_default();
         self.menu = Some(Menu {
             completion,
-            selected: 0,
-            first: 0,
+            selected,
+            first,
+            explicit,
+            chosen: found.is_some(),
             text,
             cursor,
         });
         stale
+    }
+
+    /// Tells whether the last suggestions were asked for with Tab and are open or still to come.
+    ///
+    /// # Returns
+    /// True when Tab was the last key.
+    fn follows_tab(&self) -> bool {
+        self.waiting == Some(true) || self.live_menu().is_some_and(|menu| menu.explicit)
+    }
+
+    /// Tells whether the open menu is an answer to Tab that only another listing changes.
+    ///
+    /// # Returns
+    /// False without a menu, and for a lone item that Tab takes once its folder was read.
+    fn has_answered(&self) -> bool {
+        self.live_menu()
+            .is_some_and(|menu| menu.chosen || menu.completion.items.len() > 1)
+    }
+
+    /// Tells which item of the open menu was picked with the arrows.
+    ///
+    /// # Returns
+    /// What it inserts and its row on the screen, or `None` when nobody picked one.
+    fn chosen(&self) -> Option<(String, usize)> {
+        let menu = self.live_menu().filter(|menu| menu.chosen)?;
+        let item = menu.completion.items.get(menu.selected)?;
+        Some((item.insert.clone(), menu.selected - menu.first))
     }
 
     /// Keeps a generator's output for the folder it ran in.
@@ -581,10 +621,13 @@ impl CommandLine {
     /// * `changed` - Whether it holds something else than before.
     ///
     /// # Returns
-    /// How the suggestions waiting for it were asked for, `None` when nothing waits for it or the text is another one.
+    /// How the suggestions waiting for it were asked for; `None` when nothing waits for it, the text is another one or the menu already shows what it holds.
     pub fn folder_arrived(&mut self, changed: bool) -> Option<bool> {
         self.generation += u64::from(changed);
-        let explicit = self.waiting.take_if(|explicit| changed || *explicit)?;
+        let answered = self.has_answered();
+        let explicit = self
+            .waiting
+            .take_if(|explicit| changed || (*explicit && !answered))?;
         self.arrived = self.is_as_suggested();
         self.arrived.then_some(explicit)
     }
@@ -660,6 +703,7 @@ impl CommandLine {
         };
         let total = menu.completion.items.len().max(1);
         let rows = rows.max(1);
+        menu.chosen = true;
         menu.selected = if forward {
             (menu.selected + 1) % total
         } else {
@@ -1592,6 +1636,63 @@ mod tests {
             "the text is another one"
         );
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn what_arrives_late_keeps_the_picked_item_and_the_answer_to_tab() {
+        let folder = std::env::temp_dir().join(format!("rustle-picked-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        for name in ["b.txt", "c.txt", "d.txt"] {
+            fs::write(folder.join(name), "").unwrap();
+        }
+        let mut command = line(ShellKind::Zsh, "cat ");
+        let mut arrivals = command.read_folders_aside();
+        let mut next =
+            || futures::executor::block_on(futures::StreamExt::next(&mut arrivals)).unwrap();
+        command.suggest(&folder, &folder, false);
+        assert!(next());
+        assert!(!command.menu_open(), "a bare file list waits for Tab");
+        command.waiting = Some(true);
+        command.suggest(&folder, &folder, false);
+        assert!(command.menu_open(), "other news leave Tab its answer");
+        command.suggest(&folder, &folder, false);
+        assert!(command.menu_open(), "and do not take it back");
+        let picked = |command: &CommandLine| {
+            let view = command.menu_view(2).unwrap();
+            let row = view.selected - view.first;
+            (view.items[row].label.clone(), row, view.total)
+        };
+        for _ in 0..2 {
+            command.select_completion(true, 2);
+        }
+        assert_eq!(picked(&command), ("d.txt".to_string(), 1, 3));
+        command.waiting = Some(true);
+        assert_eq!(command.folder_arrived(false), None, "nothing new to show");
+        assert_eq!(picked(&command), ("d.txt".to_string(), 1, 3));
+        fs::write(folder.join("a.txt"), "").unwrap();
+        fs::remove_file(folder.join("b.txt")).unwrap();
+        fs::write(folder.join("c1.txt"), "").unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        command.files.begin(Ask::Typing);
+        command.files.look(&folder);
+        assert!(next());
+        assert_eq!(command.folder_arrived(true), Some(true));
+        command.suggest(&folder, &folder, true);
+        assert_eq!(picked(&command), ("d.txt".to_string(), 1, 4));
+        for name in ["a.txt", "c.txt", "c1.txt"] {
+            fs::remove_file(folder.join(name)).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        command.files.begin(Ask::Typing);
+        command.files.look(&folder);
+        assert!(next());
+        command.waiting = Some(true);
+        assert_eq!(command.folder_arrived(true), Some(true));
+        command.suggest(&folder, &folder, true);
+        assert_eq!(command.buffer().text(), "cat ", "Tab was answered before");
+        assert!(command.accept_completion(None));
+        assert_eq!(command.buffer().text(), "cat d.txt ");
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
