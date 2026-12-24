@@ -42,6 +42,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     copy(&session)?;
     interrupt(&session)?;
     second_copy(&session, program)?;
+    grow(&session)?;
     let ended = session.close()?;
     println!("panes: closing the window ended {ended} programs");
     Ok(())
@@ -239,6 +240,37 @@ fn interrupt(session: &Session<'_>) -> XResult<()> {
     } else {
         Err("Ctrl+C did not interrupt".to_string())
     }
+}
+
+/// Types in PowerShell after its window grows and shrinks, when its line editor places the cursor by itself.
+///
+/// # Arguments
+/// * `session` - The run.
+///
+/// # Errors
+/// Returns an error when a command does not run.
+fn grow(session: &Session<'_>) -> XResult<()> {
+    session.press(label(Text::NewSessionOptions))?;
+    session.press("Windows PowerShell")?;
+    session.enter("1..60")?;
+    session.picture("grow-before")?;
+    for (step, button) in [Text::MaximizeWindow, Text::RestoreWindow]
+        .into_iter()
+        .enumerate()
+    {
+        session.press(label(button))?;
+        let proof = session.app.root().join(format!("grown-{step}.txt"));
+        let line = format!(
+            "\"typed after resizing, step {step}\" | Tee-Object '{}'",
+            proof.display()
+        );
+        session.prove(&line, &proof, LIMIT)?;
+        write("unfinished line")?;
+        session.picture(&format!("grow-{step}"))?;
+        strike(&[VK_ESCAPE])?;
+    }
+    println!("panes: PowerShell typed after the window grew and shrank, see the pictures");
+    Ok(())
 }
 
 /// Starts Rustle again while its window is minimised.
