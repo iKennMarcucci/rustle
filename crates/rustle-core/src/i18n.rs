@@ -92,6 +92,9 @@ pub enum Text {
     NewSession,
     NewIncognitoSession,
     HistoryUnavailable,
+    OtherCopyUnreachable,
+    PurgeWhileOpen,
+    ForeignConsole,
     NewJob,
     NewHost,
     NewAlias,
@@ -439,6 +442,8 @@ pub enum Text {
     SectionData,
     LanguageDescription,
     ClickSoundDescription,
+    DefaultShell,
+    DefaultShellDescription,
     AppearanceMode,
     AppearanceModeDescription,
     SettingsFolder,
@@ -794,6 +799,13 @@ fn english(key: Text) -> &'static str {
         Text::NewSession => "New session",
         Text::NewIncognitoSession => "New Incognito Session",
         Text::HistoryUnavailable => "Session history is unavailable, so sessions won't be saved",
+        Text::OtherCopyUnreachable => {
+            "Rustle is already open, but this copy cannot reach it. It may be running as administrator. Close it and try again."
+        }
+        Text::PurgeWhileOpen => "Rustle is open. Close it and run this again; nothing was removed.",
+        Text::ForeignConsole => {
+            "The console program that comes with Rustle is missing or was blocked, so Windows' own is used. Text may look wrong after resizing"
+        }
         Text::NewJob => "New job",
         Text::NewHost => "New host",
         Text::NewAlias => "New alias",
@@ -1165,6 +1177,10 @@ fn english(key: Text) -> &'static str {
         Text::ClickSoundDescription => {
             "A soft click on buttons, tabs and lists; silent while macOS sound effects are off"
         }
+        Text::DefaultShell => "Default shell",
+        Text::DefaultShellDescription => {
+            "New sessions open with it. The arrow beside + opens the others"
+        }
         Text::AppearanceMode => "Mode",
         Text::AppearanceModeDescription => "System follows macOS; Dark and Light stay as chosen",
         Text::SettingsFolder => "Settings Folder",
@@ -1402,6 +1418,13 @@ fn spanish(key: Text) -> &'static str {
         Text::NewIncognitoSession => "Nueva sesión incógnito",
         Text::HistoryUnavailable => {
             "El historial de sesiones no está disponible, así que las sesiones no se guardarán"
+        }
+        Text::OtherCopyUnreachable => {
+            "Rustle ya está abierto, pero esta copia no puede comunicarse con él. Puede que se ejecute como administrador. Ciérralo y vuelve a intentarlo."
+        }
+        Text::PurgeWhileOpen => "Rustle está abierto. Ciérralo y repite; no se ha borrado nada.",
+        Text::ForeignConsole => {
+            "El programa de consola que trae Rustle falta o fue bloqueado, así que se usa el de Windows. El texto puede verse mal al cambiar el tamaño"
         }
         Text::NewJob => "Nueva tarea",
         Text::NewHost => "Nuevo host",
@@ -1775,6 +1798,10 @@ fn spanish(key: Text) -> &'static str {
         Text::LanguageDescription => "El idioma de las ventanas y los menús de Rustle",
         Text::ClickSoundDescription => {
             "Un clic suave en botones, pestañas y listas; calla mientras los efectos de sonido de macOS estén desactivados"
+        }
+        Text::DefaultShell => "Shell predeterminado",
+        Text::DefaultShellDescription => {
+            "Las sesiones nuevas se abren con él. La flecha junto a + abre los demás"
         }
         Text::AppearanceMode => "Modo",
         Text::AppearanceModeDescription => {

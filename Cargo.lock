@@ -3934,6 +3934,7 @@ dependencies = [
 name = "rustle"
 version = "0.0.0"
 dependencies = [
+ "embed-resource",
  "futures",
  "gpui",
  "gpui_platform",

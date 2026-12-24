@@ -96,6 +96,11 @@ pub struct GeneralSettings {
     pub click_sound: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ShellSettings {
+    pub default: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppearanceSettings {
     pub mode: ThemeMode,
@@ -154,6 +159,7 @@ pub struct UpdateSettings {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub general: GeneralSettings,
+    pub shell: ShellSettings,
     pub appearance: AppearanceSettings,
     pub font: FontSettings,
     pub cursor: CursorSettings,
@@ -169,6 +175,7 @@ impl Default for Settings {
                 language: LanguagePreference::System,
                 click_sound: true,
             },
+            shell: ShellSettings::default(),
             appearance: AppearanceSettings {
                 mode: ThemeMode::System,
                 dark_theme: DARK_THEME.into(),
@@ -212,6 +219,7 @@ impl Default for Settings {
 pub enum SettingKey {
     Language,
     ClickSound,
+    DefaultShell,
     Mode,
     DarkTheme,
     LightTheme,
@@ -236,9 +244,10 @@ pub enum SettingKey {
 }
 
 impl SettingKey {
-    pub const ALL: [SettingKey; 23] = [
+    pub const ALL: [SettingKey; 24] = [
         SettingKey::Language,
         SettingKey::ClickSound,
+        SettingKey::DefaultShell,
         SettingKey::Mode,
         SettingKey::DarkTheme,
         SettingKey::LightTheme,
@@ -269,6 +278,7 @@ impl SettingKey {
     pub fn table(self) -> &'static [&'static str] {
         match self {
             SettingKey::Language | SettingKey::ClickSound => &["general"],
+            SettingKey::DefaultShell => &["shell"],
             SettingKey::Mode
             | SettingKey::DarkTheme
             | SettingKey::LightTheme
@@ -300,6 +310,7 @@ impl SettingKey {
         match self {
             SettingKey::Language => "language",
             SettingKey::ClickSound => "click_sound",
+            SettingKey::DefaultShell => "default",
             SettingKey::Mode => "mode",
             SettingKey::DarkTheme => "dark_theme",
             SettingKey::LightTheme => "light_theme",
@@ -414,6 +425,7 @@ pub struct SettingProblem {
 pub enum SettingChange {
     Language(LanguagePreference),
     ClickSound(bool),
+    DefaultShell(String),
     Mode(ThemeMode),
     DarkTheme(String),
     LightTheme(String),
@@ -446,6 +458,7 @@ impl SettingChange {
         match self {
             SettingChange::Language(_) => SettingKey::Language,
             SettingChange::ClickSound(_) => SettingKey::ClickSound,
+            SettingChange::DefaultShell(_) => SettingKey::DefaultShell,
             SettingChange::Mode(_) => SettingKey::Mode,
             SettingChange::DarkTheme(_) => SettingKey::DarkTheme,
             SettingChange::LightTheme(_) => SettingKey::LightTheme,
@@ -483,7 +496,8 @@ impl SettingChange {
             SettingChange::TerminalCursor(style) | SettingChange::EditorCursor(style) => {
                 SettingValue::Text(style.id().into())
             }
-            SettingChange::DarkTheme(text)
+            SettingChange::DefaultShell(text)
+            | SettingChange::DarkTheme(text)
             | SettingChange::LightTheme(text)
             | SettingChange::FontFamily(text) => SettingValue::Text(text.clone()),
             SettingChange::UpdateChannel(channel) => SettingValue::Text(channel.id().into()),
@@ -543,6 +557,9 @@ impl SettingChange {
                 } else {
                     Self::EditorCursor(style)
                 }
+            }
+            SettingKey::DefaultShell => {
+                Self::DefaultShell(expect_text(value).map_err(problem)?.into())
             }
             SettingKey::DarkTheme => Self::DarkTheme(expect_text(value).map_err(problem)?.into()),
             SettingKey::LightTheme => Self::LightTheme(expect_text(value).map_err(problem)?.into()),
@@ -619,6 +636,7 @@ impl Settings {
         match change {
             SettingChange::Language(value) => self.general.language = value,
             SettingChange::ClickSound(value) => self.general.click_sound = value,
+            SettingChange::DefaultShell(value) => self.shell.default = value,
             SettingChange::Mode(value) => self.appearance.mode = value,
             SettingChange::DarkTheme(value) => self.appearance.dark_theme = value,
             SettingChange::LightTheme(value) => self.appearance.light_theme = value,
@@ -654,6 +672,7 @@ impl Settings {
         match key {
             SettingKey::Language => SettingChange::Language(self.general.language),
             SettingKey::ClickSound => SettingChange::ClickSound(self.general.click_sound),
+            SettingKey::DefaultShell => SettingChange::DefaultShell(self.shell.default.clone()),
             SettingKey::Mode => SettingChange::Mode(self.appearance.mode),
             SettingKey::DarkTheme => SettingChange::DarkTheme(self.appearance.dark_theme.clone()),
             SettingKey::LightTheme => {

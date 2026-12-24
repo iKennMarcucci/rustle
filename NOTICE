@@ -20,6 +20,11 @@ JetBrains Mono
   Licensed under the SIL Open Font License, Version 1.1.
   https://github.com/JetBrains/JetBrainsMono
 
+ConPTY and OpenConsole (Windows only, shipped unchanged)
+  Copyright (c) Microsoft Corporation.
+  Licensed under the MIT License.
+  https://github.com/microsoft/terminal
+
 Fig autocomplete specs (converted data)
   Copyright (c) 2021 Hercules Labs Inc. (Fig).
   Licensed under the MIT License.

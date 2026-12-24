@@ -16,7 +16,7 @@ use std::path::Path;
 
 use rustle_core::shell::NONCE_VARIABLE;
 
-pub use catalog::ShellProfile;
+pub use catalog::{ShellCatalog, ShellProfile};
 pub use cmd::CMD_BUILTINS;
 pub use commands::{CommandIndex, PathScanner};
 pub use history::{history_tail, parse_history};

@@ -5,14 +5,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use rustle_core::platform::Platform;
 use rustle_editor::complete::{MAKE_TARGETS, SSH_HOSTS};
 use rustle_pty::{Capture, capture};
+
+use crate::platform::PLATFORM;
 
 const FRESH: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_OUTPUT: usize = 256 * 1024;
 const MAX_ENTRIES: usize = 64;
 const MAKEFILES: [&str; 3] = ["GNUmakefile", "makefile", "Makefile"];
+const WINDOWS_PROGRAMS: [&str; 1] = ["git"];
 const SAFE_ENV: [(&str, &str); 7] = [
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_TERMINAL_PROMPT", "0"),
@@ -93,6 +97,21 @@ impl Outputs {
     }
 }
 
+/// Tells whether a generator may start a program without being asked.
+///
+/// # Arguments
+/// * `platform` - The system.
+/// * `script` - Its command line.
+///
+/// # Returns
+/// True on macOS; on Windows only for `git`, because a name such as `bash` may start Linux there.
+fn may_run(platform: Platform, script: &[String]) -> bool {
+    platform == Platform::MacOs
+        || script
+            .first()
+            .is_some_and(|name| WINDOWS_PROGRAMS.contains(&name.as_str()))
+}
+
 /// Runs a generator in a folder, reading files directly for the generators Rustle provides itself.
 ///
 /// # Arguments
@@ -109,6 +128,7 @@ pub fn run(script: &[String], cwd: &Path, home: &Path, path: Option<&str>) -> Ar
         [name] if name == MAKE_TARGETS => MAKEFILES
             .iter()
             .find_map(|file| read_capped(&cwd.join(file))),
+        _ if !may_run(PLATFORM, script) => None,
         _ => {
             let mut env: Vec<(String, String)> = SAFE_ENV
                 .iter()
@@ -155,6 +175,22 @@ mod tests {
 
     fn script(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| word.to_string()).collect()
+    }
+
+    #[test]
+    fn only_git_runs_by_itself_on_windows() {
+        for (words, windows) in [
+            (&["git", "branch"][..], true),
+            (&["bash", "-c", "ls"], false),
+            (&["sh"], false),
+            (&["wsl"], false),
+            (&["npm", "run"], false),
+            (&[r"C:\tools\git.exe"], false),
+            (&[], false),
+        ] {
+            assert_eq!(may_run(Platform::Windows, &script(words)), windows);
+            assert!(may_run(Platform::MacOs, &script(words)));
+        }
     }
 
     #[test]
