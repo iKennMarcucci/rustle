@@ -1,0 +1,78 @@
+name: Windows names
+
+on:
+  push:
+    branches: [feature/windows-completion]
+
+concurrency:
+  group: windows-names-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: false
+      - run: cargo xtask fetch-conpty
+      - name: Test the crates that know names and folders
+        run: cargo test --locked --no-fail-fast -p rustle-editor -p rustle-shell -p rustle-windows -p rustle-pty
+      - name: Test the program's own part
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p rustle -- terminal:: --nocapture
+
+  windows-package:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTLE_BUILD_VERSION: 0.6.0-dev.${{ github.run_number }}
+      CARGO_PROFILE_RELEASE_STRIP: none
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: false
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+      - run: cargo xtask package-windows
+      - name: Complete names in the unpacked zip
+        timeout-minutes: 30
+        run: |
+          mkdir -p target/live/program
+          powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/live/program"
+          suite() { echo "== $1 $4 $(date +%T)"; target/debug/xtask.exe pc "$@" || failed="$failed $1"; }
+          program=target/live/program/rustle.exe
+          suite names "$program" target/live/pictures pwsh
+          suite names "$program" target/live/pictures powershell
+          suite names "$program" target/live/pictures cmd
+          suite names-long "$program" target/live/pictures
+          date +%T
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: names-pictures
+          path: target/live/pictures
+          retention-days: 3
