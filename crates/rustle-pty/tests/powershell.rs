@@ -6,6 +6,8 @@ mod console_host;
 #[path = "support/pane.rs"]
 #[allow(dead_code)]
 mod pane;
+#[path = "support/random.rs"]
+mod random;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -13,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pane::{Edition, LIMIT, Pane, Start, describe, quoted, texts};
+use random::{Random, rounds};
 use rustle_shell::{ShellMetadata, list_commands};
 use rustle_term::{Block, BlockKind, Phase};
 
@@ -21,6 +24,7 @@ const NO_READLINE: &str = "Remove-Module PSReadLine";
 const ESCAPE: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 const INTERRUPTED: i32 = -1_073_741_510;
 const SUBMISSIONS: usize = 60;
+const SIZES: u64 = 24;
 
 fn both(check: impl Fn(Edition) + Sync) {
     thread::scope(|scope| {
@@ -549,6 +553,33 @@ fn resizes_while_a_command_prints_lose_and_repeat_no_line() {
         let wanted: Vec<String> = (1..=400).map(|number| format!("line {number}")).collect();
         assert_eq!(texts(&blocks[0]), wanted, "{edition:?}");
         pane.gives("'after'", &["after"], 0);
+    });
+}
+
+#[test]
+fn random_sizes_lose_repeat_and_mix_no_line_of_any_length() {
+    both(|edition| {
+        let pane = Start::new(edition).open();
+        let mut random = Random::new(edition as u64 + 1);
+        let long = |line: usize| format!("line {line} {}", "- ".repeat(line * 7 % 60));
+        for round in 0..rounds() {
+            let before = pane.count();
+            pane.submit("1..300 | ForEach-Object { \"line $_ $('- ' * ($_ * 7 % 60))\"; Start-Sleep -Milliseconds 2 }");
+            pane.running();
+            for _ in 0..SIZES {
+                thread::sleep(Duration::from_millis(random.below(50)));
+                pane.resize((random.between(20..=160), random.between(4..=50)));
+            }
+            let blocks = pane.finish(before);
+            let wanted: Vec<String> = (1..=300)
+                .map(|line| long(line).trim_end().to_string())
+                .collect();
+            let shown: Vec<&str> = texts(&blocks[0]).into_iter().map(str::trim_end).collect();
+            assert_eq!(shown, wanted, "{edition:?} {round}");
+            assert_eq!(blocks.len(), 1, "{edition:?} {round}");
+            pane.resize((random.between(20..=160), random.between(4..=50)));
+            pane.gives("'after'", &["after"], 0);
+        }
     });
 }
 

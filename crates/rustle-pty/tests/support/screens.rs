@@ -26,7 +26,7 @@ pub struct View {
 pub enum Event {
     Out(Vec<u8>),
     Size(u16, u16),
-    View(View, bool),
+    Views { host: View, own: View, asked: bool },
 }
 
 struct Stream {
@@ -181,11 +181,8 @@ impl Screens {
         assert_eq!(self.ask(&format!("sized {wanted}")), wanted);
     }
 
-    /// Reads what the host shows, and its own cursor by leaving its question without an answer.
-    ///
-    /// # Returns
-    /// The view.
-    pub fn host(&mut self) -> View {
+    /// Notes what the host and Rustle show, the host's own cursor by leaving its question without an answer.
+    pub fn compare(&mut self) {
         self.catch_up();
         let rows = decode_hex(self.ask("rows").as_bytes()).unwrap();
         let mut stream = self.stream();
@@ -194,7 +191,7 @@ impl Screens {
         drop(stream);
         let place = self.ask("cursor");
         let (column, row) = place.split_once(' ').unwrap();
-        let view = View {
+        let host = View {
             cursor: (column.parse().unwrap(), row.parse().unwrap()),
             rows: String::from_utf8(rows)
                 .unwrap()
@@ -206,16 +203,8 @@ impl Screens {
         let mut stream = self.stream();
         stream.silent = false;
         let asked = stream.questions > 0;
-        stream.events.push(Event::View(view.clone(), asked));
-        view
-    }
-
-    /// Reads what Rustle shows.
-    ///
-    /// # Returns
-    /// The view, with the characters the host cannot tell replaced as it does.
-    pub fn own(&self) -> View {
-        shown(&mut self.stream().terminal)
+        let own = shown(&mut stream.terminal);
+        stream.events.push(Event::Views { host, own, asked });
     }
 
     /// Takes what happened since the last call.
