@@ -17,7 +17,10 @@ const START_VARIABLE: &str = "RUSTLE_C";
 const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
 const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
 const CLEAR_COMMAND: &str = "cls";
-const KEEPS_CODE: &[&str] = &["cls", "echo", "rem", "set", "title"];
+const KEEPS_CODE: &[&str] = &[
+    "assoc", "break", "cls", "echo", "endlocal", "ftype", "path", "pause", "popd", "rd", "rem",
+    "rmdir", "set", "setlocal", "shift", "start", "title",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CmdSubmission {

@@ -424,7 +424,8 @@ fn only_commands_that_never_reset_the_code_are_said_to_keep_it() {
         "call rem",
         ":label",
         "%ComSpec% /c exit 0",
-        "(rem a)",
+        "(echo a)",
+        "rmdir sub\\none",
         "set /a 1+1",
         "doskey rustlex=dir",
     ] {
@@ -551,7 +552,7 @@ fn macros_run_what_doskey_would_have_run() {
     let blocks = pane.finish(0);
     let lines: Vec<_> = blocks[blocks.len() - 3..].iter().map(texts).collect();
     assert_eq!(lines, [vec!["a", "b z"], vec![], vec!["two"]]);
-    pane.gives("type rustle.out", &["made "], Some(0));
+    pane.gives("type rustle.out", &["made"], Some(0));
 }
 
 #[test]
