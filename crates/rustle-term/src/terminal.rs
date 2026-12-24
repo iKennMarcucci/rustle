@@ -1,6 +1,6 @@
 use std::ops::Range;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -18,7 +18,8 @@ use crate::blocks::{Block, BlockEngine, BlockId, BlockInfo, Limits, Phase, UNBOU
 use crate::frozen::{self, FrozenLine};
 use crate::input::{self, Key, KeyModes, Modifiers, MouseModes};
 use crate::links::{LinkFinder, LinkKind};
-use crate::markers::MarkerScanner;
+use crate::markers::{MarkerScanner, Stop};
+use crate::owner::ScreenOwner;
 use crate::palette::{ColorResolver, Palette, to_rgb};
 use crate::snapshot::{
     self, CursorShape, CursorSnapshot, LinkMarks, Row, Snapshot, line_to_viewport, viewport_to_line,
@@ -26,6 +27,7 @@ use crate::snapshot::{
 use crate::utf8::{self, Utf8Carry};
 
 const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
+const ANSWER_LIMIT: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LiveExtent {
@@ -128,6 +130,7 @@ impl EventListener for Listener {
 }
 
 pub struct Terminal {
+    owner: ScreenOwner,
     term: Term<Listener>,
     parser: Processor<StdSyncHandler>,
     events: Receiver<Event>,
@@ -162,6 +165,7 @@ impl Terminal {
             ..Config::default()
         };
         Self {
+            owner: ScreenOwner::default(),
             term: Term::new(config, &size, Listener(sender)),
             parser: Processor::new(),
             events,
@@ -180,11 +184,32 @@ impl Terminal {
         }
     }
 
+    /// Says who else keeps a copy of the screen, before any block starts.
+    ///
+    /// # Arguments
+    /// * `owner` - `Host` for a terminal behind a Windows console host.
+    ///
+    /// # Returns
+    /// The terminal.
+    pub fn with_owner(mut self, owner: ScreenOwner) -> Self {
+        self.owner = owner;
+        self
+    }
+
     /// Parses program output, never splitting a UTF-8 character across parser calls.
     ///
     /// # Arguments
     /// * `bytes` - Bytes read from the PTY.
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.feed_since(bytes, Instant::now());
+    }
+
+    /// Parses program output that may have waited, leaving out answers a console host no longer expects.
+    ///
+    /// # Arguments
+    /// * `bytes` - Bytes read from the PTY.
+    /// * `arrived` - The earliest moment they can have been written.
+    pub fn feed_since(&mut self, bytes: &[u8], arrived: Instant) {
         self.expire_sync();
         let Self {
             carry,
@@ -197,22 +222,28 @@ impl Terminal {
         } = self;
         carry.split(bytes, |chunk| match engine {
             Some(engine) => bounded(chunk, engine.limits().chunk, |part| {
-                scan(scanner, part, |piece, marker| {
+                scan(scanner, part, |piece, stop| {
                     parser.advance(term, piece);
-                    if let Some(marker) = marker {
-                        engine.apply(&marker, term, parser);
-                        markers.push(marker);
+                    match stop {
+                        Some(Stop::Marker(marker)) => {
+                            engine.apply(&marker, term, parser);
+                            markers.push(marker);
+                        }
+                        Some(Stop::Alternate) => engine.before_alternate(term, parser),
+                        None => {}
                     }
                 });
                 engine.spill(term);
             }),
-            None => scan(scanner, chunk, |piece, marker| {
+            None => scan(scanner, chunk, |piece, stop| {
                 parser.advance(term, piece);
-                markers.extend(marker);
+                if let Some(Stop::Marker(marker)) = stop {
+                    markers.push(marker);
+                }
             }),
         });
         self.dirty |= self.parser.sync_bytes_count() < bytes.len();
-        self.drain_events();
+        self.answer(self.owner == ScreenOwner::Host && arrived.elapsed() > ANSWER_LIMIT);
         self.raise_live_floor();
     }
 
@@ -248,12 +279,13 @@ impl Terminal {
     /// # Arguments
     /// * `nonce` - The nonce given to the shell; markers with any other nonce are ignored.
     pub fn set_marker_nonce(&mut self, nonce: &str) {
-        self.scanner = Some(MarkerScanner::new(nonce));
+        let watch = self.owner == ScreenOwner::Host;
+        self.scanner = Some(MarkerScanner::new(Some(nonce), watch));
     }
 
     /// Splits output into command blocks driven by the shell integration markers.
     pub fn start_shell_blocks(&mut self) {
-        self.use_engine(BlockEngine::integrated(Limits::DEFAULT));
+        self.use_engine(BlockEngine::integrated(self.owner, Limits::DEFAULT));
     }
 
     /// Shows the whole output of a program as one block that ends when the program does.
@@ -262,7 +294,8 @@ impl Terminal {
     /// * `title` - The block header.
     /// * `cwd` - The program's working directory.
     pub fn start_process_block(&mut self, title: &str, cwd: &str) {
-        self.use_engine(BlockEngine::process(title, cwd, Limits::DEFAULT));
+        let engine = BlockEngine::process(self.owner, title, cwd, Limits::DEFAULT);
+        self.use_engine(engine);
     }
 
     /// Shows stored blocks as finished blocks, with nothing running or blinking below them.
@@ -352,7 +385,39 @@ impl Terminal {
     fn use_engine(&mut self, engine: BlockEngine) {
         self.term.grid_mut().update_history(UNBOUNDED_HISTORY);
         self.engine = Some(engine);
+        if self.owner == ScreenOwner::Host && self.scanner.is_none() {
+            self.scanner = Some(MarkerScanner::new(None, true));
+        }
         self.dirty = true;
+    }
+
+    /// Writes a dim line of Rustle's own into the output.
+    ///
+    /// # Arguments
+    /// * `text` - The line.
+    pub fn note(&mut self, text: &str) {
+        let Self {
+            engine,
+            term,
+            parser,
+            ..
+        } = self;
+        match engine {
+            Some(engine) => engine.note(text, term, parser),
+            None => self.feed(format!("\x1b[2m{text}\x1b[0m\r\n").as_bytes()),
+        }
+        self.dirty = true;
+    }
+
+    /// Counts the oldest grid rows that are already shown in a block.
+    ///
+    /// # Returns
+    /// The rows no live view may show again.
+    fn recorded(&self) -> usize {
+        match &self.engine {
+            Some(engine) if !self.term.mode().contains(TermMode::ALT_SCREEN) => engine.recorded(),
+            _ => 0,
+        }
     }
 
     /// Returns the block lifecycle phase.
@@ -473,7 +538,7 @@ impl Terminal {
     /// Measures the part of the live grid worth showing under the blocks.
     ///
     /// # Returns
-    /// History lines, and screen rows down to the cursor or the last written row.
+    /// History lines, and screen rows down to the cursor or the last written row, without those in a block.
     pub fn live_extent(&self) -> LiveExtent {
         let floor = match (self.live_floor, self.running_block()) {
             (Some((id, floor)), Some((info, _)))
@@ -483,10 +548,42 @@ impl Terminal {
             }
             _ => 0,
         };
+        let history = self.term.grid().history_size();
+        let recorded = self.recorded();
         LiveExtent {
-            history: self.term.grid().history_size(),
-            used: self.used_rows().max(floor),
+            history: history.saturating_sub(recorded),
+            used: (self.used_rows().max(floor)).saturating_sub(recorded.saturating_sub(history)),
         }
+    }
+
+    /// Counts the live rows above a row of the screen.
+    ///
+    /// # Arguments
+    /// * `row` - The screen row.
+    ///
+    /// # Returns
+    /// The index the live functions know it by.
+    pub fn live_index(&self, row: u16) -> usize {
+        (self.term.grid().history_size() + usize::from(row)).saturating_sub(self.recorded())
+    }
+
+    /// Finds the screen row of a live row.
+    ///
+    /// # Arguments
+    /// * `index` - The row, counted from the oldest live line.
+    ///
+    /// # Returns
+    /// The screen row, or `None` for a row in history.
+    pub fn screen_row(&self, index: usize) -> Option<u16> {
+        u16::try_from(self.live_line(index).0).ok()
+    }
+
+    /// Counts the rows the live functions can return.
+    ///
+    /// # Returns
+    /// History and screen, without the rows that are already in a block.
+    fn live_count(&self) -> usize {
+        (self.term.grid().history_size() + self.term.screen_lines()).saturating_sub(self.recorded())
     }
 
     /// Builds paintable rows of the live grid, links underlined.
@@ -504,9 +601,7 @@ impl Terminal {
         count: usize,
         hovered: Option<&LiveLink>,
     ) -> (Vec<Row>, Option<CursorSnapshot>) {
-        let available =
-            (self.term.grid().history_size() + self.term.screen_lines()).saturating_sub(first);
-        let count = count.min(available);
+        let count = count.min(self.live_count().saturating_sub(first));
         let top = self.live_line(first);
         let bottom = top + signed(count) - 1;
         let marks = LinkMarks {
@@ -525,17 +620,15 @@ impl Terminal {
     /// # Returns
     /// The link and its cells, or `None`.
     pub fn live_link_at(&mut self, index: usize, column: u16) -> Option<LiveLink> {
-        let history = self.term.grid().history_size();
-        if index >= history + self.term.screen_lines() || usize::from(column) >= self.term.columns()
-        {
+        if index >= self.live_count() || usize::from(column) >= self.term.columns() {
             return None;
         }
+        let top = self.live_line(0).0;
         let point = Point::new(self.live_line(index), Column(usize::from(column)));
         let link = self.links.link_at(&self.term, point)?;
         let cell = |point: Point| {
             (
-                usize::try_from(i64::from(point.line.0) + i64::try_from(history).unwrap_or(0))
-                    .unwrap_or(0),
+                usize::try_from(point.line.0 - top).unwrap_or(0),
                 u16::try_from(point.column.0).unwrap_or(u16::MAX),
             )
         };
@@ -555,7 +648,7 @@ impl Terminal {
     /// # Returns
     /// The grid line; negative lines are history.
     fn live_line(&self, index: usize) -> Line {
-        Line(signed(index) - signed(self.term.grid().history_size()))
+        Line(signed(index + self.recorded()) - signed(self.term.grid().history_size()))
     }
 
     /// Converts a live cell to a grid point.
@@ -578,11 +671,10 @@ impl Terminal {
     /// # Returns
     /// The text without trailing blanks, and whether the row continues on the next one.
     pub fn live_text(&self, index: usize, cells: Range<u16>) -> (String, bool) {
-        let history = self.term.grid().history_size();
-        if index >= history + self.term.screen_lines() {
+        if index >= self.live_count() {
             return (String::new(), false);
         }
-        let line = Line(signed(index) - signed(history));
+        let line = self.live_line(index);
         let wraps = frozen::wraps(&self.term, line);
         let end = usize::from(cells.end).min(self.term.columns());
         if usize::from(cells.start) >= end {
@@ -653,8 +745,17 @@ impl Terminal {
 
     /// Turns queued terminal events into PTY replies and UI notices.
     fn drain_events(&mut self) {
+        self.answer(false);
+    }
+
+    /// Turns queued terminal events into PTY replies and UI notices.
+    ///
+    /// # Arguments
+    /// * `late` - True to leave out cursor positions, which would move the host's cursor back.
+    fn answer(&mut self, late: bool) {
         while let Ok(event) = self.events.try_recv() {
             match event {
+                Event::PtyWrite(text) if late && text.ends_with('R') => {}
                 Event::PtyWrite(text) => self.replies.extend_from_slice(text.as_bytes()),
                 Event::ColorRequest(index, format) => {
                     let resolver = ColorResolver {
@@ -733,9 +834,9 @@ impl Terminal {
     pub fn resize(&mut self, size: GridSize) {
         if size != self.size {
             self.size = size;
-            self.term.resize(size);
-            if let Some(engine) = self.engine.as_mut() {
-                engine.spill(&mut self.term);
+            match self.engine.as_mut() {
+                Some(engine) => engine.resize(size, &mut self.term),
+                None => self.term.resize(size),
             }
             self.dirty = true;
         }
@@ -1109,11 +1210,11 @@ fn bounded(mut bytes: &[u8], limit: usize, mut sink: impl FnMut(&[u8])) {
 /// # Arguments
 /// * `scanner` - The marker scanner, if any.
 /// * `bytes` - The output slice.
-/// * `sink` - Receives each piece with the marker that ends it.
+/// * `sink` - Receives each piece with what must happen after it.
 fn scan(
     scanner: &mut Option<MarkerScanner>,
     bytes: &[u8],
-    mut sink: impl FnMut(&[u8], Option<ShellMarker>),
+    mut sink: impl FnMut(&[u8], Option<Stop>),
 ) {
     match scanner {
         Some(scanner) => scanner.split(bytes, sink),

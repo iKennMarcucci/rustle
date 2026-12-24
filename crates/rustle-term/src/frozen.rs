@@ -20,6 +20,7 @@ const PRESENTATION: Flags = Flags::INVERSE
 const DECORATIONS: Flags = Flags::INVERSE
     .union(Flags::ALL_UNDERLINES)
     .union(Flags::STRIKEOUT);
+const JOINED_BYTES: usize = 64 * 1024;
 const SPACERS: Flags = Flags::WIDE_CHAR_SPACER.union(Flags::LEADING_WIDE_CHAR_SPACER);
 
 pub(crate) const PLAIN: Style = Style {
@@ -255,9 +256,6 @@ impl FrozenLine {
             .collect()
     }
 
-    /// Fills in the cell width from the text.
-    ///
-    /// # Returns
     /// Replaces every character in a byte range with `*`, keeping character counts and styles.
     ///
     /// # Arguments
@@ -305,6 +303,27 @@ impl FrozenLine {
         self.links.retain(|link| keep(&link.uri));
     }
 
+    /// Continues the line with the one it was cut from.
+    ///
+    /// # Arguments
+    /// * `next` - The rest of the logical line.
+    fn append(&mut self, next: Self) {
+        let start = u32::try_from(self.text.chars().count()).unwrap_or(u32::MAX);
+        self.text.push_str(&next.text);
+        self.runs.extend(next.runs);
+        self.links
+            .extend(next.links.into_iter().map(|link| LinkRun {
+                start: link.start + start,
+                end: link.end + start,
+                uri: link.uri,
+            }));
+        self.broken = next.broken;
+        *self = std::mem::take(self).measured();
+    }
+
+    /// Fills in the cell width from the text.
+    ///
+    /// # Returns
     /// The line, ready to wrap.
     pub(crate) fn measured(mut self) -> Self {
         (self.cells, self.wide) = wrap::measure(&self);
@@ -452,6 +471,20 @@ pub(crate) fn freeze<T>(term: &Term<T>, top: Line, bottom: Line) -> Vec<FrozenLi
         lines.push(builder.finish(true));
     }
     lines
+}
+
+/// Joins lines that were cut when the window grew, except those too long to be laid out as one.
+///
+/// # Arguments
+/// * `lines` - The lines to join in place.
+pub(crate) fn join_cut_lines(lines: &mut Vec<FrozenLine>) {
+    lines.dedup_by(|next, line| {
+        let joins = line.broken && line.text.len() + next.text.len() <= JOINED_BYTES;
+        if joins {
+            line.append(std::mem::take(next));
+        }
+        joins
+    });
 }
 
 /// Removes empty lines at the end of a block's output.
