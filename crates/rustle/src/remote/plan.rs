@@ -426,6 +426,38 @@ mod tests {
     }
 
     #[test]
+    fn windows_dials_the_ssh_it_found_without_an_agent_that_ssh_cannot_reach() {
+        let ssh = r"C:\Windows\System32\OpenSSH\ssh.exe";
+        let web = host(1, "Web", "10.0.0.5");
+        let all = vec![web.clone()];
+        let empty = HashSet::new();
+        let login = login();
+        let plan = plan(
+            &Inputs {
+                platform: Platform::Windows,
+                ssh,
+                host: &web,
+                all: &all,
+                home: r"C:\Users\Ana López",
+                config_file: None,
+                local_user: "ana lópez",
+                stored: &empty,
+                suspects: &empty,
+                login: &login,
+            },
+            |command, env| {
+                assert_eq!(command.program, ssh);
+                assert!(env.iter().all(|(name, _)| name != "SSH_AUTH_SOCK"));
+                Effective::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.program, PathBuf::from(ssh));
+        assert!(plan.env.iter().all(|(name, _)| name != "SSH_AUTH_SOCK"));
+        assert_eq!(plan.title, "Web · ana lópez@10.0.0.5");
+    }
+
+    #[test]
     fn a_broken_chain_plans_nothing() {
         let mut web = host(2, "Web", "10.0.0.5");
         web.jump = Some(HostUid::from_bytes([9; 16]));
