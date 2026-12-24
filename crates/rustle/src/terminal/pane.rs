@@ -1073,14 +1073,15 @@ impl TerminalPane {
     /// Tells whether the shell could lose what it has not read yet if it got the pending size now.
     ///
     /// # Returns
-    /// True while keys or a submission are on their way, for three seconds at most.
+    /// True while a submission is on its way to Git Bash or, for three seconds at most, while other input is.
     fn loses_input(&self) -> bool {
         let Some(Channel::Pty(pty)) = &self.channel else {
             return false;
         };
         let asked = self.resize.asked_at;
-        asked.is_some_and(|asked| asked.elapsed() < LONGEST_RESIZE_WAIT)
-            && (pty.unread() || self.command.on_its_way())
+        let recent = asked.is_some_and(|asked| asked.elapsed() < LONGEST_RESIZE_WAIT);
+        let submits = self.command.on_its_way();
+        submits && is_git_bash(self.command.kind()) || recent && (submits || pty.unread())
     }
 
     /// Resizes the terminal grid and the PTY to the pending size, which waits while cmd's prompt is not settled.
@@ -1977,6 +1978,9 @@ impl TerminalPane {
         }
         let bytes = self.command.submission(bytes);
         self.send_now(bytes, &mut terminal, cx);
+        if let Some(grace) = self.command.reading_grace() {
+            self.arm_grace(grace, cx);
+        }
         trace::frame("submit");
         Delivered::Sent
     }

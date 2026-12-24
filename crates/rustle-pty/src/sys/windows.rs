@@ -259,6 +259,13 @@ impl Console {
         }
     }
 
+    /// Notes that an MSYS2 program has read all input.
+    pub(crate) fn all_read(&self) {
+        if let Some(unread) = &self.unread {
+            unread.all_read();
+        }
+    }
+
     /// Tells whether an MSYS2 program may have input left to read, which a new size could make it lose.
     ///
     /// # Returns

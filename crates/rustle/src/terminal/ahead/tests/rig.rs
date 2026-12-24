@@ -328,6 +328,27 @@ impl Rig {
         self.send_input(bytes.to_vec(), &mut ());
     }
 
+    pub fn resize(&mut self, (cols, rows): (u16, u16)) {
+        let (cell_width, cell_height) = CELL;
+        self.terminal.lock().resize(GridSize {
+            columns: cols,
+            rows,
+            cell_width,
+            cell_height,
+        });
+        let size = PtySize {
+            cols,
+            rows,
+            cell_width,
+            cell_height,
+        };
+        self.pty.resize(size).unwrap();
+    }
+
+    pub fn holds_a_size(&self) -> bool {
+        self.pty.unread() || self.command.on_its_way()
+    }
+
     pub fn turn_wheel(&mut self, lines: i32) {
         let keys = self.command.turn_wheel(lines, true);
         self.pty.write(keys);
@@ -346,6 +367,9 @@ impl Rig {
         };
         assert!(self.terminal.lock().submit(text));
         self.pty.write(self.command.submission(bytes));
+        if let Some(grace) = self.command.reading_grace() {
+            self.wait_for_prompt(grace, &mut ());
+        }
         Delivered::Sent
     }
 

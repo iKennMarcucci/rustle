@@ -33,6 +33,7 @@ const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
 const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
 const CONSOLE_STARTUP_GRACE: Duration = Duration::from_secs(20);
+pub const START_GRACE: Duration = Duration::from_millis(300);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
 const ELLIPSIS: char = '…';
@@ -1095,9 +1096,27 @@ impl CommandLine {
     /// Tells whether the shell may still be reading a submission.
     ///
     /// # Returns
-    /// True from the moment it went to PowerShell or Git Bash until the shell starts or refuses it.
+    /// True from the moment it went to PowerShell or Git Bash until the shell starts or refuses it, or the wait gets long.
     pub fn on_its_way(&self) -> bool {
-        self.on_its_way.is_some()
+        self.on_its_way.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Records that the shell has read a submission, whose start it reports at once or, for a subshell of bash, never.
+    pub fn line_taken(&mut self) {
+        if self.on_its_way() {
+            self.on_its_way = Some(Instant::now() + START_GRACE);
+        }
+    }
+
+    /// Returns how long keys wait for a shell that does not say whether it started a submission.
+    ///
+    /// # Returns
+    /// The limit, or `None` for shells that take keys at any time.
+    pub fn reading_grace(&self) -> Option<Duration> {
+        match self.kind {
+            ShellKind::PowerShell => Some(CONSOLE_STARTUP_GRACE),
+            kind => git_bash::is_git_bash(kind).then_some(CONSOLE_READY_GRACE),
+        }
     }
 
     /// Records that a submission went to the shell.
@@ -1143,11 +1162,7 @@ impl CommandLine {
         let at_prompt = terminal.phase() == Some(Phase::Idle)
             && !terminal.modes().alt_screen
             && (terminal.editing() || (self.sent.is_some() && self.in_grace()));
-        behind
-            || at_prompt
-            || terminal.holds_keys()
-            || terminal.reads_ahead()
-            || self.on_its_way.as_ref().is_some_and(recent)
+        behind || at_prompt || terminal.holds_keys() || terminal.reads_ahead() || self.on_its_way()
     }
 
     /// Decides where keys go: to the shell, after those that waited, or behind what it has not taken yet.
@@ -1251,8 +1266,8 @@ impl CommandLine {
     /// The bytes to send at once; behind a console of Windows the others wait for the command, because its line editor may swallow them.
     pub fn submission(&mut self, mut keys: Vec<u8>) -> Vec<u8> {
         self.submitted();
-        if self.behind_a_console() {
-            self.on_its_way = Some(Instant::now());
+        if let Some(grace) = self.reading_grace() {
+            self.on_its_way = Some(Instant::now() + grace);
             return keys;
         }
         let waited = self.release();
@@ -2137,6 +2152,13 @@ mod tests {
         assert!(!command.on_its_way());
         command.submission(b"dir\r".to_vec());
         command.editor_ready();
+        assert!(!command.on_its_way());
+        command.line_taken();
+        assert!(!command.on_its_way());
+        command.submission(b"dir\r".to_vec());
+        command.line_taken();
+        assert!(command.on_its_way());
+        std::thread::sleep(START_GRACE);
         assert!(!command.on_its_way());
     }
 

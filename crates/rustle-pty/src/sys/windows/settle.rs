@@ -143,6 +143,11 @@ impl Unread {
         }
     }
 
+    /// Notes that the program said it has read everything.
+    pub fn all_read(&self) {
+        *locked(&self.0) = Input::default();
+    }
+
     /// Tells whether an MSYS2 program may have input left, which some versions throw away when a new size comes.
     ///
     /// # Arguments
@@ -321,6 +326,9 @@ mod tests {
         assert!(!unread.any(at(1_180)));
         unread.answered(at(190));
         assert!(unread.any(at(289)) && !unread.any(at(290)));
+        unread.sent(at(400));
+        unread.all_read();
+        assert!(!unread.any(at(400)));
     }
 
     #[test]

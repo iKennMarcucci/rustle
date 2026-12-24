@@ -158,6 +158,11 @@ impl PtyHandle {
         self.writer.write(bytes)
     }
 
+    /// Notes that the program said it has read all input, as a shell does when it starts a line.
+    pub fn all_read(&self) {
+        self.console.all_read();
+    }
+
     /// Tells whether the program may not have read everything yet and would lose it with a new size.
     ///
     /// # Returns
