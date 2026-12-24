@@ -122,6 +122,7 @@ pub fn check(program: &Path, folder: &Path, language: &str) -> XResult<()> {
     let system = r"path %SystemRoot%\System32;%SystemRoot%";
     prompt.run(system, Code::Is(0), Output::Lines(""))?;
     prompt.follow(&corpus::SHAPES)?;
+    prompt.follow(&corpus::CONDITIONAL)?;
     prompt.session.picture("04-shapes")?;
     prompt.follow(&corpus::REFUSED)?;
     prompt.session.picture("05-mistakes")?;
@@ -131,6 +132,8 @@ pub fn check(program: &Path, folder: &Path, language: &str) -> XResult<()> {
     prompt.interrupted()?;
     prompt.follow(&corpus::PAGES)?;
     prompt.classic()?;
+    prompt.carried()?;
+    prompt.left()?;
     prompt.killed()?;
     prompt.cleared()?;
     prompt.several()?;
@@ -549,11 +552,11 @@ impl<'a> Prompt<'a> {
             vim.map(|process| process.id)
         })?;
         thread::sleep(PAUSE * 3);
-        self.session.picture("20-vim")?;
+        self.session.picture("26-vim")?;
         run(Command::new("taskkill.exe").args(["/F", "/PID", &id.to_string()]))?;
         self.ended(before, &line, Code::Is(1), Output::Lines("above"))?;
         self.run("echo alive", Code::Unknown, Output::Lines("alive"))?;
-        self.session.picture("21-vim-killed")?;
+        self.session.picture("27-vim-killed")?;
         self.run("ver", Code::Is(0), Output::Has("Microsoft Windows ["))
     }
 
@@ -575,9 +578,24 @@ impl<'a> Prompt<'a> {
     /// Returns an error when a command does not end.
     fn cleared(&mut self) -> XResult<()> {
         self.clears("cls")?;
-        self.session.picture("22-cls")?;
+        self.session.picture("28-cls")?;
         self.run("echo only this", Code::Is(0), Output::Lines("only this"))?;
-        self.session.picture("23-after-cls").map(|_| ())
+        self.session.picture("29-after-cls").map(|_| ())
+    }
+
+    /// Puts text on the clipboard.
+    ///
+    /// # Arguments
+    /// * `text` - The text, in ASCII.
+    ///
+    /// # Errors
+    /// Returns an error when the clipboard does not take it.
+    fn copy(&self, text: &str) -> XResult<()> {
+        let path = self.work.join("clip.txt");
+        fs::write(&path, text).map_err(io_context("write what to paste"))?;
+        let file = File::open(&path).map_err(io_context("read what to paste"))?;
+        run(Command::new("clip.exe").stdin(file))?;
+        fs::remove_file(&path).map_err(io_context("remove the text"))
     }
 
     /// Pastes text.
@@ -588,11 +606,7 @@ impl<'a> Prompt<'a> {
     /// # Errors
     /// Returns an error when the clipboard does not take it.
     fn paste(&self, text: &str) -> XResult<()> {
-        let file = self.work.join("clip.txt");
-        fs::write(&file, text).map_err(io_context("write what to paste"))?;
-        let file = File::open(&file).map_err(io_context("read what to paste"))?;
-        run(Command::new("clip.exe").stdin(file))?;
-        fs::remove_file(self.work.join("clip.txt")).map_err(io_context("remove the text"))?;
+        self.copy(text)?;
         stroke(&[VK_CONTROL, VK_V])?;
         thread::sleep(PAUSE);
         Ok(())
@@ -604,7 +618,7 @@ impl<'a> Prompt<'a> {
     /// Returns an error when one does not end.
     fn several(&mut self) -> XResult<()> {
         self.paste(SEVERAL)?;
-        self.session.picture("24-several-lines")?;
+        self.session.picture("30-several-lines")?;
         let before = prompt_count(&self.session);
         stroke(&[VK_RETURN])?;
         for (done, line, said) in [
@@ -614,7 +628,7 @@ impl<'a> Prompt<'a> {
         ] {
             self.ended(before + done, line, Code::Is(0), Output::Lines(said))?;
         }
-        self.session.picture("25-several-blocks").map(|_| ())
+        self.session.picture("31-several-blocks").map(|_| ())
     }
 
     /// Tries a line longer than cmd takes, which must not run and must stay in the editor.
@@ -625,9 +639,96 @@ impl<'a> Prompt<'a> {
         let before = prompt_count(&self.session);
         self.paste(&format!("echo {}", "x".repeat(TOO_LONG)))?;
         stroke(&[VK_RETURN])?;
-        self.stays_open(before, "26-too-long")?;
+        self.stays_open(before, "32-too-long")?;
         stroke(&[VK_CONTROL, VK_C])?;
         self.run("echo short", Code::Is(0), Output::Lines("short"))
+    }
+
+    /// Pastes lines after one that hides Rustle's marks, which run at once and never again when the marks come back.
+    ///
+    /// # Errors
+    /// Returns an error when a line does not run, or runs twice.
+    fn carried(&mut self) -> XResult<()> {
+        for (ran, first, back, picture) in [
+            (1, "@echo off", "echo on", "20-carried-by-echo"),
+            (2, "prompt mine$G", "%RUSTLE_R%", "21-carried-by-prompt"),
+        ] {
+            let text = format!("{first}\nset AHEAD=one\necho %AHEAD%>>ahead.txt");
+            self.paste(&text)?;
+            let before = prompt_count(&self.session);
+            stroke(&[VK_RETURN])?;
+            self.holds("ahead.txt", ran)?;
+            self.stays_open(before, picture)?;
+            self.session.enter("cd sub")?;
+            self.session.enter(back)?;
+            self.ended(before, &text, Code::Any, Output::Has("cd sub"))?;
+            self.run("cd ..", Code::Is(0), Output::Lines(""))?;
+            self.holds("ahead.txt", ran)?;
+        }
+        Ok(())
+    }
+
+    /// Pastes lines after a batch file that hides Rustle's marks, which must wait in the editor, and after one that asks, which must run.
+    ///
+    /// # Errors
+    /// Returns an error when a line runs somewhere else or does not run after the answer.
+    fn left(&mut self) -> XResult<()> {
+        fs::write(self.work.join("own.bat"), "@prompt mine$G\r\n")
+            .map_err(io_context("write a batch file"))?;
+        let late = "echo late>>late.txt";
+        self.paste(&format!("own.bat\n{late}"))?;
+        let before = prompt_count(&self.session);
+        stroke(&[VK_RETURN])?;
+        self.stays_open(before, "22-waiting")?;
+        self.session.enter("cd sub")?;
+        self.session.picture("23-left")?;
+        self.session.enter("%RUSTLE_R%")?;
+        let typed = Output::Has("mine>cd sub");
+        self.ended(before, "own.bat", Code::Any, typed)?;
+        self.stays_open(before + 1, "24-back-in-the-editor")?;
+        if [r"late.txt", r"sub\late.txt"].map(|name| self.work.join(name).exists()) != [false; 2] {
+            return Err("a line that waited ran without anybody asking".to_string());
+        }
+        stroke(&[VK_RETURN])?;
+        self.ended(before + 1, late, Code::Is(0), Output::Lines(""))?;
+        self.holds(r"sub\late.txt", 1)?;
+        self.run("cd ..", Code::Is(0), Output::Lines(""))?;
+        self.paste("asks.bat\necho after the answer")?;
+        let before = prompt_count(&self.session);
+        stroke(&[VK_RETURN])?;
+        self.stays_open(before, "25-asks-first")?;
+        self.session.enter("yes")?;
+        let answered = Output::Lines("Question? yes\ngot yes");
+        self.ended(before, "asks.bat", Code::Is(0), answered)?;
+        let after = Output::Lines("after the answer");
+        self.ended(before + 1, "echo after the answer", Code::Is(0), after)
+    }
+
+    /// Types a line longer than cmd takes and another one as soon as a session opens: none may run.
+    ///
+    /// # Errors
+    /// Returns an error when the second line ran without the first.
+    fn too_long_early(&self) -> XResult<()> {
+        let loose = self.session.app.root().join("loose.txt");
+        self.copy(&format!("echo {}", "x".repeat(TOO_LONG)))?;
+        let before = prompt_count(&self.session);
+        self.session.press(self.said(Text::NewSession))?;
+        stroke(&[VK_CONTROL, VK_V])?;
+        stroke(&[VK_RETURN])?;
+        let early = prompt_count(&self.session) == before;
+        write(&format!("echo loose>\"{}\"", loose.display()))?;
+        stroke(&[VK_RETURN])?;
+        prompt_after(&self.session, before, "a prompt after the long line")?;
+        thread::sleep(LONGER_THAN_ANY_WAIT);
+        self.session.picture("36-too-long-early")?;
+        stroke(&[VK_CONTROL, VK_C])?;
+        if loose.exists() {
+            return Err("a line ran although the one before it was given back".to_string());
+        }
+        println!(
+            "cmd: a line too long, typed before the first prompt: {early}, and the next one stayed in the editor"
+        );
+        Ok(())
     }
 
     /// Hides Rustle's marks from it, uses the terminal by hand and brings them back, first by the prompt and then by `echo`.
@@ -761,13 +862,14 @@ impl<'a> Prompt<'a> {
         prompt_after(&self.session, before + 3, "a prompt after the early lines")?;
         self.session.press(&stored.title)?;
         prompt_after(&self.session, before + 4, "a prompt of the stored session")?;
-        self.session.picture("27-reopened")?;
+        self.session.picture("33-reopened")?;
         let ready = prompt_count(&self.session);
         stroke(&[VK_UP])?;
-        self.session.picture("28-history")?;
+        self.session.picture("34-history")?;
         stroke(&[VK_RETURN])?;
         prompt_after(&self.session, ready, "a command from the history")?;
-        self.session.picture("29-continued")?;
+        self.session.picture("35-continued")?;
+        self.too_long_early()?;
         self.session.finish(self.language)?;
         let after = blocks(self.session.app.root())?.blocks;
         let last = |blocks: &[Block]| blocks.last().map(|block| block.info.command.clone());

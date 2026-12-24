@@ -165,6 +165,14 @@ pub const SHAPES: [Case; 74] = [
     ("date /t", Is(0), Has("20")),
 ];
 
+pub const CONDITIONAL: [Case; 5] = [
+    ("cmd /c exit 7", Is(7), Lines("")),
+    ("if exist missing.txt del missing.txt", Unknown, Lines("")),
+    ("for %i in (none*) do del %i", Unknown, Lines("")),
+    ("if 1==1 cmd /c exit 6", Is(6), Lines("")),
+    ("ver", Is(0), Has("Microsoft Windows [")),
+];
+
 pub const REFUSED: [Case; 6] = [
     (
         "if",
