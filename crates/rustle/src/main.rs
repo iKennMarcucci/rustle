@@ -23,15 +23,18 @@ mod update;
 mod version;
 mod workspace;
 
+use std::rc::Rc;
+
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    App, AppContext, Bounds, DisplayId, TitlebarOptions, WindowBounds, WindowOptions, point, px,
-    size,
+    App, AppContext, Bounds, DisplayId, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions,
+    point, px, size,
 };
 use gpui_platform::application;
 use rustle_core::config::{DisplayArea, Frame, WindowState};
 use rustle_core::dirs::DATA_ROOT_VARIABLE;
+use rustle_core::platform::Platform;
 use rustle_core::ports::{SystemPreferences, UiSoundPlayer};
 use rustle_core::secret::KEYCHAIN_VARIABLE;
 use rustle_core::secret_worker::SecretWorker;
@@ -195,16 +198,39 @@ fn starts_in_background() -> bool {
     std::env::var_os(NO_ACTIVATE_VARIABLE).is_some_and(|value| value == "1")
 }
 
+/// Finds the main window.
+///
+/// # Arguments
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The window, or `None` before it opens and once it is closed.
+fn main_window(cx: &App) -> Option<WindowHandle<Workspace>> {
+    cx.windows()
+        .into_iter()
+        .find_map(|handle| handle.downcast::<Workspace>())
+}
+
+/// Tells whether Rustle ends after a window closed.
+///
+/// # Arguments
+/// * `cx` - Application context.
+///
+/// # Returns
+/// True without windows; on Windows, where nothing else could open the main one again, also without that one.
+fn is_over(cx: &App) -> bool {
+    match PLATFORM {
+        Platform::MacOs => cx.windows().is_empty(),
+        Platform::Windows => main_window(cx).is_none(),
+    }
+}
+
 /// Puts the main window in front, as a later copy asks before it ends.
 ///
 /// # Arguments
 /// * `cx` - Application context.
 fn bring_forward(cx: &mut App) {
-    let main = cx
-        .windows()
-        .into_iter()
-        .find_map(|handle| handle.downcast::<Workspace>());
-    if let Some(main) = main {
+    if let Some(main) = main_window(cx) {
         main.update(cx, |_, window, _| window.activate_window())
             .ok();
     }
@@ -221,14 +247,16 @@ fn main() {
     }
     let dirs = app_dirs();
     let (later_copy, mut later_copies) = mpsc::unbounded();
-    let Some(_instance) = platform::sole_instance(&dirs.state, move || {
+    let Some(instance) = platform::sole_instance(&dirs.state, move || {
         later_copy.unbounded_send(()).ok();
     }) else {
         return;
     };
+    let instance = Rc::new(instance);
+    let leaving = Rc::clone(&instance);
     logs::start(&dirs.logs);
     logs::starting(true);
-    application().run(|cx: &mut App| {
+    application().run(move |cx: &mut App| {
         cx.set_reduce_motion(Preferences.reduce_motion());
         let appearance = appearance_of(cx.window_appearance());
         let center = SettingsCenter::load(&dirs);
@@ -256,7 +284,8 @@ fn main() {
             .spawn(async { AskpassEndpoint::sweep() })
             .detach();
         update::UpdateCenter::start(cx);
-        cx.on_app_quit(|cx| {
+        cx.on_app_quit(move |cx| {
+            leaving.leave();
             logs::note("quit");
             JobCenter::note_quit(cx);
             let flushed = cx.global::<Recorder>().query(|_| ());
@@ -270,7 +299,7 @@ fn main() {
         })
         .detach();
         cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
+            if is_over(cx) {
                 cx.quit();
             }
         })
