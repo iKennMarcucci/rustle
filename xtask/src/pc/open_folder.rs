@@ -24,13 +24,12 @@ const PLACE: &str = "%V";
 const ASKED: &str = "RUSTLE_SUITE_FOLDER";
 const CMD: &str = "cmd";
 const GIT_BASH: &str = "git-bash";
-const GIT_BASH_NAME: &str = "Git Bash";
 const GIT_BASH_TITLE: &str = "64:/";
 const WINDOWS_POWERSHELL: &str = "powershell";
 const REPLY: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(45);
 const MOMENT: Duration = Duration::from_millis(1);
-const SHORTEST_STOP: Duration = Duration::from_secs(1);
+const SHORTEST_STOP: Duration = Duration::from_secs(3);
 const FIRST_NAME: &str = "año ñ 😀 100% %TEMP% & ^c^";
 const SECOND_NAME: &str = "!b! it's (y) {z} $a; e,f=g";
 const BRACKETS_NAME: &str = "[x] `d`";
@@ -497,7 +496,7 @@ impl<'a> Run<'a> {
         self.session.follow(next)
     }
 
-    /// Quits while a job that ignores the end of its console still runs, and opens several folders meanwhile.
+    /// Quits while a job runs a program that outlives its console, and opens several folders before that is ended.
     ///
     /// # Arguments
     /// * `folders` - The folders.
@@ -513,12 +512,10 @@ impl<'a> Run<'a> {
         press(Text::TabJobs)?;
         press(Text::NewJob)?;
         write("Stubborn")?;
-        press(Text::JobShell)?;
-        self.session.press(GIT_BASH_NAME)?;
         press(Text::StepPlaceholder)?;
         write(&format!(
-            "trap '' HUP TERM INT; echo up > '{}'; while :; do sleep 0.2; done",
-            proof.to_string_lossy().replace('\\', "/")
+            "powershell -NoProfile -Command \"Start-Process ping.exe '-n 60 127.0.0.1' -WindowStyle Hidden; Set-Content '{}' up; Start-Sleep 60\"",
+            proof.display()
         ))?;
         strike(&[VK_CONTROL, VK_RETURN])?;
         press(Text::RunJob)?;
