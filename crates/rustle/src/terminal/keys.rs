@@ -1,6 +1,6 @@
 use gpui::{KeyDownEvent, Keystroke};
 use rustle_core::platform::Platform;
-use rustle_editor::Motion;
+use rustle_editor::{Buffer, Motion};
 use rustle_shell::ShellKind;
 use rustle_term::{Key, Modifiers, NamedKey};
 
@@ -54,6 +54,22 @@ pub fn context(editing: bool, copyable: bool) -> &'static str {
         (false, true) => "Terminal selection",
         (true, true) => "Terminal editor selection",
     }
+}
+
+/// Takes the selected text of an editor to copy it; on Windows the selection goes, so the next Ctrl+C cancels the line.
+///
+/// # Arguments
+/// * `platform` - The system.
+/// * `editor` - The editor's text.
+///
+/// # Returns
+/// The text.
+pub fn copied_text(platform: Platform, editor: &mut Buffer) -> String {
+    let text = editor.selected_text().to_string();
+    if platform == Platform::Windows {
+        editor.set_cursor(editor.cursor(), false);
+    }
+    text
 }
 
 /// Tells whether the key that opens links with a click is held.
@@ -217,7 +233,7 @@ pub fn editor_key(platform: Platform, event: &KeyDownEvent) -> Option<EditKey> {
     }
 }
 
-/// Maps a key to a command editor action the way Windows text fields do, with Ctrl by word and Home and End by line.
+/// Maps a key to a command editor action as Windows text fields do: Ctrl by word, Home and End by line, no Alt.
 ///
 /// # Arguments
 /// * `keystroke` - The key that went down.
@@ -238,7 +254,8 @@ fn windows_editor_key(keystroke: &Keystroke) -> Option<EditKey> {
             key => return control_key(key),
         });
     }
-    if alt_character(keystroke).is_some() {
+    let arrow = matches!(keystroke.key.as_str(), "left" | "right" | "up" | "down");
+    if alt_character(keystroke).is_some() || (held.alt && arrow) {
         return Some(EditKey::Ignore);
     }
     mac_editor_key(keystroke)
@@ -466,7 +483,9 @@ mod tests {
         assert_eq!(key("enter"), Some(EditKey::Enter));
         assert_eq!(key("up"), Some(EditKey::Up(false)));
         assert_eq!(key("tab"), Some(EditKey::Complete));
-        assert_eq!(key("alt-b"), Some(EditKey::Ignore));
+        for text in ["alt-b", "alt-left", "alt-shift-right", "alt-up", "alt-down"] {
+            assert_eq!(key(text), Some(EditKey::Ignore), "{text}");
+        }
         assert_eq!(key("a"), None);
         assert_eq!(key("shift-a"), None);
     }
@@ -493,6 +512,18 @@ mod tests {
         assert_eq!(pressed("f4"), Some(Key::Named(NamedKey::Function(4))));
         assert_eq!(pressed("b"), None);
         assert_eq!(pressed_key(Platform::MacOs, &down("alt-b")), None);
+    }
+
+    #[test]
+    fn only_windows_drops_the_selection_it_copied() {
+        for (platform, left) in [(Platform::MacOs, "git status"), (Platform::Windows, "")] {
+            let mut editor = Buffer::new();
+            editor.insert("git status");
+            editor.select_all();
+            assert_eq!(copied_text(platform, &mut editor), "git status");
+            assert_eq!(editor.selected_text(), left);
+            assert_eq!(editor.text(), "git status");
+        }
     }
 
     #[test]

@@ -53,7 +53,7 @@ use super::command::{CommandLine, SearchView, clean};
 use super::element::TerminalElement;
 use super::generators;
 use super::keys::{
-    EditKey, context, editor_key, ends_with_eof, modifiers, opens_links, pressed_key,
+    EditKey, context, copied_text, editor_key, ends_with_eof, modifiers, opens_links, pressed_key,
 };
 use super::metrics::{FrameStats, PaneLayout};
 use super::open::open_link;
@@ -1977,8 +1977,9 @@ impl TerminalPane {
     /// * `cx` - The pane's context.
     fn copy(&mut self, cx: &mut Context<Self>) {
         if self.editor_active() && !self.command.input().selection().is_empty() {
-            let text = self.command.input().selected_text().to_string();
+            let text = copied_text(PLATFORM, self.command.input_mut());
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.notify();
             return;
         }
         let text = {
@@ -2030,8 +2031,9 @@ impl TerminalPane {
         if !self.editor_active() || self.command.input().selection().is_empty() {
             return;
         }
-        self.copy(cx);
-        self.command.input_mut().delete(Motion::Left);
+        let input = self.command.input_mut();
+        cx.write_to_clipboard(ClipboardItem::new_string(input.selected_text().to_string()));
+        input.delete(Motion::Left);
         cx.notify();
     }
 
