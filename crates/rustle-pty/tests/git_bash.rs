@@ -43,6 +43,12 @@ fn slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+fn real(path: impl AsRef<Path>) -> PathBuf {
+    let path = std::fs::canonicalize(path).unwrap();
+    let text = path.to_string_lossy();
+    PathBuf::from(text.strip_prefix(r"\\?\").unwrap())
+}
+
 fn repository(folder: &Path, commits: usize) {
     std::fs::create_dir_all(folder).unwrap();
     let git = |arguments: &[&str]| {
@@ -101,19 +107,18 @@ fn programs_of_windows_give_their_code_and_their_text() {
 #[test]
 fn the_folder_is_told_the_way_windows_writes_it() {
     let pane = Start::new().open();
-    let home = pane.scratch.join("casa de Ana Ñandú");
     let folder = |path: &str| PathBuf::from(path);
     let cwd = || PathBuf::from(pane.terminal.lock().cwd());
-    assert_eq!(cwd(), home);
+    let scratch = real(&pane.scratch);
+    assert_eq!(real(cwd()), scratch.join("casa de Ana Ñandú"));
     for name in ["with spaces", "ñandú é", "a & b", "it's (1) $x", "漢字"] {
-        let path = pane.scratch.join(name);
+        let path = scratch.join(name);
         std::fs::create_dir_all(&path).unwrap();
         pane.run(&format!("cd \"{}\"", slashes(&path).replace('$', "\\$")));
         assert_eq!(cwd(), path, "{}", pane.shown());
         pane.run("cd ..");
-        assert_eq!(cwd(), pane.scratch);
+        assert_eq!(cwd(), scratch);
     }
-    let temporary = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     for (go, place) in [
         ("cd /", git_root()),
         ("cd /usr/bin", git_root().join(r"usr\bin")),
@@ -130,13 +135,13 @@ fn the_folder_is_told_the_way_windows_writes_it() {
         assert_eq!(cwd(), place, "{go}: {}", pane.shown());
     }
     pane.run("cd /tmp");
-    assert_eq!(std::fs::canonicalize(cwd()).unwrap(), temporary);
+    assert_eq!(real(cwd()), real(std::env::temp_dir()));
     let mut start = Start::new();
-    start.folder = Some(pane.scratch.join("a & b"));
+    start.folder = Some(scratch.join("a & b"));
     let other = start.open();
     assert_eq!(
         PathBuf::from(other.terminal.lock().cwd()),
-        pane.scratch.join("a & b")
+        scratch.join("a & b")
     );
     other.gives("basename \"$PWD\"", &["a & b"], 0);
 }

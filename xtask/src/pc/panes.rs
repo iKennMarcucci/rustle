@@ -212,9 +212,9 @@ fn blanks(session: &Session<'_>) -> XResult<()> {
     let row = "8:26 a. m. and the next column\n";
     let mut pictures = Vec::new();
     for (name, text) in [
-        ("blanks-plain", row.to_string()),
+        ("blanks-1", row.to_string()),
         (
-            "blanks-narrow",
+            "blanks-2",
             row.replace(". m", ".\u{202f}m")
                 .replace("6 a", "6\u{202f}a"),
         ),

@@ -18,7 +18,7 @@ const LIMIT: Duration = Duration::from_secs(45);
 const SETTINGS_AREA: [i32; 4] = [120, 80, 800, 600];
 const PROMPTS: &str = "starts.txt";
 const OTHER: &str = "cmd";
-const WITH_BLOCKS: [ShellKind; 2] = [ShellKind::PowerShell, ShellKind::Cmd];
+const WITH_BLOCKS: [ShellKind; 3] = [ShellKind::PowerShell, ShellKind::Cmd, ShellKind::Bash];
 const EARLY: &str = "typed early";
 const REFUSED: &str = "may not run its integration";
 const FOREIGN: &str = "console host is missing or was blocked";
@@ -229,6 +229,10 @@ fn use_one(session: &Session<'_>, name: &str, shell: &ShellProfile) -> XResult<(
         ShellKind::Cmd => (
             format!("set EARLY={EARLY}"),
             format!("echo {}, %EARLY%> \"{file}\" & type \"{file}\"", shell.name),
+        ),
+        ShellKind::Bash => (
+            format!("early='{EARLY}'"),
+            format!("echo \"{}, $early\" | tee '{file}'", shell.name),
         ),
         _ => (
             format!("$early = '{EARLY}'"),

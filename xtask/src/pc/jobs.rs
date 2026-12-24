@@ -630,7 +630,7 @@ fn saved(bytes: &[u8]) -> XResult<Vec<Vec<u8>>> {
 ///
 /// # Errors
 /// Returns an error when the folder cannot be listed or a saved output cannot be read.
-fn holding(folder: &Path, needles: &[&[u8]]) -> XResult<Vec<PathBuf>> {
+pub(super) fn holding(folder: &Path, needles: &[&[u8]]) -> XResult<Vec<PathBuf>> {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder).map_err(io_context("list Rustle's files"))? {
         let path = entry.map_err(io_context("list Rustle's files"))?.path();

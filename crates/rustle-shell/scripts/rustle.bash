@@ -254,7 +254,7 @@ if [ -n "$__rustle_nonce" ]; then
   }
 
   __rustle_wrap_prompt_command() {
-    if [ "$__rustle_sync" = 1 ] && [ "$__rustle_version" -ge 501 ] && [ "${#PROMPT_COMMAND[@]}" -gt 1 ]; then
+    if [ "$__rustle_sync" = 1 ] && [ "$__rustle_version" -ge 501 ] && [ -n "${PROMPT_COMMAND[*]-}" ]; then
       __rustle_wrap_prompt_list
       return
     fi
@@ -295,7 +295,7 @@ __rustle_ready" ;;
     fi
     __rustle_locate
     __rustle_mark P "$REPLY"
-    __rustle_aliases_sync ${__rustle_sync:+prompt}
+    __rustle_aliases_sync ${__rustle_sync:+submit}
     __rustle_metadata
     __rustle_wrap_prompt_command
     return $code

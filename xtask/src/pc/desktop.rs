@@ -247,14 +247,23 @@ impl Shown {
     /// # Errors
     /// Returns an error when the window cannot be moved.
     pub fn place(self, area: [i32; 4]) -> XResult<()> {
-        let [left, top, width, height] = area;
-        unsafe {
-            SetWindowPos(self.0, None, left, top, width, height, SWP_NOZORDER)
-                .map_err(failed("move the window"))?;
-            let _ = SetForegroundWindow(self.0);
-        }
+        self.stretch(area)?;
+        let _ = unsafe { SetForegroundWindow(self.0) };
         thread::sleep(SETTLE);
         Ok(())
+    }
+
+    /// Moves the window without waiting for what it draws.
+    ///
+    /// # Arguments
+    /// * `area` - Left, top, width and height in pixels.
+    ///
+    /// # Errors
+    /// Returns an error when the window cannot be moved.
+    pub fn stretch(self, area: [i32; 4]) -> XResult<()> {
+        let [left, top, width, height] = area;
+        unsafe { SetWindowPos(self.0, None, left, top, width, height, SWP_NOZORDER) }
+            .map_err(failed("move the window"))
     }
 
     /// Reads where the window is.
