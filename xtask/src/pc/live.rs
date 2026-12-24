@@ -376,10 +376,21 @@ impl<'a> Session<'a> {
     /// # Errors
     /// Returns an error when it does not appear.
     pub fn press(&self, name: &str) -> XResult<()> {
+        self.aim(name)?;
+        click()
+    }
+
+    /// Moves the pointer to the lowest control with a name.
+    ///
+    /// # Arguments
+    /// * `name` - The name.
+    ///
+    /// # Errors
+    /// Returns an error when it does not appear.
+    pub fn aim(&self, name: &str) -> XResult<()> {
         let found = self.named(name)?;
         let area = found.last().map(|control| control.area).unwrap_or_default();
-        point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
-        click()
+        point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)
     }
 
     /// Types a line and presses Enter.
