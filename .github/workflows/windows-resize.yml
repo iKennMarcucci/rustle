@@ -62,41 +62,44 @@ jobs:
             "  names ConptyCreatePseudoConsole: $($names.Contains('ConptyCreatePseudoConsole'))"
             "  names ConptyDuplicateHostProcessHandle: $($names.Contains('ConptyDuplicateHostProcessHandle'))"
           }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          ref: b12dd2582339d577c92d949d8f193057ab80a2cc
+          path: before
+      - name: Build the check from before the repair of the blocks
+        working-directory: before/spikes
+        run: |
+          cargo build --release --no-default-features --locked --target-dir target
+          Copy-Item target/release/rustle-check.exe ../../spikes/target/release/before.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: resize-check
           path: |
             spikes/target/release/rustle-check.exe
+            spikes/target/release/before.exe
             spikes/target/release/conpty
           retention-days: 14
 
   rounds:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         check:
           - --shell bash --layer program
+          - --shell bash --layer program --steps 40 --pause 3
           - --shell bash --layer program --delay 1000
           - --shell bash --layer plain
           - --shell bash --layer plain --after prompt --delay 0
           - --shell bash --layer blocks
           - --shell bash --layer blocks --after program --delay 0 --seed 2
-          - --shell bash --layer blocks --after program --delay 0 --seed 3
-          - --shell powershell --layer plain
-          - --shell powershell --layer blocks
-          - --shell pwsh --layer plain
-          - --shell pwsh --layer blocks
-          - --shell cmd --layer plain
-          - --shell cmd --layer blocks
-        spare: [answer]
-        include:
-          - check: --shell bash --layer program --seed 2
-            spare: input
-          - check: --shell bash --layer plain --seed 2
-            spare: input
+          - --shell bash --layer blocks --after prompt --steps 40 --pause 3
+          - --shell powershell --layer plain --after program --pause 5
+          - --shell pwsh --layer plain --after program --pause 5
+          - --shell cmd --layer blocks --after program --steps 20 --pause 10
     defaults:
       run:
         shell: pwsh
@@ -110,21 +113,78 @@ jobs:
           "$(cmd /c ver), $(git version), $([Environment]::ProcessorCount) processors"
           & 'C:\Program Files\Git\usr\bin\uname.exe' -a
       - name: Without the repair
+        continue-on-error: true
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --spare never --count 500 --seconds 300
+          ./check/rustle-check.exe resize ${{ matrix.check }} --repair no --count 500 --seconds 300
           exit $LASTEXITCODE
       - name: With the repair
-        if: always()
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --spare ${{ matrix.spare }} --count 1000 --seconds 420
+          ./check/rustle-check.exe resize ${{ matrix.check }} --count 1000 --seconds 480
           exit $LASTEXITCODE
       - name: Without the repair, busy
         if: always()
+        continue-on-error: true
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --spare never --load 3 --count 500 --seconds 300
+          ./check/rustle-check.exe resize ${{ matrix.check }} --repair no --load 3 --count 500 --seconds 300
           exit $LASTEXITCODE
       - name: With the repair, busy
         if: always()
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --spare ${{ matrix.spare }} --load 3 --count 1000 --seconds 420
+          ./check/rustle-check.exe resize ${{ matrix.check }} --load 3 --count 1000 --seconds 480
+          exit $LASTEXITCODE
+
+  cause:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resize-check
+          path: check
+      - name: The runtime's helper thread takes records
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer program --repair no --count 1000 --seconds 480
+          exit $LASTEXITCODE
+      - name: The runtime's helper thread stands still
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer alone --repair no --count 1000 --seconds 480
+          exit $LASTEXITCODE
+      - name: The helper thread takes records, busy
+        if: always()
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer program --repair no --load 3 --count 1000 --seconds 480
+          exit $LASTEXITCODE
+      - name: The helper thread stands still, busy
+        if: always()
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer alone --repair no --load 3 --count 1000 --seconds 480
+          exit $LASTEXITCODE
+
+  echo:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resize-check
+          path: check
+      - name: The blocks before their repair, busy
+        continue-on-error: true
+        run: |
+          ./check/before.exe resize --shell bash --layer blocks --busy --count 1000 --seconds 900
+          exit $LASTEXITCODE
+      - name: The blocks after their repair, busy
+        if: always()
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer blocks --load 4 --count 1000 --seconds 900
           exit $LASTEXITCODE

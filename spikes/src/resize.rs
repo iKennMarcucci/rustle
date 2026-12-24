@@ -8,7 +8,7 @@ use alacritty_terminal::vte::{Parser, Perform};
 use crate::cmdline::under_load;
 use crate::host;
 use crate::order::name;
-use crate::pane::{Event, LIMIT, Pane, SPARE_KEY, Start};
+use crate::pane::{Event, LIMIT, Pane, Start};
 use crate::report::Report;
 use crate::screen::{Family, Phase};
 use crate::shells::Program;
@@ -39,14 +39,8 @@ pub enum Layer {
     Blocks,
     Plain,
     Program,
+    Alone,
     Host,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Spare {
-    Never,
-    AfterAnswer,
-    BeforeInput,
 }
 
 pub struct Options<'a> {
@@ -59,7 +53,9 @@ pub struct Options<'a> {
     pub seed: u64,
     pub printing: Option<bool>,
     pub delay: Option<u64>,
-    pub spare: Spare,
+    pub steps: Option<usize>,
+    pub pause: Option<u64>,
+    pub repaired: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -87,7 +83,7 @@ impl Layer {
     /// Finds a layer by the name used on the command line.
     ///
     /// # Arguments
-    /// * `name` - `blocks`, `plain`, `program` or `host`.
+    /// * `name` - `blocks`, `plain`, `program`, `alone` or `host`.
     ///
     /// # Returns
     /// The layer, or `None`.
@@ -96,25 +92,8 @@ impl Layer {
             "blocks" => Some(Self::Blocks),
             "plain" => Some(Self::Plain),
             "program" => Some(Self::Program),
+            "alone" => Some(Self::Alone),
             "host" => Some(Self::Host),
-            _ => None,
-        }
-    }
-}
-
-impl Spare {
-    /// Finds when the spare key is sent by the name used on the command line.
-    ///
-    /// # Arguments
-    /// * `name` - `never`, `answer` or `input`.
-    ///
-    /// # Returns
-    /// The moment, or `None`.
-    pub fn named(name: &str) -> Option<Self> {
-        match name {
-            "never" => Some(Self::Never),
-            "answer" => Some(Self::AfterAnswer),
-            "input" => Some(Self::BeforeInput),
             _ => None,
         }
     }
@@ -127,10 +106,16 @@ impl Round {
     /// * `random` - The numbers.
     /// * `number` - The round.
     /// * `current` - The size the pane has.
+    /// * `options` - What is fixed for every round.
     ///
     /// # Returns
     /// The round; its first size differs from the current one.
-    fn draw(random: &mut Random, number: usize, current: (u16, u16)) -> Self {
+    fn draw(
+        random: &mut Random,
+        number: usize,
+        current: (u16, u16),
+        options: &Options<'_>,
+    ) -> Self {
         let mut pick = |values: &[u64]| values[random.below(values.len())];
         let (delay, step_pause, key_pause) = (pick(&DELAYS), pick(&STEP_PAUSES), pick(&KEY_PAUSES));
         let steps = if random.below(2) == 0 {
@@ -138,6 +123,7 @@ impl Round {
         } else {
             2 + random.below(7)
         };
+        let steps = options.steps.unwrap_or(steps);
         let mut sizes = Vec::new();
         let mut last = current;
         for _ in 0..steps {
@@ -147,10 +133,10 @@ impl Round {
         }
         Self {
             number,
-            printing: random.below(3) == 0,
+            printing: options.printing.unwrap_or_else(|| random.below(3) == 0),
             sizes,
-            step_pause,
-            delay,
+            step_pause: options.pause.unwrap_or(step_pause),
+            delay: options.delay.unwrap_or(delay),
             key_pause,
         }
     }
@@ -193,7 +179,7 @@ impl Round {
 /// Returns the system error, or what was on screen when a shell does not start.
 pub fn run(options: &Options<'_>) -> Result<i32> {
     let mut report = Report::new(&format!(
-        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, spare key {:?}",
+        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, repaired {}",
         options.program,
         options.layer,
         name(options.host),
@@ -201,7 +187,9 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
         options.seed,
         options.printing,
         options.delay,
-        options.spare
+        options.steps,
+        options.pause,
+        options.repaired
     ));
     under_load(options.load, || rounds(&mut report, options))?;
     Ok(report.finish())
@@ -231,9 +219,7 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
             break;
         }
         played += 1;
-        let mut round = Round::draw(&mut random, number, pane.size);
-        round.printing = options.printing.unwrap_or(round.printing);
-        round.delay = options.delay.unwrap_or(round.delay);
+        let round = Round::draw(&mut random, number, pane.size, options);
         pane.trace.clear();
         pane.record.clear();
         let begun = Instant::now();
@@ -340,7 +326,7 @@ impl<'a> Bench<'a> {
         } else {
             start.launch()?
         };
-        pane.spare_keys = options.spare == Spare::AfterAnswer;
+        pane.repaired = options.repaired;
         if options.layer == Layer::Blocks {
             return Ok(pane);
         }
@@ -350,7 +336,7 @@ impl<'a> Bench<'a> {
             pane.send(format!("{}\r", sum(shell, 0)).as_bytes());
             ready = appears(&mut pane, &total(shell, 0), LIMIT);
         }
-        if options.layer == Layer::Program {
+        if matches!(options.layer, Layer::Program | Layer::Alone) {
             pane.idle(Duration::from_millis(300));
             pane.send(format!("{}\r", self.reader()).as_bytes());
             pane.idle(Duration::from_millis(1_500));
@@ -376,6 +362,9 @@ impl<'a> Bench<'a> {
     /// The line.
     fn reader(&self) -> String {
         match self.options.program.shell() {
+            Family::Bash if self.options.layer == Layer::Alone => {
+                "stty raw -echo; printf '\\033[?9001h'; cat -v".to_string()
+            }
             Family::Bash => "stty raw -echo; cat -v".to_string(),
             Family::PowerShell => {
                 "while (1) { [Console]::Write([Console]::ReadKey($true).KeyChar) }".to_string()
@@ -433,9 +422,6 @@ impl<'a> Bench<'a> {
             }
         }
         pane.idle(Duration::from_millis(round.delay));
-        if self.options.spare == Spare::BeforeInput {
-            pane.send(SPARE_KEY);
-        }
         if blocks {
             return self.submission(pane, round, before + usize::from(printing));
         }
@@ -784,6 +770,7 @@ fn timeline(pane: &Pane) -> Vec<String> {
                 }
                 Event::Received(bytes) => format!("{time:>9.2} ms  got  {}", shown(bytes)),
                 Event::Resized(size, took) => format!("{time:>9.2} ms  size {size:?} in {took:?}"),
+                Event::Nudged => format!("{time:>9.2} ms  one row more and back"),
             }
         })
         .collect()

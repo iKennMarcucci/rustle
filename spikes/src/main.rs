@@ -23,6 +23,8 @@ mod screen;
 #[cfg(windows)]
 mod screens;
 #[cfg(any(windows, test))]
+mod settle;
+#[cfg(any(windows, test))]
 mod shells;
 mod sqlite;
 #[cfg(any(windows, test))]
@@ -132,9 +134,9 @@ fn terminal(name: &str, args: &[String]) -> i32 {
                 .unwrap_or(1),
             printing: option(args, "--after").map(|text| text == "program"),
             delay: option(args, "--delay").and_then(|text| text.parse().ok()),
-            spare: option(args, "--spare")
-                .and_then(resize::Spare::named)
-                .unwrap_or(resize::Spare::AfterAnswer),
+            steps: option(args, "--steps").and_then(|text| text.parse().ok()),
+            pause: option(args, "--pause").and_then(|text| text.parse().ok()),
+            repaired: option(args, "--repair") != Some("no"),
         }),
         ("cmd", ..) => cmdline::run(host, part, count(1_000)),
         ("all", _, [_, rest @ ..]) => every_check(rest),

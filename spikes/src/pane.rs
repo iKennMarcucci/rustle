@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 use crate::console::HostView;
 use crate::host::{Pty, Spec};
 use crate::screen::{Action, Block, Family, Phase, Screen};
+use crate::settle::{Settling, Step};
 use crate::shells::{self, Launch, Program, Request};
 
 pub const LIMIT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_millis(5);
-pub const SPARE_KEY: &[u8] = b"\x1b[16;42;0;0;0;1_";
+const LONGEST_HOLD: Duration = Duration::from_secs(1);
+const QUIET_KEYS: Duration = Duration::from_millis(100);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static PANES: AtomicU32 = AtomicU32::new(0);
 
@@ -40,6 +42,7 @@ pub enum Event {
     Sent(Vec<u8>, Duration),
     Received(Vec<u8>),
     Resized((u16, u16), Duration),
+    Nudged,
 }
 
 pub struct Pane {
@@ -49,7 +52,7 @@ pub struct Pane {
     pub trace: Vec<(Instant, Event)>,
     pub mute: bool,
     pub answer_after: Duration,
-    pub spare_keys: bool,
+    pub repaired: bool,
     pub cursor_questions: usize,
     pub size: (u16, u16),
     pub closed: bool,
@@ -59,6 +62,11 @@ pub struct Pane {
     run_file: PathBuf,
     prober: Option<Prober>,
     answers: VecDeque<(Instant, String)>,
+    later: Option<(u16, u16)>,
+    settling: Option<Settling>,
+    input: Vec<u8>,
+    last_input: Instant,
+    last_output: Instant,
 }
 
 impl<'a> Start<'a> {
@@ -156,7 +164,7 @@ impl<'a> Start<'a> {
             trace: Vec::new(),
             mute: false,
             answer_after: Duration::ZERO,
-            spare_keys: true,
+            repaired: true,
             cursor_questions: 0,
             size: self.size,
             closed: false,
@@ -166,6 +174,11 @@ impl<'a> Start<'a> {
             run_file,
             prober: None,
             answers: VecDeque::new(),
+            later: None,
+            settling: None,
+            input: Vec::new(),
+            last_input: Instant::now(),
+            last_output: Instant::now(),
         })
     }
 }
@@ -177,13 +190,15 @@ impl Pane {
     /// * `until` - When to give up.
     pub fn pump(&mut self, until: Instant) {
         let left = until.saturating_duration_since(Instant::now());
-        let wait = if self.screen.shell == Family::Cmd || !self.answers.is_empty() {
+        let waits = !self.answers.is_empty() || self.later.is_some() || self.settling.is_some();
+        let wait = if self.screen.shell == Family::Cmd || waits {
             left.min(TICK)
         } else {
             left
         };
         match self.pty.output.recv_timeout(wait) {
             Ok((at, bytes)) => {
+                self.last_output = Instant::now();
                 self.record.extend_from_slice(&bytes);
                 let replies = self.screen.feed(&bytes);
                 self.trace.push((at, Event::Received(bytes)));
@@ -191,7 +206,7 @@ impl Pane {
                     let position = reply.starts_with("\x1b[") && reply.ends_with('R');
                     self.cursor_questions += usize::from(position);
                     if !position {
-                        self.send(reply.as_bytes());
+                        self.write(reply.as_bytes());
                     } else if !self.mute {
                         let due = Instant::now() + self.answer_after;
                         self.answers.push_back((due, reply));
@@ -205,9 +220,13 @@ impl Pane {
             }
         }
         while let Some((_, reply)) = self.answers.pop_front_if(|(due, _)| *due <= Instant::now()) {
-            let spare = if self.spare_keys { SPARE_KEY } else { b"" };
-            self.send(&[reply.as_bytes(), spare].concat());
+            self.write(reply.as_bytes());
             self.screen.question_answered();
+            if let Some(settling) = self.settling.as_mut()
+                && settling.answered(Instant::now())
+            {
+                self.settling = None;
+            }
         }
         match self.screen.tick(Instant::now()) {
             Some(Action::AskCode) => {
@@ -222,13 +241,45 @@ impl Pane {
             }
             None => {}
         }
+        self.apply_size();
+        self.settle();
+    }
+
+    /// Sends input to the shell, which waits until an MSYS2 program has taken a new size.
+    ///
+    /// # Arguments
+    /// * `bytes` - The bytes.
+    pub fn send(&mut self, bytes: &[u8]) {
+        self.last_input = Instant::now();
+        self.input.extend_from_slice(bytes);
+        self.settle();
+    }
+
+    /// Nudges a program that may be stuck after a new size and lets the input go once it reads.
+    fn settle(&mut self) {
+        let now = Instant::now();
+        match self.settling.as_mut().map(|settling| settling.step(now)) {
+            Some(Step::Nudge) => {
+                let (columns, rows) = self.size;
+                self.pty.resize((columns, rows + 1));
+                self.pty.resize((columns, rows));
+                self.trace.push((now, Event::Nudged));
+            }
+            Some(Step::Finished) => self.settling = None,
+            Some(Step::Wait) | None => {}
+        }
+        let held = self.settling.as_ref().is_some_and(|state| state.holds(now));
+        if !held && !self.input.is_empty() {
+            let input = std::mem::take(&mut self.input);
+            self.write(&input);
+        }
     }
 
     /// Writes bytes to the console host at once and notes how long the pipe took.
     ///
     /// # Arguments
     /// * `bytes` - The bytes.
-    pub fn send(&mut self, bytes: &[u8]) {
+    fn write(&mut self, bytes: &[u8]) {
         let begun = Instant::now();
         let _ = self.pty.write(bytes);
         let sent = Event::Sent(bytes.to_vec(), begun.elapsed());
@@ -347,17 +398,35 @@ impl Pane {
         Ok(self.screen.blocks[start..].to_vec())
     }
 
-    /// Changes the size on both sides, Rustle's first.
+    /// Asks for another size, which waits while the hidden line or typed text is on its way.
     ///
     /// # Arguments
     /// * `size` - Columns and rows.
     pub fn resize(&mut self, size: (u16, u16)) {
         self.size = size;
+        self.later = Some(size);
+        self.apply_size();
+    }
+
+    /// Changes the size on both sides, Rustle's first, once nothing is on its way.
+    fn apply_size(&mut self) {
+        let typing = self.screen.shell == Family::PowerShell
+            && self.last_input.elapsed() < LONGEST_HOLD
+            && self.last_input.max(self.last_output).elapsed() < QUIET_KEYS;
+        if self.repaired && (typing || self.screen.asking()) {
+            return;
+        }
+        let Some(size) = self.later.take() else {
+            return;
+        };
         self.screen.resize(size);
         let begun = Instant::now();
         self.pty.resize(size);
         let resized = Event::Resized(size, begun.elapsed());
         self.trace.push((begun, resized));
+        if self.repaired && self.screen.shell == Family::Bash {
+            self.settling = Some(Settling::new(begun));
+        }
     }
 
     /// Reads the console host's own idea of the screen from outside.

@@ -647,6 +647,14 @@ impl Screen {
         self.candidate.is_some() || self.asked.is_some()
     }
 
+    /// Tells whether the hidden line was sent and its answer is on its way.
+    ///
+    /// # Returns
+    /// True until the answer comes or its time is over.
+    pub fn asking(&self) -> bool {
+        self.asked.is_some()
+    }
+
     /// Changes the size after moving live history out of the grid, so nothing is pulled back.
     ///
     /// # Arguments
