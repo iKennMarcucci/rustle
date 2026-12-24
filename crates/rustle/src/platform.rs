@@ -230,7 +230,7 @@ mod system {
         match rustle_windows::claim(state, show) {
             Ok(Launch::First(instance)) => return Some(instance),
             Ok(Launch::Activated) => {}
-            Ok(Launch::Unreachable) => alert(text(language, Text::OtherCopyUnreachable)),
+            Ok(Launch::Unreachable) => alert(text(PLATFORM, language, Text::OtherCopyUnreachable)),
             Err(error) => alert(&format::start_failed(language, &error.to_string(), state)),
         }
         None
