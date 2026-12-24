@@ -593,18 +593,23 @@ fn windows_powershell_speaks_utf8_both_ways() {
 
 #[test]
 fn clearing_moves_the_cursors_row_to_the_top_on_both_screens() {
-    let program = system32(r"WindowsPowerShell\v1.0\powershell.exe");
-    let session = start(spec(&program, &["-NoLogo", "-NoProfile"]));
-    session.wait_screen("PS ");
-    session.handle.write(b"1..12\r".to_vec());
-    session.wait_screen("\n12\nPS ");
+    let session = start(spec(&system32("cmd.exe"), &["/d", "/k", "prompt $G"]));
+    session.wait_screen(">");
+    session
+        .handle
+        .write(b"for /l %i in (1,1,12) do @echo line %i\r".to_vec());
+    session.wait_screen("\nline 12\n\n>");
     session.screen.lock().unwrap().clear_buffer();
     session.handle.clear();
     session
         .handle
-        .write(b"'row ' + [Console]::CursorTop\r".to_vec());
-    session.wait_screen("\nrow 1\nPS ");
-    assert!(session.screen().starts_with("PS "), "{}", session.screen());
+        .write(b"powershell -noprofile -command \"'row ' + [Console]::CursorTop\"\r".to_vec());
+    session.wait_screen("\nrow 1\n\n>");
+    assert!(
+        session.screen().starts_with(">powershell"),
+        "{}",
+        session.screen()
+    );
     session.handle.write(b"exit 5\r".to_vec());
     assert_eq!(session.exit_code(), 5);
 }
