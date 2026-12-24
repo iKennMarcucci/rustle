@@ -14,12 +14,13 @@ use rustle_shell::{
 };
 use rustle_term::{
     CursorShape, CursorSnapshot, Phase, Row, SelectionSpan, Terminal, TextRun, UnderlineStyle,
+    encode_alternate_scroll,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::platform::PLATFORM;
 
-use super::ahead::{Typed, first_typed};
+use super::ahead::{Typed, first_typed, without_wheel};
 use super::completion::{AppSources, FileCache};
 use super::generators::Outputs;
 use super::pane::INTERRUPT;
@@ -164,8 +165,9 @@ pub struct CommandLine {
     layout: Layout,
     queued: Option<(String, Instant)>,
     held: Vec<u8>,
-    sent: bool,
+    sent: Option<usize>,
     secret: bool,
+    wheel: bool,
     on_its_way: Option<Instant>,
     awaiting: bool,
     idle_since: Option<Instant>,
@@ -202,8 +204,9 @@ impl CommandLine {
             layout: Layout::default(),
             queued: None,
             held: Vec::new(),
-            sent: false,
+            sent: None,
             secret: false,
+            wheel: false,
             on_its_way: None,
             awaiting: false,
             idle_since: None,
@@ -238,8 +241,9 @@ impl CommandLine {
         self.generation += 1;
         self.queued = None;
         self.held.clear();
-        self.sent = false;
+        self.sent = None;
         self.secret = false;
+        self.wheel = false;
         self.on_its_way = None;
         self.awaiting = false;
         self.idle_since = None;
@@ -985,7 +989,7 @@ impl CommandLine {
             };
         let at_prompt = terminal.phase() == Some(Phase::Idle)
             && !terminal.modes().alt_screen
-            && (terminal.editing() || (self.sent && self.in_grace()));
+            && (terminal.editing() || (self.sent.is_some() && self.in_grace()));
         behind
             || at_prompt
             || terminal.reads_ahead()
@@ -1012,7 +1016,9 @@ impl CommandLine {
             waited.clear();
         }
         waited.extend(keys);
-        self.sent = true;
+        if !terminal.editing() {
+            self.sent.get_or_insert(self.held.len());
+        }
         self.secret = secret;
         Some(waited)
     }
@@ -1022,7 +1028,7 @@ impl CommandLine {
     /// # Returns
     /// True until the next prompt, when what nobody read is typed into the editor.
     pub fn sent_keys(&self) -> bool {
-        self.sent
+        self.sent.is_some()
     }
 
     /// Tells whether the last keys answered a question that hides them, so that no part of them may show up later.
@@ -1033,18 +1039,40 @@ impl CommandLine {
         self.secret
     }
 
-    /// Puts what the shell gave back in front of the keys that wait for its prompt, unless it is the rest of a password.
+    /// Puts what the shell gave back where it was typed among the keys that wait, unless it is the rest of a password.
     ///
     /// # Arguments
     /// * `unread` - The bytes no program read, where a line break stands for Enter.
     pub fn give_back(&mut self, unread: &[u8]) {
-        self.sent = false;
-        if !std::mem::take(&mut self.secret) {
-            let typed = unread
-                .iter()
-                .map(|byte| if *byte == b'\n' { b'\r' } else { *byte });
-            self.held.splice(0..0, typed);
+        let secret = std::mem::take(&mut self.secret);
+        let wheel = std::mem::take(&mut self.wheel);
+        let at = self.held_first();
+        if self.sent.take().is_none() || secret {
+            return;
         }
+        let mut typed = unread.to_vec();
+        for byte in &mut typed {
+            if *byte == b'\n' {
+                *byte = b'\r';
+            }
+        }
+        if wheel {
+            typed = without_wheel(&typed);
+        }
+        self.held.splice(at..at, typed);
+    }
+
+    /// Encodes the wheel as arrow keys for a full-screen program that does not follow the mouse.
+    ///
+    /// # Arguments
+    /// * `lines` - Lines to scroll; positive scrolls up.
+    /// * `app_cursor` - Whether the program wants its arrows in application mode.
+    ///
+    /// # Returns
+    /// The bytes for the program, which do not come back as keys when it leaves them unread.
+    pub fn turn_wheel(&mut self, lines: i32, app_cursor: bool) -> Vec<u8> {
+        self.wheel = true;
+        encode_alternate_scroll(lines, app_cursor)
     }
 
     /// Takes the next waiting key, or the text up to it, to type it into the editor.
@@ -1071,20 +1099,31 @@ impl CommandLine {
             return keys;
         }
         let waited = self.release();
-        self.sent |= !waited.is_empty();
+        if !waited.is_empty() {
+            self.sent = Some(0);
+        }
         keys.extend(waited);
         keys
     }
 
-    /// Takes the keys that wait, unless a submission goes before them.
+    /// Takes the keys that wait, except those behind a submission that goes before them.
     ///
     /// # Returns
     /// The bytes for the shell.
     pub fn release(&mut self) -> Vec<u8> {
         match self.queued {
-            Some(_) => Vec::new(),
+            Some(_) => self.held.split_off(self.held_first()),
             None => self.take_held(),
         }
+    }
+
+    /// Counts the waiting bytes that were typed before the first key that went to the shell since its last prompt.
+    ///
+    /// # Returns
+    /// All of them when no key went there.
+    fn held_first(&self) -> usize {
+        let waiting = self.held.len();
+        self.sent.map_or(waiting, |first| first.min(waiting))
     }
 
     /// Keeps keys behind the held submission.
@@ -1469,6 +1508,8 @@ mod tests {
 
     use crate::terminal::pane::palette;
 
+    const NONCE: &str = "0123456789abcdef";
+
     struct Names(&'static [&'static str]);
 
     impl PathScanner for Names {
@@ -1844,23 +1885,27 @@ mod tests {
         assert!(!command.awaiting() && command.buffer().is_empty());
     }
 
+    fn starting_shell() -> Terminal {
+        let size = GridSize {
+            columns: 40,
+            rows: 6,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let mut terminal = Terminal::new(size, palette(&Theme::builtin(Appearance::Dark)), 100)
+            .with_owner(ScreenOwner::Host);
+        terminal.set_marker_nonce(NONCE);
+        terminal.start_shell_blocks();
+        terminal
+    }
+
+    fn mark(kind: MarkerKind) -> Vec<u8> {
+        encode_marker(NONCE, kind, b"")
+    }
+
     #[test]
     fn keys_wait_behind_a_held_submission_unless_a_program_asks_for_them() {
-        let nonce = "0123456789abcdef";
-        let mark = |kind| encode_marker(nonce, kind, b"");
-        let mut terminal = Terminal::new(
-            GridSize {
-                columns: 40,
-                rows: 6,
-                cell_width: 8,
-                cell_height: 16,
-            },
-            palette(&Theme::builtin(Appearance::Dark)),
-            100,
-        )
-        .with_owner(ScreenOwner::Host);
-        terminal.set_marker_nonce(nonce);
-        terminal.start_shell_blocks();
+        let mut terminal = starting_shell();
         let mut command = CommandLine::new(ShellKind::PowerShell);
         assert!(!command.holds_keys(&terminal));
         command.queue("cd C:\\work".to_string());
@@ -1881,6 +1926,59 @@ mod tests {
         assert_eq!(command.take_queued().as_deref(), Some("cd C:\\work"));
         terminal.feed(&mark(MarkerKind::CommandEnd));
         assert!(!command.holds_keys(&terminal));
+    }
+
+    #[test]
+    fn keys_that_went_to_the_shell_come_back_where_they_were_typed() {
+        let mut terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::Zsh);
+        let sent = |command: &mut CommandLine, terminal: &Terminal, keys: &str| {
+            let sent = command.route(keys.into(), false, terminal)?;
+            String::from_utf8(sent).ok()
+        };
+        command.queue("one".to_string());
+        assert_eq!(sent(&mut command, &terminal, "two\r"), None);
+        terminal.feed(b"Loading ");
+        assert_eq!(sent(&mut command, &terminal, "th").as_deref(), Some("th"));
+        terminal.feed(b"\r\n");
+        assert_eq!(sent(&mut command, &terminal, "ree\r"), None);
+        terminal.feed(b"Still ");
+        let released = sent(&mut command, &terminal, "four\r");
+        assert_eq!(released.as_deref(), Some("ree\rfour\r"));
+        terminal.feed(b"\r\n");
+        assert_eq!(sent(&mut command, &terminal, "five\r"), None);
+        assert!(command.sent_keys());
+        command.give_back(b"three\nfour\n");
+        assert!(!command.sent_keys());
+        assert_eq!(command.take_queued().as_deref(), Some("one"));
+        assert_eq!(command.release(), b"two\rthree\rfour\rfive\r");
+    }
+
+    #[test]
+    fn only_keys_that_were_typed_and_may_be_seen_come_back() {
+        let mut terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::Zsh);
+        command.give_back(b"nobody typed this");
+        assert!(command.take_held().is_empty());
+        assert!(command.route(b"a".to_vec(), true, &terminal).is_some());
+        command.give_back(b"secret");
+        assert!(command.take_held().is_empty());
+        assert!(command.route(b"a".to_vec(), false, &terminal).is_some());
+        assert_eq!(command.turn_wheel(-1, false), b"\x1b[B");
+        command.give_back(b"\x1b[Aa\x1b[1;2A\x10\x1bOB");
+        assert_eq!(command.take_held(), b"a\x1b[1;2A\x10");
+        assert!(
+            command
+                .route(b"\x1b[A".to_vec(), false, &terminal)
+                .is_some()
+        );
+        command.give_back(b"\x1b[A");
+        assert_eq!(command.take_held(), b"\x1b[A");
+        terminal.feed(&mark(MarkerKind::Ready));
+        terminal.feed(&mark(MarkerKind::EditorReady));
+        terminal.feed(b"\x1b[?1049h");
+        assert!(command.route(b"x".to_vec(), false, &terminal).is_some());
+        assert!(!command.sent_keys());
     }
 
     #[test]

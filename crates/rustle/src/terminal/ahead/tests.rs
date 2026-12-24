@@ -11,10 +11,11 @@ use std::time::Duration;
 
 use rustle_core::platform::Platform;
 use rustle_shell::ShellKind;
+use rustle_term::Phase;
 
 use super::*;
 use crate::platform::PLATFORM;
-use rig::{Ran, Rig, Start, say, shells, wait_for_gate};
+use rig::{Ran, Rig, Start, say, shells, wait_for, wait_for_gate};
 
 const SLOW: Duration = Duration::from_secs(40);
 const BEAT: Duration = Duration::from_millis(30);
@@ -151,6 +152,44 @@ fn assert_unseen(rig: &mut Rig, secret: &str) {
     assert!(!mentions(rig.folder(), secret));
 }
 
+fn color_question(start: Start) -> &'static str {
+    match start.kind() {
+        ShellKind::PowerShell => "[Console]::Write(\"$([char]27)]11;?$([char]7)\")",
+        _ => "printf '\\033]11;?\\007'",
+    }
+}
+
+fn screen_taker(start: Start, on: &Path, off: &Path) -> String {
+    let kind = start.kind();
+    let (on, off) = (wait_for(kind, on), wait_for(kind, off));
+    match kind {
+        ShellKind::PowerShell => {
+            let say = |code| format!("[Console]::Write([char]27 + \"[?1049{code}\")");
+            let script = format!("{on}; {}; {off}; {}", say('h'), say('l')).replace('\'', "''");
+            format!("$null = [powershell]::Create().AddScript('{script}').BeginInvoke()")
+        }
+        _ => format!("({{ {on}; printf '\\033[?1049h'; {off}; printf '\\033[?1049l'; }} &)"),
+    }
+}
+
+fn slow_prompt(start: Start, busy: &Path) -> String {
+    let busy = busy.display();
+    let wait = format!("while [ -e '{busy}' ]; do sleep 0.01; done");
+    match start.kind() {
+        ShellKind::PowerShell => format!(
+            "function prompt {{ while (Test-Path '{busy}') {{ Start-Sleep -Milliseconds 5 }}; '> ' }}"
+        ),
+        ShellKind::Zsh => format!("slow() {{ {wait}; }}; precmd_functions+=(slow)"),
+        _ => format!("PROMPT_COMMAND=\"{wait}\""),
+    }
+}
+
+fn titled(rig: &Rig) -> Vec<Ran> {
+    let mut blocks = rig.blocks();
+    blocks.retain(|(command, _)| !command.is_empty());
+    blocks
+}
+
 fn typed_blocks(rig: &Rig) -> Vec<Ran> {
     let blocks = rig.blocks();
     let echoed = |(command, lines): &Ran| {
@@ -252,6 +291,122 @@ fn whole_lines_finished_before_the_prompt_run_in_order() {
 }
 
 #[test]
+fn lines_typed_while_the_profile_prints_half_a_line_run_in_order() {
+    everywhere(|start| {
+        let kind = start.kind();
+        let mut rig = Rig::launch(start, |folder| {
+            let half = match kind {
+                ShellKind::PowerShell => "Write-Host 'loading ' -NoNewline",
+                _ => "printf 'loading '",
+            };
+            let last = wait_for(kind, &folder.join("last"));
+            format!("{}; {half}; {last}", wait_for_gate(kind, folder))
+        });
+        rig.enter_line("echo one");
+        rig.enter_line("echo two");
+        rig.open_gate();
+        rig.until("half a line", |rig| {
+            rig.terminal().live_lines() == ["loading"]
+        });
+        rig.enter_line("echo three");
+        rig.enter_line("echo four");
+        fs::write(rig.folder().join("last"), "").unwrap();
+        finished(&mut rig, 4);
+        let expected =
+            ["one", "two", "three", "four"].map(|name| ran(&format!("echo {name}"), &[name]));
+        assert_eq!(titled(&rig), expected, "{start:?}");
+    });
+}
+
+#[test]
+fn lines_typed_while_a_profile_takes_too_long_run_in_order() {
+    everywhere(|start| {
+        let mut rig = waiting(start, false);
+        rig.enter_line("echo one");
+        rig.enter_line("echo two");
+        let wait = rig.command.startup_grace() + BEAT;
+        rig.settle(wait, |_| false);
+        rig.enter_line("echo three");
+        rig.open_gate();
+        finished(&mut rig, 3);
+        let expected = ["one", "two", "three"].map(|name| ran(&format!("echo {name}"), &[name]));
+        assert_eq!(titled(&rig), expected, "{start:?}");
+    });
+}
+
+#[test]
+fn a_line_typed_while_the_prompt_is_late_stays_whole() {
+    everywhere(|start| {
+        let mut rig = Rig::launch(start, |folder| slow_prompt(start, &folder.join("slow")));
+        rig.until("the first prompt", |rig| rig.terminal().editing());
+        busy(&mut rig);
+        rig.press("ec");
+        let slow = rig.folder().join("slow");
+        fs::write(&slow, "").unwrap();
+        rig.open_gate();
+        rig.until("the end of the command", |rig| {
+            rig.terminal().phase() == Some(Phase::Idle)
+        });
+        rig.press("ho ");
+        let wait = rig.command.grace() + BEAT;
+        rig.settle(wait, |_| false);
+        rig.press("h");
+        fs::remove_file(slow).unwrap();
+        rig.press("i\r");
+        finished(&mut rig, 2);
+        assert_eq!(titled(&rig)[1], ran("echo hi", &["hi"]), "{start:?}");
+    });
+}
+
+#[test]
+fn what_rustle_wrote_to_a_program_is_not_typed() {
+    everywhere(|start| {
+        let mut rig = open(start, "");
+        let question = color_question(start);
+        rig.enter_line(question);
+        finished(&mut rig, 1);
+        assert_eq!(rig.command.buffer().text(), "", "{start:?}");
+        rig.enter_line("echo hi");
+        finished(&mut rig, 2);
+        assert_eq!(titled(&rig)[1], ran("echo hi", &["hi"]));
+        rig.close_gate();
+        let asking = format!("{question}; {}", wait_for_gate(rig.kind(), rig.folder()));
+        rig.enter_line(&asking);
+        rig.until("a busy shell", |rig| rig.runs(&asking));
+        thread::sleep(BEAT);
+        rig.press("echo ");
+        rig.turn_wheel(2);
+        rig.press("on");
+        rig.turn_wheel(-1);
+        rig.open_gate();
+        rig.until("the text", |rig| rig.terminal().editing());
+        assert_eq!(rig.command.buffer().text(), "echo on", "{start:?}");
+        rig.press("\r");
+        finished(&mut rig, 4);
+        assert_eq!(titled(&rig)[3], ran("echo on", &["on"]));
+    });
+}
+
+#[test]
+fn keys_pressed_while_a_background_job_shows_its_screen_leave_the_prompt_usable() {
+    everywhere(|start| {
+        let mut rig = open(start, "");
+        let (on, off) = (rig.folder().join("on"), rig.folder().join("off"));
+        rig.enter_line(&screen_taker(start, &on, &off));
+        finished(&mut rig, 1);
+        fs::write(on, "").unwrap();
+        rig.until("the job's screen", |rig| rig.terminal().modes().alt_screen);
+        rig.press("x");
+        thread::sleep(BEAT);
+        fs::write(off, "").unwrap();
+        rig.until("the prompt", |rig| !rig.terminal().modes().alt_screen);
+        rig.enter_line("echo hi");
+        finished(&mut rig, 2);
+        assert_eq!(titled(&rig)[1], ran("echo hi", &["hi"]), "{start:?}");
+    });
+}
+
+#[test]
 fn a_program_gets_what_was_typed_for_it_and_the_rest_comes_back() {
     everywhere(|start| {
         let mut rig = open(start, "");
@@ -314,12 +469,21 @@ fn a_password_is_never_shown_or_kept() {
             rig.command.buffer().text() == "echo next"
         });
         assert_unseen(&mut rig, SECRET);
+        rig.command.buffer_mut().take();
+        let given_up = given_up_question(start);
+        rig.enter_line(&given_up);
+        rig.until("the question", |rig| rig.runs(&given_up));
+        thread::sleep(BEAT * 10);
+        rig.press(SECRET);
+        finished(&mut rig, 3);
+        assert_eq!(rig.command.buffer().text(), "");
+        assert_unseen(&mut rig, SECRET);
     });
 }
 
 #[test]
 fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
-    let cases: [(&[&str], &str); 8] = [
+    let mut cases: Vec<(&[&str], &str)> = vec![
         (&["echo á ñ ü", " 日本語"], "echo á ñ ü 日本語"),
         (&["echo 😀", "👩‍👧 e\u{301}"], "echo 😀👩‍👧 e\u{301}"),
         (&["echo ab~c", "\x7f", "~d"], "echo ab~~d"),
@@ -331,13 +495,17 @@ fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
         ),
         (&["cat ./only-h", "\t", "x"], "cat ./only-here x"),
         (&["echo x yz", "\x1b[1;5D", "\x1b[3~", "w"], "echo x wz"),
+        (&["echo a", "\x1b\r", "echo b"], "echo a\necho b"),
     ];
+    if PLATFORM == Platform::Windows {
+        cases.push((&["echo a bcd", "\x1b\x7f", "e"], "echo a e"));
+    }
     everywhere(|start| {
         let mut rig = open(start, "");
         fs::write(rig.folder().join("only-here"), "").unwrap();
-        for (keys, text) in cases {
+        for (keys, text) in &cases {
             busy(&mut rig);
-            for key in keys {
+            for key in *keys {
                 rig.press(key);
             }
             thread::sleep(BEAT);
@@ -345,7 +513,7 @@ fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
             rig.until("the text", |rig| {
                 rig.terminal().editing() && !rig.command.buffer().is_empty()
             });
-            assert_eq!(rig.command.buffer().text(), text, "{start:?}");
+            assert_eq!(rig.command.buffer().text(), *text, "{start:?}");
             rig.command.buffer_mut().take();
         }
         rig.enter_line("echo again");
@@ -424,5 +592,34 @@ fn keys_are_read_as_the_terminal_writes_them() {
             text("a\rb"),
             Typed::Key(EditKey::Ignore),
         ]
+    );
+}
+
+#[test]
+fn answers_to_programs_and_mouse_reports_are_no_keys() {
+    let reports: [&[u8]; 9] = [
+        b"\x1b]11;rgb:0a0a/0c0c/0f0f\x07",
+        b"\x1b]4;1;rgb:ffff/0000/0000\x1b\\",
+        b"\x1b[M !!",
+        b"\x1b[M\x23\xc3\xb1~",
+        b"\x1b[<64;3;4M",
+        b"\x1b[5;1R",
+        b"\x1b[?2026;2$y",
+        b"\x1b[I",
+        b"\x1b[M ",
+    ];
+    for report in reports {
+        assert_eq!(
+            first_typed(report),
+            Some((Typed::Key(EditKey::Ignore), report.len())),
+            "{}",
+            report.escape_ascii()
+        );
+    }
+    let cut = b"\x1b]echo\r\x07";
+    assert_eq!(
+        first_typed(cut),
+        Some((Typed::Key(EditKey::Ignore), 1)),
+        "an Escape before a line must not take the line with it"
     );
 }

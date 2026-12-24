@@ -14,3 +14,20 @@ fn a_bracketed_paste_stays_one_command() {
         );
     });
 }
+
+#[test]
+fn an_arrow_of_the_wheel_that_a_pager_leaves_behind_is_not_typed() {
+    everywhere(|start| {
+        let mut rig = open(start, "");
+        fs::write(rig.folder().join("big"), "line\n".repeat(500)).unwrap();
+        for round in 1..=3 {
+            rig.enter_line("less big");
+            rig.until("the pager", |rig| rig.terminal().modes().alt_screen);
+            let mut keys = b"q".to_vec();
+            keys.extend(rig.command.turn_wheel(1, true));
+            rig.send(&keys);
+            finished(&mut rig, round);
+            assert_eq!(rig.command.buffer().text(), "", "{start:?}");
+        }
+    });
+}

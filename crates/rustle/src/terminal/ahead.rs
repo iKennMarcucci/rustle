@@ -2,6 +2,7 @@ use rustle_editor::Motion;
 
 use super::keys::{EditKey, control_key};
 
+const BELL: u8 = 0x07;
 const ESCAPE: u8 = 0x1b;
 const BACKSPACE: u8 = 0x7f;
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -58,6 +59,8 @@ fn escaped(keys: &[u8]) -> (Typed, usize) {
         return (Typed::Text(text), length);
     }
     let (key, length) = match keys.get(1) {
+        Some(b'[') if keys.get(2) == Some(&b'M') => (EditKey::Ignore, 3 + clicked(&keys[3..])),
+        Some(b']') => (EditKey::Ignore, answered(keys).unwrap_or(1)),
         Some(b'[') => {
             let last = keys
                 .iter()
@@ -75,6 +78,58 @@ fn escaped(keys: &[u8]) -> (Typed, usize) {
         _ => (EditKey::Ignore, 1),
     };
     (Typed::Key(key), length.min(keys.len()))
+}
+
+/// Measures the answer to a program's question about colors, which Rustle wrote and nobody typed.
+///
+/// # Arguments
+/// * `keys` - The bytes from the Escape on.
+///
+/// # Returns
+/// The length in bytes, or `None` when the answer has no end.
+fn answered(keys: &[u8]) -> Option<usize> {
+    let end = keys.iter().skip(1).position(|byte| *byte < b' ')? + 1;
+    match keys[end..] {
+        [BELL, ..] => Some(end + 1),
+        [ESCAPE, b'\\', ..] => Some(end + 2),
+        _ => None,
+    }
+}
+
+/// Measures the button, column and row of a mouse report in the oldest format, one or two bytes each.
+///
+/// # Arguments
+/// * `keys` - The bytes after the introducer.
+///
+/// # Returns
+/// The length in bytes.
+fn clicked(keys: &[u8]) -> usize {
+    (0..3).fold(0, |length, _| match keys[length..] {
+        [0xc2..=0xdf, 0x80..=0xbf, ..] => length + 2,
+        [_, ..] => length + 1,
+        [] => length,
+    })
+}
+
+/// Leaves out the plain arrows up and down, which nobody can tell from those of the wheel.
+///
+/// # Arguments
+/// * `keys` - The bytes for a terminal.
+///
+/// # Returns
+/// The other bytes, in order.
+pub fn without_wheel(keys: &[u8]) -> Vec<u8> {
+    let mut rest = keys;
+    let mut kept = Vec::new();
+    while let Some((typed, length)) = first_typed(rest) {
+        let (key, after) = rest.split_at(length);
+        let arrow = matches!(typed, Typed::Key(EditKey::Up(false) | EditKey::Down(false)));
+        if !arrow || key[0] != ESCAPE {
+            kept.extend_from_slice(key);
+        }
+        rest = after;
+    }
+    kept
 }
 
 /// Names the editing key of a control sequence.

@@ -38,7 +38,7 @@ use rustle_shell::{
 use rustle_term::{
     Block, BlockId, GridSize, Link, Modes, MouseAction, MouseButton as TermButton, MouseEvent,
     OutputFeed, Palette, ScrollTarget, SelectionKind, SharedTerminal, Side, Terminal,
-    TerminalEvent, ViewportPoint, encode_alternate_scroll, encode_mouse,
+    TerminalEvent, ViewportPoint, encode_mouse,
 };
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
@@ -2723,7 +2723,8 @@ impl TerminalPane {
                 );
             }
         } else if modes.alt_screen && modes.alternate_scroll {
-            self.send_report(encode_alternate_scroll(lines, modes.app_cursor));
+            let keys = self.command.turn_wheel(lines, modes.app_cursor);
+            self.send_report(keys);
         } else {
             self.scroll(ScrollTarget::Lines(lines), cx);
         }

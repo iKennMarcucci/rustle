@@ -77,15 +77,18 @@ impl Start {
     }
 }
 
-pub fn wait_for_gate(kind: ShellKind, folder: &Path) -> String {
-    let gate = folder.join("gate");
+pub fn wait_for(kind: ShellKind, file: &Path) -> String {
     match kind {
         ShellKind::PowerShell => format!(
             "while (-not (Test-Path '{}')) {{ Start-Sleep -Milliseconds 5 }}",
-            gate.display()
+            file.display()
         ),
-        _ => format!("until [ -e '{}' ]; do sleep 0.01; done", gate.display()),
+        _ => format!("until [ -e '{}' ]; do sleep 0.01; done", file.display()),
     }
+}
+
+pub fn wait_for_gate(kind: ShellKind, folder: &Path) -> String {
+    wait_for(kind, &folder.join("gate"))
 }
 
 pub fn say(kind: ShellKind, text: &str) -> String {
@@ -307,6 +310,11 @@ impl Rig {
         self.send_input(bytes.to_vec(), &mut ());
     }
 
+    pub fn turn_wheel(&mut self, lines: i32) {
+        let keys = self.command.turn_wheel(lines, true);
+        self.pty.write(keys);
+    }
+
     fn send_submission(&mut self, text: &str) -> bool {
         if !self.terminal.lock().editing() {
             return false;
@@ -335,6 +343,7 @@ impl Rig {
             EditKey::Complete => {
                 self.command.suggest(&self.folder, &self.folder, true);
             }
+            EditKey::Ignore => {}
             _ => panic!("the test typed {key:?}"),
         }
     }
