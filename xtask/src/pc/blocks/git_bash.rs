@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use rustle_core::i18n::{Language, Text};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -21,6 +22,7 @@ use crate::util::{XResult, io_context, run as start};
 const GIT_BASH: &str = "git-bash";
 const LINES: usize = 10_000;
 const COMMITS: usize = 80;
+const SOON: Duration = Duration::from_secs(5);
 const SECRET: &str = "n0t-shown-4nywhere";
 const FOLDER: &str = "a & ñ b";
 const HERE_DOCUMENT: [&str; 4] = ["cat <<END", "one $((1 + 1))", "$HOME", "END"];
@@ -58,7 +60,7 @@ pub(super) const WORDS: Words = Words {
     early: ["first=one", "echo \"$first, two\" | tee '{}'"],
 };
 
-const CODES: [Case; 19] = [
+const CODES: [Case; 20] = [
     ("true", 0, &[]),
     ("cmd //c exit 3", 3, &[]),
     ("echo after a failure", 0, &["after a failure"]),
@@ -74,6 +76,11 @@ const CODES: [Case; 19] = [
     ("echo said >&2; false", 1, &["said"]),
     ("x=1", 0, &[]),
     ("echo x is $x", 0, &["x is 1"]),
+    (
+        "[[ abc123 =~ ([0-9]+) ]] && echo \"got ${BASH_REMATCH[1]}\"",
+        0,
+        &["got 123"],
+    ),
     ("git --version", 0, &["git version"]),
     ("git nosuch", 1, &["nosuch"]),
     ("env | grep ^RUSTLE", 1, &[]),
@@ -105,7 +112,7 @@ const DAILY: [Case; 10] = [
     ("pwd", 0, &["/c/Windows"]),
 ];
 
-/// Does what only a POSIX shell has: a here-document, a password, a pager and a program that is killed.
+/// Does what only a POSIX shell has: a here-document, a password, subshells, a pager and a program that is killed.
 ///
 /// # Arguments
 /// * `session` - The run.
@@ -132,6 +139,7 @@ pub(super) fn daily(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()>
         step.line = HERE_DOCUMENT.join("\n");
     }
     password(session, steps)?;
+    subshells(session, steps)?;
     pager(session, steps)?;
     killed(session, steps)
 }
@@ -163,6 +171,35 @@ fn password(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     } else {
         Err(format!("the password is in {kept:?}"))
     }
+}
+
+/// Answers a question and leaves vim inside subshells, whose start bash does not tell.
+///
+/// # Arguments
+/// * `session` - The run.
+/// * `steps` - The commands typed so far.
+///
+/// # Errors
+/// Returns an error when the keys come late or not at all.
+fn subshells(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
+    let question = "(read -p 'Go on? ' word; echo \"<$word>\")";
+    let editor = "(cd /; vim -u NONE -n)";
+    for (line, keys, shows) in [(question, "yes", &["<yes>"][..]), (editor, ":q!", &[])] {
+        let before = prompt_count(session);
+        write(line)?;
+        stroke(&[VK_RETURN])?;
+        thread::sleep(PAUSE * 3);
+        session.picture(&format!("08-subshell-{}", steps.len()))?;
+        write(keys)?;
+        stroke(&[VK_RETURN])?;
+        let typed = Instant::now();
+        prompt_after(session, before, "leaving a subshell")?;
+        if typed.elapsed() > SOON {
+            return Err(format!("`{line}` got its keys after {:?}", typed.elapsed()));
+        }
+        steps.push(Step::new(line, Some(0), shows));
+    }
+    Ok(())
 }
 
 /// Reads the history of a repository in the pager that Git opens.
