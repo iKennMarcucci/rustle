@@ -4,6 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use rustle_core::color::Rgba;
+use rustle_core::format;
+use rustle_core::i18n::Language;
 use rustle_core::path_style;
 use rustle_core::theme::Theme;
 use rustle_term::{
@@ -88,6 +90,7 @@ pub struct Composition {
 }
 
 pub struct Labels<'a> {
+    pub language: Language,
     pub running: &'a str,
     pub home: &'a str,
 }
@@ -319,7 +322,7 @@ impl BlockView {
         let Source::Live { index } = self.source_at(row)? else {
             return None;
         };
-        u16::try_from(index.checked_sub(terminal.live_extent().history)?).ok()
+        terminal.screen_row(index)
     }
 
     /// Converts a viewport cell to a position in the whole list.
@@ -550,7 +553,9 @@ impl BlockView {
             None => match editor {
                 Some(rows) => LiveLayout {
                     chip: 1,
-                    live: (extent.history + usize::from(terminal.cursor_position().row)).min(live),
+                    live: terminal
+                        .live_index(terminal.cursor_position().row)
+                        .min(live),
                     live_first: true,
                     editor: rows.max(1),
                     ..LiveLayout::default()
@@ -1409,6 +1414,7 @@ fn header(
         );
     }
     if let Some(code) = info.exit.filter(|code| *code != 0) {
+        let code = format::exit_code(labels.language, code);
         badge(&mut meta, &format!("✕ {code}"), theme.status.error, columns);
     }
     let mut rows = vec![meta];
@@ -1648,6 +1654,7 @@ mod tests {
 
     const NONCE: &str = "00112233445566778899aabbccddeeff";
     const LABELS: Labels<'static> = Labels {
+        language: Language::En,
         running: "Running",
         home: "/h",
     };

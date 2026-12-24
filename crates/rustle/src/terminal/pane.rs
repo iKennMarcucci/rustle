@@ -14,6 +14,7 @@ use gpui::{
     px,
 };
 use rustle_alias::aliases_path;
+use rustle_core::format;
 use rustle_core::i18n::Text;
 use rustle_core::metrics::{font_size, radius, spacing};
 use rustle_core::path_style;
@@ -27,13 +28,13 @@ use rustle_editor::{Motion, byte_to_utf16, utf16_to_byte, width};
 use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, login_argv0};
 use rustle_session::recordable;
 use rustle_shell::{
-    ALIASES_VARIABLE, CommandIndex, Delivery, LaunchRequest, ShellKind, ShellMetadata,
+    ALIASES_VARIABLE, CommandIndex, Delivery, LaunchRequest, PathExt, ShellKind, ShellMetadata,
     ShellProfile, USER_ZDOTDIR_VARIABLE, deliver, launch, run_file, sanitize,
 };
 use rustle_term::{
     Block, BlockId, GridSize, Link, Modes, MouseAction, MouseButton as TermButton, MouseEvent,
-    Palette, Phase, ScrollTarget, SelectionKind, SharedTerminal, Side, Terminal, TerminalEvent,
-    ViewportPoint, encode_alternate_scroll, encode_mouse,
+    OutputFeed, Palette, Phase, ScrollTarget, SelectionKind, SharedTerminal, Side, Terminal,
+    TerminalEvent, ViewportPoint, encode_alternate_scroll, encode_mouse,
 };
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
@@ -45,9 +46,10 @@ use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
 use crate::logs;
 use crate::platform::{
-    PLATFORM, Preferences, app_dirs, has_own_console, home_dir, session_environment,
+    PLATFORM, Preferences, SCREEN_OWNER, app_dirs, has_own_console, home_dir, session_environment,
 };
 use crate::remote::connection::ConnectionHandle;
+use crate::shells::wants_blocks;
 use crate::trace;
 use crate::{HOOK_VARIABLES, TEST_SHELL_VARIABLE};
 
@@ -59,9 +61,10 @@ use super::keys::{
     EditKey, context, editor_key, ends_with_eof, modifiers, opens_links, pressed_key,
 };
 use super::metrics::{FrameStats, PaneLayout};
+use super::names::CommandNames;
 use super::open::open_link;
 use super::shell::{
-    install_integration, nonce, read_history, readable_title, shield_user_files,
+    install_integration, nonce, read_history, readable_title, run_path, shield_user_files,
     terminal_variables, write_run_file,
 };
 use super::wake::{self, Wake};
@@ -124,6 +127,7 @@ pub enum PaneEvent {
     Focused,
     BlocksFinished,
     ForeignConsole,
+    LimitedShell,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +206,8 @@ pub struct TerminalPane {
     restored: Option<Vec<Block>>,
     typed_later: Option<String>,
     typed_early: Vec<u8>,
+    run_file: Option<PathBuf>,
+    plain: bool,
     launch: Option<Task<()>>,
     io: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -316,6 +322,19 @@ fn session_env(folder: &Path) -> Vec<(String, String)> {
     env
 }
 
+/// Creates the terminal of a shell.
+///
+/// # Arguments
+/// * `size` - The grid size.
+/// * `theme` - The active theme.
+///
+/// # Returns
+/// An empty terminal.
+fn shell_terminal(size: GridSize, theme: &Theme) -> SharedTerminal {
+    let terminal = Terminal::new(size, palette(theme), HISTORY_LINES);
+    SharedTerminal::new(terminal.with_owner(SCREEN_OWNER))
+}
+
 /// Converts a terminal grid size to a PTY window size.
 ///
 /// # Arguments
@@ -397,11 +416,7 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let terminal = SharedTerminal::new(Terminal::new(
-            INITIAL_GRID,
-            palette(cx.theme()),
-            HISTORY_LINES,
-        ));
+        let terminal = shell_terminal(INITIAL_GRID, cx.theme());
         let mut pane = Self::build(terminal, &shell.name, window, cx);
         pane.shell = shell;
         pane.start_cwd = cwd;
@@ -564,6 +579,8 @@ impl TerminalPane {
             restored: None,
             typed_later: None,
             typed_early: Vec::new(),
+            run_file: None,
+            plain: false,
             launch: None,
             io: None,
             _subscriptions: subscriptions,
@@ -844,6 +861,7 @@ impl TerminalPane {
                 self.command.rows(layout.columns, cx.theme(), &cwd, caret)
             });
             let labels = Labels {
+                language: cx.language(),
                 running: cx.tr(Text::Running),
                 home: &self.home,
             };
@@ -1034,6 +1052,7 @@ impl TerminalPane {
     /// * `cx` - The pane's context.
     fn spawn(&mut self, size: GridSize, cx: &mut Context<Self>) {
         let mut shell = self.shell.clone();
+        let blocks = shell.kind.integrated() && !self.plain && wants_blocks(&shell, cx);
         let cwd = self
             .start_cwd
             .clone()
@@ -1062,22 +1081,17 @@ impl TerminalPane {
             clear_env,
             size: pty_size(size),
         };
-        if shell.kind.integrated() {
+        if blocks {
             self.integrate(&mut spec);
         }
         let (sender, mut receiver) = wake::channel();
-        let output_terminal = self.terminal.clone();
+        let mut feed = OutputFeed::new(self.terminal.clone());
         let output_sender = sender.clone();
         let closed_terminal = self.terminal.clone();
         let closed_sender = sender.clone();
         let callbacks = PtyCallbacks {
             output: Box::new(move |bytes, writer| {
-                let replies = {
-                    let mut terminal = output_terminal.lock();
-                    terminal.feed(bytes);
-                    terminal.take_replies()
-                };
-                writer.write(replies);
+                writer.write(feed.feed(bytes));
                 output_sender.output();
             }),
             closed: Box::new(move || {
@@ -1088,7 +1102,7 @@ impl TerminalPane {
         };
         self.status = PaneStatus::Running;
         self.command.shell_started();
-        self.arm_grace(CommandLine::startup_grace(), cx);
+        self.arm_grace(self.command.startup_grace(), cx);
         let starting = cx
             .background_executor()
             .spawn(async move { PtyHandle::spawn(spec, callbacks) });
@@ -1119,6 +1133,18 @@ impl TerminalPane {
         }));
     }
 
+    /// Starts the shell again without blocks, which only Rustle's own console host can carry.
+    ///
+    /// # Arguments
+    /// * `size` - The grid size.
+    /// * `cx` - The pane's context.
+    fn start_plain(&mut self, size: GridSize, cx: &mut Context<Self>) {
+        self.plain = true;
+        self.terminal = shell_terminal(size, cx.theme());
+        self.command.set_kind(ShellKind::Other);
+        self.spawn(size, cx);
+    }
+
     /// Connects the pane to the shell that started, with what was typed and resized meanwhile, or says that it could not start.
     ///
     /// # Arguments
@@ -1131,6 +1157,11 @@ impl TerminalPane {
                 if !has_own_console(&pty) {
                     logs::note("Rustle's console host is missing or was blocked");
                     cx.emit(PaneEvent::ForeignConsole);
+                    if self.command.kind().integrated() {
+                        drop(pty);
+                        self.start_plain(self.resize.applied.unwrap_or(size), cx);
+                        return;
+                    }
                 }
                 let channel = Channel::Pty(pty);
                 channel.write(std::mem::take(&mut self.typed_early));
@@ -1153,8 +1184,13 @@ impl TerminalPane {
     /// # Arguments
     /// * `spec` - The spawn spec, changed in place.
     fn integrate(&mut self, spec: &mut SpawnSpec) {
-        let (Ok(folder), Ok(nonce)) = (install_integration(&app_dirs().state), nonce()) else {
+        let state = app_dirs().state;
+        let (Ok(folder), Ok(nonce)) = (install_integration(&state), nonce()) else {
             return;
+        };
+        self.run_file = match self.shell.kind {
+            ShellKind::PowerShell => run_path(&state).ok(),
+            _ => None,
         };
         let zdotdir = std::env::var("ZDOTDIR")
             .ok()
@@ -1167,7 +1203,7 @@ impl TerminalPane {
             nonce: &nonce,
             inherited_zdotdir: zdotdir.as_deref(),
             aliases: Some(&aliases),
-            run_file: None,
+            run_file: self.run_file.as_deref(),
         });
         spec.argv0 = Some(launch.argv0);
         spec.args = launch.args;
@@ -1261,7 +1297,7 @@ impl TerminalPane {
             match marker.kind {
                 MarkerKind::Ready | MarkerKind::CommandEnd => {
                     self.command.went_idle();
-                    self.arm_grace(CommandLine::grace(), cx);
+                    self.arm_grace(self.command.grace(), cx);
                 }
                 MarkerKind::CommandStart | MarkerKind::LateStart => self.command.command_started(),
                 MarkerKind::EditorReady => {
@@ -1274,9 +1310,15 @@ impl TerminalPane {
                     self.command
                         .set_metadata(ShellMetadata::parse(&marker.payload));
                     self.load_history(cx);
+                    if self.command.kind() == ShellKind::PowerShell
+                        && let Some(metadata) = self.command.metadata()
+                    {
+                        CommandNames::learn(&self.shell, &metadata.version, cx);
+                    }
                     rescan = true;
                 }
-                MarkerKind::State | MarkerKind::Clear | MarkerKind::Refused => {}
+                MarkerKind::Refused => self.go_plain(cx),
+                MarkerKind::State | MarkerKind::Clear => {}
             }
         }
         if ready && let Some(text) = self.typed_later.take() {
@@ -1291,6 +1333,24 @@ impl TerminalPane {
         if rescan {
             self.refresh_index(cx);
         }
+    }
+
+    /// Goes on without the editor when the shell may not run its integration, handing over what was typed.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    fn go_plain(&mut self, cx: &mut Context<Self>) {
+        let typed = match self.command.take_queued() {
+            Some(text) => format!("{text}\r"),
+            None => self.command.take(),
+        };
+        self.command.set_kind(ShellKind::Other);
+        logs::note(format_args!(
+            "{} may not run its integration",
+            self.shell.name
+        ));
+        cx.emit(PaneEvent::LimitedShell);
+        self.send_input(typed.replace('\n', "\r").into_bytes(), cx);
     }
 
     /// Redraws once a grace period for the shell's line editor ends, falling back to raw keys.
@@ -1341,20 +1401,36 @@ impl TerminalPane {
             return;
         };
         let paths = self.command.paths();
-        let managed = if self.command.kind().integrated() {
-            AliasBook::aliases(cx)
-        } else {
-            Arc::default()
+        let kind = self.command.kind();
+        let (managed, names) = match kind {
+            ShellKind::PowerShell => (
+                Arc::default(),
+                CommandNames::get(&self.shell, &metadata.version, cx),
+            ),
+            _ if kind.integrated() => (AliasBook::aliases(cx), None),
+            _ => (Arc::default(), None),
         };
         self.index_task = Some(cx.spawn(async move |this, cx| {
             let (index, commands) = cx
                 .background_executor()
                 .spawn(async move {
-                    let metadata = with_managed(&metadata, &managed);
-                    (
-                        CommandIndex::new(&metadata, paths.as_ref()),
-                        described(Commands::new(&metadata, paths.as_ref()), &managed),
-                    )
+                    let mut metadata = with_managed(&metadata, &managed);
+                    let index = match (kind, names) {
+                        (ShellKind::PowerShell, None) => None,
+                        (ShellKind::PowerShell, Some(names)) => {
+                            metadata.builtins.extend_from_slice(&names);
+                            let endings = PathExt::parse(&metadata.endings);
+                            Some(CommandIndex::windows(
+                                kind,
+                                &metadata,
+                                endings,
+                                paths.as_ref(),
+                            ))
+                        }
+                        _ => Some(CommandIndex::new(&metadata, paths.as_ref())),
+                    };
+                    let commands = Commands::new(&metadata, paths.as_ref());
+                    (index, described(commands, &managed))
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -1799,13 +1875,19 @@ impl TerminalPane {
         }
         let (bytes, file) = match deliver(text, self.command.kind()) {
             Delivery::Keys(bytes) => (bytes, None),
-            Delivery::File(body) => match write_run_file(&app_dirs().state, &body) {
-                Ok(path) => (
+            Delivery::File(body) => {
+                let own = self.run_file.clone();
+                let Some(path) = own.or_else(|| run_path(&app_dirs().state).ok()) else {
+                    return false;
+                };
+                if write_run_file(&path, &body).is_err() {
+                    return false;
+                }
+                (
                     run_file(&path.to_string_lossy(), self.command.kind()),
                     Some(path),
-                ),
-                Err(_) => return false,
-            },
+                )
+            }
         };
         if !self.terminal.lock().submit(text) {
             if let Some(path) = file {
@@ -2176,8 +2258,7 @@ impl TerminalPane {
         }
         let size = self.resize.applied.unwrap_or(INITIAL_GRID);
         self.start_cwd = self.cwd();
-        self.terminal =
-            SharedTerminal::new(Terminal::new(size, palette(cx.theme()), HISTORY_LINES));
+        self.terminal = shell_terminal(size, cx.theme());
         self.recorded_through = 0;
         self.channel = None;
         self.launch = None;
@@ -2796,9 +2877,10 @@ impl TerminalPane {
         }
         let message = match self.status {
             PaneStatus::Exited(code) => format!(
-                "{} · {} {code}",
+                "{} · {} {}",
                 cx.tr(Text::SessionEnded),
-                cx.tr(Text::ExitCode)
+                cx.tr(Text::ExitCode),
+                format::exit_code(cx.language(), code)
             ),
             PaneStatus::Failed => cx.tr(Text::SpawnFailed).to_string(),
             PaneStatus::Starting | PaneStatus::Running => return None,

@@ -75,18 +75,6 @@ const POSIX: [Language; 2] = [
     }),
 ];
 
-/// Tells whether a zsh or bash command line starts a remote session whose output must not be stored.
-///
-/// # Arguments
-/// * `text` - The command line.
-/// * `alias` - Returns what a Rustle alias stands for, or `None` for other names.
-///
-/// # Returns
-/// True when any command word, after prefixes, assignments and aliases, is ssh, sftp, scp or a program like them.
-pub fn runs_remote(text: &str, alias: &dyn Fn(&str) -> Option<String>) -> bool {
-    runs_remote_in(ShellKind::Other, text, alias)
-}
-
 /// Tells whether a command line starts a remote session whose output must not be stored.
 ///
 /// # Arguments
@@ -344,6 +332,10 @@ mod tests {
 
     fn none(_: &str) -> Option<String> {
         None
+    }
+
+    fn runs_remote(text: &str, alias: &dyn Fn(&str) -> Option<String>) -> bool {
+        runs_remote_in(ShellKind::Other, text, alias)
     }
 
     #[test]

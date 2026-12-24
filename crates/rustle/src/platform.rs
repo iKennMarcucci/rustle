@@ -19,6 +19,7 @@ mod system {
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
+    use rustle_term::ScreenOwner;
 
     use super::MissingShell;
     use super::login_env::{EnvSource, PRINT_ENV_FLAG, print_env};
@@ -27,12 +28,14 @@ mod system {
         AskpassEndpoint, BundleInstaller as Install, CodesignVerifier as Verify,
         CurlDownloader as Download, CurlFeed as Feed, INSTALL_COMMAND, MacBundleProbe as Probe,
         MacClickPlayer as ClickPlayer, MacKeychain as SecretVault, MacLocalTime as LocalClock,
-        MacSystemPreferences as Preferences, Relaunch, TITLE_INSETS, choose_file, command_name,
-        create_private_file, create_private_folder, family_installed, host_name,
-        monospaced_families, process_started, random_bytes, runs_when_opened, system_name,
+        MacSystemPreferences as Preferences, Relaunch, TITLE_INSETS, choose_file,
+        command_name as listed_name, create_private_file, create_private_folder, family_installed,
+        host_name, monospaced_families, process_started, random_bytes, runs_when_opened,
+        system_name,
     };
 
     pub const PLATFORM: Platform = Platform::MacOs;
+    pub const SCREEN_OWNER: ScreenOwner = ScreenOwner::Rustle;
 
     /// Lets the app start: macOS already keeps one copy of an app running.
     ///
@@ -176,19 +179,21 @@ mod system {
     use rustle_pty::{ConsoleHost, PtyHandle};
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
-    use rustle_windows::{Instance, Launch};
+    use rustle_term::ScreenOwner;
+    use rustle_windows::{Instance, Launch, command_name};
 
     use super::MissingShell;
 
     pub use rustle_windows::{
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
         Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, app_dirs as system_dirs,
-        askpass_helper, base_environment, choose_file, command_name, create_private_file,
-        create_private_folder, family_installed, host_name, is_elevated, monospaced_families,
-        on_native_crash, process_started, random_bytes, run_as_helper, shells, system_name,
+        askpass_helper, base_environment, choose_file, create_private_file, create_private_folder,
+        family_installed, host_name, is_elevated, monospaced_families, on_native_crash,
+        process_started, random_bytes, run_as_helper, shells, system_name,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
+    pub const SCREEN_OWNER: ScreenOwner = ScreenOwner::Host;
     const GIT_BASH: MissingShell = MissingShell {
         id: "git-bash",
         name: "Git Bash",
@@ -267,6 +272,17 @@ mod system {
     pub fn members_of(ssh: &PtyHandle) -> Members {
         let tree = ssh.tree().clone();
         Arc::new(move |pid| tree.contains(pid))
+    }
+
+    /// Names a file of a `PATH` folder for the shells, which know themselves which endings run.
+    ///
+    /// # Arguments
+    /// * `path` - The file.
+    ///
+    /// # Returns
+    /// Its whole name.
+    pub fn listed_name(path: &Path) -> Option<String> {
+        path.file_name()?.to_str().map(str::to_string)
     }
 
     /// Tells whether opening a file runs it instead of showing it.

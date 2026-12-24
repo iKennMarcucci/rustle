@@ -25,7 +25,7 @@ pub use language::{Language, TypedWord, analyze, typed_words};
 pub use metadata::ShellMetadata;
 pub use pathext::PathExt;
 pub use powershell_launch::list_commands;
-pub use remote::{runs_remote, runs_remote_in};
+pub use remote::runs_remote_in;
 pub use submission::{BASH_KEYS_LIMIT, Delivery, deliver, run_file, sanitize};
 pub use syntax::{Analysis, CommandWord, Dialect, RESERVED_WORDS, Span, SpanKind};
 

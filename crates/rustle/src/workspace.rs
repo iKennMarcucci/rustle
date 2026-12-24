@@ -37,7 +37,7 @@ use rustle_session::{
     RestoredSession, SessionState, SessionUid, Snapshot, SplitAxis, StoreError, Tracker,
     pane_blocks, without_output,
 };
-use rustle_shell::{ShellProfile, runs_remote};
+use rustle_shell::{ShellKind, ShellProfile, runs_remote_in};
 use rustle_term::Block;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, PressKeepsFocus};
 use rustle_ui::caption::CaptionButtons;
@@ -343,7 +343,7 @@ pub struct Workspace {
     schedules: Schedules,
     toasts: Entity<ToastStack>,
     menu: Option<Entity<MenuButton>>,
-    console_warned: bool,
+    warned: Vec<Text>,
     elevated: bool,
     window_state: WindowState,
     window_save: Option<Task<()>>,
@@ -466,7 +466,7 @@ impl Workspace {
             schedules: Schedules::default(),
             toasts: toast_stack(cx),
             menu: (cx.platform() == Platform::Windows).then(|| cx.new(|_| MenuButton::new())),
-            console_warned: false,
+            warned: Vec::new(),
             elevated: is_elevated(),
             window_state,
             window_save: None,
@@ -789,6 +789,7 @@ impl Workspace {
             blocks
         } else {
             local_blocks(
+                view.read(cx).shell().kind,
                 blocks,
                 &AliasBook::aliases(cx),
                 cx.tr(Text::RemoteOutputNotKept),
@@ -884,7 +885,8 @@ impl Workspace {
                     this.sync_record(session, cx)
                 }
                 PaneEvent::BlocksFinished => this.record_blocks(session, key, &view, cx),
-                PaneEvent::ForeignConsole => this.warn_of_console(cx),
+                PaneEvent::ForeignConsole => this.warn_once(Text::ForeignConsole, cx),
+                PaneEvent::LimitedShell => this.warn_once(Text::LimitedShell, cx),
                 PaneEvent::StatusChanged => {}
             }
             cx.notify();
@@ -896,13 +898,15 @@ impl Workspace {
         }
     }
 
-    /// Says once that shells run on the console host of Windows instead of Rustle's.
+    /// Says once why sessions are plain terminals.
     ///
     /// # Arguments
+    /// * `reason` - What happened.
     /// * `cx` - The view's context.
-    fn warn_of_console(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::replace(&mut self.console_warned, true) {
-            self.toast(ToastKind::Error, cx.tr(Text::ForeignConsole), cx);
+    fn warn_once(&mut self, reason: Text, cx: &mut Context<Self>) {
+        if !self.warned.contains(&reason) {
+            self.warned.push(reason);
+            self.toast(ToastKind::Error, cx.tr(reason), cx);
         }
     }
 
@@ -1902,6 +1906,7 @@ fn recording_uid(cx: &App) -> Option<SessionUid> {
 /// Replaces the output of blocks that ran a remote program with a notice, for a normal session.
 ///
 /// # Arguments
+/// * `kind` - The shell that ran them.
 /// * `blocks` - The finished blocks with their branch.
 /// * `aliases` - Rustle's aliases, so an alias to `ssh` counts too.
 /// * `notice` - The line stored in place of remote output.
@@ -1909,6 +1914,7 @@ fn recording_uid(cx: &App) -> Option<SessionUid> {
 /// # Returns
 /// The blocks to store.
 fn local_blocks(
+    kind: ShellKind,
     blocks: Vec<(Block, Option<String>)>,
     aliases: &[Alias],
     notice: &str,
@@ -1922,7 +1928,7 @@ fn local_blocks(
     blocks
         .into_iter()
         .map(|(block, branch)| {
-            if runs_remote(&block.info.command, &alias) {
+            if runs_remote_in(kind, &block.info.command, &alias) {
                 (without_output(&block, notice), branch)
             } else {
                 (block, branch)
@@ -2008,7 +2014,12 @@ mod tests {
             (block(BlockKind::Command, "sshfs prod:/ /mnt"), None),
             (block(BlockKind::Process, "ssh prod"), None),
         ];
-        let kept = local_blocks(blocks, &aliases, "Remote output is not kept");
+        let kept = local_blocks(
+            ShellKind::Zsh,
+            blocks,
+            &aliases,
+            "Remote output is not kept",
+        );
         assert_eq!(
             output(&kept),
             [

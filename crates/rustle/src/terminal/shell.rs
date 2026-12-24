@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rustle_core::platform::Platform;
 use rustle_core::shell::{NONCE_BYTES, encode_hex};
@@ -10,6 +11,7 @@ use crate::platform::{create_private_file, create_private_folder, random_bytes};
 
 const SHELL_DIR: &str = "shell";
 const RUN_DIR: &str = "run";
+const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const HISTORY_TAIL: u64 = 4 * 1024 * 1024;
 const TITLE_SEPARATOR: &str = " - ";
 const POWERSHELL_FOR_TESTS: [&str; 4] = [
@@ -126,23 +128,55 @@ pub fn nonce() -> io::Result<String> {
     random_bytes::<NONCE_BYTES>().map(|bytes| encode_hex(&bytes))
 }
 
-/// Saves a long submission where only the user can read it, for the shell to run and delete.
+/// Picks a name nobody can guess for a submission that travels in a file.
 ///
 /// # Arguments
 /// * `root` - The state root.
-/// * `text` - The submitted text.
 ///
 /// # Returns
-/// The path of the new private file inside the private run folder.
+/// The path of a file, still missing, inside the private run folder.
 ///
 /// # Errors
-/// Returns the I/O error when the folder or the file cannot be written.
-pub fn write_run_file(root: &Path, text: &str) -> io::Result<PathBuf> {
+/// Returns the I/O error when the folder cannot be made or no name can be drawn.
+pub fn run_path(root: &Path) -> io::Result<PathBuf> {
     let folder = root.join(RUN_DIR);
     create_private_folder(&folder)?;
-    let path = folder.join(nonce()?);
-    create_private_file(&path)?.write_all(text.as_bytes())?;
-    Ok(path)
+    Ok(folder.join(nonce()?))
+}
+
+/// Saves a submission where only the user can read it, for the shell to run and delete.
+///
+/// # Arguments
+/// * `path` - The file, from [`run_path`]; one the shell never read is replaced.
+/// * `text` - The submitted text.
+///
+/// # Errors
+/// Returns the I/O error when the file cannot be written.
+pub fn write_run_file(path: &Path, text: &str) -> io::Result<()> {
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    create_private_file(path)?.write_all(text.as_bytes())
+}
+
+/// Deletes submissions that no shell read, left by a session that ended first.
+///
+/// # Arguments
+/// * `root` - The state root.
+pub fn clear_run_files(root: &Path) {
+    let old = |file: &fs::DirEntry| {
+        let modified = file.metadata().and_then(|metadata| metadata.modified());
+        modified.is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > LEFTOVER_AGE))
+    };
+    for file in fs::read_dir(root.join(RUN_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if old(&file) {
+            fs::remove_file(file.path()).ok();
+        }
+    }
 }
 
 /// Reads the commands in the newest part of a shell's history file, never writing to it.

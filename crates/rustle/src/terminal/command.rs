@@ -23,6 +23,8 @@ use super::paths::PathCache;
 
 const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
+const POWERSHELL_READY_GRACE: Duration = Duration::from_secs(3);
+const POWERSHELL_STARTUP_GRACE: Duration = Duration::from_secs(20);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
 const ELLIPSIS: char = '…';
@@ -455,10 +457,10 @@ impl CommandLine {
     /// Installs a freshly built command index and command list, which re-lints the text.
     ///
     /// # Arguments
-    /// * `index` - The index.
+    /// * `index` - The index, or `None` while too few names are known to call one wrong.
     /// * `commands` - The names to suggest, with their kinds.
-    pub fn set_index(&mut self, index: CommandIndex, commands: Commands) {
-        self.index = Some(index);
+    pub fn set_index(&mut self, index: Option<CommandIndex>, commands: Commands) {
+        self.index = index;
         self.commands = commands;
         self.generation += 1;
     }
@@ -971,7 +973,7 @@ impl CommandLine {
     /// True within the grace period after a command ended.
     pub fn in_grace(&self) -> bool {
         self.idle_since
-            .is_some_and(|since| since.elapsed() < READY_GRACE)
+            .is_some_and(|since| since.elapsed() < self.grace())
     }
 
     /// Records that the shell process started.
@@ -985,23 +987,29 @@ impl CommandLine {
     /// True within the startup grace period.
     pub fn starting(&self) -> bool {
         self.started_at
-            .is_some_and(|since| since.elapsed() < STARTUP_GRACE)
+            .is_some_and(|since| since.elapsed() < self.startup_grace())
     }
 
     /// Returns how long the editor takes the keys while the shell loads its startup files.
     ///
     /// # Returns
-    /// The startup grace period.
-    pub fn startup_grace() -> Duration {
-        STARTUP_GRACE
+    /// The startup grace period, longer for PowerShell, whose profiles are slow and whose prompt reads no keys meanwhile.
+    pub fn startup_grace(&self) -> Duration {
+        match self.kind {
+            ShellKind::PowerShell => POWERSHELL_STARTUP_GRACE,
+            _ => STARTUP_GRACE,
+        }
     }
 
     /// Returns how long the editor stays up while the shell's line editor is not ready.
     ///
     /// # Returns
-    /// The grace period.
-    pub fn grace() -> Duration {
-        READY_GRACE
+    /// The grace period, longer for PowerShell, whose prompts may run programs.
+    pub fn grace(&self) -> Duration {
+        match self.kind {
+            ShellKind::PowerShell => POWERSHELL_READY_GRACE,
+            _ => READY_GRACE,
+        }
     }
 }
 
@@ -1333,7 +1341,7 @@ mod tests {
         });
         let metadata = command.metadata().cloned().unwrap_or_default();
         command.set_index(
-            CommandIndex::new(&metadata, &Names(names)),
+            Some(CommandIndex::new(&metadata, &Names(names))),
             Commands::new(&metadata, &Names(names)),
         );
         command
@@ -1352,7 +1360,7 @@ mod tests {
         });
         let metadata = command.metadata().cloned().unwrap_or_default();
         command.set_index(
-            CommandIndex::new(&metadata, &Names(&["ls"])),
+            Some(CommandIndex::new(&metadata, &Names(&["ls"]))),
             Commands::new(&metadata, &Names(&["ls"])),
         );
         assert!(command.names_command("ls"));
@@ -1555,7 +1563,7 @@ mod tests {
         });
         let metadata = command.metadata().cloned().unwrap_or_default();
         command.set_index(
-            CommandIndex::new(&metadata, &Names(&["ls"])),
+            Some(CommandIndex::new(&metadata, &Names(&["ls"]))),
             Commands::default(),
         );
         command.buffer_mut().set_cursor(0, false);

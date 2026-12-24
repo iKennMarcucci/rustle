@@ -1,6 +1,6 @@
 use gpui::App;
 use rustle_core::format;
-use rustle_shell::ShellCatalog;
+use rustle_shell::{ShellCatalog, ShellProfile};
 use rustle_ui::icon::Icon;
 use rustle_ui::overlay::{MenuAction, MenuEntry};
 use rustle_ui::state::UiExt;
@@ -21,6 +21,19 @@ pub fn shell_catalog(cx: &App) -> ShellCatalog {
         .map(|center| center.settings().shell.default.clone())
         .unwrap_or_default();
     ShellCatalog::new(shells(), &preferred)
+}
+
+/// Tells whether new sessions of a shell get blocks and the command editor.
+///
+/// # Arguments
+/// * `shell` - The shell.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// False for a shell the settings keep as a plain terminal.
+pub fn wants_blocks(shell: &ShellProfile, cx: &App) -> bool {
+    !cx.try_global::<SettingsCenter>()
+        .is_some_and(|center| center.settings().shell.classic.contains(&shell.id))
 }
 
 /// Lists a shell the user could install, greyed out, and where to get it.
