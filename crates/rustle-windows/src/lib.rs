@@ -25,7 +25,7 @@ use rustle_core::metrics::{TitleInsets, size};
 
 pub use alert::alert;
 pub use click::ClickPlayer;
-pub use console::{attach_parent_console, enable_vt_output};
+pub use console::attach_parent_console;
 pub use crash::on_native_crash;
 pub use dirs::{Folder, app_dirs, known_folder};
 pub use elevation::is_elevated;
