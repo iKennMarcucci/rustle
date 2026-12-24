@@ -14,7 +14,7 @@ use rustle_windows::{Folder, known_folder, shells};
 use windows::Win32::UI::Accessibility::UIA_ListItemControlTypeId;
 
 use super::blocks::prompt_count;
-use super::desktop::{Desktop, click, point_at, wait_for};
+use super::desktop::{Control, Desktop, click, point_at, wait_for};
 use super::hands::{ask_to_close, is_in_front, minimize};
 use super::live::{App, Session, folders, variables};
 use crate::util::{XResult, io_context, run};
@@ -23,6 +23,7 @@ const PLACE: &str = "%V";
 const ASKED: &str = "RUSTLE_SUITE_FOLDER";
 const CMD: &str = "cmd";
 const GIT_BASH: &str = "git-bash";
+const GIT_BASH_TITLE: &str = "64:/";
 const WINDOWS_POWERSHELL: &str = "powershell";
 const REPLY: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(45);
@@ -455,14 +456,34 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Waits until every shell has shown the prompt it owes; Git Bash does not tell Rustle about its own.
+    /// Finds sessions in the list.
+    ///
+    /// # Arguments
+    /// * `fits` - Tells whether a title is wanted.
+    ///
+    /// # Returns
+    /// Their rows, from the top.
+    ///
+    /// # Errors
+    /// Returns an error when nothing in the window has such a name.
+    fn rows(&self, fits: impl Fn(&str) -> bool) -> XResult<Vec<Control>> {
+        let mut rows = self.session.matching("the session list", fits)?;
+        rows.retain(|row| row.kind == UIA_ListItemControlTypeId);
+        Ok(rows)
+    }
+
+    /// Waits until every shell has shown the prompt it owes, which Git Bash tells only by the title it sets.
     ///
     /// # Errors
     /// Returns an error when one does not come.
     fn settle(&self) -> XResult<()> {
         wait_for("showing the prompt", ANSWER, || {
-            let shown = prompt_count(&self.session) >= self.prompts.get();
-            (shown || self.shell == GIT_BASH).then_some(())
+            let ready = if self.shell == GIT_BASH {
+                self.rows(|name| name.contains(GIT_BASH_TITLE)).ok()?.len() >= self.sessions.get()
+            } else {
+                prompt_count(&self.session) >= self.prompts.get()
+            };
+            ready.then_some(())
         })
     }
 
@@ -552,8 +573,7 @@ impl<'a> Run<'a> {
     /// # Errors
     /// Returns an error when one is missing or there twice.
     fn are_in(&self, folders: &[PathBuf]) -> XResult<()> {
-        let mut rows = self.session.matching("the session list", |_| true)?;
-        rows.retain(|row| row.kind == UIA_ListItemControlTypeId);
+        let rows = self.rows(|_| true)?;
         let mut places = Vec::new();
         for (index, row) in rows.iter().take(folders.len()).enumerate() {
             let area = row.area;
