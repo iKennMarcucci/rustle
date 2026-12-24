@@ -83,6 +83,7 @@ use super::{
 const HISTORY_LINES: usize = 10_000;
 const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(3_333);
 const RESIZE_INTERVAL: Duration = Duration::from_millis(33);
+const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
 const STATS_REFRESH: Duration = Duration::from_secs(1);
 const CURSOR_BLINK: Duration = Duration::from_millis(530);
 const MAX_WHEEL_REPORTS: i32 = 12;
@@ -179,6 +180,7 @@ struct ResizeState {
     applied: Option<GridSize>,
     applied_at: Option<Instant>,
     pending: Option<GridSize>,
+    asked_at: Option<Instant>,
     timer: Option<Task<()>>,
     frozen: bool,
 }
@@ -1032,16 +1034,23 @@ impl TerminalPane {
     fn request_resize(&mut self, size: GridSize, cx: &mut Context<Self>) {
         if self.resize.applied == Some(size) {
             self.resize.pending = None;
+            self.resize.asked_at = None;
             return;
         }
         self.resize.pending = Some(size);
+        self.resize.asked_at.get_or_insert_with(Instant::now);
         if self.resize.frozen || self.resize.timer.is_some() {
             return;
         }
-        let interval = self.resize.applied_at.map_or(Duration::ZERO, |applied| {
-            RESIZE_INTERVAL.saturating_sub(applied.elapsed())
-        });
-        let wait = interval.max(self.command.resize_wait());
+        let elapsed = self
+            .resize
+            .applied_at
+            .map_or(RESIZE_INTERVAL, |applied| applied.elapsed());
+        let wait = if self.loses_input() {
+            RESIZE_INTERVAL
+        } else {
+            RESIZE_INTERVAL.saturating_sub(elapsed)
+        };
         if wait.is_zero() {
             self.apply_pending_resize();
             return;
@@ -1049,22 +1058,29 @@ impl TerminalPane {
         self.resize.timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
-                this.retry_resize(cx);
-                cx.notify();
+                this.resize.timer = None;
+                if !this.resize.frozen
+                    && let Some(size) = this.resize.pending
+                {
+                    this.request_resize(size, cx);
+                    cx.notify();
+                }
             })
             .ok();
         }));
     }
 
-    /// Applies the size that waited, as soon as nothing stands in its way.
+    /// Tells whether the shell could lose what it has not read yet if it got the pending size now.
     ///
-    /// # Arguments
-    /// * `cx` - The pane's context.
-    fn retry_resize(&mut self, cx: &mut Context<Self>) {
-        self.resize.timer = None;
-        if let Some(size) = self.resize.pending {
-            self.request_resize(size, cx);
-        }
+    /// # Returns
+    /// True while keys or a submission are on their way, for three seconds at most.
+    fn loses_input(&self) -> bool {
+        let Some(Channel::Pty(pty)) = &self.channel else {
+            return false;
+        };
+        let asked = self.resize.asked_at;
+        asked.is_some_and(|asked| asked.elapsed() < LONGEST_RESIZE_WAIT)
+            && (pty.unread() || self.command.on_its_way())
     }
 
     /// Resizes the terminal grid and the PTY to the pending size, which waits while cmd's prompt is not settled.
@@ -1073,6 +1089,7 @@ impl TerminalPane {
             return;
         }
         if let Some(size) = self.resize.pending.take() {
+            self.resize.asked_at = None;
             self.resize
                 .apply(size, &self.terminal, self.channel.as_ref());
         }

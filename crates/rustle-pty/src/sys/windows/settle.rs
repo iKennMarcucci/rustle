@@ -1,4 +1,7 @@
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use super::locked;
 
 const PAUSE: Duration = Duration::from_millis(60);
 const LONGEST_PAUSE: Duration = Duration::from_millis(400);
@@ -7,6 +10,7 @@ const NUDGE_AGAIN: Duration = Duration::from_millis(250);
 const NOBODY_ASKS: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(3);
 const CLEAN_NUDGES: u32 = 2;
+const READING: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -101,6 +105,38 @@ impl Settling {
             _ => silence.min(self.began + NOBODY_ASKS),
         };
         next.min(self.resized + LONGEST)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Unread(Mutex<Option<Instant>>);
+
+impl Unread {
+    /// Notes that input goes to the console, where the program still has to read it.
+    ///
+    /// # Arguments
+    /// * `now` - The current time.
+    pub fn sent(&self, now: Instant) {
+        *locked(&self.0) = Some(now + READING);
+    }
+
+    /// Notes that input is kept back until a new size settles.
+    ///
+    /// # Arguments
+    /// * `now` - The current time.
+    pub fn kept(&self, now: Instant) {
+        *locked(&self.0) = Some(now + LONGEST);
+    }
+
+    /// Tells whether an MSYS2 program may have input left, which some versions throw away when a new size comes.
+    ///
+    /// # Arguments
+    /// * `now` - The current time.
+    ///
+    /// # Returns
+    /// True until the program had the time to read.
+    pub fn any(&self, now: Instant) -> bool {
+        locked(&self.0).is_some_and(|until| now < until)
     }
 }
 
@@ -248,6 +284,19 @@ mod tests {
             assert_eq!(settling.step(now), Step::Wait);
         }
         assert_eq!(settling.step(start + LONGEST), Step::Finished);
+    }
+
+    #[test]
+    fn input_counts_as_unread_while_it_waits_and_a_moment_after_it_was_written() {
+        let start = Instant::now();
+        let unread = Unread::default();
+        assert!(!unread.any(start));
+        unread.kept(start);
+        assert!(unread.any(start) && unread.any(start + 2 * READING));
+        let written = start + 180 * MILLISECOND;
+        unread.sent(written);
+        assert!(unread.any(written + 99 * MILLISECOND));
+        assert!(!unread.any(written + READING));
     }
 
     #[test]

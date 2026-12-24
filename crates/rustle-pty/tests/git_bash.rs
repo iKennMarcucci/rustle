@@ -7,6 +7,9 @@ mod bash;
 mod bash_session;
 #[path = "support/console_host.rs"]
 mod console_host;
+#[path = "support/old_msys.rs"]
+#[allow(dead_code, unsafe_code)]
+mod old_msys;
 #[path = "support/pane.rs"]
 #[allow(dead_code)]
 mod pane;
@@ -312,8 +315,9 @@ fn no_line_is_lost_beside_a_change_of_size() {
         let size = SIZES[number % SIZES.len()];
         let text = format!("echo '{} {number}'", LINES[number % LINES.len()]);
         let before = pane.count();
-        let started = |terminal: &Terminal| {
-            terminal.phase() == Some(Phase::Running) || terminal.blocks().len() > before
+        let read = |terminal: &Terminal| {
+            let started = terminal.phase() == Some(Phase::Running);
+            (started || terminal.blocks().len() > before) && !pane.handle.unread()
         };
         match number % 3 {
             0 => {
@@ -322,14 +326,14 @@ fn no_line_is_lost_beside_a_change_of_size() {
             }
             1 => {
                 pane.submit(&text);
-                pane.wait("the start", started);
+                pane.wait("the start", read);
                 pane.resize(size);
             }
             _ => {
                 pane.resize((size.0 + 3, size.1 + 2));
                 pane.resize(size);
                 pane.submit(&text);
-                pane.wait("the start", started);
+                pane.wait("the start", read);
                 pane.resize((size.0 + 1, size.1));
             }
         }

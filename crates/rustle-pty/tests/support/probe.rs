@@ -94,6 +94,7 @@ pub fn run() {
         "stubborn" => stubborn(number(1)),
         "child" => child(word(1).parse().unwrap_or(0)),
         "lines" => lines(),
+        "old_msys" => super::old_msys::lines(),
         "exit" => exit(word(1).parse::<u32>().unwrap_or(0).cast_signed()),
         "sleep" => {
             println!("ready");

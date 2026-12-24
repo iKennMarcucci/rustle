@@ -272,9 +272,6 @@ impl Relay for TerminalPane {
     }
 
     fn reported(&mut self, marker: &ShellMarker, cx: &mut Context<Self>) {
-        if self.resize.pending.is_some() && self.command.resize_wait().is_zero() {
-            self.retry_resize(cx);
-        }
         match marker.kind {
             MarkerKind::CommandStart | MarkerKind::LateStart => trace::frame("command"),
             MarkerKind::EditorReady => {

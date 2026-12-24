@@ -33,7 +33,6 @@ const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
 const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
 const CONSOLE_STARTUP_GRACE: Duration = Duration::from_secs(20);
-const START_LIMIT: Duration = Duration::from_secs(2);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
 const ELLIPSIS: char = '…';
@@ -1093,14 +1092,12 @@ impl CommandLine {
         self.awaiting
     }
 
-    /// Tells how long a new size may still have to wait, because one that lands on a line that was just sent can take it away.
+    /// Tells whether the shell may still be reading a submission.
     ///
     /// # Returns
-    /// What is left of the limit until PowerShell or Git Bash starts or refuses the line, zero when nothing is on its way.
-    pub fn resize_wait(&self) -> Duration {
-        self.on_its_way.map_or(Duration::ZERO, |sent| {
-            START_LIMIT.saturating_sub(sent.elapsed())
-        })
+    /// True from the moment it went to PowerShell or Git Bash until the shell starts or refuses it.
+    pub fn on_its_way(&self) -> bool {
+        self.on_its_way.is_some()
     }
 
     /// Records that a submission went to the shell.
@@ -2126,6 +2123,21 @@ mod tests {
         assert!(command.starting());
         command.reset();
         assert!(!command.starting());
+    }
+
+    #[test]
+    fn a_submission_is_on_its_way_from_sending_it_until_the_shell_starts_or_refuses_it() {
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        command.queue("dir".to_string());
+        assert!(!command.on_its_way());
+        command.take_queued();
+        command.submission(b"dir\r".to_vec());
+        assert!(command.on_its_way());
+        command.command_started();
+        assert!(!command.on_its_way());
+        command.submission(b"dir\r".to_vec());
+        command.editor_ready();
+        assert!(!command.on_its_way());
     }
 
     #[test]

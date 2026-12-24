@@ -8,6 +8,10 @@ mod probe;
 #[path = "support/console_host.rs"]
 mod console_host;
 
+#[path = "support/old_msys.rs"]
+#[allow(unsafe_code)]
+mod old_msys;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -34,6 +38,7 @@ const CREATE_NEW_CONSOLE: u32 = 0x10;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 const SLOW_ANSWER: Duration = Duration::from_millis(5);
 const CHANGES: u16 = 60;
+const TRIES: usize = 20;
 const HOST_FAREWELL: &str = "\u{1b}[?1004l\u{1b}[?9001l";
 
 struct Session {
@@ -745,6 +750,72 @@ fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
         session.wait_screen(&format!("={}=", 1000 + change));
     }
     session.handle.write(b"exit 5\r".to_vec());
+    assert_eq!(session.exit_code(), 5);
+}
+
+#[test]
+fn git_bash_runs_every_line_when_a_change_of_size_waits_until_it_was_read() {
+    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
+    let session = start_answering(bash, SLOW_ANSWER);
+    session.wait_screen("$");
+    for change in 1..=CHANGES {
+        let line = format!("echo =$((1000 + {change}))=\r");
+        assert!(session.handle.write(line.into_bytes()));
+        assert!(session.handle.unread());
+        wait_until(|| !session.handle.unread(), || session.screen());
+        session.resize(100 + 20 * (change % 2), 30);
+        session.wait_screen(&format!("={}=", 1000 + change));
+    }
+    session.handle.write(b"exit 5\r".to_vec());
+    assert_eq!(session.exit_code(), 5);
+}
+
+fn old_msys_gets_a_line(folder: &Path, waits: bool) -> bool {
+    let (program, args, variable) = probe::command("old_msys");
+    let copy = folder.join("shell.exe");
+    if !copy.exists() {
+        std::fs::copy(program, &copy).unwrap();
+        std::fs::write(folder.join("msys-2.0.dll"), "").unwrap();
+    }
+    let session = start(SpawnSpec {
+        args,
+        env: vec![variable],
+        ..spec(&copy, &[])
+    });
+    session.wait_screen("ready");
+    thread::sleep(Duration::from_millis(200));
+    assert!(session.handle.write(b"line\r".to_vec()));
+    if waits {
+        wait_until(|| !session.handle.unread(), || session.screen());
+    } else {
+        thread::sleep(Duration::from_millis(1));
+    }
+    session.resize(120, 30);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && !session.screen().contains("got line") {
+        thread::sleep(Duration::from_millis(10));
+    }
+    session.screen().contains("got line")
+}
+
+#[test]
+fn a_size_that_waits_until_a_line_was_read_does_not_make_an_old_msys2_runtime_lose_it() {
+    let folder = std::env::temp_dir().join(format!("rustle-old-msys-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let lost = (0..TRIES).any(|_| !old_msys_gets_a_line(&folder, false));
+    assert!(lost, "the stand-in never lost a line");
+    for attempt in 0..TRIES {
+        assert!(old_msys_gets_a_line(&folder, true), "line {attempt}");
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn only_an_msys2_program_makes_a_change_of_size_wait() {
+    let session = start(spec(&system32("cmd.exe"), &["/d"]));
+    session.wait_screen(">");
+    assert!(session.handle.write(b"exit 5\r".to_vec()));
+    assert!(!session.handle.unread());
     assert_eq!(session.exit_code(), 5);
 }
 
