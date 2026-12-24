@@ -140,6 +140,9 @@ impl Console {
     pub(crate) fn resize(&self, size: PtySize) -> io::Result<()> {
         set_window_size(self.0.as_raw_fd(), size)
     }
+
+    /// Does nothing, because no host keeps a screen of its own here.
+    pub(crate) fn clear(&self) {}
 }
 
 impl Child {

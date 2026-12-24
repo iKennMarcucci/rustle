@@ -39,6 +39,7 @@ static CTRL_C: Once = Once::new();
 
 type Create = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> HRESULT;
 type Resize = unsafe extern "system" fn(HPCON, COORD) -> HRESULT;
+type Clear = unsafe extern "system" fn(HPCON, i32) -> HRESULT;
 type Close = unsafe extern "system" fn(HPCON);
 type Release = unsafe extern "system" fn(HPCON) -> HRESULT;
 type HostProcess = unsafe extern "system" fn(HPCON, u32, *mut HANDLE) -> HRESULT;
@@ -46,6 +47,7 @@ type HostProcess = unsafe extern "system" fn(HPCON, u32, *mut HANDLE) -> HRESULT
 struct Library {
     create: Create,
     resize: Resize,
+    clear: Option<Clear>,
     close: Close,
     release: Release,
     host_process: Option<HostProcess>,
@@ -96,6 +98,10 @@ impl Library {
                     module,
                     c"ConptyResizePseudoConsole",
                 )?),
+                clear: Some(mem::transmute::<usize, Clear>(address(
+                    module,
+                    c"ConptyClearPseudoConsole",
+                )?)),
                 close: mem::transmute::<usize, Close>(address(
                     module,
                     c"ConptyClosePseudoConsole",
@@ -124,6 +130,7 @@ impl Library {
             Self {
                 create: mem::transmute::<usize, Create>(address(module, c"CreatePseudoConsole")?),
                 resize: mem::transmute::<usize, Resize>(address(module, c"ResizePseudoConsole")?),
+                clear: None,
                 close: mem::transmute::<usize, Close>(address(module, c"ClosePseudoConsole")?),
                 release: mem::transmute::<usize, Release>(address(
                     module,
@@ -199,6 +206,13 @@ impl PseudoConsole {
                 Ok(())
             }
             result => result,
+        }
+    }
+
+    /// Clears the host's screen, all but the cursor's row, which goes to the top; Windows' own host cannot.
+    pub fn clear(&self) {
+        if let Some(clear) = self.library.clear {
+            unsafe { clear(self.handle, 1) };
         }
     }
 

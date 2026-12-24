@@ -592,6 +592,24 @@ fn windows_powershell_speaks_utf8_both_ways() {
 }
 
 #[test]
+fn clearing_moves_the_cursors_row_to_the_top_on_both_screens() {
+    let program = system32(r"WindowsPowerShell\v1.0\powershell.exe");
+    let session = start(spec(&program, &["-NoLogo", "-NoProfile"]));
+    session.wait_screen("PS ");
+    session.handle.write(b"1..12\r".to_vec());
+    session.wait_screen("\n12\nPS ");
+    session.screen.lock().unwrap().clear_buffer();
+    session.handle.clear();
+    session
+        .handle
+        .write(b"'row ' + [Console]::CursorTop\r".to_vec());
+    session.wait_screen("\nrow 1\nPS ");
+    assert!(session.screen().starts_with("PS "), "{}", session.screen());
+    session.handle.write(b"exit 5\r".to_vec());
+    assert_eq!(session.exit_code(), 5);
+}
+
+#[test]
 fn powershell_7_speaks_utf8_both_ways() {
     plain_shell(
         programs(r"PowerShell\7\pwsh.exe"),

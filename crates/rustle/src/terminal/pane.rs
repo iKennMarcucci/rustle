@@ -379,6 +379,13 @@ impl Channel {
             Channel::Remote(remote) => remote.resize(size),
         }
     }
+
+    /// Clears the screen of the shell's console host as a plain terminal clears its own.
+    fn clear(&self) {
+        if let Channel::Pty(pty) = self {
+            pty.clear();
+        }
+    }
 }
 
 impl ResizeState {
@@ -2244,7 +2251,13 @@ impl TerminalPane {
     /// # Arguments
     /// * `cx` - The pane's context.
     fn clear_buffer(&mut self, cx: &mut Context<Self>) {
-        self.terminal.lock().clear_buffer();
+        let mut terminal = self.terminal.lock();
+        let plain = terminal.phase().is_none() && !terminal.modes().alt_screen;
+        terminal.clear_buffer();
+        drop(terminal);
+        if plain && let Some(channel) = &self.channel {
+            channel.clear();
+        }
         self.view.clear_selection();
         self.view.scroll_to_bottom();
         cx.notify();
