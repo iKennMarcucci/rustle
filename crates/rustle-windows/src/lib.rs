@@ -18,7 +18,7 @@ mod text;
 mod time;
 mod update;
 
-use rustle_core::metrics::TitleInsets;
+use rustle_core::metrics::{TitleInsets, size};
 
 pub use click::ClickPlayer;
 pub use console::{attach_parent_console, enable_vt_output};
@@ -41,5 +41,5 @@ pub use update::{Download, Feed, INSTALL_COMMAND, Install, Probe, Relaunch, Veri
 
 pub const TITLE_INSETS: TitleInsets = TitleInsets {
     left: 0.0,
-    right: 138.0,
+    right: 3.0 * size::CAPTION_BUTTON,
 };

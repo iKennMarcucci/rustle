@@ -1,240 +1,23 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnchoredPositionMode, Animation, AnimationExt, AnyElement, App, AppContext, Context,
-    ElementId, FocusHandle, FontWeight, IntoElement, MouseButton, ParentElement, Pixels, Point,
-    Render, RenderOnce, Role, SharedString, Styled, Window, anchored, deferred, div, point,
-    prelude::*, px,
+    AnchoredPositionMode, Animation, AnimationExt, AnyElement, App, AppContext, Context, ElementId,
+    FocusHandle, FontWeight, IntoElement, MouseButton, ParentElement, Render, RenderOnce, Role,
+    SharedString, Styled, Window, WindowControlArea, anchored, deferred, div, point, prelude::*,
+    px,
 };
 use rustle_core::i18n::Text;
 use rustle_core::metrics::{
     CubicBezier, Motion, TOAST_LIFETIME, font_size, font_weight, radius, size, spacing,
 };
+use rustle_core::platform::Platform;
 
 use crate::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use crate::icon::{Icon, IconView};
-use crate::state::{ToHsla, UiExt, play_click};
+pub use crate::menu::{MenuAction, MenuEntry, PopoverMenu};
+use crate::state::{ToHsla, UiExt};
 
 pub type ActionHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
-
-pub struct MenuAction {
-    label: SharedString,
-    icon: Option<Icon>,
-    shortcut: Option<SharedString>,
-    danger: bool,
-    disabled: bool,
-    handler: ActionHandler,
-}
-
-impl MenuAction {
-    /// Creates a menu action.
-    ///
-    /// # Arguments
-    /// * `label` - The visible text.
-    /// * `handler` - Called when the action is chosen.
-    ///
-    /// # Returns
-    /// The action.
-    pub fn new(
-        label: impl Into<SharedString>,
-        handler: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self {
-            label: label.into(),
-            icon: None,
-            shortcut: None,
-            danger: false,
-            disabled: false,
-            handler: Rc::new(handler),
-        }
-    }
-
-    /// Sets the leading icon.
-    ///
-    /// # Arguments
-    /// * `icon` - The icon.
-    ///
-    /// # Returns
-    /// The action.
-    pub fn icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    /// Sets the shortcut hint shown on the right.
-    ///
-    /// # Arguments
-    /// * `keys` - The rendered key combination, or `None` when the action has none.
-    ///
-    /// # Returns
-    /// The action.
-    pub fn shortcut(mut self, keys: Option<SharedString>) -> Self {
-        self.shortcut = keys;
-        self
-    }
-
-    /// Styles the action as destructive.
-    ///
-    /// # Returns
-    /// The action.
-    pub fn danger(mut self) -> Self {
-        self.danger = true;
-        self
-    }
-
-    /// Enables or disables the action.
-    ///
-    /// # Arguments
-    /// * `disabled` - True to grey it out.
-    ///
-    /// # Returns
-    /// The action.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-}
-
-pub enum MenuEntry {
-    Action(MenuAction),
-    Separator,
-}
-
-#[derive(IntoElement)]
-pub struct PopoverMenu {
-    id: ElementId,
-    entries: Vec<MenuEntry>,
-    position: Option<Point<Pixels>>,
-    on_dismiss: ActionHandler,
-}
-
-impl PopoverMenu {
-    /// Creates a floating menu anchored at its layout position.
-    ///
-    /// # Arguments
-    /// * `id` - Stable element id.
-    /// * `entries` - Actions and separators, top to bottom.
-    /// * `on_dismiss` - Called when the menu should close.
-    ///
-    /// # Returns
-    /// The menu.
-    pub fn new(
-        id: impl Into<ElementId>,
-        entries: Vec<MenuEntry>,
-        on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            entries,
-            position: None,
-            on_dismiss: Rc::new(on_dismiss),
-        }
-    }
-
-    /// Anchors the menu at a point in window coordinates, e.g. the mouse position.
-    ///
-    /// # Arguments
-    /// * `position` - The top-left corner of the menu.
-    ///
-    /// # Returns
-    /// The menu.
-    pub fn at(mut self, position: Point<Pixels>) -> Self {
-        self.position = Some(position);
-        self
-    }
-}
-
-impl RenderOnce for PopoverMenu {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let dismiss = self.on_dismiss.clone();
-        let hover = theme.overlay.hover.hsla();
-        let menu = div()
-            .id(self.id)
-            .role(Role::Menu)
-            .occlude()
-            .min_w(px(size::MENU_MIN_WIDTH))
-            .p(px(spacing::S4))
-            .flex()
-            .flex_col()
-            .rounded(px(radius::MENU))
-            .bg(theme.surface[1].hsla())
-            .border_1()
-            .border_color(theme.border.normal.hsla())
-            .shadow_lg()
-            .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
-            .children(self.entries.into_iter().enumerate().map(|(index, entry)| {
-                match entry {
-                    MenuEntry::Separator => div()
-                        .my(px(spacing::S4))
-                        .mx(px(spacing::S4))
-                        .h(px(size::HAIRLINE))
-                        .bg(theme.border.subtle.hsla())
-                        .into_any_element(),
-                    MenuEntry::Action(action) => {
-                        let color = if action.danger {
-                            theme.status.error
-                        } else {
-                            theme.text.primary
-                        };
-                        let dismiss = self.on_dismiss.clone();
-                        let handler = action.handler.clone();
-                        div()
-                            .id(("menu-item", index))
-                            .role(Role::MenuItem)
-                            .aria_label(action.label.clone())
-                            .flex()
-                            .items_center()
-                            .gap(px(spacing::S8))
-                            .h(px(26.0))
-                            .px(px(spacing::S8))
-                            .rounded(px(radius::CONTROL))
-                            .text_size(px(font_size::BASE))
-                            .text_color(color.hsla())
-                            .when(action.disabled, |el| el.opacity(0.4))
-                            .when(!action.disabled, |el| {
-                                el.cursor_pointer()
-                                    .hover(move |style| style.bg(hover))
-                                    .on_click(move |_, window, cx| {
-                                        play_click(cx);
-                                        dismiss(window, cx);
-                                        handler(window, cx);
-                                    })
-                            })
-                            .when_some(action.icon, |el, icon| {
-                                el.child(IconView::new(icon, color.hsla()).size(14.0))
-                            })
-                            .child(div().flex_1().child(action.label))
-                            .when_some(action.shortcut, |el, keys| {
-                                el.child(
-                                    div()
-                                        .text_size(px(font_size::SM))
-                                        .text_color(theme.text.tertiary.hsla())
-                                        .child(keys),
-                                )
-                            })
-                            .into_any_element()
-                    }
-                }
-            }))
-            .with_animation(
-                "menu-fade",
-                Animation::new(Motion::Medium.duration(false))
-                    .with_easing(|t| CubicBezier::STANDARD.ease(t)),
-                |el, delta| el.opacity(delta),
-            );
-        let anchor = anchored()
-            .anchor(Anchor::TopLeft)
-            .snap_to_window_with_margin(px(spacing::S8));
-        let anchor = match self.position {
-            Some(position) => anchor
-                .position(position)
-                .position_mode(AnchoredPositionMode::Window),
-            None => anchor,
-        };
-        deferred(anchor.child(menu)).with_priority(1)
-    }
-}
 
 #[derive(IntoElement)]
 pub struct Modal {
@@ -373,6 +156,17 @@ impl RenderOnce for Modal {
                             dismiss_key(window, cx);
                         }
                     })
+            })
+            .when(cx.platform() == Platform::Windows, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(size::TITLEBAR))
+                        .window_control_area(WindowControlArea::Drag),
+                )
             })
             .on_click(move |_, window, cx| dismiss_click(window, cx))
             .child(dialog)
