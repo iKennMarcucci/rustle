@@ -1,0 +1,39 @@
+name: Windows proof
+
+on:
+  push:
+    branches: [feature/windows-window]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: false
+      - run: cargo test --locked -p gpui_platform_windows test_characters_go_before_the_next_input
+      - run: cargo test --locked -p xtask a_wrong_letter_in_an_answer
+      - run: cargo test --locked -p rustle --bin rustle only_the_thread_that_starts_a_shell
+      - run: |
+          sed -i 's/PeekMessageW(msg, None, WM_KEYFIRST, WM_IME_KEYLAST, posted).as_bool()/{ let _ = posted; false }/' vendor/gpui_platform_windows/src/platform.rs
+          sed -i 's/(said == wanted).then_some(())/(!said.is_empty()).then_some(())/' xtask/src/pc/live.rs
+          git diff --stat
+          for test in "gpui_platform_windows test_characters_go_before_the_next_input" "xtask a_wrong_letter_in_an_answer"; do
+            if cargo test --locked -p $test > out.txt 2>&1; then echo "$test did not notice"; exit 1; fi
+            grep -E "panicked|assert|test result" out.txt
+            grep -q "test result: FAILED" out.txt
+          done
