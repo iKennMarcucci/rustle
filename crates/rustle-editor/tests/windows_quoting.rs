@@ -60,7 +60,8 @@ fn printed_by(program: &str, folder: &Path, script: &str) -> Vec<String> {
         .output()
         .unwrap();
     fs::remove_file(&file).unwrap();
-    eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(errors.is_empty(), "{errors}");
     let printed = String::from_utf8(output.stdout).unwrap();
     printed.lines().map(str::to_string).collect()
 }
@@ -223,9 +224,10 @@ fn cmd_and_the_programs_it_starts_open_files_by_their_quoted_names() {
         let inside = folder.join(format!("{name}.d"));
         fs::create_dir_all(&inside).unwrap();
         fs::write(inside.join("in.txt"), format!("<in {name}>\r\n")).unwrap();
-        let word = quote(ShellKind::Cmd, &format!("{name}.d/"), None, false);
-        input.push_str(&format!("findstr /n x*. {word}in.txt\r\n"));
-        input.push_str(&format!("cd {word}\r\ntype in.txt\r\ncd ..\r\n"));
+        let entered = quote(ShellKind::Cmd, &format!("{name}.d/"), None, false);
+        let given = quote(ShellKind::Cmd, &format!("{name}.d\\"), None, false);
+        input.push_str(&format!("findstr /n x*. {given}in.txt\r\n"));
+        input.push_str(&format!("cd {entered}\r\ntype in.txt\r\ncd ..\r\n"));
         expected.push(format!("1:<in {name}>"));
         expected.push(format!("<in {name}>"));
     }
