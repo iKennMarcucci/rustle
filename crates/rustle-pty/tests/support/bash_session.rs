@@ -154,16 +154,22 @@ fn ten_thousand_lines_and_a_last_one_without_its_end_are_kept() {
 fn text_typed_while_a_command_runs_is_not_output() {
     let pane = Start::new().open();
     let empty = pane.screen();
-    pane.submit("sleep 2");
-    pane.running();
-    pane.terminal.lock().take_markers();
-    pane.press("typed ñ ahead".as_bytes());
-    pane.wait("the prompt", Terminal::editing);
-    assert_eq!(
-        latest(&pane, MarkerKind::EditorReady).text(),
-        "typed ñ ahead"
-    );
-    assert_eq!(pane.screen(), empty);
+    for text in ["sleep 2", "for n in $(seq 60); do sleep 0.01; done"] {
+        pane.submit(text);
+        pane.running();
+        pane.terminal.lock().take_markers();
+        for letter in "typed ñ ahead".chars() {
+            pane.press(letter.to_string().as_bytes());
+            thread::sleep(Duration::from_millis(20));
+        }
+        pane.wait("the prompt", Terminal::editing);
+        assert_eq!(
+            latest(&pane, MarkerKind::EditorReady).text(),
+            "typed ñ ahead",
+            "{text}"
+        );
+        assert_eq!(pane.screen(), empty, "{text}");
+    }
     pane.gives("echo next", &["next"], 0);
 }
 

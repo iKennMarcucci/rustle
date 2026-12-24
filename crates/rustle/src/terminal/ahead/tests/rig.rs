@@ -91,6 +91,10 @@ pub fn wait_for(kind: ShellKind, file: &Path) -> String {
             "while (-not (Test-Path '{}')) {{ Start-Sleep -Milliseconds 5 }}",
             file.display()
         ),
+        _ if is_git_bash(kind) => format!(
+            "perl -e 'select undef, undef, undef, 0.01 until -e $ARGV[0]' '{}'",
+            file.display()
+        ),
         _ => format!("until [ -e '{}' ]; do sleep 0.01; done", file.display()),
     }
 }
