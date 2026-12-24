@@ -32,7 +32,7 @@ const OWN_KEYS: [&str; 3] = [
     r"HKCU\Software\Classes\Directory",
     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall",
 ];
-const NOISE: [&str; 24] = [
+const NOISE: [&str; 26] = [
     r"file ~\NTUSER.DAT",
     r"file ~\ntuser.",
     r"file ~\AppData\Local\Microsoft\",
@@ -57,6 +57,8 @@ const NOISE: [&str; 24] = [
     r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\",
     r"registry HKEY_CURRENT_USER\Software\Microsoft\SystemCertificates\TrustedPublisher\",
     r"registry HKEY_CURRENT_USER\Software\Microsoft\RestartManager",
+    r"registry HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Scan\Last",
+    r"registry HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Signature Updates\",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
