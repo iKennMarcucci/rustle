@@ -1,0 +1,34 @@
+name: Windows resize PC
+
+on:
+  push:
+    branches: [feature/windows-spikes]
+    paths: ["builds/**/resize.ps1", ".github/workflows/windows-resize-pc.yml"]
+
+concurrency:
+  group: resize-pc-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  command:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Run the command for the PC as it is, in Windows PowerShell
+        run: |
+          $command = Get-Content -Raw builds/55dc7a9/resize.ps1
+          $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+          $time = Measure-Command { powershell -NoProfile -EncodedCommand $encoded | Out-Default }
+          "It took $([int]$time.TotalSeconds) s"
+          Get-Process rustle-check, OpenConsole, bash -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, StartTime
+          if ($time.TotalSeconds -gt 300) { throw 'more than five minutes' }
+          Get-ChildItem C:\rustle-pruebas\55dc7a9-resize\check-*.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 3 }
