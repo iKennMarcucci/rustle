@@ -185,7 +185,7 @@ fn check_cmdlets(program: &str) {
     for (line, item) in offered(&folder, "Write-Output written > [1") {
         let name = item.label;
         let file = if item.kind == Kind::Folder {
-            "new.txt"
+            "in.txt"
         } else {
             ""
         };
