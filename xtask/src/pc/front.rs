@@ -20,6 +20,8 @@ use super::desktop::{owner, wait_for};
 use crate::util::XResult;
 
 const PROGRAM: &str = "rustle.exe";
+const UNINSTALLER: &str = "_unins.tmp";
+const INSTALLER: [&str; 2] = ["rustle-", "-setup.tmp"];
 const SUITE: &str = "the suite";
 const INSTEAD: &str = "is there instead of";
 pub const NOT_IN_FRONT: &str = "Rustle is no longer in front, so no key was sent";
@@ -109,9 +111,23 @@ fn ours(held: &str, window: impl Fn() -> HWND) -> XResult<()> {
     let mut program = String::new();
     wait_for("", PATIENCE, || {
         program = program_of(owner(window())).unwrap_or_else(|| "no program".to_string());
-        program.eq_ignore_ascii_case(PROGRAM).then_some(())
+        is_rustles(&program).then_some(())
     })
     .map_err(|_| format!("{held}: {program} {INSTEAD} {PROGRAM}"))
+}
+
+/// Tells whether a program is Rustle, or its installer or uninstaller while they run.
+///
+/// # Arguments
+/// * `program` - The name of its file.
+///
+/// # Returns
+/// True when a suite may use its windows.
+fn is_rustles(program: &str) -> bool {
+    let program = program.to_ascii_lowercase();
+    let [start, end] = INSTALLER;
+    [PROGRAM, UNINSTALLER].contains(&program.as_str())
+        || (program.starts_with(start) && program.ends_with(end))
 }
 
 /// Names the program of a process.
@@ -155,6 +171,26 @@ mod tests {
         let clicked = click().unwrap_err();
         assert!(clicked.starts_with("the mouse was not used: "), "{clicked}");
         assert!(somebody_took_over(&typed) && somebody_took_over(&clicked));
+    }
+
+    #[test]
+    fn a_suite_uses_only_the_windows_of_rustle_and_its_installer() {
+        for program in [
+            "Rustle.exe",
+            "_unins.tmp",
+            "Rustle-0.6.0-windows-x64-setup.tmp",
+            "Rustle-Test-0.6.0-windows-x64-setup.tmp",
+        ] {
+            assert!(is_rustles(program), "{program}");
+        }
+        for program in [
+            "explorer.exe",
+            "other-setup.tmp",
+            "rustle.exe.bak",
+            "no program",
+        ] {
+            assert!(!is_rustles(program), "{program}");
+        }
     }
 
     #[test]

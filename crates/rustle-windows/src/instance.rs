@@ -814,6 +814,7 @@ mod tests {
             rules
         };
         let own = own_user().unwrap();
+        let own = if own.ends_with("-500") { "LA" } else { &own };
         let writers: Vec<&str> = rules
             .split('(')
             .skip(1)
@@ -823,7 +824,7 @@ mod tests {
             .collect();
         assert!(!writers.is_empty(), "{rules}");
         for writer in writers {
-            assert!(["SY", "BA", &own].contains(&writer), "{rules}");
+            assert!(["SY", "BA", own].contains(&writer), "{rules}");
         }
     }
 }

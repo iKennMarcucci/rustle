@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use rustle_core::platform::Platform;
 use rustle_windows::{Folder, known_folder, shells};
 use windows::Win32::UI::Accessibility::UIA_ListItemControlTypeId;
 
+use super::blocks::prompt_count;
 use super::desktop::{Desktop, click, point_at, wait_for};
 use super::hands::{ask_to_close, is_in_front, minimize};
 use super::live::{App, Session, folders, variables};
@@ -21,11 +23,13 @@ const PLACE: &str = "%V";
 const ASKED: &str = "RUSTLE_SUITE_FOLDER";
 const CMD: &str = "cmd";
 const GIT_BASH: &str = "git-bash";
+const WINDOWS_POWERSHELL: &str = "powershell";
 const REPLY: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(45);
 const MOMENT: Duration = Duration::from_millis(1);
 const FIRST_NAME: &str = "año ñ 😀 100% %TEMP% & ^c^";
-const SECOND_NAME: &str = "!b! it's [x] (y) {z} $a `d`; e,f=g";
+const SECOND_NAME: &str = "!b! it's (y) {z} $a; e,f=g";
+const BRACKETS_NAME: &str = "[x] `d`";
 const ROW_START: i32 = 40;
 const QUICK: usize = 5;
 const LONG: usize = 300;
@@ -44,6 +48,8 @@ struct Run<'a> {
     language: Language,
     shell: String,
     root: PathBuf,
+    sessions: Cell<usize>,
+    prompts: Cell<usize>,
 }
 
 impl Verb {
@@ -202,6 +208,7 @@ fn in_every_shell(
             shell.name,
             took.as_millis()
         );
+        run.in_brackets(&shell.program)?;
         run.on_the_network(&second)?;
         run.session.finish(language)?;
     }
@@ -260,7 +267,7 @@ fn quickly(verb: &Verb, desktop: &Desktop, folder: &Path, language: Language) ->
     for (round, folder) in late.iter().enumerate() {
         ask_to_close(run.session.window);
         let next = verb.open(folder, &run.root)?;
-        run.session.follow(next)?;
+        run.follow(next)?;
         run.has_sessions(1)?;
         run.is_in(&format!("closing-{round}"), folder)?;
     }
@@ -363,7 +370,7 @@ fn oddities(verb: &Verb, desktop: &Desktop, folder: &Path, language: Language) -
     for (name, arguments, asked) in [&bad[0], &bad[3], &bad[4], &bad[5]] {
         run.session.finish(language)?;
         let next = verb.start(arguments, &root)?;
-        run.session.follow(next)?;
+        run.follow(next)?;
         run.says(&format::not_a_folder(language, asked))?;
         run.session
             .picture(&format!("bad-{}-{name}-closed", code_of(language)))?;
@@ -407,6 +414,8 @@ impl<'a> Run<'a> {
             language,
             shell: shell.to_string(),
             root,
+            sessions: Cell::new(0),
+            prompts: Cell::new(0),
         })
     }
 
@@ -440,7 +449,51 @@ impl<'a> Run<'a> {
             found = self.session.named(close).ok()?.len();
             (found == count).then_some(())
         })
-        .map_err(|_| format!("the list has {found} sessions instead of {count}"))
+        .map_err(|_| format!("the list has {found} sessions instead of {count}"))?;
+        let new = count.saturating_sub(self.sessions.replace(count));
+        self.prompts.set(self.prompts.get() + new);
+        Ok(())
+    }
+
+    /// Waits until every shell has shown the prompt it owes.
+    ///
+    /// # Errors
+    /// Returns an error when one does not come.
+    fn settle(&self) -> XResult<()> {
+        wait_for("showing the prompt", ANSWER, || {
+            (prompt_count(&self.session) >= self.prompts.get()).then_some(())
+        })
+    }
+
+    /// Goes on with the copy that takes the place of the one that is ending.
+    ///
+    /// # Arguments
+    /// * `next` - The new copy.
+    ///
+    /// # Errors
+    /// Returns an error when the first copy stays or the new one opens no window.
+    fn follow(&mut self, next: Child) -> XResult<()> {
+        self.sessions.set(0);
+        self.session.follow(next)
+    }
+
+    /// Types a line that leaves a file and waits for the file and for the next prompt.
+    ///
+    /// # Arguments
+    /// * `line` - The line.
+    /// * `proof` - The file.
+    ///
+    /// # Returns
+    /// What the file says.
+    ///
+    /// # Errors
+    /// Returns an error when the file or the prompt does not come.
+    fn answer(&self, line: &str, proof: &Path) -> XResult<String> {
+        self.settle()?;
+        let said = self.session.prove(line, proof, ANSWER)?;
+        self.prompts.set(self.prompts.get() + 1);
+        self.settle()?;
+        Ok(said)
     }
 
     /// Asks the shell in front where it is, through a file it writes.
@@ -456,12 +509,16 @@ impl<'a> Run<'a> {
     fn place(&self, name: &str) -> XResult<PathBuf> {
         let proof = self.root.join(format!("answer-{name}.txt"));
         let file = proof.display();
+        if self.shell == CMD {
+            let page = proof.with_extension("page");
+            self.answer(&format!("chcp 65001>\"{}\"", page.display()), &page)?;
+        }
         let line = match self.shell.as_str() {
-            CMD => format!("chcp 65001>nul & cd>\"{file}\""),
+            CMD => format!("cd>\"{file}\""),
             GIT_BASH => format!("pwd -W > '{}'", file.to_string().replace('\\', "/")),
             _ => format!("[IO.File]::WriteAllText('{file}', $PWD.ProviderPath)"),
         };
-        let said = self.session.prove(&line, &proof, ANSWER)?;
+        let said = self.answer(&line, &proof)?;
         Ok(if self.shell == GIT_BASH {
             said.replace('/', "\\").into()
         } else {
@@ -526,6 +583,38 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// Opens a folder with brackets in its name, where Windows PowerShell by itself starts in its own folder.
+    ///
+    /// # Arguments
+    /// * `program` - The shell's program.
+    ///
+    /// # Errors
+    /// Returns an error when the shell is somewhere else.
+    fn in_brackets(&self, program: &Path) -> XResult<()> {
+        let folder = make(&self.root.join(BRACKETS_NAME))?;
+        self.hand_over(
+            &self
+                .verb
+                .arguments
+                .replace(PLACE, &folder.to_string_lossy()),
+        )?;
+        self.has_sessions(self.sessions.get() + 1)?;
+        if self.shell != WINDOWS_POWERSHELL {
+            return self.is_in("brackets", &folder);
+        }
+        let place = self.place("brackets")?;
+        let own = program.parent().unwrap_or(program);
+        if place != folder && !place.as_os_str().eq_ignore_ascii_case(own) {
+            return Err(format!("{}: {place:?} instead of {folder:?}", self.shell));
+        }
+        println!(
+            "open-folder: {}: a name with brackets starts in {}",
+            self.shell,
+            place.display()
+        );
+        Ok(())
+    }
+
     /// Opens a folder of this PC by its network path, where Command Prompt cannot start.
     ///
     /// # Arguments
@@ -545,7 +634,7 @@ impl<'a> Run<'a> {
             .arguments
             .replace(PLACE, &shared.to_string_lossy());
         self.hand_over(&line)?;
-        self.has_sessions(3)?;
+        self.has_sessions(self.sessions.get() + 1)?;
         let expected = if self.shell == CMD {
             known_folder(Folder::System)
                 .and_then(|system| system.parent().map(PathBuf::from))
