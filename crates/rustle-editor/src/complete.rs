@@ -197,8 +197,7 @@ pub fn complete_in(
     }?;
     let mut current = line.current;
     let wildcards = kind == ShellKind::PowerShell
-        && !current.redirect
-        && windows::reads_wildcards(&line.words, sources.commands());
+        && (current.redirect || windows::reads_wildcards(&line.words, sources.commands()));
     if wildcards {
         current.text = windows::literal_path(&current.text);
     }
@@ -700,7 +699,7 @@ type Ranking = (
 /// * `candidates` - Everything the context allows.
 /// * `query` - The typed word.
 /// * `style` - The word's quoting.
-/// * `wildcards` - Whether the command reads brackets in a path as wildcards.
+/// * `wildcards` - Whether brackets in a path would be read as wildcards.
 ///
 /// # Returns
 /// At most [`MAX_ITEMS`] items, best first, without duplicate inserts.

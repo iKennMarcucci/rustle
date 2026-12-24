@@ -316,7 +316,9 @@ fn cmdlets_get_brackets_that_are_no_wildcards() {
         ("cd -LiteralPath [1", "cd -LiteralPath [1].txt "),
         ("git status [1", "git status [1].txt "),
         ("st [i", "st [id]/"),
-        ("cd > [1", "cd > [1].txt "),
+        ("cd > [1", "cd > '`[1`].txt' "),
+        ("git status > [1", "git status > '`[1`].txt' "),
+        ("git status > [i", "git status > ``[id``]/"),
         ("cd pl", "cd plain.txt "),
     ] {
         assert_eq!(powershell(typed), [done], "{typed}");
