@@ -96,6 +96,15 @@ impl Drop for DrawWindowGuard<'_> {
     }
 }
 
+struct RestorePump(&'static str, u32);
+
+impl Drop for RestorePump {
+    fn drop(&mut self) {
+        crate::key_record::PUMP.set(self.0);
+        crate::key_record::DEPTH.set(self.1);
+    }
+}
+
 impl WindowsWindowInner {
     pub(crate) fn handle_msg(
         self: &Rc<Self>,
@@ -104,6 +113,10 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        let pump = crate::key_record::PUMP.replace("foreign");
+        let depth = crate::key_record::DEPTH.get();
+        crate::key_record::DEPTH.set(depth + 1);
+        let _nested = RestorePump(pump, depth);
         let handled = match msg {
             // `DefWindowProc` answers `MA_NOACTIVATE` for a left click on `HTCAPTION`.
             // The activation is only triggered when `DefWindowProc` handles the following `WM_NCLBUTTONDOWN`.
@@ -461,12 +474,14 @@ impl WindowsWindowInner {
         };
 
         let Some(mut func) = self.state.callbacks.input.take() else {
+            crate::key_record::note(format_args!("keydown {:x} no callback", wparam.0));
             return Some(1);
         };
 
         let handled = !func(input).propagate;
 
         self.state.callbacks.input.set(Some(func));
+        crate::key_record::note(format_args!("keydown {:x} handled={handled}", wparam.0));
 
         if handled { Some(0) } else { Some(1) }
     }
@@ -490,9 +505,17 @@ impl WindowsWindowInner {
 
     fn handle_char_msg(&self, wparam: WPARAM) -> Option<isize> {
         let input = self.parse_char_message(wparam)?;
-        self.with_input_handler(|input_handler| {
+        let drawing = self.state.draw_coordinator.drawing.get();
+        let reached = self.with_input_handler(|input_handler| {
+            let free = input_handler.selected_text_range(false).is_some();
             input_handler.replace_text_in_range(None, &input);
+            free
         });
+        crate::key_record::note(format_args!(
+            "char {:x} {input:?} reached={reached:?} drawing={drawing} depth={}",
+            wparam.0,
+            crate::key_record::DEPTH.get()
+        ));
 
         Some(0)
     }
