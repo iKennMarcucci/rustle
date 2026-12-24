@@ -24,7 +24,7 @@ use rustle_core::shell::{MarkerKind, NONCE_VARIABLE, ShellMarker};
 use rustle_core::theme::Theme;
 use rustle_editor::complete::{Commands, Kind};
 use rustle_editor::{Motion, byte_to_utf16, utf16_to_byte, width};
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec, login_argv0};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, login_argv0};
 use rustle_session::recordable;
 use rustle_shell::{
     ALIASES_VARIABLE, CommandIndex, Delivery, LaunchRequest, ShellKind, ShellMetadata,
@@ -1047,6 +1047,7 @@ impl TerminalPane {
             shield_user_files(&mut shell, &mut env, &app_dirs().state);
         }
         let mut spec = SpawnSpec {
+            purpose: Purpose::Pane,
             argv0: Some(login_argv0(&shell.program)),
             program: shell.program,
             args: shell.args,

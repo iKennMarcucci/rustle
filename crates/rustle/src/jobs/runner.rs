@@ -10,7 +10,7 @@ use rustle_jobs::{
     Effect, Event, Outcome, Policy, ResolvedStep, Run, Signal, State, StepRecord, StepResult,
     StepState,
 };
-use rustle_pty::{ProcessTree, PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
+use rustle_pty::{ProcessTree, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_term::{Block, GridSize, Palette, SharedTerminal, Terminal};
 
 const HISTORY_LINES: usize = 10_000;
@@ -598,6 +598,7 @@ impl Runner {
             ),
         ]);
         let spec = SpawnSpec {
+            purpose: Purpose::JobStep,
             program: self.spec.shell.clone(),
             argv0: None,
             args: vec!["-c".to_string(), step_script(&self.spec.shell)],

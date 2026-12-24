@@ -38,7 +38,7 @@ pub struct Launch<'a> {
 
 pub struct Attributes<'a> {
     pub console: Option<&'a PseudoConsole>,
-    pub job: &'a Job,
+    pub job: Option<&'a Job>,
     pub handles: &'a [HANDLE],
 }
 
@@ -50,7 +50,7 @@ pub struct Started {
 struct AttributeList(Vec<usize>);
 
 impl Launch<'_> {
-    /// Starts the program inside its job, whether or not Windows accepts the job at creation.
+    /// Starts the program inside its job, if it has one, whether or not Windows accepts the job at creation.
     ///
     /// # Arguments
     /// * `attributes` - The console, the job and the handles it gets.
@@ -62,7 +62,9 @@ impl Launch<'_> {
     /// Returns the Windows error.
     pub fn start(&self, attributes: &Attributes<'_>) -> io::Result<Started> {
         match self.create(attributes, true) {
-            Err(error) if refuses_job(&error) => self.create(attributes, false),
+            Err(error) if attributes.job.is_some() && refuses_job(&error) => {
+                self.create(attributes, false)
+            }
             result => result,
         }
     }
@@ -79,7 +81,11 @@ impl Launch<'_> {
     /// # Errors
     /// Returns the Windows error; no process is left then.
     fn create(&self, attributes: &Attributes<'_>, job_first: bool) -> io::Result<Started> {
-        let job = [attributes.job.raw()];
+        let (at_creation, afterwards) = if job_first {
+            (attributes.job.map(|job| [job.raw()]), None)
+        } else {
+            (None, attributes.job)
+        };
         let mut list = AttributeList::new()?;
         if let Some(console) = attributes.console {
             list.set(
@@ -88,11 +94,11 @@ impl Launch<'_> {
                 size_of_val(&console.raw()),
             )?;
         }
-        if job_first {
+        if let Some(job) = &at_creation {
             list.set(
                 PROC_THREAD_ATTRIBUTE_JOB_LIST,
                 job.as_ptr().cast(),
-                size_of_val(&job),
+                size_of_val(job),
             )?;
         }
         if !attributes.handles.is_empty() {
@@ -111,7 +117,7 @@ impl Launch<'_> {
             startup.StartupInfo.hStdError = errors;
         }
         startup.lpAttributeList = list.pointer();
-        let suspended = if job_first { 0 } else { CREATE_SUSPENDED };
+        let suspended = afterwards.map_or(0, |_| CREATE_SUSPENDED);
         let mut created = unsafe { std::mem::zeroed::<PROCESS_INFORMATION>() };
         let mut command = wide(command_line(self.program, self.args)?);
         let done = unsafe {
@@ -136,8 +142,8 @@ impl Launch<'_> {
             pid: created.dwProcessId,
         };
         let thread = owned(created.hThread)?;
-        if !job_first {
-            if let Err(error) = attributes.job.adopt(&started.process) {
+        if let Some(job) = afterwards {
+            if let Err(error) = job.adopt(&started.process) {
                 let process = started.process.as_raw_handle();
                 unsafe { TerminateProcess(process, ENDED_BY_RUSTLE) };
                 return Err(error);
@@ -537,7 +543,7 @@ mod tests {
         .create(
             &Attributes {
                 console: None,
-                job: &job,
+                job: Some(&job),
                 handles: &[],
             },
             false,

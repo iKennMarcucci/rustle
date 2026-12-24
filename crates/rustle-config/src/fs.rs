@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::UNIX_EPOCH;
 
-use crate::platform::{create_folder, public_file, rename};
+use crate::platform::{create_folder, public_file, remove, rename};
 
 const TOML: &str = "toml";
 
@@ -144,7 +144,7 @@ impl ConfigFs for RealFs {
     /// # Errors
     /// Returns the I/O error.
     fn remove(&self, path: &Path) -> io::Result<()> {
-        match fs::remove_file(path) {
+        match remove(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }

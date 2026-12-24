@@ -44,6 +44,17 @@ mod system {
     pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
         fs::rename(from, to)
     }
+
+    /// Deletes a file.
+    ///
+    /// # Arguments
+    /// * `path` - The file.
+    ///
+    /// # Errors
+    /// Returns the I/O error.
+    pub fn remove(path: &Path) -> io::Result<()> {
+        fs::remove_file(path)
+    }
 }
 
 #[cfg(windows)]
@@ -90,8 +101,30 @@ mod system {
     /// # Errors
     /// Returns the last I/O error.
     pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+        retry(|| fs::rename(from, to))
+    }
+
+    /// Deletes a file, again with growing pauses while a program holds it.
+    ///
+    /// # Arguments
+    /// * `path` - The file.
+    ///
+    /// # Errors
+    /// Returns the last I/O error.
+    pub fn remove(path: &Path) -> io::Result<()> {
+        retry(|| fs::remove_file(path))
+    }
+
+    /// Runs an operation again, with growing pauses, while another program holds the file.
+    ///
+    /// # Arguments
+    /// * `operation` - The operation.
+    ///
+    /// # Errors
+    /// Returns the last I/O error.
+    fn retry(operation: impl Fn() -> io::Result<()>) -> io::Result<()> {
         for attempt in 1..ATTEMPTS {
-            match fs::rename(from, to) {
+            match operation() {
                 Err(error)
                     if matches!(
                         error.raw_os_error(),
@@ -103,8 +136,8 @@ mod system {
                 result => return result,
             }
         }
-        fs::rename(from, to)
+        operation()
     }
 }
 
-pub use system::{create_folder, public_file, rename};
+pub use system::{create_folder, public_file, remove, rename};

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use rustle_alias::{Alias, delete, save};
 use rustle_core::color::Rgba;
 use rustle_core::shell::{MarkerKind, ShellMarker};
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, SpawnSpec};
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_shell::{
     CommandIndex, Delivery, Dialect, INTEGRATION_FILES, LaunchRequest, PathScanner, ShellKind,
     ShellMetadata, analyze, deliver, launch, parse_history, run_file, sanitize,
@@ -133,6 +133,7 @@ impl Shell {
         env_remove.extend(["ZDOTDIR", "HISTFILE", "PROMPT_COMMAND"].map(String::from));
         env_remove.retain(|key| !env.iter().any(|(name, _)| name == key));
         let spec = SpawnSpec {
+            purpose: Purpose::Pane,
             program: program.clone(),
             argv0: Some(launch.argv0.clone()),
             args: launch.args.clone(),

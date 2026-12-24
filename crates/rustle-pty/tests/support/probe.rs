@@ -1,15 +1,25 @@
 use std::io::{self, BufWriter, Read, Write};
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, exit};
 use std::ptr;
+use std::sync::Once;
 use std::thread;
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
     GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
     SetConsoleCtrlHandler, SetConsoleMode,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, PROCESS_TERMINATE, TerminateProcess,
 };
 
 const TICK: Duration = Duration::from_millis(50);
@@ -33,6 +43,37 @@ pub fn command(words: &str) -> (PathBuf, Vec<String>, (String, String)) {
     )
 }
 
+/// Puts this process in a job that lets programs leave it, because cargo's own job does not.
+pub fn allow_leaving() {
+    static JOB: Once = Once::new();
+    JOB.call_once(|| unsafe {
+        let job = CreateJobObjectW(ptr::null(), ptr::null());
+        let mut limits = std::mem::zeroed::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        let limited = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            ptr::from_ref(&limits).cast(),
+            size_of_val(&limits) as u32,
+        );
+        assert_ne!(limited, 0, "{}", io::Error::last_os_error());
+        let inside = AssignProcessToJobObject(job, GetCurrentProcess());
+        assert_ne!(inside, 0, "{}", io::Error::last_os_error());
+    });
+}
+
+/// Ends a process a test has left running.
+///
+/// # Arguments
+/// * `pid` - The process.
+pub fn end(pid: u32) {
+    unsafe {
+        let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        TerminateProcess(process, 0);
+        CloseHandle(process);
+    }
+}
+
 /// Runs the part of a console test that happens inside the console, when this process is a probe.
 pub fn run() {
     let Ok(words) = std::env::var(WORDS_VARIABLE) else {
@@ -47,6 +88,7 @@ pub fn run() {
         "size" => sizes(),
         "tree" => tree(number(1)),
         "stubborn" => stubborn(number(1)),
+        "child" => child(word(1).parse().unwrap_or(0)),
         "lines" => lines(),
         "exit" => exit(word(1).parse::<u32>().unwrap_or(0).cast_signed()),
         "sleep" => {
@@ -141,6 +183,24 @@ fn stubborn(more: usize) {
     }
     println!("pid{more}={};", std::process::id());
     thread::sleep(Duration::from_secs(120));
+}
+
+/// Starts a probe that sleeps and prints its id, or the error when Windows refuses to.
+///
+/// # Arguments
+/// * `flags` - How it is created.
+fn child(flags: u32) {
+    let (program, args, (name, value)) = command("sleep");
+    let started = Command::new(program)
+        .args(args)
+        .env(name, value)
+        .creation_flags(flags)
+        .spawn();
+    match started {
+        Ok(child) => println!("child={};", child.id()),
+        Err(error) => println!("refused={};", error.raw_os_error().unwrap_or(-1)),
+    }
+    thread::sleep(Duration::from_secs(60));
 }
 
 /// Repeats each line it is given with its length in bytes.

@@ -35,7 +35,7 @@ pub use files::{
     askpass_helper, command_name, create_private_file, create_private_folder, run_as_helper,
 };
 pub use fonts::{family_installed, monospaced_families};
-pub use instance::{Instance, Launch, RUNNING_MUTEX, claim, is_running};
+pub use instance::{Instance, LOCK_FILE, Launch, RUNNING_MUTEX, claim, is_running, keep_out};
 pub use pipe::{AskpassEndpoint, connect};
 pub use preferences::Preferences;
 pub use random::random_bytes;

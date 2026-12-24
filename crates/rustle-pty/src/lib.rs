@@ -21,8 +21,16 @@ pub struct PtySize {
     pub cell_height: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Pane,
+    JobStep,
+    Connection,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnSpec {
+    pub purpose: Purpose,
     pub program: PathBuf,
     pub argv0: Option<String>,
     pub args: Vec<String>,
@@ -71,7 +79,7 @@ impl PtyHandle {
     /// Spawns a program on a new PTY and starts its reader, writer and waiter threads.
     ///
     /// # Arguments
-    /// * `spec` - Program, arguments, environment, working directory and initial size.
+    /// * `spec` - What it is for, program, arguments, environment, working directory and initial size.
     /// * `callbacks` - Receivers for output, end of output and exit status.
     ///
     /// # Returns
