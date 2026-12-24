@@ -496,21 +496,22 @@ impl<'a> Bench<'a> {
     /// * `held` - When it was held.
     ///
     /// # Returns
-    /// The gap and how long the keys took, not measured unless enough keys were sent and all arrived.
+    /// The gap and how long the keys took, not measured when keys are missing without a gap that explains it.
     fn judge(&self, place: &str, answer: &str, held: &Held) -> Vec<Figure> {
         let name = gap_in(place);
-        let gap = if let Some(lost) = self.lost(held) {
+        let gap = longest_gap(held.from, held.to, &self.times("frame ", held.before));
+        let gap = if let Some(lost) = self.lost(held).filter(|_| gap <= LONGEST_GAP) {
             Figure::unmeasured(&name, lost)
         } else {
-            let gap = longest_gap(held.from, held.to, &self.times("frame ", held.before));
             let during = held.from..held.to;
             let count = |event| {
                 let times = self.times(event, held.from);
                 times.iter().filter(|at| during.contains(at)).count()
             };
             let text = format!(
-                "{gap:.1} ms; {} keys, {} frames presented, {} drawn and not presented",
+                "{gap:.1} ms; {} keys, {} arrived, {} frames presented, {} drawn and not presented",
                 held.sent.len(),
+                self.times(KEY, held.before).len(),
                 count("frame "),
                 count("unseen frame ")
             );

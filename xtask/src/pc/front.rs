@@ -55,9 +55,15 @@ pub fn may_send(event: &INPUT) -> XResult<()> {
 /// Waits until Rustle has the keyboard, so that no key reaches another program.
 ///
 /// # Errors
-/// Returns an error naming the program in front when it is another one.
+/// Returns an error naming the program in front when it is another one, at once for this program itself.
 pub fn keyboard_is_ours() -> XResult<()> {
-    ours("no key was sent", || unsafe { GetForegroundWindow() })
+    let front = || unsafe { GetForegroundWindow() };
+    if owner(front()) == std::process::id() {
+        return Err(format!(
+            "no key was sent: the suite is there instead of {PROGRAM}"
+        ));
+    }
+    ours("no key was sent", front)
 }
 
 /// Waits until the pointer is over Rustle or a window of this program, so that no click reaches another one.
@@ -65,13 +71,17 @@ pub fn keyboard_is_ours() -> XResult<()> {
 /// # Errors
 /// Returns an error naming the program under the pointer when it is another one.
 pub fn pointer_is_ours() -> XResult<()> {
-    ours("the mouse was not used", || {
+    let under = || {
         let mut point = POINT::default();
         match unsafe { GetCursorPos(&mut point) } {
             Ok(()) => unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) },
             Err(_) => HWND::default(),
         }
-    })
+    };
+    if owner(under()) == std::process::id() {
+        return Ok(());
+    }
+    ours("the mouse was not used", under)
 }
 
 /// Waits a moment for a window to be one of Rustle's.
@@ -85,9 +95,8 @@ pub fn pointer_is_ours() -> XResult<()> {
 fn ours(held: &str, window: impl Fn() -> HWND) -> XResult<()> {
     let mut program = String::new();
     wait_for("", PATIENCE, || {
-        let id = owner(window());
-        program = program_of(id).unwrap_or_else(|| "no program".to_string());
-        (id == std::process::id() || program.eq_ignore_ascii_case(PROGRAM)).then_some(())
+        program = program_of(owner(window())).unwrap_or_else(|| "no program".to_string());
+        program.eq_ignore_ascii_case(PROGRAM).then_some(())
     })
     .map_err(|_| format!("{held}: {program} is there instead of {PROGRAM}"))
 }
