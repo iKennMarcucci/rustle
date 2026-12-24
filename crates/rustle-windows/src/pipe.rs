@@ -614,6 +614,7 @@ mod tests {
     use crate::random::random_bytes;
 
     const SHORT: Duration = Duration::from_millis(200);
+    const CLOCK_TICK: Duration = Duration::from_millis(16);
 
     fn this_program() -> PathBuf {
         std::env::current_exe().unwrap()
@@ -698,7 +699,7 @@ mod tests {
         let started = Instant::now();
         let late = server.read(&mut [0; 4]).unwrap_err();
         assert_eq!(late.kind(), io::ErrorKind::TimedOut);
-        assert!(started.elapsed() >= SHORT);
+        assert!(started.elapsed() + CLOCK_TICK >= SHORT);
         client.write_all(b"here").unwrap();
         let mut read = [0; 4];
         server.read_exact(&mut read).unwrap();

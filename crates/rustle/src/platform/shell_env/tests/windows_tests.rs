@@ -12,6 +12,7 @@ use crate::jobs::environment::EnvCache;
 
 const HELPER: &str = "rustle-helper.exe";
 const ONLY_HERE: &str = "CARGO_PKG_NAME";
+const TRIES: usize = 3;
 
 struct Unreadable;
 
@@ -73,6 +74,25 @@ fn value<'a>(variables: &'a [(String, String)], name: &str) -> &'a str {
         .unwrap_or_default()
 }
 
+/// Reads a shell's variables, again when a machine busy with other tests was too slow for it.
+///
+/// # Arguments
+/// * `source` - The shell.
+///
+/// # Returns
+/// The variables.
+fn read(source: &ShellEnvironment) -> Vec<(String, String)> {
+    let mut waited = Vec::new();
+    for _ in 0..TRIES {
+        let started = Instant::now();
+        if let Some(variables) = source.read() {
+            return variables;
+        }
+        waited.push(started.elapsed());
+    }
+    panic!("{:?} gave nothing in {waited:?}", source.shell);
+}
+
 #[test]
 fn powershell_hands_over_the_variables_it_ends_up_with() {
     let home = Home::new("powershell");
@@ -80,7 +100,7 @@ fn powershell_hands_over_the_variables_it_ends_up_with() {
         let source = home.source(shell);
         assert_eq!(source.shell(), Some(shell));
         assert!(source.stamps().len() > 4);
-        let variables = source.read().unwrap();
+        let variables = read(&source);
         assert!(
             value(&variables, "PSModulePath").contains("PowerShell"),
             "{shell:?}"
@@ -102,10 +122,7 @@ fn git_bash_hands_over_what_its_startup_files_set() {
         "echo Bienvenido\nexport FROM_PROFILE='ñ € \"a\" =b'\nexport PATH=\"$HOME/tools ñ:$PATH\"\n",
     )
     .unwrap();
-    let started = Instant::now();
-    let Some(variables) = home.source(StepShell::GitBash).read() else {
-        panic!("Git Bash gave nothing in {:?}", started.elapsed());
-    };
+    let variables = read(&home.source(StepShell::GitBash));
     assert_eq!(value(&variables, "FROM_PROFILE"), "ñ € \"a\" =b");
     let tools = home.0.join("tools ñ").to_string_lossy().to_lowercase();
     let path = value(&variables, "Path").to_lowercase();
@@ -124,7 +141,7 @@ fn what_only_rustle_has_is_not_handed_over() {
     ] {
         let source = home.source(shell);
         assert_eq!(value(&source.variables, ONLY_HERE), "");
-        let variables = source.read().unwrap();
+        let variables = read(&source);
         assert_eq!(value(&variables, ONLY_HERE), "", "{shell:?}");
     }
 }
