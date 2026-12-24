@@ -1,23 +1,21 @@
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rustle_core::platform::Platform;
 use rustle_core::shell::{NONCE_BYTES, encode_hex};
-use rustle_shell::{INTEGRATION_FILES, ShellKind, ShellProfile, parse_history};
+use rustle_shell::{INTEGRATION_FILES, ShellKind, ShellProfile, history_tail, parse_history};
 
 use crate::platform::{create_private_file, create_private_folder, random_bytes};
 
 const SHELL_DIR: &str = "shell";
 const RUN_DIR: &str = "run";
+const LEFTOVER_AGE: Duration = Duration::from_secs(60);
 const HISTORY_TAIL: u64 = 4 * 1024 * 1024;
 const TITLE_SEPARATOR: &str = " - ";
-const POWERSHELL_FOR_TESTS: [&str; 4] = [
-    "-NoProfile",
-    "-NoExit",
-    "-Command",
-    "Set-PSReadLineOption -HistorySaveStyle SaveNothing",
-];
+const POWERSHELL_FOR_TESTS: [&str; 3] = ["-NoProfile", "-NoExit", "-Command"];
+const TEST_HISTORY: &str = "powershell-history.txt";
 
 /// Lists what tells programs that they run inside Rustle.
 ///
@@ -55,7 +53,15 @@ pub fn shield_user_files(
     home: &Path,
 ) {
     match shell.id.as_str() {
-        "pwsh" | "powershell" => shell.args.extend(POWERSHELL_FOR_TESTS.map(str::to_string)),
+        "pwsh" | "powershell" => {
+            let history = home
+                .join(TEST_HISTORY)
+                .to_string_lossy()
+                .replace('\'', "''");
+            let command = format!("Set-PSReadLineOption -HistorySavePath '{history}'");
+            shell.args.extend(POWERSHELL_FOR_TESTS.map(str::to_string));
+            shell.args.push(command);
+        }
         "cmd" => shell.args.push("/d".to_string()),
         _ => variables.push(("HOME".to_string(), home.to_string_lossy().into_owned())),
     }
@@ -126,23 +132,55 @@ pub fn nonce() -> io::Result<String> {
     random_bytes::<NONCE_BYTES>().map(|bytes| encode_hex(&bytes))
 }
 
-/// Saves a long submission where only the user can read it, for the shell to run and delete.
+/// Picks a name nobody can guess for a submission that travels in a file.
 ///
 /// # Arguments
 /// * `root` - The state root.
-/// * `text` - The submitted text.
 ///
 /// # Returns
-/// The path of the new private file inside the private run folder.
+/// The path of a file, still missing, inside the private run folder.
 ///
 /// # Errors
-/// Returns the I/O error when the folder or the file cannot be written.
-pub fn write_run_file(root: &Path, text: &str) -> io::Result<PathBuf> {
+/// Returns the I/O error when the folder cannot be made or no name can be drawn.
+pub fn run_path(root: &Path) -> io::Result<PathBuf> {
     let folder = root.join(RUN_DIR);
     create_private_folder(&folder)?;
-    let path = folder.join(nonce()?);
-    create_private_file(&path)?.write_all(text.as_bytes())?;
-    Ok(path)
+    Ok(folder.join(nonce()?))
+}
+
+/// Saves a submission where only the user can read it, for the shell to run and delete.
+///
+/// # Arguments
+/// * `path` - The file, from [`run_path`]; one the shell never read is replaced.
+/// * `text` - The submitted text.
+///
+/// # Errors
+/// Returns the I/O error when the file cannot be written.
+pub fn write_run_file(path: &Path, text: &str) -> io::Result<()> {
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    create_private_file(path)?.write_all(text.as_bytes())
+}
+
+/// Deletes submissions that no shell read, sparing those another copy of Rustle may have just written.
+///
+/// # Arguments
+/// * `root` - The state root.
+pub fn clear_run_files(root: &Path) {
+    let old = |file: &fs::DirEntry| {
+        let modified = file.metadata().and_then(|metadata| metadata.modified());
+        modified.is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > LEFTOVER_AGE))
+    };
+    for file in fs::read_dir(root.join(RUN_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if old(&file) {
+            fs::remove_file(file.path()).ok();
+        }
+    }
 }
 
 /// Reads the commands in the newest part of a shell's history file, never writing to it.
@@ -169,25 +207,11 @@ pub fn read_history(kind: ShellKind, path: &Path) -> Vec<String> {
         return Vec::new();
     }
     let tail = if start > 0 {
-        entry_boundary(&bytes)
+        history_tail(kind, &bytes)
     } else {
         &bytes[..]
     };
     parse_history(kind, tail)
-}
-
-/// Skips to the first entry that starts inside a cut-off history tail.
-///
-/// # Arguments
-/// * `bytes` - The tail, which may start in the middle of an entry.
-///
-/// # Returns
-/// The bytes after the first line break that does not continue a line.
-fn entry_boundary(bytes: &[u8]) -> &[u8] {
-    bytes
-        .windows(2)
-        .position(|pair| pair[1] == b'\n' && pair[0] != b'\\')
-        .map_or(&[], |index| &bytes[index + 2..])
 }
 
 #[cfg(test)]
@@ -251,7 +275,8 @@ mod tests {
         for id in ["pwsh", "powershell"] {
             let (args, variables) = shielded(id);
             assert_eq!(args[..2], ["-NoLogo", "-NoProfile"]);
-            assert!(args.last().unwrap().ends_with("SaveNothing"));
+            let history = args.last().unwrap();
+            assert!(history.contains("-HistorySavePath 'isolated"), "{history}");
             assert!(variables.is_empty());
         }
         assert_eq!(shielded("cmd").0, ["-NoLogo", "/d"]);
@@ -291,10 +316,10 @@ mod tests {
             vec!["ls", "for a\ndone"]
         );
         assert_eq!(
-            entry_boundary(b"art of one\\\nstill one\nnext\n"),
+            history_tail(ShellKind::Zsh, b"art of one\\\nstill one\nnext\n"),
             b"next\n"
         );
-        assert_eq!(entry_boundary(b"no break"), b"");
+        assert_eq!(history_tail(ShellKind::Zsh, b"no break"), b"");
         let large = root.join("large");
         let line = "echo 0123456789\n";
         let count = usize::try_from(HISTORY_TAIL).unwrap() / line.len() + 10;

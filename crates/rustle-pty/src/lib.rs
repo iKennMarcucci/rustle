@@ -165,6 +165,11 @@ impl PtyHandle {
         self.console.resize(size)
     }
 
+    /// Clears a screen that a console host keeps besides Rustle's, all but the cursor's row, which goes to the top.
+    pub fn clear(&self) {
+        self.console.clear();
+    }
+
     /// Returns the process id of the spawned program.
     ///
     /// # Returns

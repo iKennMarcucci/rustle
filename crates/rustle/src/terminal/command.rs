@@ -6,12 +6,15 @@ use std::time::{Duration, Instant};
 use rustle_core::color::Rgba;
 use rustle_core::path_style;
 use rustle_core::theme::Theme;
-use rustle_editor::complete::{Commands, Completion, Item, Kind, Request, complete};
+use rustle_editor::complete::{Commands, Completion, Item, Kind, Request, complete_in};
 use rustle_editor::{Buffer, Editor, History, Layout, cells, width};
 use rustle_shell::{
-    Analysis, CommandIndex, Dialect, ShellKind, ShellMetadata, Span, SpanKind, analyze, sanitize,
+    Analysis, CommandIndex, Dialect, Language, ShellKind, ShellMetadata, Span, SpanKind, analyze,
+    sanitize,
 };
-use rustle_term::{CursorShape, CursorSnapshot, Row, SelectionSpan, TextRun, UnderlineStyle};
+use rustle_term::{
+    CursorShape, CursorSnapshot, Phase, Row, SelectionSpan, Terminal, TextRun, UnderlineStyle,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::platform::PLATFORM;
@@ -22,6 +25,8 @@ use super::paths::PathCache;
 
 const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
+const POWERSHELL_READY_GRACE: Duration = Duration::from_secs(3);
+const POWERSHELL_STARTUP_GRACE: Duration = Duration::from_secs(20);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
 const ELLIPSIS: char = '…';
@@ -151,11 +156,12 @@ pub struct CommandLine {
     enabled: bool,
     generation: u64,
     paths: Arc<PathCache>,
-    analysis: Option<(String, Dialect, Analysis)>,
+    analysis: Option<(String, Language, Analysis)>,
     revision: u64,
     lint: Option<(LintKey, Vec<Range<usize>>)>,
     layout: Layout,
-    queued: Option<String>,
+    queued: Option<(String, Instant)>,
+    held: Vec<u8>,
     awaiting: bool,
     idle_since: Option<Instant>,
     started_at: Option<Instant>,
@@ -190,6 +196,7 @@ impl CommandLine {
             lint: None,
             layout: Layout::default(),
             queued: None,
+            held: Vec::new(),
             awaiting: false,
             idle_since: None,
             started_at: None,
@@ -222,6 +229,7 @@ impl CommandLine {
         self.menu = None;
         self.generation += 1;
         self.queued = None;
+        self.held.clear();
         self.awaiting = false;
         self.idle_since = None;
         self.started_at = None;
@@ -454,10 +462,10 @@ impl CommandLine {
     /// Installs a freshly built command index and command list, which re-lints the text.
     ///
     /// # Arguments
-    /// * `index` - The index.
+    /// * `index` - The index, or `None` while too few names are known to call one wrong.
     /// * `commands` - The names to suggest, with their kinds.
-    pub fn set_index(&mut self, index: CommandIndex, commands: Commands) {
-        self.index = Some(index);
+    pub fn set_index(&mut self, index: Option<CommandIndex>, commands: Commands) {
+        self.index = index;
         self.commands = commands;
         self.generation += 1;
     }
@@ -474,7 +482,10 @@ impl CommandLine {
     pub fn suggest(&mut self, cwd: &Path, home: &Path, explicit: bool) -> Vec<Vec<String>> {
         self.menu = None;
         self.dismissed = false;
-        let comments = self.dialect().comments;
+        let comments = matches!(
+            self.language(),
+            Language::Posix(Dialect { comments: true, .. })
+        );
         let buffer = self.editor.buffer();
         if !self.enabled
             || self.editor.searching()
@@ -497,7 +508,7 @@ impl CommandLine {
             home,
             comments,
         };
-        let Some(completion) = complete(&request, &sources) else {
+        let Some(completion) = complete_in(self.kind, &request, &sources) else {
             return Vec::new();
         };
         let mut stale: Vec<Vec<String>> = Vec::new();
@@ -722,11 +733,11 @@ impl CommandLine {
     /// Picks the grammar details for the shell's current options.
     ///
     /// # Returns
-    /// The dialect.
-    fn dialect(&self) -> Dialect {
+    /// The language.
+    fn language(&self) -> Language {
         match &self.metadata {
-            Some(metadata) => Dialect::new(self.kind, metadata),
-            None => Dialect::new(self.kind, &ShellMetadata::default()),
+            Some(metadata) => Language::new(self.kind, metadata),
+            None => Language::new(self.kind, &ShellMetadata::default()),
         }
     }
 
@@ -872,16 +883,16 @@ impl CommandLine {
 
     /// Re-analyzes the text when it or the dialect changed.
     fn refresh_analysis(&mut self) {
-        let dialect = self.dialect();
+        let language = self.language();
         let text = self.editor.buffer().text();
         let fresh = self
             .analysis
             .as_ref()
-            .is_some_and(|(cached, cached_dialect, _)| {
-                cached == text && *cached_dialect == dialect
+            .is_some_and(|(cached, cached_language, _)| {
+                cached == text && *cached_language == language
             });
         if !fresh {
-            self.analysis = Some((text.to_string(), dialect, analyze(text, dialect)));
+            self.analysis = Some((text.to_string(), language, analyze(text, language)));
             self.revision += 1;
         }
     }
@@ -932,7 +943,7 @@ impl CommandLine {
     /// # Arguments
     /// * `text` - The submitted text.
     pub fn queue(&mut self, text: String) {
-        self.queued = Some(text);
+        self.queued = Some((text, Instant::now()));
         self.submitted();
     }
 
@@ -941,7 +952,57 @@ impl CommandLine {
     /// # Returns
     /// The text, if one is waiting.
     pub fn take_queued(&mut self) -> Option<String> {
-        self.queued.take()
+        self.queued.take().map(|(text, _)| text)
+    }
+
+    /// Tells whether keys wait behind a held submission, so that the shell gets everything in the order it was typed.
+    ///
+    /// # Arguments
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// False once the wait is long, and for a program that asks something while the shell loads.
+    pub fn holds_keys(&self, terminal: &Terminal) -> bool {
+        let recent = |(_, since): &(String, Instant)| since.elapsed() < self.startup_grace();
+        self.queued.as_ref().is_some_and(recent)
+            && match terminal.phase() {
+                Some(Phase::Starting) => {
+                    !terminal.modes().alt_screen && terminal.cursor_position().column == 0
+                }
+                Some(Phase::Running) => false,
+                Some(Phase::Idle) | None => true,
+            }
+    }
+
+    /// Keeps keys behind the held submission.
+    ///
+    /// # Arguments
+    /// * `keys` - The bytes for the shell.
+    pub fn hold(&mut self, keys: &[u8]) {
+        self.held.extend_from_slice(keys);
+    }
+
+    /// Takes the keys typed after the held submission.
+    ///
+    /// # Returns
+    /// The bytes for the shell.
+    pub fn take_held(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.held)
+    }
+
+    /// Gives up the editor for good, for a shell that turned out to be a plain terminal.
+    ///
+    /// # Returns
+    /// Everything typed so far, in order, as keys for the shell.
+    pub fn hand_over(&mut self) -> Vec<u8> {
+        let typed = match self.take_queued() {
+            Some(text) => format!("{text}\r"),
+            None => self.take(),
+        };
+        let mut keys = typed.replace('\n', "\r").into_bytes();
+        keys.append(&mut self.held);
+        self.set_kind(ShellKind::Other);
+        keys
     }
 
     /// Records that the shell went idle and its line editor should be ready soon.
@@ -967,7 +1028,7 @@ impl CommandLine {
     /// True within the grace period after a command ended.
     pub fn in_grace(&self) -> bool {
         self.idle_since
-            .is_some_and(|since| since.elapsed() < READY_GRACE)
+            .is_some_and(|since| since.elapsed() < self.grace())
     }
 
     /// Records that the shell process started.
@@ -981,23 +1042,29 @@ impl CommandLine {
     /// True within the startup grace period.
     pub fn starting(&self) -> bool {
         self.started_at
-            .is_some_and(|since| since.elapsed() < STARTUP_GRACE)
+            .is_some_and(|since| since.elapsed() < self.startup_grace())
     }
 
     /// Returns how long the editor takes the keys while the shell loads its startup files.
     ///
     /// # Returns
-    /// The startup grace period.
-    pub fn startup_grace() -> Duration {
-        STARTUP_GRACE
+    /// The startup grace period, longer for PowerShell, whose profiles are slow and whose prompt reads no keys meanwhile.
+    pub fn startup_grace(&self) -> Duration {
+        match self.kind {
+            ShellKind::PowerShell => POWERSHELL_STARTUP_GRACE,
+            _ => STARTUP_GRACE,
+        }
     }
 
     /// Returns how long the editor stays up while the shell's line editor is not ready.
     ///
     /// # Returns
-    /// The grace period.
-    pub fn grace() -> Duration {
-        READY_GRACE
+    /// The grace period, longer for PowerShell, whose prompts may run programs.
+    pub fn grace(&self) -> Duration {
+        match self.kind {
+            ShellKind::PowerShell => POWERSHELL_READY_GRACE,
+            _ => READY_GRACE,
+        }
     }
 }
 
@@ -1278,10 +1345,14 @@ mod tests {
     mod unix_tests;
 
     use super::*;
+    use rustle_core::shell::{MarkerKind, encode_marker};
     use rustle_core::theme::Appearance;
     use rustle_editor::Motion;
     use rustle_shell::PathScanner;
+    use rustle_term::{GridSize, ScreenOwner};
     use std::fs;
+
+    use crate::terminal::pane::palette;
 
     struct Names(&'static [&'static str]);
 
@@ -1329,7 +1400,7 @@ mod tests {
         });
         let metadata = command.metadata().cloned().unwrap_or_default();
         command.set_index(
-            CommandIndex::new(&metadata, &Names(names)),
+            Some(CommandIndex::new(&metadata, &Names(names))),
             Commands::new(&metadata, &Names(names)),
         );
         command
@@ -1348,7 +1419,7 @@ mod tests {
         });
         let metadata = command.metadata().cloned().unwrap_or_default();
         command.set_index(
-            CommandIndex::new(&metadata, &Names(&["ls"])),
+            Some(CommandIndex::new(&metadata, &Names(&["ls"]))),
             Commands::new(&metadata, &Names(&["ls"])),
         );
         assert!(command.names_command("ls"));
@@ -1551,7 +1622,7 @@ mod tests {
         });
         let metadata = command.metadata().cloned().unwrap_or_default();
         command.set_index(
-            CommandIndex::new(&metadata, &Names(&["ls"])),
+            Some(CommandIndex::new(&metadata, &Names(&["ls"]))),
             Commands::default(),
         );
         command.buffer_mut().set_cursor(0, false);
@@ -1641,6 +1712,60 @@ mod tests {
         assert!(command.starting());
         command.reset();
         assert!(!command.starting());
+    }
+
+    #[test]
+    fn a_plain_shell_gets_everything_typed_early_in_order() {
+        let mut command = line(ShellKind::PowerShell, "dir C:\\\ndir D:\\");
+        assert_eq!(command.hand_over(), b"dir C:\\\rdir D:\\");
+        assert_eq!(command.kind(), ShellKind::Other);
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        command.shell_started();
+        command.queue("cd C:\\work".to_string());
+        command.hold(b"del *.log");
+        command.hold(b"\r");
+        assert_eq!(command.hand_over(), b"cd C:\\work\rdel *.log\r");
+        assert!(command.take_queued().is_none() && command.take_held().is_empty());
+        assert!(!command.awaiting() && command.buffer().is_empty());
+    }
+
+    #[test]
+    fn keys_wait_behind_a_held_submission_unless_a_program_asks_for_them() {
+        let nonce = "0123456789abcdef";
+        let mark = |kind| encode_marker(nonce, kind, b"");
+        let mut terminal = Terminal::new(
+            GridSize {
+                columns: 40,
+                rows: 6,
+                cell_width: 8,
+                cell_height: 16,
+            },
+            palette(&Theme::builtin(Appearance::Dark)),
+            100,
+        )
+        .with_owner(ScreenOwner::Host);
+        terminal.set_marker_nonce(nonce);
+        terminal.start_shell_blocks();
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        assert!(!command.holds_keys(&terminal));
+        command.queue("cd C:\\work".to_string());
+        assert!(command.holds_keys(&terminal));
+        terminal.feed(b"Loading took 900 ms.\r\n");
+        assert!(command.holds_keys(&terminal));
+        terminal.feed(b"[R] Run once: ");
+        assert!(!command.holds_keys(&terminal));
+        terminal.feed(b"\r\n\x1b[?1049h");
+        assert!(!command.holds_keys(&terminal));
+        terminal.feed(b"\x1b[?1049l");
+        assert!(command.holds_keys(&terminal));
+        terminal.feed(&mark(MarkerKind::Ready));
+        terminal.feed(b"half a prompt");
+        assert!(command.holds_keys(&terminal));
+        terminal.feed(&mark(MarkerKind::CommandStart));
+        assert!(!command.holds_keys(&terminal));
+        assert_eq!(command.take_queued().as_deref(), Some("cd C:\\work"));
+        terminal.feed(&mark(MarkerKind::CommandEnd));
+        assert!(!command.holds_keys(&terminal));
     }
 
     #[test]

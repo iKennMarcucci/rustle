@@ -141,6 +141,15 @@ jobs:
           suite jobs "$program" target/live/pictures
           suite job-secret "$program" target/live/pictures
           suite job-clock "$program" target/live/pictures
+          suite blocks "$program" target/live/pictures pwsh
+          suite blocks "$program" target/live/pictures powershell
+          suite plain "$program" target/live/pictures
+          suite no-host target/live/no-host/rustle.exe target/live/pictures
+          export MSYS2_ARG_CONV_EXCL="*"
+          machine='HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+          reg add "$machine" /v __PSLockdownPolicy /d 4 /f
+          suite limited "$program" target/live/pictures
+          reg delete "$machine" /v __PSLockdownPolicy /f
           suite no-display "$program"
           suite start "$program"
           suite memory "$program"

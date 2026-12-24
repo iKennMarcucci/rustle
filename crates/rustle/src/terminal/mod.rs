@@ -7,6 +7,7 @@ mod glyphs;
 mod input;
 mod keys;
 mod metrics;
+mod names;
 mod open;
 mod pane;
 mod paths;
@@ -191,6 +192,9 @@ fn zoom(cx: &mut App, step: f32) {
 /// * `settings` - The settings read at launch.
 pub fn init(cx: &mut App, settings: &Settings) {
     cx.set_global(TerminalSettings::from_settings(settings));
+    cx.background_executor()
+        .spawn(async { shell::clear_run_files(&platform::app_dirs().state) })
+        .detach();
     cx.on_action(|_: &ZoomIn, cx: &mut App| zoom(cx, FONT_STEP));
     cx.on_action(|_: &ZoomOut, cx: &mut App| zoom(cx, -FONT_STEP));
     cx.on_action(|_: &ResetZoom, cx: &mut App| {

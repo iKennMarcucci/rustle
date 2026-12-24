@@ -7,6 +7,7 @@ use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_term::{GridSize, Palette, SharedTerminal, Terminal};
 
 use crate::jobs::live::Notice;
+use crate::platform::SCREEN_OWNER;
 
 const HISTORY_LINES: usize = 10_000;
 const GRACE: Duration = Duration::from_secs(5);
@@ -42,14 +43,26 @@ impl Notice for ConnectionNotice {
 }
 
 enum Input {
-    Output { generation: u64, bytes: Vec<u8> },
-    Closed { generation: u64 },
-    Exited { generation: u64, code: i32 },
+    Output {
+        generation: u64,
+        bytes: Vec<u8>,
+        arrived: Instant,
+    },
+    Closed {
+        generation: u64,
+    },
+    Exited {
+        generation: u64,
+        code: i32,
+    },
     Write(Vec<u8>),
     Resize(GridSize),
     Disconnect,
     Connect(Attempt),
-    Fail { title: String, reason: String },
+    Fail {
+        title: String,
+        reason: String,
+    },
     Close,
 }
 
@@ -109,7 +122,8 @@ impl ConnectionHandle {
         palette: Palette,
         observer: ConnectionObserver,
     ) -> std::io::Result<Self> {
-        let terminal = SharedTerminal::new(Terminal::new(size, palette, HISTORY_LINES));
+        let terminal = Terminal::new(size, palette, HISTORY_LINES).with_owner(SCREEN_OWNER);
+        let terminal = SharedTerminal::new(terminal);
         let (sender, receiver) = mpsc::channel();
         let link_terminal = terminal.clone();
         let link_sender = sender.clone();
@@ -239,10 +253,14 @@ impl Link {
     /// * `input` - What arrived.
     fn receive(&mut self, input: Input) {
         match input {
-            Input::Output { generation, bytes } if generation == self.generation => {
+            Input::Output {
+                generation,
+                bytes,
+                arrived,
+            } if generation == self.generation => {
                 let replies = {
                     let mut terminal = self.terminal.lock();
-                    terminal.feed(&bytes);
+                    terminal.feed_since(&bytes, arrived);
                     terminal.take_replies()
                 };
                 if let Some(pty) = &self.pty
@@ -430,6 +448,7 @@ impl Link {
                     .send(Input::Output {
                         generation,
                         bytes: bytes.to_vec(),
+                        arrived: Instant::now(),
                     })
                     .ok();
             }),

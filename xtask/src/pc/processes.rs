@@ -16,9 +16,12 @@ use windows::Win32::System::Threading::{
 
 use crate::util::XResult;
 
+const HIDDEN_HOST: &str = "conhost.exe";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Process {
     pub id: u32,
+    pub parent: u32,
     pub name: String,
 }
 
@@ -30,7 +33,7 @@ impl Drop for Open {
     }
 }
 
-/// Lists a process and everything it started that still runs, without older programs whose parent's id was given out again.
+/// Lists a process and everything it started that still runs; an older process only has a parent whose id was used before.
 ///
 /// # Arguments
 /// * `root` - The process.
@@ -49,8 +52,15 @@ pub fn family(root: u32) -> XResult<Vec<Process>> {
         .collect();
     let mut parents = vec![root];
     while let Some(parent) = parents.pop() {
+        let Ok([parent_start, ..]) = times(parent) else {
+            continue;
+        };
         for (id, (above, _)) in &running {
-            if *above == parent && *id != root && !found.contains(id) && !is_older(*id, parent) {
+            if *above == parent
+                && *id != root
+                && !found.contains(id)
+                && times(*id).is_ok_and(|[start, ..]| start >= parent_start)
+            {
                 found.push(*id);
                 parents.push(*id);
             }
@@ -59,13 +69,34 @@ pub fn family(root: u32) -> XResult<Vec<Process>> {
     Ok(found
         .into_iter()
         .filter_map(|id| {
-            let (_, name) = running.get(&id)?;
+            let (parent, name) = running.get(&id)?;
             Some(Process {
                 id,
+                parent: *parent,
                 name: name.clone(),
             })
         })
         .collect())
+}
+
+/// Leaves out the programs Rustle runs hidden for itself, the only ones on Windows' own console host.
+///
+/// # Arguments
+/// * `family` - Rustle's processes.
+///
+/// # Returns
+/// Rustle and what its sessions run.
+pub fn of_sessions(family: &[Process]) -> Vec<Process> {
+    let hidden: Vec<u32> = family
+        .iter()
+        .filter(|process| process.name.eq_ignore_ascii_case(HIDDEN_HOST))
+        .map(|process| process.parent)
+        .collect();
+    family
+        .iter()
+        .filter(|process| !hidden.contains(&process.id) && !hidden.contains(&process.parent))
+        .cloned()
+        .collect()
 }
 
 /// Tells which of some processes still run.
@@ -137,37 +168,6 @@ fn open(id: u32) -> XResult<Open> {
         .map_err(|error| format!("could not look at process {id}: {error}"))
 }
 
-/// Tells whether a process was there before another one.
-///
-/// # Arguments
-/// * `id` - The process.
-/// * `other` - The other one.
-///
-/// # Returns
-/// False also when Windows does not tell the age of both.
-fn is_older(id: u32, other: u32) -> bool {
-    matches!((times(id), times(other)), (Ok([mine, ..]), Ok([its, ..])) if mine < its)
-}
-
-/// Reads when a process started and ended and how long it has run.
-///
-/// # Arguments
-/// * `id` - The process.
-///
-/// # Returns
-/// Its start, its end, and its time in and out of the kernel, in steps of 100 nanoseconds.
-///
-/// # Errors
-/// Returns an error when it is gone.
-fn times(id: u32) -> XResult<[u64; 4]> {
-    let process = open(id)?;
-    let mut times = [FILETIME::default(); 4];
-    let [created, ended, kernel, user] = &mut times;
-    unsafe { GetProcessTimes(process.0, created, ended, kernel, user) }
-        .map_err(|error| format!("could not read the time of process {id}: {error}"))?;
-    Ok(times.map(|time| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)))
-}
-
 /// Reads how much processor time a process has used since it started.
 ///
 /// # Arguments
@@ -179,8 +179,28 @@ fn times(id: u32) -> XResult<[u64; 4]> {
 /// # Errors
 /// Returns an error when it is gone.
 pub fn processor_time(id: u32) -> XResult<Duration> {
-    let [_, _, kernel, user] = times(id)?;
+    let [_, kernel, user] = times(id)?;
     Ok(Duration::from_nanos((kernel + user) * 100))
+}
+
+/// Reads when a process started and how much processor time it has used.
+///
+/// # Arguments
+/// * `id` - The process.
+///
+/// # Returns
+/// Its start, its time inside Windows and its time in its own code, in units of 100 ns.
+///
+/// # Errors
+/// Returns an error when it is gone or belongs to the system.
+fn times(id: u32) -> XResult<[u64; 3]> {
+    let process = open(id)?;
+    let mut times = [FILETIME::default(); 4];
+    let [created, ended, kernel, user] = &mut times;
+    unsafe { GetProcessTimes(process.0, created, ended, kernel, user) }
+        .map_err(|error| format!("could not read the time of process {id}: {error}"))?;
+    Ok([*created, *kernel, *user]
+        .map(|time| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)))
 }
 
 /// Reads how much memory belongs to a process alone.
@@ -210,6 +230,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hidden_programs_and_their_host_are_not_of_the_sessions() {
+        let family = [
+            (1, 0, "rustle.exe"),
+            (2, 1, "OpenConsole.exe"),
+            (3, 1, "powershell.exe"),
+            (4, 3, "PING.EXE"),
+            (5, 1, "powershell.exe"),
+            (6, 5, "conhost.exe"),
+        ]
+        .map(|(id, parent, name)| Process {
+            id,
+            parent,
+            name: name.to_string(),
+        });
+        assert_eq!(of_sessions(&family), family[..4]);
+    }
+
+    #[test]
     fn a_process_shows_with_its_child_its_time_and_its_memory() {
         let own = std::process::id();
         let mut child = Command::new("ping")
@@ -226,7 +264,6 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name.to_lowercase(), "ping.exe");
         assert_eq!(left(&found).unwrap(), found);
-        assert!(is_older(own, child.id()) && !is_older(child.id(), own));
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(left(&found).unwrap().is_empty());

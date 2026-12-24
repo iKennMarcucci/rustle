@@ -20,6 +20,7 @@ const PRESENTATION: Flags = Flags::INVERSE
 const DECORATIONS: Flags = Flags::INVERSE
     .union(Flags::ALL_UNDERLINES)
     .union(Flags::STRIKEOUT);
+const JOINED_BYTES: usize = 64 * 1024;
 const SPACERS: Flags = Flags::WIDE_CHAR_SPACER.union(Flags::LEADING_WIDE_CHAR_SPACER);
 
 pub(crate) const PLAIN: Style = Style {
@@ -255,9 +256,6 @@ impl FrozenLine {
             .collect()
     }
 
-    /// Fills in the cell width from the text.
-    ///
-    /// # Returns
     /// Replaces every character in a byte range with `*`, keeping character counts and styles.
     ///
     /// # Arguments
@@ -305,6 +303,27 @@ impl FrozenLine {
         self.links.retain(|link| keep(&link.uri));
     }
 
+    /// Continues the line with the one it was cut from.
+    ///
+    /// # Arguments
+    /// * `next` - The rest of the logical line.
+    fn append(&mut self, next: Self) {
+        let start = u32::try_from(self.text.chars().count()).unwrap_or(u32::MAX);
+        self.text.push_str(&next.text);
+        self.runs.extend(next.runs);
+        self.links
+            .extend(next.links.into_iter().map(|link| LinkRun {
+                start: link.start + start,
+                end: link.end + start,
+                uri: link.uri,
+            }));
+        self.broken = next.broken;
+        *self = std::mem::take(self).measured();
+    }
+
+    /// Fills in the cell width from the text.
+    ///
+    /// # Returns
     /// The line, ready to wrap.
     pub(crate) fn measured(mut self) -> Self {
         (self.cells, self.wide) = wrap::measure(&self);
@@ -425,11 +444,12 @@ impl LineBuilder {
 /// # Arguments
 /// * `term` - The terminal.
 /// * `top` - First grid line, negative for history.
+/// * `start` - First column of that line.
 /// * `bottom` - Last grid line, inclusive.
 ///
 /// # Returns
 /// The logical lines; a last row that wraps yields a line marked as continuing.
-pub(crate) fn freeze<T>(term: &Term<T>, top: Line, bottom: Line) -> Vec<FrozenLine> {
+pub(crate) fn freeze<T>(term: &Term<T>, top: Line, start: usize, bottom: Line) -> Vec<FrozenLine> {
     let grid = term.grid();
     let columns = grid.columns();
     let mut lines = Vec::new();
@@ -437,7 +457,8 @@ pub(crate) fn freeze<T>(term: &Term<T>, top: Line, bottom: Line) -> Vec<FrozenLi
     let mut open = false;
     for line in top.0..=bottom.0 {
         let row = &grid[Line(line)];
-        for column in 0..columns {
+        let first = if line == top.0 { start } else { 0 };
+        for column in first..columns {
             let cell = &row[Column(column)];
             if !cell.flags.intersects(SPACERS) {
                 builder.push(cell);
@@ -454,6 +475,20 @@ pub(crate) fn freeze<T>(term: &Term<T>, top: Line, bottom: Line) -> Vec<FrozenLi
     lines
 }
 
+/// Joins lines that were cut when the window grew, except those too long to be laid out as one.
+///
+/// # Arguments
+/// * `lines` - The lines to join in place.
+pub(crate) fn join_cut_lines(lines: &mut Vec<FrozenLine>) {
+    lines.dedup_by(|next, line| {
+        let joins = line.broken && line.text.len() + next.text.len() <= JOINED_BYTES;
+        if joins {
+            line.append(std::mem::take(next));
+        }
+        joins
+    });
+}
+
 /// Removes empty lines at the end of a block's output.
 ///
 /// # Arguments
@@ -462,6 +497,15 @@ pub(crate) fn trim_trailing_empty(lines: &mut Vec<FrozenLine>) {
     while lines.last().is_some_and(FrozenLine::is_empty) {
         lines.pop();
     }
+}
+
+/// Removes empty lines at the start of some output.
+///
+/// # Arguments
+/// * `lines` - The lines to trim in place.
+pub(crate) fn trim_leading_empty(lines: &mut Vec<FrozenLine>) {
+    let empty = lines.iter().take_while(|line| line.is_empty()).count();
+    lines.drain(..empty);
 }
 
 /// Tells whether a grid row continues on the next row.

@@ -1,4 +1,5 @@
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+use rustle_core::format;
 use rustle_core::i18n::Text;
 use rustle_core::settings::SettingChange;
 use rustle_shell::ShellCatalog;
@@ -6,10 +7,11 @@ use rustle_ui::layout::SettingRow;
 use rustle_ui::overlay::{MenuAction, MenuEntry, PopoverMenu};
 use rustle_ui::picker::Picker;
 use rustle_ui::state::UiExt;
+use rustle_ui::switch::Switch;
 
 use super::SettingsView;
 use crate::settings::SettingsCenter;
-use crate::shells::{missing_entries, shell_catalog};
+use crate::shells::{missing_entries, shell_catalog, wants_blocks};
 
 const PICKER_WIDTH: f32 = 200.0;
 
@@ -46,6 +48,47 @@ impl SettingsView {
                 .control(picker)
                 .into_any_element(),
         )
+    }
+
+    /// Renders a switch for each shell that can show its commands as blocks.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The rows; none on a system that offers one shell.
+    pub(super) fn render_block_choices(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let catalog = shell_catalog(cx);
+        if catalog.shells().len() < 2 {
+            return Vec::new();
+        }
+        catalog
+            .shells()
+            .iter()
+            .filter(|shell| shell.kind.integrated())
+            .map(|shell| {
+                let id = shell.id.clone();
+                let label = format::shell_blocks(cx.language(), &shell.name);
+                SettingRow::new(label.clone())
+                    .description(cx.tr(Text::ShellBlocksDescription))
+                    .control(
+                        Switch::new(
+                            SharedString::from(format!("settings-blocks-{id}")),
+                            wants_blocks(shell, cx),
+                        )
+                        .named(label)
+                        .on_toggle(move |on, _, cx: &mut App| {
+                            let mut classic = SettingsCenter::get(cx).shell.classic.clone();
+                            classic.retain(|other| *other != id);
+                            if !on {
+                                classic.push(id.clone());
+                            }
+                            SettingsCenter::change(cx, SettingChange::ClassicShells(classic));
+                        }),
+                    )
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// Renders the list of shells under the picker.

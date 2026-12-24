@@ -26,6 +26,7 @@ windows-sys = { workspace = true, features = [
 
 [target.'cfg(windows)'.dev-dependencies]
 rustle-core.workspace = true
+rustle-shell.workspace = true
 rustle-term.workspace = true
 
 [lints]

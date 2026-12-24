@@ -223,6 +223,13 @@ impl Console {
             None => Ok(()),
         }
     }
+
+    /// Clears the host's screen, all but the cursor's row.
+    pub(crate) fn clear(&self) {
+        if let Some(console) = locked(&self.tree.0.console).as_ref() {
+            console.clear();
+        }
+    }
 }
 
 impl Drop for Console {

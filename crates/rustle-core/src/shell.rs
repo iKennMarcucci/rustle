@@ -12,9 +12,10 @@ pub enum MarkerKind {
     State,
     Metadata,
     Clear,
+    Refused,
 }
 
-const CODES: [(MarkerKind, u8); 8] = [
+const CODES: [(MarkerKind, u8); 9] = [
     (MarkerKind::Ready, b'R'),
     (MarkerKind::EditorReady, b'B'),
     (MarkerKind::CommandStart, b'C'),
@@ -23,6 +24,7 @@ const CODES: [(MarkerKind, u8); 8] = [
     (MarkerKind::State, b'P'),
     (MarkerKind::Metadata, b'M'),
     (MarkerKind::Clear, b'L'),
+    (MarkerKind::Refused, b'N'),
 ];
 
 impl MarkerKind {

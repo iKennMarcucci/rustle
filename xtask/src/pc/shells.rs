@@ -6,7 +6,7 @@ use rustle_windows::shells;
 
 use super::desktop::{Desktop, wait_for};
 use super::live::{Profile, Session, all_gone, label};
-use super::processes::Process;
+use super::processes::{Process, of_sessions};
 use crate::util::XResult;
 
 const FIRST_COMMAND: Duration = Duration::from_secs(45);
@@ -68,6 +68,7 @@ pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
     for _ in &found {
         session.press(label(Text::CloseSession))?;
     }
+    let family = of_sessions(&family);
     all_gone(&family[1..])?;
     session.picture("closed")?;
     println!(

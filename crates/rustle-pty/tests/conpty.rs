@@ -5,14 +5,18 @@
 #[allow(unsafe_code)]
 mod probe;
 
+#[path = "support/console_host.rs"]
+mod console_host;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use console_host::bring_console_host;
 use rustle_core::color::Rgba;
 use rustle_pty::{
     Capture, ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, can_pause, capture,
@@ -139,29 +143,6 @@ fn terminal(size: PtySize) -> Terminal {
         cell_height: size.cell_height,
     };
     Terminal::new(grid, palette, 10_000)
-}
-
-fn bring_console_host() {
-    static HOST: Once = Once::new();
-    HOST.call_once(|| {
-        let tests = std::env::current_exe().unwrap();
-        let host = tests
-            .ancestors()
-            .skip(2)
-            .map(|folder| folder.join("conpty"))
-            .find(|folder| folder.is_dir())
-            .expect("run `cargo xtask fetch-conpty` first");
-        for version in std::fs::read_dir(host).unwrap().flatten() {
-            let place = tests.with_file_name("conpty").join(version.file_name());
-            std::fs::create_dir_all(&place).unwrap();
-            for file in std::fs::read_dir(version.path()).unwrap().flatten() {
-                let copy = place.join(file.file_name());
-                if !copy.is_file() {
-                    std::fs::copy(file.path(), copy).unwrap();
-                }
-            }
-        }
-    });
 }
 
 fn probe_spec(words: &str) -> SpawnSpec {
@@ -657,6 +638,29 @@ fn windows_powershell_speaks_utf8_both_ways() {
 }
 
 #[test]
+fn clearing_moves_the_cursors_row_to_the_top_on_both_screens() {
+    let session = start(spec(&system32("cmd.exe"), &["/d", "/k", "prompt $G"]));
+    session.wait_screen(">");
+    session
+        .handle
+        .write(b"for /l %i in (1,1,12) do @echo line %i\r".to_vec());
+    session.wait_screen("\nline 12\n\n>");
+    session.screen.lock().unwrap().clear_buffer();
+    session.handle.clear();
+    session
+        .handle
+        .write(b"powershell -noprofile -command \"'row ' + [Console]::CursorTop\"\r".to_vec());
+    session.wait_screen("\nrow 1\n\n>");
+    assert!(
+        session.screen().starts_with(">powershell"),
+        "{}",
+        session.screen()
+    );
+    session.handle.write(b"exit 5\r".to_vec());
+    assert_eq!(session.exit_code(), 5);
+}
+
+#[test]
 fn powershell_7_speaks_utf8_both_ways() {
     plain_shell(
         programs(r"PowerShell\7\pwsh.exe"),
@@ -735,6 +739,57 @@ fn hidden_programs_are_killed_with_their_tree_at_the_deadline() {
     let (output, elapsed) = probed("forever", TIMEOUT, 4096);
     assert_eq!(output.unwrap().len(), 4096);
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+}
+
+#[test]
+fn hidden_programs_end_when_rustle_is_killed() {
+    let note = std::env::temp_dir().join(format!("rustle-hidden-{}", std::process::id()));
+    let windows = system32(r"WindowsPowerShell\v1.0\powershell.exe");
+    let seven = programs(r"PowerShell\7\pwsh.exe");
+    let list = "Get-Command -CommandType Cmdlet, Function";
+    for (program, work) in [
+        (&windows, "Start-Sleep 60"),
+        (&windows, list),
+        (&seven, list),
+    ] {
+        let script = format!("Set-Content '{}' $PID; {work}", note.display());
+        let hidden = [
+            program.to_str().unwrap(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ]
+        .join("\n");
+        let (probe, args, (name, value)) = probe::command("hide");
+        let mut rustle = Command::new(probe)
+            .args(args)
+            .env(name, value)
+            .env(probe::HIDDEN_VARIABLE, hidden)
+            .spawn()
+            .unwrap();
+        let id = || {
+            std::fs::read_to_string(&note)
+                .ok()?
+                .trim()
+                .parse::<u32>()
+                .ok()
+        };
+        wait_until(|| id().is_some(), || format!("no id from {script}"));
+        let pid = id().unwrap();
+        thread::sleep(Duration::from_secs(2));
+        assert!(process_alive(pid), "{script}");
+        rustle.kill().unwrap();
+        rustle.wait().unwrap();
+        let killed = Instant::now();
+        gone(&[pid]);
+        println!(
+            "{} {work}: gone after {:?}",
+            program.display(),
+            killed.elapsed()
+        );
+        std::fs::remove_file(&note).unwrap();
+    }
 }
 
 #[test]

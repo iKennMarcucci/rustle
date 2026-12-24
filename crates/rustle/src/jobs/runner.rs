@@ -14,6 +14,7 @@ use rustle_pty::{ProcessTree, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSp
 use rustle_term::{Block, GridSize, Palette, SharedTerminal, Terminal};
 
 use super::step::step_command;
+use crate::platform::SCREEN_OWNER;
 
 const HISTORY_LINES: usize = 10_000;
 const ZSH_SCRIPT: &str = "__c=$RUSTLE_JOB_COMMAND; __a=$RUSTLE_JOB_ALIASES; unset RUSTLE_JOB_COMMAND RUSTLE_JOB_ALIASES; [ -f \"$__a\" ] && . \"$__a\" 2>/dev/null; eval \"$__c\"";
@@ -75,9 +76,18 @@ pub enum RunNotice {
 pub type RunObserver = Box<dyn FnMut(RunNotice) + Send>;
 
 enum Input {
-    Output { generation: u64, bytes: Vec<u8> },
-    Closed { generation: u64 },
-    Exited { generation: u64, code: i32 },
+    Output {
+        generation: u64,
+        bytes: Vec<u8>,
+        arrived: Instant,
+    },
+    Closed {
+        generation: u64,
+    },
+    Exited {
+        generation: u64,
+        code: i32,
+    },
     Control(Event),
     Write(Vec<u8>),
     Resize(GridSize),
@@ -238,7 +248,8 @@ impl RunHandle {
     /// # Errors
     /// Returns the OS error when the thread cannot be created.
     pub fn start(spec: RunSpec, observer: RunObserver) -> io::Result<Self> {
-        let terminal = SharedTerminal::new(Terminal::new(spec.size, spec.palette, HISTORY_LINES));
+        let terminal = Terminal::new(spec.size, spec.palette, HISTORY_LINES);
+        let terminal = SharedTerminal::new(terminal.with_owner(SCREEN_OWNER));
         let (sender, receiver) = mpsc::channel();
         let runner_terminal = terminal.clone();
         let runner_sender = sender.clone();
@@ -361,10 +372,14 @@ impl Runner {
     /// * `input` - What arrived.
     fn receive(&mut self, input: Input) {
         match input {
-            Input::Output { generation, bytes } if generation == self.generation => {
+            Input::Output {
+                generation,
+                bytes,
+                arrived,
+            } if generation == self.generation => {
                 let replies = {
                     let mut terminal = self.terminal.lock();
-                    terminal.feed(&bytes);
+                    terminal.feed_since(&bytes, arrived);
                     terminal.take_replies()
                 };
                 if let Some(pty) = &self.pty
@@ -590,7 +605,7 @@ impl Runner {
             let mut terminal = self.terminal.lock();
             terminal.begin_process_block(&title, &cwd.to_string_lossy());
             if let Some(notice) = self.spec.notice.as_ref().filter(|_| !self.noticed) {
-                terminal.feed(format!("\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
+                terminal.note(notice);
             }
         }
         self.noticed = true;
@@ -655,6 +670,7 @@ impl Runner {
                     .send(Input::Output {
                         generation,
                         bytes: bytes.to_vec(),
+                        arrived: Instant::now(),
                     })
                     .ok();
             }),

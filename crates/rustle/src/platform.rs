@@ -23,6 +23,7 @@ mod system {
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
+    use rustle_term::ScreenOwner;
 
     use super::MissingShell;
     use super::login_env::{EnvSource, PRINT_ENV_FLAG, print_env};
@@ -31,12 +32,14 @@ mod system {
         AskpassEndpoint, BundleInstaller as Install, CodesignVerifier as Verify,
         CurlDownloader as Download, CurlFeed as Feed, INSTALL_COMMAND, MacBundleProbe as Probe,
         MacClickPlayer as ClickPlayer, MacKeychain as SecretVault, MacLocalTime as LocalClock,
-        MacSystemPreferences as Preferences, Relaunch, TITLE_INSETS, choose_file, command_name,
-        create_private_file, create_private_folder, family_installed, host_name,
-        monospaced_families, process_started, random_bytes, runs_when_opened, system_name,
+        MacSystemPreferences as Preferences, Relaunch, TITLE_INSETS, choose_file,
+        command_name as listed_name, create_private_file, create_private_folder, family_installed,
+        host_name, monospaced_families, process_started, random_bytes, runs_when_opened,
+        system_name,
     };
 
     pub const PLATFORM: Platform = Platform::MacOs;
+    pub const SCREEN_OWNER: ScreenOwner = ScreenOwner::Rustle;
 
     pub struct Instance;
 
@@ -260,6 +263,7 @@ mod system {
     use rustle_pty::{ConsoleHost, PtyHandle};
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
+    use rustle_term::ScreenOwner;
     use rustle_windows::{Access, Instance, Launch, distrusted};
 
     use super::MissingShell;
@@ -276,6 +280,7 @@ mod system {
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
+    pub const SCREEN_OWNER: ScreenOwner = ScreenOwner::Host;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const GIT_BASH: MissingShell = MissingShell {
         id: "git-bash",
@@ -426,6 +431,17 @@ mod system {
     /// * `command` - The program about to start.
     pub fn hide_window(command: &mut Command) {
         command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    /// Names a file of a `PATH` folder for the shells, which know themselves which endings run.
+    ///
+    /// # Arguments
+    /// * `path` - The file.
+    ///
+    /// # Returns
+    /// Its whole name.
+    pub fn listed_name(path: &Path) -> Option<String> {
+        path.file_name()?.to_str().map(str::to_string)
     }
 
     /// Tells whether opening a file runs it instead of showing it.

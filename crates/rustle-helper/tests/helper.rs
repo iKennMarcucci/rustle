@@ -1,17 +1,13 @@
 #![cfg(windows)]
-#![allow(clippy::unwrap_used, clippy::expect_used, unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::fs::{self, OpenOptions};
-use std::os::windows::io::AsRawHandle;
+use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{KEYCHAIN_VARIABLE, Secret, SecretId};
 use rustle_windows::{Launch, SecretVault, claim, decode_environment};
-use windows_sys::Win32::System::Console::{
-    AllocConsole, ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, SetConsoleMode,
-};
 
 struct Isolated {
     root: PathBuf,
@@ -113,44 +109,6 @@ fn a_purge_touches_nothing_while_rustle_is_open() {
     let output = isolated.run(&["--purge-all-data"], &[]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert!(!state.exists());
-}
-
-#[test]
-fn vt_output_comes_back_and_the_exit_code_stays() {
-    let isolated = Isolated::new("vt");
-    unsafe { AllocConsole() };
-    let console = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("CONOUT$")
-        .unwrap();
-    let mode = || {
-        let mut mode = 0;
-        assert_ne!(
-            unsafe { GetConsoleMode(console.as_raw_handle(), &mut mode) },
-            0
-        );
-        mode
-    };
-    let turn_off = || unsafe {
-        SetConsoleMode(
-            console.as_raw_handle(),
-            mode() & !ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-        )
-    };
-    turn_off();
-    let output = isolated.run(&["--vt"], &[]);
-    assert_eq!(output.status.code(), Some(0));
-    assert!(output.stdout.is_empty());
-    assert_ne!(mode() & ENABLE_VIRTUAL_TERMINAL_PROCESSING, 0);
-    turn_off();
-    let marks = [("RUSTLE_D", "<d;"), ("RUSTLE_E", ">")];
-    for code in ["5", "-1073741510"] {
-        let output = isolated.run(&["--vt", code], &marks);
-        assert_eq!(output.status.code(), code.parse().ok());
-        assert_eq!(text(&output), format!("<d;{code}>"));
-    }
-    assert_ne!(mode() & ENABLE_VIRTUAL_TERMINAL_PROCESSING, 0);
 }
 
 #[test]

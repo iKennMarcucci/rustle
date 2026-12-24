@@ -7,6 +7,7 @@ mod frozen;
 mod input;
 mod links;
 mod markers;
+mod owner;
 mod palette;
 mod shared;
 mod snapshot;
@@ -23,8 +24,9 @@ pub use input::{
     encode_alternate_scroll, encode_mouse,
 };
 pub use links::LinkKind;
+pub use owner::ScreenOwner;
 pub use palette::Palette;
-pub use shared::SharedTerminal;
+pub use shared::{OutputFeed, SharedTerminal};
 pub use snapshot::{
     BackgroundRun, CursorShape, CursorSnapshot, Row, SelectionSpan, Snapshot, TextRun,
     UnderlineStyle,

@@ -15,7 +15,10 @@ rustle-editor.workspace = true
 [target.'cfg(windows)'.dependencies]
 miniz_oxide.workspace = true
 rustle-core.workspace = true
+rustle-session.workspace = true
+rustle-shell.workspace = true
 rustle-store.workspace = true
+rustle-term.workspace = true
 rustle-windows.workspace = true
 windows = { workspace = true, features = [
     "Wdk_System_Threading",

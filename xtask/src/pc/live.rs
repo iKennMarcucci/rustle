@@ -485,6 +485,19 @@ impl<'a> Session<'a> {
         self.finish(Language::En)
     }
 
+    /// Starts Rustle on the same folders, once [`Session::finish`] has closed it.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    ///
+    /// # Errors
+    /// Returns an error when the window does not open.
+    pub fn open_again(&mut self, program: &Path) -> XResult<()> {
+        self.app.child = launch(program, &self.app.root, self.app.profile)?;
+        self.window = self.app.window()?;
+        self.window.place(AREA)
+    }
+
     /// Closes the window like `close` when its texts are in another language.
     ///
     /// # Arguments

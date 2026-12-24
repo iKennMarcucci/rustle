@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rustle_core::platform::Platform;
-use rustle_editor::complete::{MAKE_TARGETS, SSH_HOSTS};
+use rustle_editor::complete::{MAKE_TARGETS, SSH_HOSTS, package_files};
 use rustle_pty::{Capture, capture};
 
 use crate::platform::PLATFORM;
@@ -123,6 +123,11 @@ fn may_run(platform: Platform, script: &[String]) -> bool {
 /// # Returns
 /// The output; empty on failure, timeout or an unreadable file.
 pub fn run(script: &[String], cwd: &Path, home: &Path, path: Option<&str>) -> Arc<str> {
+    let folder = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    if let Some(mut files) = package_files(script, &folder) {
+        let file = files.find(|file| file.is_file());
+        return Arc::from(file.and_then(|file| read_capped(&file)).unwrap_or_default());
+    }
     let output = match script {
         [name] if name == SSH_HOSTS => read_capped(&home.join(".ssh/config")),
         [name] if name == MAKE_TARGETS => MAKEFILES

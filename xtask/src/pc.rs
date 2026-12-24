@@ -1,3 +1,4 @@
+mod blocks;
 mod desktop;
 mod guard;
 mod hands;
@@ -8,6 +9,7 @@ mod measure;
 mod no_display;
 mod panes;
 mod pictures;
+mod plain;
 mod png;
 mod processes;
 mod quit;
@@ -38,6 +40,10 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   memory <rustle.exe>              measures the memory of a quiet session
   shells <rustle.exe> <folder>     types a command in every shell and closes them
   sessions <rustle.exe> <folder>   splits, closes and reopens a session and changes the default shell
+  blocks <rustle.exe> <folder> <shell>  uses the pwsh or powershell of this PC through the command editor
+  plain <rustle.exe> <folder>      turns blocks off in Settings and types in plain terminals
+  no-host <rustle.exe> <folder>    types in each PowerShell of a copy without its conpty folder
+  limited <rustle.exe> <folder>    types in each PowerShell while a policy limits it
   resize <rustle.exe> <folder>     types in every shell after each of many changes of size
   jobs <rustle.exe> <folder>       makes jobs by keyboard and mouse, runs, pauses and stops them
   job-secret <rustle.exe> <folder> runs a job with a saved secret and looks for traces of it
@@ -75,6 +81,12 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["sessions", program, folder] => sessions::check(Path::new(program), Path::new(folder)),
         ["resize", program, folder] => resize::check(Path::new(program), Path::new(folder)),
         ["quit", program, folder] => quit::check(Path::new(program), Path::new(folder)),
+        ["blocks", program, folder, shell] => {
+            blocks::check(Path::new(program), Path::new(folder), shell)
+        }
+        ["plain", program, folder] => plain::chosen(Path::new(program), Path::new(folder)),
+        ["no-host", program, folder] => plain::without_host(Path::new(program), Path::new(folder)),
+        ["limited", program, folder] => plain::limited(Path::new(program), Path::new(folder)),
         ["as-user", program, folder] => runner::as_user(Path::new(program), Path::new(folder)),
         ["broken", program, folder] => runner::broken(Path::new(program), Path::new(folder)),
         ["jobs", program, folder] => jobs::check(Path::new(program), Path::new(folder)),

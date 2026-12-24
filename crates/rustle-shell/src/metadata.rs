@@ -10,6 +10,8 @@ pub struct ShellMetadata {
     pub suffix_aliases: Vec<String>,
     pub options: Vec<String>,
     pub path: String,
+    pub endings: String,
+    pub version: String,
     pub history_file: String,
 }
 
@@ -39,11 +41,13 @@ impl ShellMetadata {
                     metadata.aliases.push((name, value));
                 }
                 "f" => metadata.functions.push(name),
-                "b" => metadata.builtins.push(name),
+                "b" | "c" => metadata.builtins.push(name),
                 "r" => metadata.reserved.push(name),
                 "s" => metadata.suffix_aliases.push(name),
                 "o" => metadata.options.push(name),
                 "p" => metadata.path = name,
+                "x" => metadata.endings = name,
+                "v" => metadata.version = name,
                 "h" => metadata.history_file = name,
                 _ => {}
             }
@@ -121,6 +125,16 @@ mod tests {
         assert!(metadata.option("autocd") && !metadata.option("comments"));
         assert!(metadata.defines("ll") && metadata.defines("if") && metadata.defines("mkcd"));
         assert!(!metadata.defines("ls"));
+    }
+
+    #[test]
+    fn powershell_adds_cmdlets_endings_and_its_version() {
+        let payload = "c\u{1f}Get-Item\u{1e}x\u{1f}.EXE;.CMD\u{1e}v\u{1f}7.6.1\u{1e}h\u{1f}\u{1e}";
+        let metadata = ShellMetadata::parse(payload.as_bytes());
+        assert_eq!(metadata.builtins, vec!["Get-Item"]);
+        assert_eq!(metadata.endings, ".EXE;.CMD");
+        assert_eq!(metadata.version, "7.6.1");
+        assert_eq!(metadata.history_file, "");
     }
 
     #[test]

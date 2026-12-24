@@ -300,7 +300,7 @@ fn grow(session: &Session<'_>) -> XResult<()> {
         session.prove(&line, &proof, LIMIT)?;
         write("unfinished line")?;
         session.picture(&format!("grow-{step}"))?;
-        stroke(&[VK_ESCAPE])?;
+        stroke(&[VK_CONTROL, VK_C])?;
     }
     println!("panes: PowerShell typed after the window grew and shrank, see the pictures");
     Ok(())

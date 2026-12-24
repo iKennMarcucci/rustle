@@ -29,6 +29,7 @@ rustle-remote.workspace = true
 rustle-config.workspace = true
 rustle-update.workspace = true
 futures.workspace = true
+miniz_oxide.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
 
@@ -37,6 +38,9 @@ rustle-macos.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rustle-windows.workspace = true
+
+[build-dependencies]
+miniz_oxide.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource.workspace = true

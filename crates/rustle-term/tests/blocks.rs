@@ -262,6 +262,22 @@ fn clear_removes_blocks_and_its_own_block() {
 }
 
 #[test]
+fn a_command_that_goes_on_after_a_clear_keeps_what_it_printed_since() {
+    let mut term = started(40, 6);
+    term.feed(&command("echo a", "a\r\n", "0"));
+    let mut output = b"gone\r\n".to_vec();
+    output.extend(mark(MarkerKind::Clear, ""));
+    output.extend(b"\x1b[H\x1b[2Jkept\r\n");
+    let output = String::from_utf8(output).unwrap();
+    term.feed(&command("echo gone; clear; echo kept", &output, "0"));
+    let [block] = term.blocks() else {
+        panic!("{:?}", term.blocks());
+    };
+    let lines: Vec<&str> = block.lines.iter().map(|line| line.text()).collect();
+    assert_eq!(lines, ["kept"]);
+}
+
+#[test]
 fn a_program_ending_in_the_alternate_screen_leaves_its_modes() {
     let mut term = started(40, 6);
     term.feed(&command(

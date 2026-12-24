@@ -528,6 +528,7 @@ impl SettingsView {
             .position(|language| *language == general.language)
             .unwrap_or(0);
         let shell = self.render_shell_choice(cx);
+        let blocks = self.render_block_choices(cx);
         let language = SettingRow::new(cx.tr(Text::LanguageMenu))
             .description(cx.tr(Text::LanguageDescription))
             .control(
@@ -554,6 +555,7 @@ impl SettingsView {
             .into_any_element();
         std::iter::once(language)
             .chain(shell)
+            .chain(blocks)
             .chain(Some(sound))
             .collect()
     }

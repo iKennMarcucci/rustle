@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use rustle_shell::PathScanner;
 
-use crate::platform::command_name;
+use crate::platform::listed_name;
 
 struct Listing {
     modified: SystemTime,
@@ -51,13 +51,13 @@ impl PathScanner for PathCache {
 /// * `directory` - The folder.
 ///
 /// # Returns
-/// The names that run something; empty when the folder cannot be read.
+/// The names that run something, or on Windows every file; empty when the folder cannot be read.
 fn read_executables(directory: &Path) -> Vec<String> {
     fs::read_dir(directory)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|entry| command_name(&entry.path()))
+        .filter_map(|entry| listed_name(&entry.path()))
         .collect()
 }
 

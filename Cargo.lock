@@ -3938,6 +3938,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "miniz_oxide 0.9.1",
  "rustle-alias",
  "rustle-config",
  "rustle-core",
@@ -3996,7 +3997,6 @@ dependencies = [
  "rustle-pty",
  "rustle-remote",
  "rustle-windows",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4029,6 +4029,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "rustle-core",
+ "rustle-shell",
  "rustle-term",
  "windows-sys 0.61.2",
 ]
@@ -5904,7 +5905,10 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "rustle-core",
  "rustle-editor",
+ "rustle-session",
+ "rustle-shell",
  "rustle-store",
+ "rustle-term",
  "rustle-windows",
  "serde_json",
  "windows 0.62.2",
