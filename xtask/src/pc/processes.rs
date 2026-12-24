@@ -54,7 +54,8 @@ pub fn family(root: u32) -> XResult<Vec<Process>> {
     let mut parents = vec![root];
     while let Some(parent) = parents.pop() {
         for (id, (above, _)) in &running {
-            if *above == parent && *id != root && !found.contains(id) {
+            let is_new = *id != root && !found.contains(id);
+            if *above == parent && is_new && was_started_by(*id, parent) {
                 found.push(*id);
                 parents.push(*id);
             }
@@ -93,6 +94,21 @@ pub fn left(processes: &[Process]) -> XResult<Vec<Process>> {
         })
         .cloned()
         .collect())
+}
+
+/// Tells whether a process is a parent's own child and not one of an earlier process with the same id.
+///
+/// # Arguments
+/// * `child` - The process.
+/// * `parent` - The parent Windows names, which may have ended.
+///
+/// # Returns
+/// False when the child is older than the parent or may not be looked at.
+fn was_started_by(child: u32, parent: u32) -> bool {
+    match (times(child), times(parent)) {
+        (Ok([child, ..]), Ok([parent, ..])) => child >= parent,
+        (child, _) => child.is_ok(),
+    }
 }
 
 /// Lists every running process.
@@ -252,6 +268,8 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name.to_lowercase(), "ping.exe");
         assert_eq!(left(&found).unwrap(), found);
+        assert!(was_started_by(child.id(), own));
+        assert!(!was_started_by(own, child.id()));
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(left(&found).unwrap().is_empty());
