@@ -159,6 +159,22 @@ fn less(session: &Session<'_>) -> XResult<()> {
     Ok(())
 }
 
+/// Fills the pane with the output of a command and waits until the prompt is back and nothing moves.
+///
+/// # Arguments
+/// * `session` - The run.
+/// * `line` - The command.
+/// * `name` - The file that says it ended.
+///
+/// # Errors
+/// Returns an error when the command does not end.
+fn print(session: &Session<'_>, line: &str, name: &str) -> XResult<()> {
+    let line = format!("clear; {line}; echo printed > '{}'", in_bash(session, name));
+    session.prove(&line, &session.app.root().join(name), REPLY)?;
+    thread::sleep(PAUSE);
+    Ok(())
+}
+
 /// Scrolls back with the wheel.
 ///
 /// # Arguments
@@ -167,7 +183,7 @@ fn less(session: &Session<'_>) -> XResult<()> {
 /// # Errors
 /// Returns an error when the picture does not change, or does not come back.
 fn scroll(session: &Session<'_>) -> XResult<()> {
-    session.enter("clear; seq -f 'row %g' 1 300")?;
+    print(session, "seq -f 'row %g' 1 300", "rows.txt")?;
     let bottom = session.picture("scroll-bottom")?;
     let area = session.window.area()?;
     point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
@@ -210,7 +226,7 @@ fn differing(one: &[u8], other: &[u8]) -> usize {
 /// Returns an error when the clipboard or the pane gets something else.
 fn copy(session: &Session<'_>) -> XResult<()> {
     let row = "copied from a pane with the mouse ñ €";
-    session.enter(&format!("clear; yes '{row}' | head -100"))?;
+    print(session, &format!("yes '{row}' | head -100"), "lines.txt")?;
     let area = session.window.area()?;
     let middle = (area.top + area.bottom) / 2;
     let left = area.left + (area.right - area.left) * 45 / 100;
