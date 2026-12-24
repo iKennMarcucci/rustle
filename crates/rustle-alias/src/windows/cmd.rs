@@ -25,7 +25,7 @@ pub fn cmd_aliases(aliases: &[Alias]) -> Vec<(String, String)> {
 ///
 /// # Returns
 /// The line to run, or `None` when its first word is not an alias; the new first word is not looked up again.
-pub fn expand_first_word(line: &str, aliases: &[(String, String)]) -> Option<String> {
+pub fn expand_alias(line: &str, aliases: &[(String, String)]) -> Option<String> {
     let start = line.len() - line.trim_start_matches([' ', '\t']).len();
     let (before, typed) = line.split_at(start);
     let end = typed
@@ -51,7 +51,7 @@ mod tests {
             ("pp", "prompt $P$G"),
         ]
         .map(|(name, value)| Alias::new(name, value, None).in_shells(&AliasShell::ALL));
-        expand_first_word(line, &cmd_aliases(&list))
+        expand_alias(line, &cmd_aliases(&list))
     }
 
     #[test]

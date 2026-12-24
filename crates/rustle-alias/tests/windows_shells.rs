@@ -13,7 +13,7 @@ use support::TRICKY_VALUES;
 
 use rustle_alias::{
     Alias, AliasShell, RcShell, ScriptPolicy, StartupText, alias_line, bash_aliases, cmd_aliases,
-    expand_first_word, loader_line, name_problem_in, policy_question, powershell_aliases,
+    expand_alias, loader_line, name_problem_in, policy_question, powershell_aliases,
 };
 
 const PROGRAMS: [&str; 2] = ["pwsh", "powershell"];
@@ -347,7 +347,7 @@ fn command_prompt_runs_the_expanded_line() {
         ("LS&echo x", vec!["listed", "x"]),
         ("cd %SystemRoot%&cd", vec!["C:\\Windows"]),
     ] {
-        let line = expand_first_word(typed, &list).unwrap();
+        let line = expand_alias(typed, &list).unwrap();
         let output = {
             use std::os::windows::process::CommandExt;
             Command::new("cmd")

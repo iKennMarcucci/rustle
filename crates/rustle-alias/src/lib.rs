@@ -24,6 +24,6 @@ pub use rc::{
 pub use shells::{AliasShell, aliases_of, name_problem_in, value_problem_in};
 pub use windows::{
     AliasDocument, POLICY_COMMAND, ScriptPolicy, StartupError, StartupFs, StartupText,
-    WindowsAliases, bash_aliases, cmd_aliases, expand_first_word, loader_line, policy_question,
+    WindowsAliases, bash_aliases, cmd_aliases, expand_alias, loader_line, policy_question,
     powershell_aliases, remove_startup_lines, set_startup, startup_status, startup_targets,
 };

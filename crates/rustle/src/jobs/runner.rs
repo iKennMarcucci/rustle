@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rustle_alias::expand_first_word;
+use rustle_alias::expand_alias;
 use rustle_jobs::{
     Effect, Event, Outcome, Policy, ResolvedStep, Run, Signal, State, StepRecord, StepResult,
     StepShell, StepState,
@@ -642,7 +642,7 @@ impl Runner {
             .get(step)
             .map(|step| step.command.clone())
             .unwrap_or_default();
-        let command = expand_first_word(&command, &self.spec.first_words).unwrap_or(command);
+        let command = expand_alias(&command, &self.spec.first_words).unwrap_or(command);
         let started = step_command(
             self.spec.kind,
             &self.spec.shell,
