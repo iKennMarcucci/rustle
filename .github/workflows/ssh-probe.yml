@@ -17,6 +17,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
+          $PSStyle.OutputRendering = 'PlainText'
           function Title($text) { Write-Host "`n=== $text" }
           $inbox = "$env:SystemRoot\System32\OpenSSH"
           Title 'programs'
@@ -25,13 +26,11 @@ jobs:
           Get-Service ssh-agent, sshd -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType
           Test-Path 'C:\Program Files\Git\usr\bin\sshd.exe'
           whoami /user
-          whoami /groups | Select-String 'Logon|Admin'
           $root = Join-Path $env:RUNNER_TEMP 'probe'
           New-Item -ItemType Directory $root | Out-Null
           Set-Location $root
-          & "$inbox\ssh-keygen.exe" -q -t ed25519 -N '""' -f host 2>&1
+          & "$inbox\ssh-keygen.exe" -q -t ed25519 -N '' -f host 2>&1
           & "$inbox\ssh-keygen.exe" -q -t ed25519 -N 'throwaway phrase' -f key 2>&1
-          Get-ChildItem
           icacls key
           icacls host
           Copy-Item key.pub authorized_keys
@@ -73,7 +72,7 @@ jobs:
           $user = 'rustle-probe'
           New-LocalUser $user -Password (ConvertTo-SecureString $phrase -AsPlainText -Force) | Format-Table Name, Enabled
           (Get-Content user_config) -replace '42201', '42202' -replace 'sshd.pid', 'system.pid' | Set-Content -Encoding ascii system_config
-          foreach ($file in 'host', 'authorized_keys') { icacls $file /inheritance:r /grant 'SYSTEM:F' 'Administrators:F' }
+          foreach ($file in 'host', 'authorized_keys') { icacls $file /inheritance:r /remove:g $me /grant 'SYSTEM:F' 'Administrators:F' }
           takeown /a /f host
           Title 'sshd as SYSTEM through a scheduled task'
           $action = New-ScheduledTaskAction -Execute "$inbox\sshd.exe" -Argument "-D -f `"$root\system_config`" -E `"$root\system.log`""
