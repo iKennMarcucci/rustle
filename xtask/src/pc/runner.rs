@@ -11,6 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use super::desktop::{Desktop, wait_for};
 use super::keyboard::stroke;
 use super::live::{Profile, Session, label};
+use super::processes::of_sessions;
 use super::resize::after_resize;
 use super::shells::{self as greetings, greeting};
 use crate::util::{XResult, io_context, run};
@@ -124,9 +125,9 @@ fn without_git_bash(program: &Path, desktop: &Desktop, folder: &Path) -> XResult
     session.press(label(Text::NewSessionOptions))?;
     session.named(&format::install(Language::En, GIT_BASH_NAME))?;
     session.picture("git-bash-missing")?;
-    let before = session.app.family()?.len();
+    let before = of_sessions(&session.app.family()?).len();
     session.press(GIT_BASH_NAME)?;
-    if session.app.family()?.len() != before {
+    if of_sessions(&session.app.family()?).len() != before {
         return Err("the entry of the missing Git Bash started something".to_string());
     }
     println!("broken: the menu shows Git Bash disabled, with where to get it");
