@@ -1,32 +1,77 @@
 #![allow(unsafe_code)]
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Security::SECURITY_ATTRIBUTES;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::StationsAndDesktops::{
-    CreateDesktopW, CreateWindowStationW, DESKTOP_CONTROL_FLAGS, EnumDesktopWindows, HDESK,
-    SetProcessWindowStation, SetThreadDesktop,
+    CreateDesktopW, CreateWindowStationW, DESKTOP_CONTROL_FLAGS, EnumDesktopWindows,
+    GetUserObjectInformationW, HDESK, SetProcessWindowStation, SetThreadDesktop, UOI_NAME,
+};
+use windows::Win32::System::Threading::{
+    CreateProcessW, GetExitCodeProcess, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
+    TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GetClassNameW, GetWindowTextW, GetWindowThreadProcessId, PostMessageW,
     WM_CLOSE,
 };
-use windows::core::{BOOL, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
 
 use super::desktop::wait_for;
-use super::live::App;
+use super::live::{folders, variables};
 use crate::util::XResult;
 
 const DIALOG_CLASS: &str = "#32770";
+const DESKTOP: PCWSTR = w!("rustle-suite");
 const EVERYTHING: u32 = 0x1000_0000;
 const LIMIT: Duration = Duration::from_secs(20);
+const GONE_MS: u32 = 12_000;
 
 struct Search {
     process: u32,
     dialog: Option<HWND>,
     text: String,
+}
+
+struct Hidden {
+    process: PROCESS_INFORMATION,
+    root: PathBuf,
+}
+
+impl Hidden {
+    /// Waits until Rustle ends by itself.
+    ///
+    /// # Errors
+    /// Returns an error when it keeps running or fails.
+    fn ended(&self) -> XResult<()> {
+        let mut code = 0;
+        unsafe {
+            if WaitForSingleObject(self.process.hProcess, GONE_MS) != WAIT_OBJECT_0 {
+                return Err("Rustle keeps running".to_string());
+            }
+            GetExitCodeProcess(self.process.hProcess, &mut code)
+        }
+        .map_err(|error| format!("could not read how Rustle ended: {error}"))?;
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("Rustle ended with {code}"))
+        }
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = TerminateProcess(self.process.hProcess, 1);
+            WaitForSingleObject(self.process.hProcess, GONE_MS);
+            let _ = CloseHandle(self.process.hThread);
+            let _ = CloseHandle(self.process.hProcess);
+        }
+        let _ = fs::remove_dir_all(&self.root);
+    }
 }
 
 /// Starts Rustle where no window can be shown and checks that it says so before it ends.
@@ -37,12 +82,15 @@ struct Search {
 /// # Errors
 /// Returns an error when no message appears or Rustle stays.
 pub fn check(program: &Path) -> XResult<()> {
-    let desktop =
+    let (desktop, name) =
         hidden_desktop().map_err(|error| format!("could not create a hidden desktop: {error}"))?;
-    let mut app = App::start(program, "")?;
+    let root = folders("")?;
+    let process =
+        start_on(&name, program, &root).map_err(|error| format!("could not start: {error}"))?;
+    let app = Hidden { process, root };
     let (dialog, text) = wait_for("telling that Rustle cannot start", LIMIT, || {
         let mut search = Search {
-            process: app.id(),
+            process: app.process.dwProcessId,
             dialog: None,
             text: String::new(),
         };
@@ -53,6 +101,10 @@ pub fn check(program: &Path) -> XResult<()> {
             let _ = EnumChildWindows(Some(dialog), Some(read_text), address);
             Some((dialog, search.text))
         }
+    })
+    .map_err(|error| {
+        let log = fs::read_to_string(app.root.join("logs").join("rustle.log")).unwrap_or_default();
+        format!("{error}; its log says:\n{log}")
     })?;
     println!("no-display: Rustle says \"{}\"", text.replace('\n', " "));
     unsafe { PostMessageW(Some(dialog), WM_CLOSE, WPARAM(0), LPARAM(0)) }
@@ -66,33 +118,82 @@ pub fn check(program: &Path) -> XResult<()> {
     }
 }
 
-/// Moves this process, and what it starts, to a desktop that no screen shows.
+/// Moves this process to a desktop that no screen shows.
 ///
 /// # Returns
-/// The desktop.
+/// The desktop, and the name that starts a program there.
 ///
 /// # Errors
 /// Returns the Windows error.
-fn hidden_desktop() -> windows::core::Result<HDESK> {
-    let inherited = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        bInheritHandle: true.into(),
-        ..Default::default()
-    };
+fn hidden_desktop() -> windows::core::Result<(HDESK, String)> {
+    let mut name = [0u16; 256];
     unsafe {
-        let station = CreateWindowStationW(PCWSTR::null(), 0, EVERYTHING, Some(&inherited))?;
+        let station = CreateWindowStationW(PCWSTR::null(), 0, EVERYTHING, None)?;
+        GetUserObjectInformationW(
+            HANDLE(station.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr().cast()),
+            size_of_val(&name) as u32,
+            None,
+        )?;
         SetProcessWindowStation(station)?;
         let desktop = CreateDesktopW(
-            w!("rustle-suite"),
+            DESKTOP,
             PCWSTR::null(),
             None,
             DESKTOP_CONTROL_FLAGS(0),
             EVERYTHING,
-            Some(&inherited),
+            None,
         )?;
         SetThreadDesktop(desktop)?;
-        Ok(desktop)
+        let station = String::from_utf16_lossy(&name);
+        let station = station.trim_end_matches('\0');
+        Ok((desktop, format!("{station}\\{}", DESKTOP.display())))
     }
+}
+
+/// Starts Rustle on a named desktop, because a program otherwise takes the one its parent was started with.
+///
+/// # Arguments
+/// * `desktop` - The window station and the desktop.
+/// * `program` - The program.
+/// * `root` - Its folders.
+///
+/// # Returns
+/// The process.
+///
+/// # Errors
+/// Returns the Windows error.
+fn start_on(
+    desktop: &str,
+    program: &Path,
+    root: &Path,
+) -> windows::core::Result<PROCESS_INFORMATION> {
+    let mut desktop: Vec<u16> = desktop.encode_utf16().chain([0]).collect();
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        lpDesktop: PWSTR(desktop.as_mut_ptr()),
+        ..Default::default()
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    unsafe {
+        for (name, value) in variables(root) {
+            std::env::set_var(name, value);
+        }
+        CreateProcessW(
+            &HSTRING::from(program),
+            None,
+            None,
+            None,
+            false,
+            PROCESS_CREATION_FLAGS(0),
+            None,
+            PCWSTR::null(),
+            &startup,
+            &mut process,
+        )?;
+    }
+    Ok(process)
 }
 
 /// Looks for a message box of the process.
