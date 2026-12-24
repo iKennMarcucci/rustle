@@ -1798,10 +1798,19 @@ mod tests {
         }
         let mut command = line(ShellKind::Zsh, "cat ");
         let mut arrivals = command.read_folders_aside();
-        let mut next =
-            || futures::executor::block_on(futures::StreamExt::next(&mut arrivals)).unwrap();
+        let mut news = || {
+            let asked = Instant::now();
+            while asked.elapsed() < Duration::from_secs(10) {
+                match arrivals.try_recv() {
+                    Ok(true) => return true,
+                    Ok(false) => {}
+                    Err(_) => std::thread::sleep(Duration::from_millis(1)),
+                }
+            }
+            false
+        };
         command.suggest(&folder, &folder, false);
-        assert!(next());
+        assert!(news());
         assert!(!command.menu_open(), "a bare file list waits for Tab");
         command.waiting = Some(true);
         command.suggest(&folder, &folder, false);
@@ -1826,7 +1835,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         command.files.begin(Ask::Typing);
         command.files.look(&folder);
-        assert!(next());
+        assert!(news());
         assert_eq!(command.folder_arrived(true), Some(true));
         command.suggest(&folder, &folder, true);
         assert_eq!(picked(&command), ("d.txt".to_string(), 1, 4));
@@ -1836,7 +1845,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         command.files.begin(Ask::Typing);
         command.files.look(&folder);
-        assert!(next());
+        assert!(news());
         command.waiting = Some(true);
         assert_eq!(command.folder_arrived(true), Some(true));
         command.suggest(&folder, &folder, true);
