@@ -9,6 +9,12 @@ use rustle_core::i18n::{Language, Text, text};
 use rustle_core::platform::Platform;
 use rustle_core::secret::KEYCHAIN_VARIABLE;
 use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::Accessibility::{
+    UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
+    UIA_ComboBoxControlTypeId, UIA_EditControlTypeId, UIA_MenuControlTypeId,
+    UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_SliderControlTypeId,
+    UIA_TabItemControlTypeId,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F11, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
 };
@@ -41,6 +47,18 @@ const SECTIONS: [Text; 9] = [
     Text::SectionPrivacy,
     Text::UpdatesSection,
     Text::SectionData,
+];
+
+const NAMED: [UIA_CONTROLTYPE_ID; 9] = [
+    UIA_ButtonControlTypeId,
+    UIA_CheckBoxControlTypeId,
+    UIA_ComboBoxControlTypeId,
+    UIA_EditControlTypeId,
+    UIA_MenuControlTypeId,
+    UIA_MenuItemControlTypeId,
+    UIA_RadioButtonControlTypeId,
+    UIA_SliderControlTypeId,
+    UIA_TabItemControlTypeId,
 ];
 
 const MACOS_WORDS: [&str; 8] = [
@@ -369,20 +387,23 @@ impl Tour<'_> {
         click()
     }
 
-    /// Keeps a picture of a window and the names of what it shows.
+    /// Keeps a picture of a window and the names of what it shows, which screen readers say.
     ///
     /// # Arguments
     /// * `name` - The picture's name.
     /// * `window` - The window.
     ///
     /// # Errors
-    /// Returns an error when the picture cannot be taken or written.
+    /// Returns an error when a name is missing or meant for macOS, or the picture fails.
     fn picture(&self, name: &str, window: Shown) -> XResult<()> {
         let mut names = self.names.borrow_mut();
         names.push_str(&format!("== {name}\n"));
         for control in self.desktop.controls(window)? {
             if MACOS_WORDS.iter().any(|word| control.name.contains(word)) {
                 return Err(format!("{name} says \"{}\"", control.name));
+            }
+            if control.name.is_empty() && NAMED.contains(&control.kind) {
+                return Err(format!("{name} has a nameless {}", control.kind.0));
             }
             names.push_str(&format!("{} {}\n", control.kind.0, control.name));
         }

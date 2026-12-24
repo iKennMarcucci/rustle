@@ -1,6 +1,6 @@
 use gpui::{
     AppContext, Context, Entity, EventEmitter, Focusable, IntoElement, KeyDownEvent, ParentElement,
-    Render, Styled, Subscription, Window, div, prelude::*, px,
+    Render, SharedString, Styled, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::input::{InputEvent, TextInput};
@@ -82,6 +82,15 @@ impl NumberField {
             sent: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Names the field for screen readers.
+    ///
+    /// # Arguments
+    /// * `name` - The name.
+    /// * `cx` - The field's context.
+    pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_name(name, cx));
     }
 
     /// Shows a new value, unless the field is being edited.
