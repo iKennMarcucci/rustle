@@ -1,4 +1,7 @@
-use gpui::App;
+use std::cell::Cell;
+use std::time::Duration;
+
+use gpui::{App, Global, Task};
 use rustle_core::format;
 use rustle_shell::{ShellCatalog, ShellProfile};
 use rustle_ui::icon::Icon;
@@ -8,19 +11,109 @@ use rustle_ui::state::UiExt;
 use crate::platform::{missing_shell, shells};
 use crate::settings::SettingsCenter;
 
-/// Finds the shells a session can run and the one the settings prefer.
+const PATIENCE: Duration = Duration::from_millis(50);
+
+pub struct Shells {
+    found: Option<Vec<ShellProfile>>,
+    searching: Cell<bool>,
+}
+
+impl Global for Shells {}
+
+impl Shells {
+    /// Looks for the shells away from the main thread, because the search path may name a folder that does not answer.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The search.
+    pub fn search(cx: &App) -> Task<Vec<ShellProfile>> {
+        cx.background_executor().spawn(async { shells() })
+    }
+
+    /// Keeps what the first search finds.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `search` - The search, begun earlier.
+    pub fn start(cx: &mut App, search: Task<Vec<ShellProfile>>) {
+        cx.set_global(Self {
+            found: None,
+            searching: Cell::new(false),
+        });
+        Self::wait_for(cx, search);
+    }
+
+    /// Looks again for what was installed or removed, unless a search is still under way.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    pub fn refresh(cx: &mut App) {
+        if !cx.global::<Self>().searching.get() {
+            let search = Self::search(cx);
+            Self::wait_for(cx, search);
+        }
+    }
+
+    /// Tells whether a search has ended.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// False while no session can start yet.
+    pub fn known(cx: &App) -> bool {
+        cx.global::<Self>().found.is_some()
+    }
+
+    /// Waits for a search as long as nobody notices, and leaves a longer one to end on its own.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `search` - The search.
+    fn wait_for(cx: &mut App, search: Task<Vec<ShellProfile>>) {
+        match cx
+            .foreground_executor()
+            .block_with_timeout(PATIENCE, search)
+        {
+            Ok(found) => Self::keep(cx, found),
+            Err(search) => {
+                cx.global::<Self>().searching.set(true);
+                cx.spawn(async move |cx| {
+                    let found = search.await;
+                    cx.update(|cx| Self::keep(cx, found));
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Keeps the shells found, telling the windows only when they changed.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `found` - The shells.
+    fn keep(cx: &mut App, found: Vec<ShellProfile>) {
+        let known = cx.global::<Self>();
+        known.searching.set(false);
+        if known.found.as_ref() != Some(&found) {
+            cx.global_mut::<Self>().found = Some(found);
+        }
+    }
+}
+
+/// Gives the shells a session can run and the one the settings prefer.
 ///
 /// # Arguments
 /// * `cx` - Application context.
 ///
 /// # Returns
-/// The shells installed now.
+/// The shells the last search found, none before the first one ended.
 pub fn shell_catalog(cx: &App) -> ShellCatalog {
-    let preferred = cx
-        .try_global::<SettingsCenter>()
-        .map(|center| center.settings().shell.default.clone())
-        .unwrap_or_default();
-    ShellCatalog::new(shells(), &preferred)
+    let preferred = &SettingsCenter::get(cx).shell.default;
+    let found = cx.global::<Shells>().found.clone();
+    ShellCatalog::new(found.unwrap_or_default(), preferred)
 }
 
 /// Tells whether new sessions of a shell get blocks and the command editor.
@@ -43,9 +136,10 @@ pub fn wants_blocks(shell: &ShellProfile, cx: &App) -> bool {
 /// * `cx` - Application context.
 ///
 /// # Returns
-/// The menu entries; none when nothing is missing.
+/// The menu entries; none when nothing is missing or the shells are not known yet.
 pub fn missing_entries(catalog: &ShellCatalog, cx: &App) -> Vec<MenuEntry> {
-    let Some(missing) = missing_shell(catalog.shells()) else {
+    let missing = missing_shell(catalog.shells()).filter(|_| Shells::known(cx));
+    let Some(missing) = missing else {
         return Vec::new();
     };
     let install = format::install(cx.language(), missing.name);

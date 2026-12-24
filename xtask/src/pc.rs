@@ -11,6 +11,9 @@ mod pictures;
 mod plain;
 mod png;
 mod processes;
+mod quit;
+mod runner;
+mod sessions;
 mod shells;
 mod typing;
 
@@ -20,6 +23,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::util::XResult;
+use live::Profile;
 
 const PATIENCE: Duration = Duration::from_secs(300);
 
@@ -31,13 +35,18 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   idle <rustle.exe>                measures the processor time of a quiet session
   memory <rustle.exe>              measures the memory of a quiet session
   shells <rustle.exe> <folder>     types a command in every shell and closes them
+  sessions <rustle.exe> <folder>   splits, closes and reopens a session and changes the default shell
+  quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
   blocks <rustle.exe> <folder> <shell>  uses the pwsh or powershell of this PC through the command editor
   plain <rustle.exe> <folder>      turns blocks off in Settings and types in plain terminals
   limited <rustle.exe> <folder>    types in each PowerShell while a policy limits it
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
-  keyboard <rustle.exe>            types with Spanish and international keyboards";
+  keyboard <rustle.exe>            types with Spanish and international keyboards
+these change the PC, so they only run on a CI runner:
+  as-user <rustle.exe> <folder>    does what shells does with the user's own profile and history
+  broken <rustle.exe> <folder>     takes Git Bash away and puts a dead server on the search path";
 
 /// Runs one of the suites of the Windows test PC.
 ///
@@ -56,12 +65,18 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["start", program] => measure::start(Path::new(program)),
         ["idle", program] => measure::idle(Path::new(program)),
         ["memory", program] => measure::memory(Path::new(program)),
-        ["shells", program, folder] => shells::check(Path::new(program), Path::new(folder)),
+        ["shells", program, folder] => {
+            shells::check(Path::new(program), Path::new(folder), Profile::None)
+        }
+        ["sessions", program, folder] => sessions::check(Path::new(program), Path::new(folder)),
+        ["quit", program, folder] => quit::check(Path::new(program), Path::new(folder)),
         ["blocks", program, folder, shell] => {
             blocks::check(Path::new(program), Path::new(folder), shell)
         }
         ["plain", program, folder] => plain::chosen(Path::new(program), Path::new(folder)),
         ["limited", program, folder] => plain::limited(Path::new(program), Path::new(folder)),
+        ["as-user", program, folder] => runner::as_user(Path::new(program), Path::new(folder)),
+        ["broken", program, folder] => runner::broken(Path::new(program), Path::new(folder)),
         ["no-display", program] => no_display::check(Path::new(program)),
         ["panes", program, folder] => panes::check(Path::new(program), Path::new(folder)),
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),

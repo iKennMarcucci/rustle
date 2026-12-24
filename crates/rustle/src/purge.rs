@@ -11,7 +11,7 @@ use rustle_store::{FileAliasFs, PurgeReport, purge};
 use rustle_update::{bundle_of, staging_path};
 
 use crate::aliases::user_zdotdir;
-use crate::platform::{AskpassEndpoint, PLATFORM, Preferences, SecretVault, app_dirs};
+use crate::platform::{AskpassEndpoint, PLATFORM, Preferences, SecretVault, app_dirs, keep_closed};
 
 pub const FLAG: &str = "--purge-all-data";
 
@@ -164,17 +164,47 @@ pub fn describe(platform: Platform, language: Language, outcome: &PurgeOutcome) 
     lines
 }
 
+/// Purges with Rustle kept closed meanwhile, or leaves everything as it is while it is open.
+///
+/// # Arguments
+/// * `state` - The state folder.
+/// * `language` - The display language.
+/// * `purge` - Removes everything.
+///
+/// # Returns
+/// What happened, line by line, and whether something is left.
+fn purge_closed(
+    state: &Path,
+    language: Language,
+    purge: impl FnOnce() -> PurgeOutcome,
+) -> (Vec<String>, bool) {
+    match keep_closed(state) {
+        Ok(Some(_closed)) => {
+            let outcome = purge();
+            (describe(PLATFORM, language, &outcome), outcome.failed())
+        }
+        Ok(None) => {
+            let refusal = text(PLATFORM, language, Text::PurgeWhileOpen);
+            (vec![refusal.to_string()], true)
+        }
+        Err(error) => {
+            let left = format::not_removed(language, &state.to_string_lossy(), &error.to_string());
+            (vec![left], true)
+        }
+    }
+}
+
 /// Runs `rustle --purge-all-data`: removes Rustle's files and lines and prints what happened.
 ///
 /// # Returns
-/// The exit status: 0 when everything went, 1 when something could not be removed.
+/// The exit status: 0 when everything went, 1 when something could not be removed or Rustle is open.
 pub fn run_cli() -> i32 {
     let language = LanguagePreference::System.resolve(&Preferences.preferred_languages());
-    let outcome = purge_home();
-    for line in describe(PLATFORM, language, &outcome) {
+    let (lines, failed) = purge_closed(&app_dirs().state, language, purge_home);
+    for line in lines {
         println!("{line}");
     }
-    i32::from(outcome.failed())
+    i32::from(failed)
 }
 
 #[cfg(test)]
@@ -332,6 +362,45 @@ mod tests {
                     .to_string()
             ]
         );
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_purge_from_the_command_line_removes_the_folder_it_holds() {
+        let home = fresh_home("purge-closed");
+        let dirs = AppDirs::macos(&home);
+        std::fs::create_dir_all(dirs.state.join("sessions")).unwrap();
+        std::fs::write(dirs.state.join("index.sqlite"), "sessions").unwrap();
+        let purge = || purge_home_in(&dirs, None, &MemorySecrets::new(), false);
+        let (lines, failed) = purge_closed(&dirs.state, Language::En, purge);
+        assert!(!failed, "{lines:?}");
+        assert!(lines[0].starts_with("Removed "), "{lines:?}");
+        assert!(!dirs.state.exists());
+        let again = purge_closed(&dirs.state, Language::En, purge);
+        assert_eq!(again, (vec!["Nothing to remove".to_string()], false));
+        assert!(!dirs.state.exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_purge_from_the_command_line_refuses_while_rustle_is_open() {
+        let home = fresh_home("purge-open");
+        let state = home.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("index.sqlite"), "sessions").unwrap();
+        let open = crate::platform::sole_instance(&state, || {}).unwrap();
+        for (language, start) in [
+            (Language::En, "Rustle is open"),
+            (Language::Es, "Rustle está"),
+        ] {
+            let (lines, failed) =
+                purge_closed(&state, language, || panic!("it must not touch anything"));
+            assert!(failed);
+            assert!(lines[0].starts_with(start), "{lines:?}");
+        }
+        assert!(state.join("index.sqlite").exists());
+        drop(open);
         std::fs::remove_dir_all(&home).unwrap();
     }
 

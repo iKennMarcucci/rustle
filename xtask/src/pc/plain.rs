@@ -8,13 +8,12 @@ use rustle_shell::{ShellKind, ShellProfile};
 use rustle_windows::shells;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_COMMA};
 
-use super::desktop::{Desktop, Shown, click, point_at, wait_for};
+use super::desktop::Desktop;
 use super::keyboard::stroke;
 use super::live::{Session, label};
 use crate::util::XResult;
 
 const LIMIT: Duration = Duration::from_secs(45);
-const REPLY: Duration = Duration::from_secs(10);
 const SETTINGS_AREA: [i32; 4] = [120, 80, 800, 600];
 const REFUSED: &str = "may not run its integration";
 
@@ -38,21 +37,19 @@ fn powershells() -> Vec<ShellProfile> {
 /// Returns the first thing that did not work.
 pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let session = Session::open(program, "", &desktop, folder)?;
+    let mut session = Session::open(program, "", &desktop, folder)?;
+    let main = session.window;
     stroke(&[VK_CONTROL, VK_OEM_COMMA])?;
-    let settings = wait_for("the Settings window", REPLY, || {
-        Shown::find(session.app.id(), label(Text::SettingsWindowTitle))
-    })?;
-    settings.place(SETTINGS_AREA)?;
+    session.window = session
+        .app
+        .window_titled(label(Text::SettingsWindowTitle))?;
+    session.window.place(SETTINGS_AREA)?;
     for shell in powershells() {
-        press_in(
-            &desktop,
-            settings,
-            &format::shell_blocks(Language::En, &shell.name),
-        )?;
+        session.press(&format::shell_blocks(Language::En, &shell.name))?;
     }
     session.picture("plain-settings")?;
-    press_in(&desktop, settings, label(Text::Close))?;
+    session.press(label(Text::Close))?;
+    session.window = main;
     use_each(&session, "plain")
 }
 
@@ -79,29 +76,6 @@ pub fn limited(program: &Path, folder: &Path) -> XResult<()> {
         return Err("no session said that PowerShell is limited".to_string());
     }
     Ok(())
-}
-
-/// Clicks a control of a window by its name.
-///
-/// # Arguments
-/// * `desktop` - The connection to UI Automation.
-/// * `window` - The window.
-/// * `name` - The name.
-///
-/// # Errors
-/// Returns an error when it does not appear.
-fn press_in(desktop: &Desktop, window: Shown, name: &str) -> XResult<()> {
-    let control = wait_for(&format!("showing \"{name}\""), REPLY, || {
-        desktop
-            .controls(window)
-            .ok()?
-            .into_iter()
-            .filter(|control| control.name == name && control.area.right > control.area.left)
-            .min_by_key(|control| (control.area.top, -control.area.left))
-    })?;
-    let area = control.area;
-    point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
-    click()
 }
 
 /// Opens a session of each PowerShell and runs a typed command in it.

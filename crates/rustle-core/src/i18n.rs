@@ -93,6 +93,7 @@ pub enum Text {
     NewIncognitoSession,
     HistoryUnavailable,
     OtherCopyUnreachable,
+    PurgeWhileOpen,
     ForeignConsole,
     LimitedShell,
     NewJob,
@@ -803,6 +804,7 @@ fn english(key: Text) -> &'static str {
         Text::OtherCopyUnreachable => {
             "Rustle is already open, but this copy cannot reach it. It may be running as administrator. Close it and try again."
         }
+        Text::PurgeWhileOpen => "Rustle is open. Close it and run this again; nothing was removed.",
         Text::ForeignConsole => {
             "The console program that comes with Rustle is missing or was blocked, so Windows' own is used: sessions are plain terminals and text may look wrong after resizing"
         }
@@ -1428,6 +1430,7 @@ fn spanish(key: Text) -> &'static str {
         Text::OtherCopyUnreachable => {
             "Rustle ya está abierto, pero esta copia no puede comunicarse con él. Puede que se ejecute como administrador. Ciérralo y vuelve a intentarlo."
         }
+        Text::PurgeWhileOpen => "Rustle está abierto. Ciérralo y repite; no se ha borrado nada.",
         Text::ForeignConsole => {
             "El programa de consola que trae Rustle falta o fue bloqueado, así que se usa el de Windows: las sesiones son terminales sencillas y el texto puede verse mal al cambiar el tamaño"
         }

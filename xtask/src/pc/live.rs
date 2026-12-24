@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustle_core::dirs::{CONFIG_DIR, DATA_ROOT_VARIABLE};
 use rustle_core::i18n::{Language, Text, text};
@@ -12,7 +12,7 @@ use rustle_core::secret::KEYCHAIN_VARIABLE;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 
 use super::desktop::{Control, Desktop, Shown, capture, click, point_at, wait_for};
-use super::hands::write;
+use super::hands::{ask_to_close, write};
 use super::keyboard::stroke;
 use super::png;
 use super::processes::{Process, family, left};
@@ -23,14 +23,22 @@ const START: Duration = Duration::from_secs(30);
 const REPLY: Duration = Duration::from_secs(10);
 const ENTERED: Duration = Duration::from_millis(300);
 const GONE: Duration = Duration::from_secs(12);
+const MOMENT: Duration = Duration::from_millis(1);
 const SECRETS: &str = "rustle-suites";
 const TEST_SHELL_VARIABLE: &str = "RUSTLE_TEST_SHELL";
 const START_TRACE: &str = "RUSTLE_TRACE_START";
 const FRAMES_TRACE: &str = "RUSTLE_TRACE_FRAMES";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    None,
+    User,
+}
+
 pub struct App {
     child: Child,
     root: PathBuf,
+    profile: Profile,
 }
 
 pub struct Session<'a> {
@@ -41,33 +49,42 @@ pub struct Session<'a> {
 }
 
 impl App {
-    /// Starts Rustle again on the folders of this run, once it ended by itself.
-    ///
-    /// # Arguments
-    /// * `program` - The program.
-    ///
-    /// # Errors
-    /// Returns an error when it does not start.
-    fn restart(&mut self, program: &Path) -> XResult<()> {
-        self.child = launch(program, &self.root)?;
-        Ok(())
-    }
-
-    /// Starts Rustle on folders of its own, with shells that leave the user's files alone.
+    /// Starts Rustle on folders of its own.
     ///
     /// # Arguments
     /// * `program` - The program.
     /// * `shell` - The id of the default shell, empty for the best one.
+    /// * `profile` - Whether shells read and write the user's own files.
     ///
     /// # Returns
     /// The running program, stopped and cleaned up when dropped.
     ///
     /// # Errors
     /// Returns an error when the folders or the program fail.
-    pub fn start(program: &Path, shell: &str) -> XResult<Self> {
+    pub fn start(program: &Path, shell: &str, profile: Profile) -> XResult<Self> {
         let root = folders(shell)?;
-        let child = launch(program, &root)?;
-        Ok(Self { child, root })
+        let child = launch(program, &root, profile)?;
+        Ok(Self {
+            child,
+            root,
+            profile,
+        })
+    }
+
+    /// Finds a window of Rustle's by its title.
+    ///
+    /// # Arguments
+    /// * `title` - The title.
+    ///
+    /// # Returns
+    /// The window.
+    ///
+    /// # Errors
+    /// Returns an error when it does not open.
+    pub fn window_titled(&self, title: &str) -> XResult<Shown> {
+        wait_for(&format!("opening the window \"{title}\""), START, || {
+            Shown::find(self.child.id(), title)
+        })
     }
 
     /// Waits for the main window.
@@ -78,9 +95,7 @@ impl App {
     /// # Errors
     /// Returns an error when it does not open.
     pub fn window(&self) -> XResult<Shown> {
-        wait_for("the main window", START, || {
-            Shown::find(self.child.id(), "Rustle")
-        })
+        self.window_titled("Rustle")
     }
 
     /// Lists Rustle, its shells and their console hosts.
@@ -92,14 +107,6 @@ impl App {
     /// Returns an error when Windows does not list the processes.
     pub fn family(&self) -> XResult<Vec<Process>> {
         family(self.child.id())
-    }
-
-    /// Returns the id of Rustle's process.
-    ///
-    /// # Returns
-    /// The id.
-    pub fn id(&self) -> u32 {
-        self.child.id()
     }
 
     /// Returns the folder of this run.
@@ -121,7 +128,7 @@ impl App {
     /// # Errors
     /// Returns an error when it does not end by itself.
     pub fn start_again(&self, program: &Path) -> XResult<i32> {
-        let mut copy = launch(program, &self.root)?;
+        let mut copy = launch(program, &self.root, self.profile)?;
         let ended = wait_for("ending the second copy", REPLY, || {
             copy.try_wait().ok().flatten()
         });
@@ -129,6 +136,26 @@ impl App {
             let _ = copy.kill();
         }
         Ok(ended?.code().unwrap_or(-1))
+    }
+
+    /// Asks for the removal of everything Rustle keeps, from the command line and on the same folders.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    ///
+    /// # Returns
+    /// The exit code and what it printed.
+    ///
+    /// # Errors
+    /// Returns an error when it cannot start.
+    pub fn purge(&self, program: &Path) -> XResult<(i32, String)> {
+        let output = Command::new(program)
+            .arg("--purge-all-data")
+            .envs(variables(&self.root))
+            .output()
+            .map_err(io_context("start the purge"))?;
+        let said = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Ok((output.status.code().unwrap_or(-1), said))
     }
 
     /// Waits until Rustle ends by itself.
@@ -229,21 +256,24 @@ pub fn variables(root: &Path) -> [(&'static str, OsString); 5] {
 /// # Arguments
 /// * `program` - The program.
 /// * `root` - Its folders.
+/// * `profile` - Whether shells read and write the user's own files.
 ///
 /// # Returns
 /// The process.
 ///
 /// # Errors
 /// Returns an error when it cannot start.
-fn launch(program: &Path, root: &Path) -> XResult<Child> {
-    Command::new(program)
-        .envs(variables(root))
-        .spawn()
-        .map_err(io_context("start Rustle"))
+fn launch(program: &Path, root: &Path, profile: Profile) -> XResult<Child> {
+    let mut command = Command::new(program);
+    command.envs(variables(root));
+    if profile == Profile::User {
+        command.env_remove(TEST_SHELL_VARIABLE);
+    }
+    command.spawn().map_err(io_context("start Rustle"))
 }
 
 impl<'a> Session<'a> {
-    /// Opens Rustle with its window at a known place.
+    /// Opens Rustle with its window at a known place and shells that leave the user's files alone.
     ///
     /// # Arguments
     /// * `program` - The program.
@@ -262,8 +292,32 @@ impl<'a> Session<'a> {
         desktop: &'a Desktop,
         folder: &'a Path,
     ) -> XResult<Self> {
+        Self::open_with(program, shell, Profile::None, desktop, folder)
+    }
+
+    /// Opens Rustle with its window at a known place.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    /// * `shell` - The id of the default shell, empty for the best one.
+    /// * `profile` - Whether shells read and write the user's own files.
+    /// * `desktop` - The connection to UI Automation.
+    /// * `folder` - Where pictures go.
+    ///
+    /// # Returns
+    /// The session.
+    ///
+    /// # Errors
+    /// Returns an error when the window does not open.
+    pub fn open_with(
+        program: &Path,
+        shell: &str,
+        profile: Profile,
+        desktop: &'a Desktop,
+        folder: &'a Path,
+    ) -> XResult<Self> {
         fs::create_dir_all(folder).map_err(io_context("create the picture folder"))?;
-        let app = App::start(program, shell)?;
+        let app = App::start(program, shell, profile)?;
         let window = app.window()?;
         window.place(AREA)?;
         Ok(Self {
@@ -284,14 +338,29 @@ impl<'a> Session<'a> {
     ///
     /// # Errors
     /// Returns an error when none appears.
-    fn named(&self, name: &str) -> XResult<Vec<Control>> {
-        wait_for(&format!("showing \"{name}\""), REPLY, || {
+    pub fn named(&self, name: &str) -> XResult<Vec<Control>> {
+        self.matching(name, |found| found == name)
+    }
+
+    /// Finds the controls whose name fulfils a condition.
+    ///
+    /// # Arguments
+    /// * `what` - What is looked for, for the error.
+    /// * `fits` - Tells whether a name is wanted.
+    ///
+    /// # Returns
+    /// The visible ones, from the top.
+    ///
+    /// # Errors
+    /// Returns an error when none appears.
+    pub fn matching(&self, what: &str, fits: impl Fn(&str) -> bool) -> XResult<Vec<Control>> {
+        wait_for(&format!("showing \"{what}\""), REPLY, || {
             let mut found: Vec<Control> = self
                 .desktop
                 .controls(self.window)
                 .ok()?
                 .into_iter()
-                .filter(|control| control.name == name && control.area.right > control.area.left)
+                .filter(|control| fits(&control.name) && control.area.right > control.area.left)
                 .collect();
             found.sort_by_key(|control| control.area.top);
             (!found.is_empty()).then_some(found)
@@ -367,26 +436,31 @@ impl<'a> Session<'a> {
         Ok(pixels)
     }
 
-    /// Closes the window, removing the folders of the run.
-    ///
-    /// # Returns
-    /// How many processes ended.
-    ///
-    /// # Errors
-    /// Returns an error when Rustle or one of its programs stays.
-    pub fn close(mut self) -> XResult<usize> {
-        self.leave()
-    }
-
-    /// Opens Rustle again on the same folders, after [`Session::leave`].
+    /// Closes the window and starts Rustle again on the same folders the moment the window is gone.
     ///
     /// # Arguments
     /// * `program` - The program.
     ///
     /// # Errors
-    /// Returns an error when the window does not open.
-    pub fn come_back(&mut self, program: &Path) -> XResult<()> {
-        self.app.restart(program)?;
+    /// Returns an error when the first copy leaves something running or the second opens no window.
+    pub fn restart(&mut self, program: &Path) -> XResult<()> {
+        let family = self.app.family()?;
+        ask_to_close(self.window);
+        let asked = Instant::now();
+        while self.window.is_open() {
+            if asked.elapsed() > GONE {
+                return Err("the window did not close".to_string());
+            }
+            thread::sleep(MOMENT);
+        }
+        let next = launch(program, &self.app.root, self.app.profile)?;
+        let ended = self.app.ended();
+        if ended.is_err() {
+            let _ = self.app.child.kill();
+        }
+        self.app.child = next;
+        ended?;
+        all_gone(&family)?;
         self.window = self.app.window()?;
         self.window.place(AREA)
     }
@@ -398,7 +472,31 @@ impl<'a> Session<'a> {
     ///
     /// # Errors
     /// Returns an error when Rustle or one of its programs stays.
-    pub fn leave(&mut self) -> XResult<usize> {
+    pub fn close(mut self) -> XResult<usize> {
+        self.finish()
+    }
+
+    /// Starts Rustle on the same folders, once [`Session::finish`] has closed it.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    ///
+    /// # Errors
+    /// Returns an error when the window does not open.
+    pub fn open_again(&mut self, program: &Path) -> XResult<()> {
+        self.app.child = launch(program, &self.app.root, self.app.profile)?;
+        self.window = self.app.window()?;
+        self.window.place(AREA)
+    }
+
+    /// Does what `close` does and keeps the folders to look at.
+    ///
+    /// # Returns
+    /// How many processes ended.
+    ///
+    /// # Errors
+    /// Returns an error when Rustle or one of its programs stays.
+    pub fn finish(&mut self) -> XResult<usize> {
         let family = self.app.family()?;
         let top = self.named(label(Text::Close))?;
         let area = top.first().map(|control| control.area).unwrap_or_default();

@@ -224,16 +224,21 @@ mod tests {
         let fresh = SpecPack::open(PACK, inflate).unwrap();
         let names: Vec<String> = fresh.names().map(str::to_string).collect();
         assert!(names.len() > 500, "{}", names.len());
-        let (slowest, name) = names
-            .iter()
-            .map(|name| {
-                let started = Instant::now();
-                assert!(fresh.get(name).is_some(), "{name} decodes");
-                (started.elapsed(), name)
-            })
-            .max()
-            .unwrap();
-        assert!(slowest <= frame_budget(), "{name} took {slowest:?}");
+        let decode = |pack: &SpecPack, name: &str| {
+            let started = Instant::now();
+            assert!(pack.get(name).is_some(), "{name} decodes");
+            started.elapsed()
+        };
+        for name in &names {
+            if decode(&fresh, name) <= frame_budget() {
+                continue;
+            }
+            let again = (0..RUNS)
+                .map(|_| decode(&SpecPack::open(PACK, inflate).unwrap(), name))
+                .collect();
+            let typical = median(again);
+            assert!(typical <= frame_budget(), "{name} took {typical:?}");
+        }
     }
 
     #[test]

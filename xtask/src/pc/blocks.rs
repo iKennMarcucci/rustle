@@ -152,7 +152,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     environment(&session, &mut steps)?;
     clear(&session, &mut steps)?;
     speed(&session)?;
-    session.leave()?;
+    session.finish()?;
     let stored = blocks(session.app.root())?;
     compare(&steps, &stored.blocks)?;
     reopen(&mut session, program, &stored)?;
@@ -578,7 +578,7 @@ fn difference((step, block): (&Step, &Block)) -> Option<String> {
 /// Returns an error when the session does not come back whole.
 fn reopen(session: &mut Session<'_>, program: &Path, stored: &Stored) -> XResult<()> {
     let before = prompt_count(session);
-    session.come_back(program)?;
+    session.open_again(program)?;
     prompt_after(session, before, "a prompt after coming back")?;
     session.press(&stored.title)?;
     prompt_after(session, before + 1, "a prompt of the stored session")?;
@@ -589,7 +589,7 @@ fn reopen(session: &mut Session<'_>, program: &Path, stored: &Stored) -> XResult
     stroke(&[VK_RETURN])?;
     prompt_after(session, ready, "a command from the history")?;
     session.picture("16-continued")?;
-    session.leave()?;
+    session.finish()?;
     let after = blocks(session.app.root())?.blocks;
     let last = stored.blocks.last().map(|block| &block.info.command);
     let grown = after.len() == stored.blocks.len() + 1;
