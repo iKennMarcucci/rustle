@@ -161,7 +161,7 @@ impl PtyHandle {
     /// Tells whether the program may not have read everything yet and would lose it with a new size.
     ///
     /// # Returns
-    /// True until a moment after the last write to an MSYS2 program, never for others.
+    /// True until an MSYS2 program answered the last input and went quiet, never for others.
     pub fn unread(&self) -> bool {
         self.console.unread()
     }

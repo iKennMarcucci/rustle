@@ -8,9 +8,10 @@ const LONGEST_PAUSE: Duration = Duration::from_millis(400);
 const PAUSE_PER_DELAY: u32 = 3;
 const NUDGE_AGAIN: Duration = Duration::from_millis(250);
 const NOBODY_ASKS: Duration = Duration::from_secs(1);
-const LONGEST: Duration = Duration::from_secs(3);
+pub const LONGEST: Duration = Duration::from_secs(3);
 const CLEAN_NUDGES: u32 = 2;
-const READING: Duration = Duration::from_millis(100);
+const QUIET: Duration = Duration::from_millis(100);
+const NOBODY_ANSWERS: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -109,23 +110,37 @@ impl Settling {
 }
 
 #[derive(Debug, Default)]
-pub struct Unread(Mutex<Option<Instant>>);
+pub struct Unread(Mutex<Input>);
+
+#[derive(Debug, Default)]
+struct Input {
+    sent: Option<Instant>,
+    answered: Option<Instant>,
+    slowest: Duration,
+}
 
 impl Unread {
     /// Notes that input goes to the console, where the program still has to read it.
     ///
     /// # Arguments
-    /// * `now` - The current time.
-    pub fn sent(&self, now: Instant) {
-        *locked(&self.0) = Some(now + READING);
+    /// * `at` - When it goes, at the latest.
+    pub fn sent(&self, at: Instant) {
+        *locked(&self.0) = Input {
+            sent: Some(at),
+            ..Input::default()
+        };
     }
 
-    /// Notes that input is kept back until a new size settles.
+    /// Notes output, which a program that reads keys gives for each of them.
     ///
     /// # Arguments
     /// * `now` - The current time.
-    pub fn kept(&self, now: Instant) {
-        *locked(&self.0) = Some(now + LONGEST);
+    pub fn answered(&self, now: Instant) {
+        let mut input = locked(&self.0);
+        if let Some(before) = input.answered.or(input.sent) {
+            input.slowest = input.slowest.max(now.saturating_duration_since(before));
+            input.answered = Some(now);
+        }
     }
 
     /// Tells whether an MSYS2 program may have input left, which some versions throw away when a new size comes.
@@ -134,9 +149,14 @@ impl Unread {
     /// * `now` - The current time.
     ///
     /// # Returns
-    /// True until the program had the time to read.
+    /// True until it answered and went quiet, or said nothing for a second.
     pub fn any(&self, now: Instant) -> bool {
-        locked(&self.0).is_some_and(|until| now < until)
+        let input = locked(&self.0);
+        let pause = (input.slowest * PAUSE_PER_DELAY).clamp(QUIET, LONGEST_PAUSE);
+        input.sent.is_some_and(|sent| match input.answered {
+            Some(last) => now < (last.max(sent) + pause).min(sent + LONGEST),
+            None => now < sent + NOBODY_ANSWERS,
+        })
     }
 }
 
@@ -287,16 +307,37 @@ mod tests {
     }
 
     #[test]
-    fn input_counts_as_unread_while_it_waits_and_a_moment_after_it_was_written() {
+    fn input_counts_as_unread_until_the_program_answered_and_went_quiet() {
         let start = Instant::now();
+        let at = |milliseconds: u32| start + milliseconds * MILLISECOND;
         let unread = Unread::default();
+        unread.answered(start);
         assert!(!unread.any(start));
-        unread.kept(start);
-        assert!(unread.any(start) && unread.any(start + 2 * READING));
-        let written = start + 180 * MILLISECOND;
-        unread.sent(written);
-        assert!(unread.any(written + 99 * MILLISECOND));
-        assert!(!unread.any(written + READING));
+        unread.sent(at(3_000));
+        unread.answered(at(20));
+        assert!(unread.any(at(20)) && unread.any(at(2_999)));
+        unread.sent(at(180));
+        assert!(unread.any(at(180)) && unread.any(at(1_179)));
+        assert!(!unread.any(at(1_180)));
+        unread.answered(at(190));
+        assert!(unread.any(at(289)) && !unread.any(at(290)));
+    }
+
+    #[test]
+    fn a_program_that_reads_slowly_gets_longer_pauses_but_three_seconds_at_most() {
+        let start = Instant::now();
+        let at = |milliseconds: u32| start + milliseconds * MILLISECOND;
+        let unread = Unread::default();
+        unread.sent(start);
+        unread.answered(at(60));
+        assert!(unread.any(at(239)) && !unread.any(at(240)));
+        for answer in 1..=14 {
+            unread.answered(at(200 * answer));
+        }
+        assert!(unread.any(at(2_999)) && !unread.any(at(3_000)));
+        unread.sent(at(5_000));
+        unread.answered(at(5_010));
+        assert!(!unread.any(at(5_110)));
     }
 
     #[test]

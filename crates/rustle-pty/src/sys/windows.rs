@@ -76,6 +76,7 @@ struct Delivery {
 pub(crate) struct Reader {
     pipe: File,
     delivery: Arc<Delivery>,
+    unread: Option<Arc<Unread>>,
 }
 
 pub(crate) struct Writer {
@@ -261,7 +262,7 @@ impl Console {
     /// Tells whether an MSYS2 program may have input left to read, which a new size could make it lose.
     ///
     /// # Returns
-    /// True until a moment after the last input was written, never for other programs.
+    /// True until it answered the last input and went quiet, never for other programs.
     pub(crate) fn unread(&self) -> bool {
         let unread = self.unread.as_ref();
         unread.is_some_and(|unread| unread.any(Instant::now()))
@@ -329,6 +330,8 @@ impl Read for Reader {
         let count = self.pipe.read(buffer);
         if !matches!(count, Ok(1..)) {
             self.delivery.finish();
+        } else if let Some(unread) = &self.unread {
+            unread.answered(Instant::now());
         }
         count
     }
@@ -378,10 +381,11 @@ impl Writer {
             if settling.is_none() {
                 self.pipe.write_all(&std::mem::take(&mut input))?;
             }
-            match &self.unread {
-                Some(unread) if settling.is_some() => unread.kept(now),
-                Some(unread) => unread.sent(Instant::now()),
-                None => {}
+            if let Some(unread) = &self.unread {
+                unread.sent(match settling {
+                    Some(_) => now + settle::LONGEST,
+                    None => Instant::now(),
+                });
             }
         }
     }
@@ -515,6 +519,7 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
         reader: Reader {
             pipe: reader,
             delivery: Arc::clone(&delivery),
+            unread: unread.clone(),
         },
         writer: Writer {
             pipe: writer,
