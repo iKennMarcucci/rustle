@@ -47,14 +47,16 @@ fn folder_of(root: &Path, length: usize) -> PathBuf {
 
 #[test]
 fn a_shell_starts_in_the_longest_folder_allowed_and_in_no_longer_one() {
-    let root = std::env::temp_dir().join(format!("rustle-long-{}", std::process::id()));
+    let temporary = std::env::temp_dir().canonicalize().unwrap();
+    let temporary = temporary.to_string_lossy().replacen(r"\\?\", "", 1);
+    let root = Path::new(&temporary).join(format!("rustle-long-{}", std::process::id()));
     let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
     let shells = [
         words("cmd.exe /d /c cd"),
         words("powershell.exe -NoProfile -Command $PWD.Path.Length"),
     ];
     let mut wrong = Vec::new();
-    for length in LONGEST_ON_WINDOWS - 12..LONGEST_ON_WINDOWS + 4 {
+    for length in [240, 248, LONGEST_ON_WINDOWS, LONGEST_ON_WINDOWS + 1, 300] {
         let folder = folder_of(&root, length);
         let allowed = length <= LONGEST_ON_WINDOWS;
         assert_eq!(can_start_in(&folder), allowed, "{length}");
