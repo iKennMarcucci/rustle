@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures::channel::mpsc::UnboundedReceiver;
 use rustle_core::color::Rgba;
 use rustle_core::path_style;
 use rustle_core::theme::Theme;
@@ -17,9 +18,10 @@ use rustle_term::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::platform::PLATFORM;
+use crate::platform::{PLATFORM, is_remote};
 
-use super::completion::{AppSources, FileCache};
+use super::completion::AppSources;
+use super::folders::{Ask, CurrentFolder, FileCache};
 use super::generators::Outputs;
 use super::paths::PathCache;
 
@@ -142,6 +144,12 @@ impl RowBuilder {
     }
 }
 
+struct Waiting {
+    text: String,
+    cursor: usize,
+    explicit: bool,
+}
+
 pub struct CommandLine {
     editor: Editor,
     history: History,
@@ -152,6 +160,8 @@ pub struct CommandLine {
     files: FileCache,
     outputs: Outputs,
     menu: Option<Menu>,
+    waiting: Option<Waiting>,
+    arrived: bool,
     dismissed: bool,
     enabled: bool,
     generation: u64,
@@ -187,6 +197,8 @@ impl CommandLine {
             files: FileCache::default(),
             outputs: Outputs::default(),
             menu: None,
+            waiting: None,
+            arrived: false,
             dismissed: false,
             enabled: true,
             generation: 0,
@@ -481,7 +493,13 @@ impl CommandLine {
     /// The generators whose output is missing or old in this folder, to run off the main thread.
     pub fn suggest(&mut self, cwd: &Path, home: &Path, explicit: bool) -> Vec<Vec<String>> {
         self.menu = None;
+        self.waiting = None;
         self.dismissed = false;
+        self.files.begin(match std::mem::take(&mut self.arrived) {
+            true => Ask::Arrival,
+            false if explicit => Ask::Tab,
+            false => Ask::Typing,
+        });
         let comments = matches!(
             self.language(),
             Language::Posix(Dialect { comments: true, .. })
@@ -491,6 +509,7 @@ impl CommandLine {
             || self.editor.searching()
             || buffer.marked().is_some()
             || !buffer.selection().is_empty()
+            || (buffer.text().is_empty() && !explicit)
         {
             return Vec::new();
         }
@@ -511,8 +530,15 @@ impl CommandLine {
         let Some(completion) = complete_in(self.kind, &request, &sources) else {
             return Vec::new();
         };
+        let late = self.files.is_late();
+        self.waiting = late.then(|| Waiting {
+            text: text.to_string(),
+            cursor,
+            explicit,
+        });
         let mut stale: Vec<Vec<String>> = Vec::new();
-        for generator in &completion.generators {
+        let asked = !cwd.as_os_str().is_empty() && (explicit || !is_remote(cwd));
+        for generator in completion.generators.iter().filter(|_| asked) {
             if !stale.contains(&generator.script) && self.outputs.stale(cwd, &generator.script) {
                 stale.push(generator.script.clone());
             }
@@ -520,7 +546,7 @@ impl CommandLine {
         if completion.items.is_empty() || !(explicit || worth_showing(&completion, text)) {
             return stale;
         }
-        if explicit && completion.items.len() == 1 {
+        if explicit && !late && completion.items.len() == 1 {
             self.apply(&completion, 0);
             return self.suggest(cwd, home, false);
         }
@@ -546,6 +572,25 @@ impl CommandLine {
     /// True when the output changed.
     pub fn store_output(&self, cwd: &Path, script: &[String], output: Arc<str>) -> bool {
         self.outputs.store(cwd, script, output)
+    }
+
+    /// Reads folders on other threads from now on, so that none holds up a key.
+    ///
+    /// # Returns
+    /// Gets a message after each reading, true when it brought something new.
+    pub fn read_folders_aside(&mut self) -> UnboundedReceiver<bool> {
+        self.files.read_aside()
+    }
+
+    /// Takes a folder that was read, which may settle whether a command exists and what goes on from the text.
+    ///
+    /// # Returns
+    /// How the suggestions waiting for it were asked for, `None` when nothing waits or the text is another one.
+    pub fn folder_arrived(&mut self) -> Option<bool> {
+        self.generation += 1;
+        let waiting = self.waiting.take()?;
+        self.arrived = self.wants_refresh(&waiting.text, waiting.cursor);
+        self.arrived.then_some(waiting.explicit)
     }
 
     /// Tells whether fresh generator output should refresh the suggestions for a text and caret.
@@ -920,7 +965,12 @@ impl CommandLine {
             .as_ref()
             .map_or(&[][..], |(_, _, analysis)| analysis.commands.as_slice());
         let directory = (!cwd.is_empty()).then(|| Path::new(cwd));
-        let ranges = index.unknown(commands, Some(key.cursor), directory, self.paths.as_ref());
+        self.files.begin(Ask::Typing);
+        let here = CurrentFolder {
+            files: &self.files,
+            paths: self.paths.as_ref(),
+        };
+        let ranges = index.unknown(commands, Some(key.cursor), directory, &here);
         self.lint = Some((key, ranges));
     }
 
@@ -1511,6 +1561,35 @@ mod tests {
         tab.suggest(&folder, &folder, true);
         assert_eq!(tab.buffer().text(), "cd Archive/");
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_was_read_late_goes_on_with_what_was_asked() {
+        let folder = std::env::temp_dir().join(format!("rustle-late-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("only.txt"), "").unwrap();
+        let mut command = line(ShellKind::Zsh, "cat on");
+        let mut arrivals = command.read_folders_aside();
+        let mut next = || {
+            futures::executor::block_on(futures::StreamExt::next(&mut arrivals)).unwrap();
+        };
+        command.suggest(&folder, &folder, false);
+        next();
+        command.waiting = Some(Waiting {
+            text: "cat on".to_string(),
+            cursor: 6,
+            explicit: true,
+        });
+        assert_eq!(command.folder_arrived(), Some(true));
+        command.suggest(&folder, &folder, true);
+        assert_eq!(command.buffer().text(), "cat only.txt ");
+        command.waiting = Some(Waiting {
+            text: "cat on".to_string(),
+            cursor: 6,
+            explicit: true,
+        });
+        assert_eq!(command.folder_arrived(), None, "the text is another one");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

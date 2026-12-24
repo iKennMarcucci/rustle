@@ -6,18 +6,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rustle_core::platform::Platform;
-use rustle_editor::complete::{MAKE_TARGETS, SSH_HOSTS, package_files};
+use rustle_editor::complete::{MAKE_TARGETS, SSH_HOSTS, means_something_else, package_files};
 use rustle_pty::{Capture, capture};
 
-use crate::platform::PLATFORM;
+use crate::platform::{PLATFORM, git_bash};
 
 const FRESH: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_OUTPUT: usize = 256 * 1024;
 const MAX_ENTRIES: usize = 64;
 const MAKEFILES: [&str; 3] = ["GNUmakefile", "makefile", "Makefile"];
-const WINDOWS_PROGRAMS: [&str; 1] = ["git"];
-const SAFE_ENV: [(&str, &str); 7] = [
+const BASH: &str = "bash";
+const LINUX_LAUNCHERS: [&str; 2] = ["sh", "wsl"];
+const SAFE_ENV: [(&str, &str); 8] = [
+    ("NoDefaultCurrentDirectoryInExePath", "1"),
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_CONFIG_COUNT", "1"),
@@ -97,19 +99,34 @@ impl Outputs {
     }
 }
 
-/// Tells whether a generator may start a program without being asked.
+/// Picks what a generator starts without being asked.
 ///
 /// # Arguments
 /// * `platform` - The system.
 /// * `script` - Its command line.
+/// * `bash` - The bash that comes with Git, looked for only when it is needed.
 ///
 /// # Returns
-/// True on macOS; on Windows only for `git`, because a name such as `bash` may start Linux there.
-fn may_run(platform: Platform, script: &[String]) -> bool {
-    platform == Platform::MacOs
-        || script
-            .first()
-            .is_some_and(|name| WINDOWS_PROGRAMS.contains(&name.as_str()))
+/// The line as it is on macOS. On Windows a program of the search path, or that bash for a line of bash; `None` for a name that may start Linux or that Windows gives to another program.
+fn command(
+    platform: Platform,
+    script: &[String],
+    bash: impl Fn() -> Option<PathBuf>,
+) -> Option<Vec<String>> {
+    let (name, args) = script.split_first()?;
+    if platform == Platform::MacOs {
+        return Some(script.to_vec());
+    }
+    if name == BASH {
+        let bash = bash()?.into_os_string().into_string().ok()?;
+        return Some(std::iter::once(bash).chain(args.iter().cloned()).collect());
+    }
+    let stem = Path::new(name).file_stem()?.to_str()?;
+    let bare = !name.contains(['/', '\\', ':']);
+    let linux = std::iter::once(&BASH)
+        .chain(&LINUX_LAUNCHERS)
+        .any(|launcher| launcher.eq_ignore_ascii_case(stem));
+    (bare && !linux && !means_something_else(stem)).then(|| script.to_vec())
 }
 
 /// Runs a generator in a folder, reading files directly for the generators Rustle provides itself.
@@ -133,8 +150,7 @@ pub fn run(script: &[String], cwd: &Path, home: &Path, path: Option<&str>) -> Ar
         [name] if name == MAKE_TARGETS => MAKEFILES
             .iter()
             .find_map(|file| read_capped(&cwd.join(file))),
-        _ if !may_run(PLATFORM, script) => None,
-        _ => {
+        _ => command(PLATFORM, script, git_bash).and_then(|argv| {
             let mut env: Vec<(String, String)> = SAFE_ENV
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -143,7 +159,7 @@ pub fn run(script: &[String], cwd: &Path, home: &Path, path: Option<&str>) -> Ar
                 env.push(("PATH".to_string(), path.to_string()));
             }
             capture(&Capture {
-                argv: script,
+                argv: &argv,
                 cwd,
                 env: &env,
                 clear_env: false,
@@ -151,7 +167,7 @@ pub fn run(script: &[String], cwd: &Path, home: &Path, path: Option<&str>) -> Ar
                 limit: MAX_OUTPUT,
             })
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        }
+        }),
     };
     Arc::from(output.unwrap_or_default())
 }
@@ -176,6 +192,8 @@ fn read_capped(path: &Path) -> Option<String> {
 mod tests {
     #[cfg(unix)]
     mod unix_tests;
+    #[cfg(windows)]
+    mod windows_tests;
 
     use super::*;
 
@@ -184,19 +202,38 @@ mod tests {
     }
 
     #[test]
-    fn only_git_runs_by_itself_on_windows() {
+    fn programs_run_by_themselves_on_windows_but_never_linux() {
+        let bash = r"C:\Program Files\Git\bin\bash.exe";
         for (words, windows) in [
-            (&["git", "branch"][..], true),
-            (&["bash", "-c", "ls"], false),
-            (&["sh"], false),
-            (&["wsl"], false),
-            (&["npm", "run"], false),
-            (&[r"C:\tools\git.exe"], false),
-            (&[], false),
+            (&["git", "branch"][..], Some("git")),
+            (&["npm", "run"], Some("npm")),
+            (&["bash", "-c", "ls"], Some(bash)),
+            (&["bash.exe", "-c", "ls"], None),
+            (&["sh"], None),
+            (&["SH.exe"], None),
+            (&["wsl"], None),
+            (&["wsl.exe", "--list"], None),
+            (&["find", "."], None),
+            (&["sort"], None),
+            (&[r"C:\tools\git.exe"], None),
+            (&[r".\git"], None),
+            (&["C:git"], None),
+            (&[], None),
         ] {
-            assert_eq!(may_run(Platform::Windows, &script(words)), windows);
-            assert!(may_run(Platform::MacOs, &script(words)));
+            let script = script(words);
+            let picked = command(Platform::Windows, &script, || Some(PathBuf::from(bash)));
+            let expected = windows.map(|program| {
+                let args = script[1..].iter().cloned();
+                std::iter::once(program.to_string()).chain(args).collect()
+            });
+            assert_eq!(picked, expected, "{words:?}");
+            if !words.is_empty() {
+                let same = command(Platform::MacOs, &script, || None);
+                assert_eq!(same, Some(script));
+            }
         }
+        let line = script(&["bash", "-c", "ls"]);
+        assert_eq!(command(Platform::Windows, &line, || None), None);
     }
 
     #[test]

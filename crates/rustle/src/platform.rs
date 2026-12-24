@@ -12,6 +12,7 @@ mod shell_env;
 
 #[cfg(target_os = "macos")]
 mod system {
+    use std::fs::DirEntry;
     use std::io;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -242,6 +243,41 @@ mod system {
         std::env::current_exe()
     }
 
+    /// Tells whether a path leads to another machine.
+    ///
+    /// # Arguments
+    /// * `_path` - An absolute path.
+    ///
+    /// # Returns
+    /// False: on macOS a server is a folder like any other.
+    pub fn is_remote(_path: &Path) -> bool {
+        false
+    }
+
+    /// Tells what an entry of a folder is, following symbolic links.
+    ///
+    /// # Arguments
+    /// * `entry` - The entry.
+    ///
+    /// # Returns
+    /// Whether it is a folder, and false because only a dot hides a name here.
+    pub fn folder_entry(entry: &DirEntry) -> (bool, bool) {
+        let folder = match entry.file_type() {
+            Ok(kind) if kind.is_symlink() => entry.path().is_dir(),
+            Ok(kind) => kind.is_dir(),
+            Err(_) => false,
+        };
+        (folder, false)
+    }
+
+    /// Finds the bash that comes with Git.
+    ///
+    /// # Returns
+    /// Nothing: the bash of the search path is the one to use.
+    pub fn git_bash() -> Option<PathBuf> {
+        None
+    }
+
     /// Does the work of a helper process when this one was started as such.
     ///
     /// # Returns
@@ -259,7 +295,7 @@ mod system {
     use std::fs::File;
     use std::io;
     use std::os::windows::process::CommandExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::Arc;
 
@@ -284,8 +320,9 @@ mod system {
         Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, agent_is_running,
         app_dirs as system_dirs, askpass_helper, base_environment, choose_file, command_name,
         create_private_file, create_private_folder, decode_environment, family_installed,
-        host_name, is_elevated, monospaced_families, on_native_crash, process_started,
-        random_bytes, run_as_helper, shell_stamps, shells, ssh_program, system_name,
+        folder_entry, host_name, is_elevated, is_remote, monospaced_families, on_native_crash,
+        process_started, random_bytes, run_as_helper, shell_stamps, shells, ssh_program,
+        system_name,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
@@ -317,6 +354,17 @@ mod system {
     /// Git Bash when it is not there.
     pub fn missing_shell(found: &[ShellProfile]) -> Option<MissingShell> {
         (!found.iter().any(|shell| shell.id == GIT_BASH.id)).then_some(GIT_BASH)
+    }
+
+    /// Finds the bash that comes with Git, never one of the search path, which may start Linux.
+    ///
+    /// # Returns
+    /// The program, or `None` without Git Bash.
+    pub fn git_bash() -> Option<PathBuf> {
+        shells()
+            .into_iter()
+            .find(|shell| shell.id == GIT_BASH.id)
+            .map(|shell| shell.program)
     }
 
     /// Returns the variables a new session starts from.

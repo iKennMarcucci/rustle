@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use std::ops::Deref;
 
 use super::{FileEntry, MAX_ITEMS, continues};
 
@@ -6,6 +7,18 @@ use super::{FileEntry, MAX_ITEMS, continues};
 pub struct Listing {
     entries: Vec<FileEntry>,
     hidden: Vec<String>,
+}
+
+impl Deref for Listing {
+    type Target = [FileEntry];
+
+    /// Gives the entries in the order of their names.
+    ///
+    /// # Returns
+    /// The entries.
+    fn deref(&self) -> &[FileEntry] {
+        &self.entries
+    }
 }
 
 impl Listing {
@@ -21,14 +34,6 @@ impl Listing {
         entries.sort_by_cached_key(|entry| (entry.name.to_lowercase(), entry.name.clone()));
         hidden.sort_unstable();
         Self { entries, hidden }
-    }
-
-    /// Returns every entry in the order of their names.
-    ///
-    /// # Returns
-    /// The entries.
-    pub fn entries(&self) -> &[FileEntry] {
-        &self.entries
     }
 
     /// Picks the entries worth suggesting for the start of a name.
@@ -53,12 +58,15 @@ impl Listing {
             (!dots || prefix.starts_with('.') || !entry.name.starts_with('.'))
                 && (!prefix.is_empty() || self.hidden.binary_search(&entry.name).is_err())
         };
-        let mut found: Vec<_> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.folder || !folders_only)
-            .filter(|(_, entry)| continues(&entry.name, &lower) && shown(entry))
+        let before = |entry: &FileEntry| {
+            let letters = entry.name.chars().flat_map(char::to_lowercase);
+            letters.lt(lower.chars())
+        };
+        let start = self.entries.partition_point(before);
+        let length = self.entries[start..].partition_point(|entry| continues(&entry.name, &lower));
+        let mut found: Vec<_> = (start..start + length)
+            .map(|place| (place, &self.entries[place]))
+            .filter(|(_, entry)| (entry.folder || !folders_only) && shown(entry))
             .map(|(place, entry)| {
                 (
                     Reverse(entry.name == prefix),

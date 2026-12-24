@@ -18,6 +18,18 @@ pub trait PathScanner {
     /// File names, empty when the directory cannot be read.
     fn executables(&self, directory: &Path) -> Vec<String>;
 
+    /// Looks for a file in the shell's own directory.
+    ///
+    /// # Arguments
+    /// * `directory` - An absolute directory.
+    /// * `wanted` - Tells whether a file name is the one.
+    ///
+    /// # Returns
+    /// True when it is there, and while nobody knows what the directory holds.
+    fn may_hold(&self, directory: &Path, wanted: &dyn Fn(&str) -> bool) -> bool {
+        self.executables(directory).iter().any(|file| wanted(file))
+    }
+
     /// Tells whether a path names a directory.
     ///
     /// # Arguments
@@ -184,20 +196,21 @@ impl CommandIndex {
     /// * `scanner` - Checks directories for `autocd`.
     ///
     /// # Returns
-    /// True for paths, known names, directories with `autocd`, and in cmd the files of its own folder.
+    /// True for paths, known names, directories with `autocd`, and in cmd the files of its own folder, or while nobody knows them.
     fn runs(&self, name: &str, cwd: Option<&Path>, scanner: &dyn PathScanner) -> bool {
         if let Some((kind, endings)) = &self.windows {
-            let here = |folder: &Path| {
-                scanner.executables(folder).iter().any(|file| {
-                    (file.contains('.') && file.eq_ignore_ascii_case(name))
+            let runs_it = |file: &str| {
+                let starts = file.get(..name.len());
+                starts.is_some_and(|start| start.eq_ignore_ascii_case(name))
+                    && ((file.len() == name.len() && file.contains('.'))
                         || endings
                             .command(file)
-                            .is_some_and(|command| command.eq_ignore_ascii_case(name))
-                })
+                            .is_some_and(|command| command.len() == name.len()))
             };
             return name.contains(['/', '\\', ':'])
                 || self.knows(name)
-                || (*kind == ShellKind::Cmd && cwd.is_some_and(here));
+                || (*kind == ShellKind::Cmd
+                    && cwd.is_some_and(|folder| scanner.may_hold(folder, &runs_it)));
         }
         name.contains('/')
             || self.knows(name)

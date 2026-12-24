@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub use commands::{CommandEntry, Commands};
 pub use generate::{MAKE_TARGETS, SSH_HOSTS, package_files};
 pub use listing::Listing;
+pub use windows::means_something_else;
 pub use words::Quote;
 
 use rustle_shell::ShellKind;
