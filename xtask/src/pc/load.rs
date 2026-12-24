@@ -28,12 +28,12 @@ const LINES: usize = 64;
 const COLOURS: usize = 6;
 const FIRST_COLOUR: usize = 31;
 
-/// Runs inside a pane of Rustle: notes the keys and sizes it gets, printing without rest when asked to.
+/// Runs inside a pane of Rustle and notes its keys and sizes; when loud it prints without rest and answers every key.
 ///
 /// # Arguments
 /// * `notes` - The file for the notes, each with its milliseconds since 1970.
 /// * `seconds` - How long.
-/// * `manner` - `loud` to print meanwhile, `quiet` not to.
+/// * `manner` - `loud` to print meanwhile and to count the keys in the window's title, `quiet` not to.
 ///
 /// # Errors
 /// Returns an error without a console or when the file cannot be written.
@@ -54,8 +54,10 @@ pub fn run(notes: &Path, seconds: &str, manner: &str) -> XResult<()> {
     )?;
     let mut notes = File::create(notes).map_err(io_context("create the notes"))?;
     note(&mut notes, READY)?;
-    let printing = (manner == LOUD).then(|| thread::spawn(move || pour(output, end)));
-    let listened = listen(keyboard, &mut notes, end);
+    let answers = output.try_clone().map_err(io_context("open the console"))?;
+    let loud = manner == LOUD;
+    let printing = loud.then(|| thread::spawn(move || pour(output, end)));
+    let listened = listen(keyboard, &mut notes, loud.then_some(answers), end);
     let printed = printing.map_or(0, |printing| printing.join().unwrap_or_default());
     set_mode(keyboard, before)?;
     listened?;
@@ -115,11 +117,18 @@ fn note(notes: &mut File, event: &str) -> XResult<()> {
 /// # Arguments
 /// * `keyboard` - The console's input.
 /// * `notes` - The file.
+/// * `answers` - The console's output, when the title has to count the keys.
 /// * `end` - When to stop.
 ///
 /// # Errors
 /// Returns an error when the console or the file fails.
-fn listen(keyboard: HANDLE, notes: &mut File, end: Instant) -> XResult<()> {
+fn listen(
+    keyboard: HANDLE,
+    notes: &mut File,
+    mut answers: Option<File>,
+    end: Instant,
+) -> XResult<()> {
+    let mut keys = 0;
     let mut records = [INPUT_RECORD::default(); 32];
     while let Some(left) = end.checked_duration_since(Instant::now()) {
         if unsafe { WaitForSingleObject(keyboard, left.as_millis() as u32) } != WAIT_OBJECT_0 {
@@ -135,6 +144,11 @@ fn listen(keyboard: HANDLE, notes: &mut File, end: Instant) -> XResult<()> {
                     if key.bKeyDown.as_bool() {
                         for _ in 0..key.wRepeatCount {
                             note(notes, KEY)?;
+                            keys += 1;
+                            if let Some(screen) = &mut answers {
+                                write!(screen, "\x1b]2;key {keys}\x07")
+                                    .map_err(io_context("answer a key"))?;
+                            }
                         }
                     }
                 }

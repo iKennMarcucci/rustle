@@ -7,6 +7,7 @@ use rustle_core::i18n::Text;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_BACK, VK_CONTROL, VK_RETURN};
 
+use super::awake;
 use super::desktop::{Desktop, click, point_at, wait_for};
 use super::figures::{Figure, Verdict, longest_gap, middle_and_late, table, waits};
 use super::hands::scale;
@@ -54,22 +55,24 @@ struct Bench<'a> {
     clock: Clock,
 }
 
-/// Measures how much each program works at rest, how it draws while a key is held and how it follows a resize.
+/// Measures how each program rests, draws while a key is held, follows a resize and wakes up.
 ///
 /// # Arguments
 /// * `folder` - Where pictures go.
 /// * `programs` - Copies of Rustle to compare, each in a folder that names it.
 ///
 /// # Errors
-/// Returns an error when a figure could not be taken.
+/// Returns an error when a figure could not be taken or a window stayed asleep.
 pub fn check(folder: &Path, programs: &[&str]) -> XResult<()> {
     let desktop = Desktop::connect()?;
+    let programs: Vec<(String, &Path)> = programs
+        .iter()
+        .map(|program| (name_of(Path::new(program)), Path::new(program)))
+        .collect();
     let mut runs = Vec::new();
     for round in 1..=ROUNDS {
-        for program in programs.iter().map(Path::new) {
-            let folder_name = program.parent().and_then(Path::file_name);
-            let title = folder_name.unwrap_or(program.as_os_str()).to_string_lossy();
-            let title = format!("{title} {round}");
+        for (name, program) in &programs {
+            let title = format!("{name} {round}");
             println!("frames: {title}");
             if round == 1 {
                 measure::start(program)?;
@@ -85,6 +88,10 @@ pub fn check(folder: &Path, programs: &[&str]) -> XResult<()> {
     let table = table(&runs);
     println!("{table}");
     write_step_summary("Rustle's frames", &table)?;
+    for (name, program) in &programs {
+        println!("frames: {name}: waking up");
+        awake::check(program, &folder.join(name))?;
+    }
     let missing = runs
         .iter()
         .flat_map(|(_, figures)| figures)
@@ -95,6 +102,19 @@ pub fn check(folder: &Path, programs: &[&str]) -> XResult<()> {
     } else {
         Err(format!("{missing} figures were not measured"))
     }
+}
+
+/// Names a copy of Rustle after its folder.
+///
+/// # Arguments
+/// * `program` - The program.
+///
+/// # Returns
+/// The folder's name.
+fn name_of(program: &Path) -> String {
+    let folder = program.parent().and_then(Path::file_name);
+    let name = folder.unwrap_or(program.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 /// Takes every figure of one program.
@@ -115,7 +135,7 @@ fn measure_all(program: &Path, desktop: &Desktop, folder: &Path) -> XResult<Vec<
     figures.push(bench.keys_at_rest()?);
     figures.extend(bench.held_with_output()?);
     bench.session.press(label(Text::Search))?;
-    figures.extend(bench.held("in the search field")?);
+    figures.extend(bench.held("in the search field", KEY)?);
     bench.leave_search()?;
     figures.extend(bench.resize()?);
     bench.session.close()?;
@@ -292,7 +312,16 @@ impl<'a> Bench<'a> {
             thread::sleep(Duration::from_millis(90 + pause));
         }
         thread::sleep(MOMENT);
-        let figure = self.keys("from rest", &sent, from);
+        let frames = self.times("frame ", from).len();
+        let figure = if frames > sent.len() + sent.len() / 20 {
+            let doubt = format!(
+                "{frames} frames for {} keys, so the first may not show it",
+                sent.len()
+            );
+            Figure::unmeasured(&key_to_frame("from rest"), doubt)
+        } else {
+            self.keys("from rest", &sent, KEY, from)
+        };
         stroke(&[VK_RETURN])?;
         Ok(figure)
     }
@@ -302,16 +331,17 @@ impl<'a> Bench<'a> {
     /// # Arguments
     /// * `case` - What was going on.
     /// * `sent` - When each key was sent.
+    /// * `answer` - The event after which the next frame shows a key.
     /// * `from` - Since when to look, on Rustle's clock.
     ///
     /// # Returns
-    /// The figure, not measured unless every key arrived.
-    fn keys(&self, case: &str, sent: &[f64], from: f64) -> Figure {
+    /// The figure, not measured unless every key was answered.
+    fn keys(&self, case: &str, sent: &[f64], answer: &str, from: f64) -> Figure {
         let name = key_to_frame(case);
-        let arrived = self.times("key", from);
+        let answers = self.times(answer, from);
         let frames = self.times("frame ", from);
-        let Some(waits) = waits(sent, &arrived, &frames) else {
-            let counts = format!("{} keys sent, {} arrived", sent.len(), arrived.len());
+        let Some(waits) = waits(sent, &answers, &frames) else {
+            let counts = format!("{} keys sent, {} answered", sent.len(), answers.len());
             return Figure::unmeasured(&name, counts);
         };
         let (middle, late) = middle_and_late(&waits);
@@ -330,20 +360,21 @@ impl<'a> Bench<'a> {
     ///
     /// # Arguments
     /// * `place` - Where the key goes.
+    /// * `answer` - The event after which the next frame shows a key.
     ///
     /// # Returns
     /// The gap and how long the keys took, not measured unless enough keys were sent and all arrived.
     ///
     /// # Errors
     /// Returns an error when the window loses the keyboard.
-    fn held(&self, place: &str) -> XResult<Vec<Figure>> {
+    fn held(&self, place: &str, answer: &str) -> XResult<Vec<Figure>> {
         thread::sleep(MOMENT);
         let from = self.clock.now();
         let sent = hold(self.session.window, VK_A, HELD, &self.clock)?;
         let to = self.clock.now();
         thread::sleep(WARM_UP);
         let name = gap_in(place);
-        let arrived = self.times("key", from).len();
+        let arrived = self.times(KEY, from).len();
         let frames = self.times("frame ", from);
         let gap = if sent.len() < FEWEST_KEYS || arrived != sent.len() {
             Figure::unmeasured(
@@ -356,7 +387,10 @@ impl<'a> Bench<'a> {
             let text = format!("{gap:.1} ms; {} keys, {shown} frames", sent.len());
             Figure::judged(&name, text, gap <= LONGEST_GAP)
         };
-        Ok(vec![gap, self.keys(&format!("held {place}"), &sent, from)])
+        Ok(vec![
+            gap,
+            self.keys(&format!("held {place}"), &sent, answer, from),
+        ])
     }
 
     /// Holds a key while the program in the pane prints without rest.
@@ -370,8 +404,8 @@ impl<'a> Bench<'a> {
         let notes = self.load(LOUD, LOUD_SECONDS)?;
         thread::sleep(WARM_UP);
         let from = self.clock.now();
-        let mut figures = self.held("with output")?;
-        let reached = self.times("key", from);
+        let mut figures = self.held("with output", "title")?;
+        let reached = self.times(KEY, from);
         let notes = self.finished(&notes)?;
         let got = since(&notes, KEY, from);
         let printed: f64 = notes
@@ -414,7 +448,7 @@ impl<'a> Bench<'a> {
                 .then_some(())
         });
         if announced.is_ok() {
-            return self.held(place);
+            return self.held(place, KEY);
         }
         let missing = "no shell of this build has the command editor";
         Ok(vec![

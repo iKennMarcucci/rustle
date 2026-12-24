@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+use std::ffi::c_void;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,8 +19,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DispatchMessageW, GetForegroundWindow, GetMessageW, IsIconic, MSG,
-    PostThreadMessageW, SW_RESTORE, ShowWindow, WM_QUIT, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-    WS_VISIBLE, WindowFromPoint,
+    PostThreadMessageW, SPI_SETCLIENTAREAANIMATION, SW_RESTORE,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ShowWindow, SystemParametersInfoW, WM_QUIT,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WindowFromPoint,
 };
 use windows::core::w;
 
@@ -28,6 +30,7 @@ use super::hands::minimize;
 use super::keyboard::stroke;
 use super::live::{Session, label};
 use super::meter::{Clock, drawn_area, tap};
+use super::runner::only_on_a_runner;
 use crate::util::{XResult, io_context};
 
 const SHELL: &str = "cmd";
@@ -44,11 +47,25 @@ const COVERING_AREA: [i32; 4] = [0, 0, 780, 600];
 const ASIDE_AREA: [i32; 4] = [770, 10, 220, 160];
 const SETTINGS_AREA: [i32; 4] = [60, 60, 640, 460];
 
+type Situation = fn(&mut Watch<'_>) -> XResult<()>;
+
+const SITUATIONS: [Situation; 6] = [
+    |watch| watch.minimised(),
+    |watch| watch.covered(),
+    |watch| watch.behind(),
+    |watch| watch.settings_open(),
+    |watch| watch.dialog_open(),
+    |watch| watch.blinking(),
+];
+
 struct Watch<'a> {
+    program: &'a Path,
     session: Session<'a>,
     clock: Clock,
     desktop: &'a Desktop,
 }
+
+struct Animations;
 
 struct Other {
     window: HWND,
@@ -63,38 +80,49 @@ struct Other {
 /// * `folder` - Where the pictures go.
 ///
 /// # Errors
-/// Returns the first situation in which the window did not draw.
+/// Returns every situation in which the window did not draw.
 pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let session = Session::open(program, SHELL, &desktop, folder)?;
-    let mut watch = Watch::new(session, &desktop)?;
-    watch.minimised()?;
-    watch.covered()?;
-    watch.behind()?;
-    watch.settings_open()?;
-    watch.dialog_open()?;
-    watch.blinking(program)?;
-    let ended = watch.session.close()?;
-    println!("awake: closing the window ended {ended} programs");
-    Ok(())
+    let _animations = Animations::allow()?;
+    let mut failures = Vec::new();
+    for situation in SITUATIONS {
+        let mut watch = Watch::open(program, &desktop, folder)?;
+        let lived = situation(&mut watch).and_then(|()| watch.session.close().map(|_| ()));
+        if let Err(failure) = lived {
+            eprintln!("awake: {failure}");
+            failures.push(failure);
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the window failed in {} of {} situations",
+            failures.len(),
+            SITUATIONS.len()
+        ))
+    }
 }
 
 impl<'a> Watch<'a> {
-    /// Watches the frames of a running copy.
+    /// Opens a copy whose frames are watched.
     ///
     /// # Arguments
-    /// * `session` - The run.
+    /// * `program` - The program.
     /// * `desktop` - The connection to UI Automation.
+    /// * `folder` - Where the pictures go.
     ///
     /// # Returns
     /// The watch.
     ///
     /// # Errors
-    /// Returns an error when Rustle is gone.
-    fn new(session: Session<'a>, desktop: &'a Desktop) -> XResult<Self> {
+    /// Returns an error when the window does not open.
+    fn open(program: &'a Path, desktop: &'a Desktop, folder: &'a Path) -> XResult<Self> {
+        let session = Session::open(program, SHELL, desktop, folder)?;
         let clock = Clock::of(session.app.family()?.first().ok_or("Rustle ended")?.id)?;
         session.window.place(MAIN_AREA)?;
         Ok(Self {
+            program,
             session,
             clock,
             desktop,
@@ -221,7 +249,7 @@ impl<'a> Watch<'a> {
     ///
     /// # Errors
     /// Returns an error when it does not draw the text.
-    fn minimised(&self) -> XResult<()> {
+    fn minimised(&mut self) -> XResult<()> {
         self.rests()?;
         let window = self.session.window;
         let proof = self.print_later("minimised")?;
@@ -248,7 +276,7 @@ impl<'a> Watch<'a> {
     ///
     /// # Errors
     /// Returns an error when Rustle does not draw the text.
-    fn covered(&self) -> XResult<()> {
+    fn covered(&mut self) -> XResult<()> {
         self.rests()?;
         let proof = self.print_later("covered")?;
         let before = self.session.picture("awake-covered-before")?;
@@ -272,7 +300,7 @@ impl<'a> Watch<'a> {
     ///
     /// # Errors
     /// Returns an error when Rustle does not draw the text.
-    fn behind(&self) -> XResult<()> {
+    fn behind(&mut self) -> XResult<()> {
         self.rests()?;
         let proof = self.print_later("behind")?;
         let before = self.session.picture("awake-behind-before")?;
@@ -296,7 +324,7 @@ impl<'a> Watch<'a> {
     ///
     /// # Errors
     /// Returns an error when one of the two windows does not draw.
-    fn settings_open(&self) -> XResult<()> {
+    fn settings_open(&mut self) -> XResult<()> {
         self.rests()?;
         let proof = self.print_later("settings")?;
         let before = self.session.picture("awake-settings-before")?;
@@ -333,10 +361,12 @@ impl<'a> Watch<'a> {
     ///
     /// # Errors
     /// Returns an error when the window does not draw it or its end.
-    fn dialog_open(&self) -> XResult<()> {
+    fn dialog_open(&mut self) -> XResult<()> {
         self.rests()?;
         let before = self.session.picture("awake-dialog-before")?;
+        let from = self.clock.now();
         self.session.press(label(Text::AppMenu))?;
+        self.draws("frame ", from, "dialog")?;
         self.session.named(label(Text::ResetAllData))?;
         self.rests()?;
         let from = self.clock.now();
@@ -359,14 +389,12 @@ impl<'a> Watch<'a> {
 
     /// Turns the blinking cursor on and counts its frames while nobody touches anything.
     ///
-    /// # Arguments
-    /// * `program` - The program, which starts again to read the setting.
-    ///
     /// # Errors
     /// Returns an error when the cursor stops blinking.
-    fn blinking(&mut self, program: &Path) -> XResult<()> {
+    fn blinking(&mut self) -> XResult<()> {
         if Preferences.reduce_motion() {
-            return Err("blinking: Windows shows no animations, so no cursor blinks".to_string());
+            println!("awake: blinking: not measured, Windows shows no animations on this PC");
+            return Ok(());
         }
         let settings = self.session.app.root().join(CONFIG_DIR).join("config.toml");
         OpenOptions::new()
@@ -376,7 +404,7 @@ impl<'a> Watch<'a> {
             .map_err(io_context("turn the blinking cursor on"))?;
         fs::remove_file(self.session.app.root().join("frames.txt"))
             .map_err(io_context("remove the trace"))?;
-        self.session.restart(program)?;
+        self.session.restart(self.program)?;
         let family = self.session.app.family()?;
         self.clock = Clock::of(family.first().ok_or("Rustle ended")?.id)?;
         thread::sleep(LIMIT / 3);
@@ -384,11 +412,56 @@ impl<'a> Watch<'a> {
         thread::sleep(BLINKING);
         let blinks = self.frames("frame ", from).len();
         println!("awake: blinking: {blinks} frames in {BLINKING:?}");
-        if (FEWEST_BLINKS..=MOST_BLINKS).contains(&blinks) {
-            Ok(())
+        if blinks < FEWEST_BLINKS {
+            Err("blinking: the window stayed asleep".to_string())
+        } else if blinks > MOST_BLINKS {
+            Err("blinking: the window draws more than the cursor needs".to_string())
         } else {
-            Err(format!("blinking: {blinks} frames in {BLINKING:?}"))
+            Ok(())
         }
+    }
+}
+
+impl Animations {
+    /// Lets Windows show animations on a CI runner, which comes with them off, and leaves any other PC as it is.
+    ///
+    /// # Returns
+    /// The change, taken back when dropped, or `None` when there is nothing to change.
+    ///
+    /// # Errors
+    /// Returns the Windows error.
+    fn allow() -> XResult<Option<Self>> {
+        if !Preferences.reduce_motion() || only_on_a_runner().is_err() {
+            return Ok(None);
+        }
+        Self::show(true)?;
+        Ok(Some(Self))
+    }
+
+    /// Chooses whether Windows shows animations until the user signs out.
+    ///
+    /// # Arguments
+    /// * `shown` - Whether it does.
+    ///
+    /// # Errors
+    /// Returns the Windows error.
+    fn show(shown: bool) -> XResult<()> {
+        let shown = usize::from(shown) as *mut c_void;
+        unsafe {
+            SystemParametersInfoW(
+                SPI_SETCLIENTAREAANIMATION,
+                0,
+                Some(shown),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        }
+        .map_err(failed("change the animations"))
+    }
+}
+
+impl Drop for Animations {
+    fn drop(&mut self) {
+        let _ = Self::show(false);
     }
 }
 

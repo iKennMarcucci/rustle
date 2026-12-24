@@ -54,7 +54,7 @@ impl Drop for Away {
 ///
 /// # Errors
 /// Returns an error outside a CI runner.
-fn only_on_a_runner() -> XResult<()> {
+pub fn only_on_a_runner() -> XResult<()> {
     match std::env::var_os(RUNNER_VARIABLE) {
         Some(_) => Ok(()),
         None => Err("this suite changes the PC, so it only runs on a CI runner".to_string()),

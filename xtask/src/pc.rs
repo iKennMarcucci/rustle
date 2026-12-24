@@ -37,7 +37,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   start <rustle.exe>               measures how long the window takes
   idle <rustle.exe>                measures the processor time of a quiet session
   memory <rustle.exe>              measures the memory of a quiet session
-  frames <folder> <rustle.exe>...  compares copies of Rustle at rest, with a key held and while resized
+  frames <folder> <rustle.exe>...  compares copies of Rustle: rest, held key, resize and waking up
   awake <rustle.exe> <folder>      hides, covers and leaves the window and checks that it draws again
   load <file> <seconds> <manner>   runs inside a pane for the suite frames, loud or quiet
   shells <rustle.exe> <folder>     types a command in every shell and closes them
