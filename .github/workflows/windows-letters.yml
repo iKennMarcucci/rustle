@@ -61,7 +61,7 @@ jobs:
         with:
           name: letters-program
           path: letters
-      - run: letters/xtask.exe pc letters letters/program/rustle.exe letters/records pwsh,powershell,pwsh,cmd,pwsh,git-bash 25
+      - run: letters/xtask.exe pc letters letters/program/rustle.exe letters/records pwsh,git-bash,powershell,git-bash-late,cmd,git-bash 25
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:

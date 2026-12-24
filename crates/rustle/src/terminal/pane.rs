@@ -990,9 +990,7 @@ impl TerminalPane {
             return false;
         }
         match terminal.phase() {
-            Some(Phase::Idle) => {
-                blocks::active(terminal) && (terminal.editing() || self.command.in_grace())
-            }
+            Some(Phase::Idle) => blocks::active(terminal) && self.command.at_prompt(terminal),
             Some(Phase::Starting) => {
                 self.command.starting()
                     && !terminal.modes().alt_screen
@@ -1238,13 +1236,13 @@ impl TerminalPane {
                     }
                 }
                 let channel = Channel::Pty(pty);
-                channel.write(std::mem::take(&mut self.typed_early));
                 if let Some(current) = self.resize.applied.filter(|current| *current != size) {
                     channel.resize(current);
                 }
                 self.channel = Some(channel);
                 self.command.shell_started();
                 self.arm_grace(self.command.startup_grace(), cx);
+                self.send_early();
             }
             Err(error) => {
                 logs::note(format_args!("{} could not start: {error}", self.shell.name));
@@ -1349,6 +1347,7 @@ impl TerminalPane {
         }
         self.on_markers(markers, cx);
         self.release_held(cx);
+        self.send_early();
         for event in events {
             match event {
                 TerminalEvent::Title(title) => {
@@ -1476,6 +1475,7 @@ impl TerminalPane {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
                 this.grace_timer = None;
+                this.send_early();
                 cx.notify();
             })
             .ok();
@@ -1699,14 +1699,34 @@ impl TerminalPane {
         self.transmit(bytes);
     }
 
-    /// Writes bytes to the shell, or keeps them until it has started.
+    /// Writes bytes to the shell, or keeps them until it can take them in order.
     ///
     /// # Arguments
     /// * `bytes` - The bytes.
     fn transmit(&mut self, bytes: Vec<u8>) {
-        match &self.channel {
-            Some(channel) => channel.write(bytes),
-            None => self.typed_early.extend(bytes),
+        if bytes == [INTERRUPT] {
+            self.typed_early.clear();
+        }
+        let interrupts = bytes == [INTERRUPT];
+        self.typed_early.extend(bytes);
+        if interrupts && let Some(channel) = &self.channel {
+            channel.write(std::mem::take(&mut self.typed_early));
+            return;
+        }
+        self.send_early();
+    }
+
+    /// Writes what was typed before the shell could take it, unless it still cannot.
+    fn send_early(&mut self) {
+        let loads = PLATFORM == Platform::Windows
+            && self.shell.id == "git-bash"
+            && self.command.starting()
+            && self.terminal.lock().live_lines().is_empty();
+        if !loads && let Some(channel) = &self.channel {
+            if self.typed_early.len() > 1 {
+                key_record::note(format_args!("flush {}", self.typed_early.len()));
+            }
+            channel.write(std::mem::take(&mut self.typed_early));
         }
     }
 

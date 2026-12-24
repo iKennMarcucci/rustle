@@ -80,8 +80,13 @@ fn once(
 ) -> XResult<Option<String>> {
     let record = folder.join(format!("{index:04}-{shell}.txt"));
     unsafe { std::env::set_var(RECORD, &record) };
+    let late = shell.strip_suffix("-late");
+    let shell = late.unwrap_or(shell);
     let session = Session::open(program, shell, desktop, folder)?;
-    thread::sleep(Duration::from_millis((index as u64 / 2 % 8) * 60));
+    thread::sleep(match late {
+        Some(_) => Duration::from_secs(if index % 2 == 1 { 6 } else { 3 }),
+        None => Duration::from_millis((index as u64 / 2 % 8) * 60),
+    });
     let proof = session.app.root().join("proof.txt");
     let line = line(shell, &proof);
     let mut sent = String::new();
