@@ -28,10 +28,10 @@ const SECRET: &str = "Zq7-suite-secret-ñ€";
 const HIDDEN: &str = "it is ******";
 const FRAME_HEADER: usize = 13;
 
-struct Board<'a> {
+pub struct Board<'a> {
     desktop: &'a Desktop,
-    session: Session<'a>,
-    language: Language,
+    pub session: Session<'a>,
+    pub language: Language,
 }
 
 /// Makes a job with the keyboard and others with the mouse, then runs, pauses, resumes and stops them.
@@ -44,7 +44,7 @@ struct Board<'a> {
 /// Returns the first thing that did not work.
 pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let board = Board::open(program, &desktop, folder, Language::En)?;
+    let board = Board::open(program, "", &desktop, folder, Language::En, Text::TabJobs)?;
     let quiet = board.session.app.family()?;
     board.session.picture("jobs-empty")?;
 
@@ -165,7 +165,7 @@ pub fn secret(program: &Path, folder: &Path) -> XResult<()> {
 /// Returns the first thing that did not work.
 fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let board = Board::open(program, &desktop, folder, Language::En)?;
+    let board = Board::open(program, "", &desktop, folder, Language::En, Text::TabJobs)?;
     let length = board.file("length.txt");
     board.press(Text::NewJob)?;
     write("Vault")?;
@@ -230,7 +230,7 @@ fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
 /// Returns the first thing that did not work.
 pub fn clock(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let board = Board::open(program, &desktop, folder, Language::Es)?;
+    let board = Board::open(program, "", &desktop, folder, Language::Es, Text::TabJobs)?;
     let clock = board.file("clock.txt");
     board.press(Text::NewJob)?;
     write("Reloj")?;
@@ -261,26 +261,30 @@ pub fn clock(program: &Path, folder: &Path) -> XResult<()> {
 }
 
 impl<'a> Board<'a> {
-    /// Opens Rustle on the Jobs tab in a language.
+    /// Opens Rustle on a tab in a language.
     ///
     /// # Arguments
     /// * `program` - The program.
+    /// * `shell` - The id of the default shell, empty for the best one.
     /// * `desktop` - The connection to UI Automation.
     /// * `folder` - Where the pictures go.
     /// * `language` - The language.
+    /// * `tab` - The tab's text.
     ///
     /// # Returns
     /// The board.
     ///
     /// # Errors
     /// Returns an error when the window or the tab does not open.
-    fn open(
+    pub fn open(
         program: &Path,
+        shell: &str,
         desktop: &'a Desktop,
         folder: &'a Path,
         language: Language,
+        tab: Text,
     ) -> XResult<Self> {
-        let session = Session::open(program, "", desktop, folder)?;
+        let session = Session::open(program, shell, desktop, folder)?;
         if language != Language::En {
             session.press(label(Text::AppMenu))?;
             session.press(label(Text::LanguageMenu))?;
@@ -291,7 +295,7 @@ impl<'a> Board<'a> {
             session,
             language,
         };
-        board.press(Text::TabJobs)?;
+        board.press(tab)?;
         Ok(board)
     }
 
@@ -302,7 +306,7 @@ impl<'a> Board<'a> {
     ///
     /// # Returns
     /// Its path in the run's own folder.
-    fn file(&self, name: &str) -> PathBuf {
+    pub fn file(&self, name: &str) -> PathBuf {
         self.session.app.root().join(name)
     }
 
@@ -316,7 +320,7 @@ impl<'a> Board<'a> {
     ///
     /// # Errors
     /// Returns an error when the window does not answer.
-    fn find(&self, name: &str) -> XResult<Vec<Control>> {
+    pub fn find(&self, name: &str) -> XResult<Vec<Control>> {
         let mut found = self.desktop.controls(self.session.window)?;
         found.retain(|control| control.name == name && control.area.right > control.area.left);
         found.sort_by_key(|control| control.area.top);
@@ -330,7 +334,7 @@ impl<'a> Board<'a> {
     ///
     /// # Errors
     /// Returns an error when it does not appear.
-    fn press(&self, key: Text) -> XResult<()> {
+    pub fn press(&self, key: Text) -> XResult<()> {
         self.press_named(text(Platform::Windows, self.language, key))
     }
 
@@ -341,7 +345,7 @@ impl<'a> Board<'a> {
     ///
     /// # Errors
     /// Returns an error when it does not appear.
-    fn press_named(&self, name: &str) -> XResult<()> {
+    pub fn press_named(&self, name: &str) -> XResult<()> {
         self.session.press(name)
     }
 
