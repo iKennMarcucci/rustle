@@ -56,6 +56,7 @@ pub struct Options<'a> {
     pub steps: Option<usize>,
     pub pause: Option<u64>,
     pub repaired: bool,
+    pub spare_key: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -179,7 +180,7 @@ impl Round {
 /// Returns the system error, or what was on screen when a shell does not start.
 pub fn run(options: &Options<'_>) -> Result<i32> {
     let mut report = Report::new(&format!(
-        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, repaired {}",
+        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, repaired {}, spare key {}",
         options.program,
         options.layer,
         name(options.host),
@@ -189,7 +190,8 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
         options.delay,
         options.steps,
         options.pause,
-        options.repaired
+        options.repaired,
+        options.spare_key
     ));
     under_load(options.load, || rounds(&mut report, options))?;
     Ok(report.finish())
@@ -212,6 +214,7 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
     let mut times = Vec::new();
     let mut failures = 0;
     let mut played = 0;
+    let mut spared = 0;
     let started = Instant::now();
     for number in 0..options.count {
         if started.elapsed() >= options.limit {
@@ -228,6 +231,7 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
         group.0 += 1;
         let Some(problem) = problem else {
             times.push(begun.elapsed());
+            spared += usize::from(lost_a_key(&pane));
             continue;
         };
         group.1 += 1;
@@ -250,6 +254,10 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
     for (kind, count) in &kinds {
         report.note(&format!("{count} times"), kind);
     }
+    report.note(
+        "a key was lost and the command ran all the same",
+        &format!("{spared} times"),
+    );
     times.sort_unstable();
     report.note(
         "a round that worked took",
@@ -327,6 +335,7 @@ impl<'a> Bench<'a> {
             start.launch()?
         };
         pane.repaired = options.repaired;
+        pane.spare_key = options.spare_key;
         if options.layer == Layer::Blocks {
             return Ok(pane);
         }
@@ -466,11 +475,12 @@ impl<'a> Bench<'a> {
             Ok(blocks) => {
                 let right = matches!(blocks.as_slice(), [block]
                     if block.command.as_ref() == Some(&text) && block.lines == [format!("r{number}")]);
-                let cut = visible(&pane.record).contains("5996~");
-                if cut {
+                if right {
+                    None
+                } else if lost_a_key(pane) {
                     Some("the first key of the submission was lost".to_string())
                 } else {
-                    (!right).then(|| format!("the blocks are {blocks:?}"))
+                    Some(format!("the blocks are {blocks:?}"))
                 }
             }
         }
@@ -626,6 +636,17 @@ impl<'a> Bench<'a> {
         let wanted = self.wanted(self.options.program.shell(), round);
         appears(pane, &wanted, POKE)
     }
+}
+
+/// Tells whether the shell printed a key sequence whose first key it never got.
+///
+/// # Arguments
+/// * `pane` - The pane.
+///
+/// # Returns
+/// True when one is in the output since the round began.
+fn lost_a_key(pane: &Pane) -> bool {
+    visible(&pane.record).contains("5998~")
 }
 
 /// Writes a line whose result does not appear in it.

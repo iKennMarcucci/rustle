@@ -53,6 +53,7 @@ pub struct Pane {
     pub mute: bool,
     pub answer_after: Duration,
     pub repaired: bool,
+    pub spare_key: bool,
     pub cursor_questions: usize,
     pub size: (u16, u16),
     pub closed: bool,
@@ -165,6 +166,7 @@ impl<'a> Start<'a> {
             mute: false,
             answer_after: Duration::ZERO,
             repaired: true,
+            spare_key: true,
             cursor_questions: 0,
             size: self.size,
             closed: false,
@@ -189,11 +191,10 @@ impl Pane {
     /// # Arguments
     /// * `until` - When to give up.
     pub fn pump(&mut self, until: Instant) {
-        let due = self
+        let until = self
             .settling
             .as_ref()
-            .and_then(|settling| settling.due(!self.input.is_empty()));
-        let until = due.map_or(until, |due| due.min(until));
+            .map_or(until, |settling| settling.due().min(until));
         let left = until.saturating_duration_since(Instant::now());
         let waits = !self.answers.is_empty() || self.later.is_some();
         let wait = if self.screen.shell == Family::Cmd || waits {
@@ -225,14 +226,11 @@ impl Pane {
             }
         }
         while let Some((_, reply)) = self.answers.pop_front_if(|(due, _)| *due <= Instant::now()) {
-            let now = Instant::now();
-            if let Some(settling) = self.settling.as_mut()
-                && settling.answering(now)
-            {
-                self.nudge(now);
-            }
             self.write(reply.as_bytes());
             self.screen.question_answered();
+            if let Some(settling) = self.settling.as_mut() {
+                settling.answered(Instant::now());
+            }
         }
         match self.screen.tick(Instant::now()) {
             Some(Action::AskCode) => {
@@ -265,26 +263,19 @@ impl Pane {
     fn settle(&mut self) {
         let now = Instant::now();
         match self.settling.as_mut().map(|settling| settling.step(now)) {
-            Some(Step::Nudge) => self.nudge(now),
+            Some(Step::Nudge) => {
+                let (columns, rows) = self.size;
+                self.pty.resize((columns, rows + 1));
+                self.pty.resize((columns, rows));
+                self.trace.push((now, Event::Nudged));
+            }
             Some(Step::Finished) => self.settling = None,
             Some(Step::Wait) | None => {}
         }
-        let held = self.settling.as_ref().is_some_and(|state| state.holds(now));
-        if !held && !self.input.is_empty() {
+        if self.settling.is_none() && !self.input.is_empty() {
             let input = std::mem::take(&mut self.input);
             self.write(&input);
         }
-    }
-
-    /// Adds a row and takes it away, which wakes a program without a change of size.
-    ///
-    /// # Arguments
-    /// * `now` - The current time, for the trace.
-    fn nudge(&mut self, now: Instant) {
-        let (columns, rows) = self.size;
-        self.pty.resize((columns, rows + 1));
-        self.pty.resize((columns, rows));
-        self.trace.push((now, Event::Nudged));
     }
 
     /// Writes bytes to the console host at once and notes how long the pipe took.
@@ -335,10 +326,10 @@ impl Pane {
             Family::Cmd if !self.prefix => shells::cmd_line(text),
             shell => {
                 let keys = shells::deliver(shell, text, &self.run_file).unwrap_or_default();
-                if shell == Family::PowerShell {
-                    self.key.clone()
-                } else {
-                    keys
+                match shell {
+                    Family::PowerShell => self.key.clone(),
+                    Family::Bash if self.spare_key => [shells::BASH_KILL_LINE, &keys].concat(),
+                    Family::Bash | Family::Cmd => keys,
                 }
             }
         };

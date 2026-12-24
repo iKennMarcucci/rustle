@@ -235,7 +235,7 @@ __rustle_ready" ;;
     done
     builtin bind -m vi-command '"\e[5998~": "i\e[5998~"'
     for map in emacs vi-insert vi-command; do
-      builtin bind -m "$map" -x '"\e[5996~": __rustle_aliases_sync submit "$_"'
+      builtin bind -m "$map" -x '"\C-x\C-]": __rustle_aliases_sync submit "$_"'
     done
   }
 
