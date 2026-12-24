@@ -53,6 +53,11 @@ pub enum Icon {
     Palette,
     Keyboard,
     Update,
+    Menu,
+    CaptionMinimize,
+    CaptionMaximize,
+    CaptionRestore,
+    CaptionClose,
     Logo,
 }
 
@@ -113,6 +118,15 @@ impl Icon {
             Icon::Palette => include_bytes!("../../../assets/icons/palette.svg"),
             Icon::Keyboard => include_bytes!("../../../assets/icons/keyboard.svg"),
             Icon::Update => include_bytes!("../../../assets/icons/update.svg"),
+            Icon::Menu => include_bytes!("../../../assets/icons/menu.svg"),
+            Icon::CaptionMinimize => {
+                include_bytes!("../../../assets/icons/caption-minimize.svg")
+            }
+            Icon::CaptionMaximize => {
+                include_bytes!("../../../assets/icons/caption-maximize.svg")
+            }
+            Icon::CaptionRestore => include_bytes!("../../../assets/icons/caption-restore.svg"),
+            Icon::CaptionClose => include_bytes!("../../../assets/icons/caption-close.svg"),
             Icon::Logo => include_bytes!("../../../assets/icons/logo.svg"),
         }
     }

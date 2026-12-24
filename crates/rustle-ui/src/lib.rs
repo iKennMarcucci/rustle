@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod button;
+pub mod caption;
 pub mod field;
 pub mod icon;
 pub mod input;
@@ -8,6 +9,7 @@ pub mod kbd;
 pub mod layout;
 pub mod line_edit;
 pub mod list;
+pub mod menu;
 pub mod number;
 pub mod overlay;
 pub mod picker;

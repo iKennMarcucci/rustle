@@ -26,7 +26,10 @@ use rustle_core::config::{Frame, SavedWindow, WindowState};
 use rustle_core::format;
 use rustle_core::i18n::Text;
 use rustle_core::ids::{IdAllocator, SessionId};
-use rustle_core::metrics::{CubicBezier, Motion, font_size, font_weight, size, spacing};
+use rustle_core::metrics::{
+    CubicBezier, Motion, TitleInsets, font_size, font_weight, size, spacing,
+};
+use rustle_core::platform::Platform;
 use rustle_jobs::RunUid;
 use rustle_session::{
     Branch, CloseOutcome, Direction, PaneKey, PaneNode, PaneRecord, PaneTree, RESTORED_LINES,
@@ -36,6 +39,7 @@ use rustle_session::{
 use rustle_shell::{ShellProfile, runs_remote};
 use rustle_term::Block;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, PressKeepsFocus};
+use rustle_ui::caption::CaptionButtons;
 use rustle_ui::icon::Icon;
 use rustle_ui::input::{InputEvent, TextInput};
 use rustle_ui::layout::{ResizeDrag, ResizeHandle, clamp_panel};
@@ -50,9 +54,9 @@ use crate::actions::{
     ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleSidebar,
 };
 use crate::aliases::AliasBook;
-use crate::chrome::{TITLEBAR_HEIGHT, drag_area};
+use crate::chrome::{TITLEBAR_HEIGHT, drag_area, sidebar_beside_captions, title_insets};
 use crate::jobs::center::JobCenter;
-use crate::platform::TITLE_INSETS;
+use crate::menu::MenuButton;
 use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
@@ -326,6 +330,7 @@ pub struct Workspace {
     links: Links,
     schedules: Schedules,
     toasts: Entity<ToastStack>,
+    menu: Option<Entity<MenuButton>>,
     window_state: WindowState,
     window_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -443,6 +448,8 @@ impl Workspace {
             links: Links::new(cx.focus_handle()),
             schedules: Schedules::default(),
             toasts: toast_stack(cx),
+            menu: (cx.platform() == Platform::Windows)
+                .then(|| cx.new(|cx| MenuButton::new(window, cx))),
             window_state,
             window_save: None,
             _subscriptions: subscriptions,
@@ -1351,11 +1358,17 @@ impl Workspace {
     ///
     /// # Arguments
     /// * `viewport` - The window's width.
+    /// * `insets` - The room the window buttons take in the titlebar.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The sidebar, animated while opening or closing.
-    fn render_sidebar(&mut self, viewport: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(
+        &mut self,
+        viewport: Pixels,
+        insets: TitleInsets,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let editing = match self.tab {
             SidebarTab::Jobs => self.jobs.form.is_some(),
@@ -1363,6 +1376,7 @@ impl Workspace {
             SidebarTab::Sessions | SidebarTab::Alias => false,
         };
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
+        let width = sidebar_beside_captions(width, viewport, insets);
         let tabs = SidebarTab::ALL
             .iter()
             .map(|tab| TabSpec {
@@ -1390,8 +1404,9 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .h(px(TITLEBAR_HEIGHT))
-                    .pl(px(TITLE_INSETS.left))
+                    .pl(px(insets.left.max(spacing::S8)))
                     .pr(px(spacing::S8))
+                    .children(self.menu.clone())
                     .child(drag_area("sidebar-titlebar"))
                     .child(
                         IconButton::new("hide-sidebar", Icon::Sidebar, cx.tr(Text::HideSidebar))
@@ -1566,11 +1581,16 @@ impl Workspace {
     /// Renders the title-bar button that shows an update is on offer, arriving or ready.
     ///
     /// # Arguments
+    /// * `insets` - The room the window buttons take in the titlebar.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The button at the bar's right edge, or `None` when there is nothing to show or this copy cannot update itself.
-    fn render_update_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_update_button(
+        &self,
+        insets: TitleInsets,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if UpdateCenter::refusal(cx).is_some() {
             return None;
         }
@@ -1603,7 +1623,7 @@ impl Workspace {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .right(px(spacing::S8))
+                .right(px(spacing::S8 + insets.right))
                 .flex()
                 .items_center()
                 .child(button.size(ButtonSize::Small))
@@ -1614,11 +1634,12 @@ impl Workspace {
     /// Renders the pane area placeholder with its titlebar row.
     ///
     /// # Arguments
+    /// * `insets` - The room the window buttons take in the titlebar.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The pane area.
-    fn render_pane(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_pane(&mut self, insets: TitleInsets, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let collapsed = !self.sidebar_open && !self.sidebar_animating;
         let pane = self.active_pane().cloned();
@@ -1639,19 +1660,21 @@ impl Workspace {
                     .items_center()
                     .h(px(TITLEBAR_HEIGHT))
                     .pl(px(spacing::S8))
-                    .pr(px(spacing::S8 + TITLE_INSETS.right))
+                    .pr(px(spacing::S8 + insets.right))
                     .border_b_1()
                     .border_color(theme.border.subtle.hsla())
                     .when(collapsed, |el| {
-                        el.pl(px(TITLE_INSETS.left)).child(
-                            IconButton::new(
-                                "show-sidebar",
-                                Icon::Sidebar,
-                                cx.tr(Text::ShowSidebar),
+                        el.pl(px(insets.left.max(spacing::S8)))
+                            .children(self.menu.clone())
+                            .child(
+                                IconButton::new(
+                                    "show-sidebar",
+                                    Icon::Sidebar,
+                                    cx.tr(Text::ShowSidebar),
+                                )
+                                .size(ButtonSize::Small)
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                             )
-                            .size(ButtonSize::Small)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-                        )
                     })
                     .child(
                         drag_area("pane-titlebar")
@@ -1665,7 +1688,7 @@ impl Workspace {
                     )
                     .when(collapsed, |el| el.child(div().w(px(size::CONTROL_SM))))
                     .relative()
-                    .children(self.render_update_button(cx)),
+                    .children(self.render_update_button(insets, cx)),
             )
             .children(self.render_run_header(cx))
             .child(match self.render_tree(cx) {
@@ -1700,6 +1723,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let viewport = window.viewport_size().width;
+        let insets = title_insets(window);
         let show_sidebar = self.sidebar_open || self.sidebar_animating;
         let show_handle = self.sidebar_open && !self.sidebar_animating;
         div()
@@ -1762,7 +1786,7 @@ impl Render for Workspace {
             .text_color(theme.text.primary.hsla())
             .text_size(px(font_size::BASE))
             .when(show_sidebar, |el| {
-                el.child(self.render_sidebar(viewport, cx))
+                el.child(self.render_sidebar(viewport, insets, cx))
             })
             .when(show_handle, |el| {
                 el.child(ResizeHandle::new(SIDEBAR_DRAG, Axis::Horizontal))
@@ -1775,9 +1799,10 @@ impl Render for Workspace {
                         .bg(theme.border.subtle.hsla()),
                 )
             })
-            .child(self.render_pane(cx))
+            .child(self.render_pane(insets, cx))
             .children(self.render_overlays(cx))
             .child(self.toasts.clone())
+            .child(CaptionButtons)
     }
 }
 

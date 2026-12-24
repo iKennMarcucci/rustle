@@ -5900,9 +5900,12 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "miniz_oxide 0.9.1",
+ "rustle-core",
  "rustle-editor",
  "rustle-windows",
  "serde_json",
+ "windows 0.62.2",
 ]
 
 [[package]]

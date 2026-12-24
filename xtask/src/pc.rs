@@ -1,10 +1,14 @@
+mod desktop;
 mod guard;
+mod pictures;
+mod png;
 
 use std::path::Path;
 
 use crate::util::XResult;
 
-const USAGE: &str = "usage: xtask pc guard <record | compare> <file>";
+const USAGE: &str =
+    "usage: xtask pc <guard <record | compare> <file> | pictures <rustle.exe> <folder>>";
 
 /// Runs one of the suites of the Windows test PC.
 ///
@@ -18,6 +22,7 @@ pub fn run(args: &[String]) -> XResult<()> {
     match words.as_slice() {
         ["guard", "record", file] => guard::record(Path::new(file)),
         ["guard", "compare", file] => guard::compare(Path::new(file)),
+        ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),
         _ => Err(USAGE.to_string()),
     }
 }
