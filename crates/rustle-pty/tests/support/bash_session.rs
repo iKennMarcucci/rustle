@@ -167,6 +167,22 @@ fn text_typed_while_a_command_runs_is_not_output() {
 }
 
 #[test]
+fn what_a_command_writes_to_a_file_is_all_the_file_gets() {
+    let pane = Start::new().open();
+    for text in [
+        "{ echo a; echo b; } > saved",
+        "for name in a b; do echo $name; done > saved",
+        "if true; then printf 'a\nb\n'; fi > saved",
+        "exec > saved; echo a; echo b; exec > /dev/tty",
+        "exec > saved\n\necho a; echo b",
+    ] {
+        pane.gives(text, &[], 0);
+        pane.gives("exec > /dev/tty", &[], 0);
+        pane.gives("od -An -c saved", &["           a  \\n   b  \\n"], 0);
+    }
+}
+
+#[test]
 fn a_slow_start_shows_its_text_and_keeps_it() {
     let pane = Start::with("echo loading; sleep 3").launch();
     pane.wait("the text of the start", |terminal| {
@@ -344,7 +360,7 @@ fn resizes_while_a_command_prints_lose_and_repeat_no_line() {
     let pane = Start::new().open();
     let before = pane.count();
     pane.submit(
-        "for n in $(seq 400); do echo \"line $n\"; [ $((n % 10)) = 0 ] && sleep 0.05; done; true",
+        "sh -c 'for n in $(seq 400); do echo \"line $n\"; [ $((n % 10)) = 0 ] && sleep 0.05; done; true'",
     );
     pane.running();
     for size in [
@@ -373,6 +389,7 @@ fn a_given_up_question_for_a_password_gives_nothing_back() {
         "read -s -t 1 x",
         "read -s -t 1 x; echo gave up",
         "read -r -s -p 'word: ' -t 1 x || echo gave up",
+        "{ read -s -t 1 x; echo gave up; } > /dev/null",
     ] {
         let before = pane.count();
         pane.submit(text);

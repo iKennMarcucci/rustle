@@ -33,11 +33,8 @@ jobs:
           ls /c/msys64/usr/bin/bash.exe && /c/msys64/usr/bin/bash.exe -c 'echo msys64 $BASH_VERSION' || true
           cat /etc/profile.d/bash_profile.sh /etc/profile.d/git-prompt.sh /etc/bash.bashrc || true
       - run: cargo xtask fetch-conpty
-      - run: cargo test --locked -p rustle-pty --test w9_probe --no-fail-fast -- --nocapture --test-threads=1
-      - run: cargo test --locked -p rustle-pty --test git_bash_prompt --no-fail-fast -- --nocapture
-        if: always()
+      - run: cargo test --locked -p rustle-pty --test git_bash_prompt --test git_bash --no-fail-fast -- --nocapture
   app:
-    if: false
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:

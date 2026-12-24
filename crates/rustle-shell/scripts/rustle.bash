@@ -68,10 +68,18 @@ if [ -n "$__rustle_nonce" ]; then
     done
   }
 
+  __rustle_print() {
+    if [ "$__rustle_sync" = 1 ]; then
+      builtin printf "$@" 2>/dev/null > /dev/tty
+    else
+      builtin printf "$@"
+    fi
+  }
+
   __rustle_mark() {
     local REPLY
     __rustle_hex "$2"
-    builtin printf '\033]7777;%s;%s;%s\007%s' "$__rustle_nonce" "$1" "$REPLY" "${3-}"
+    __rustle_print '\033]7777;%s;%s;%s\007%s' "$__rustle_nonce" "$1" "$REPLY" "${3-}"
   }
 
   __rustle_metadata() {
@@ -204,7 +212,12 @@ if [ -n "$__rustle_nonce" ]; then
   __rustle_forget_secret() {
     local rest
     if [ -n "$__rustle_hidden" ] && [ "$1" != 0 ]; then
-      IFS= builtin read -r -s -d '' -t 0.01 rest
+      __rustle_print '\033[5n'
+      while IFS= builtin read -r -s -d n -t 1 rest; do
+        case $rest in
+          *$'\033[0') break ;;
+        esac
+      done 2>/dev/null < /dev/tty
     fi
     __rustle_hidden=
     if [[ $2 =~ (^|\ )read\ (.*\ )?-[a-z]*s ]]; then
@@ -304,7 +317,7 @@ __rustle_ready" ;;
   __rustle_unread() {
     local part end=$'\033[23;8'
     REPLY=
-    builtin printf '\0337'
+    __rustle_print '\0337'
     __rustle_mark U ''
     while IFS= builtin read -r -s -d '~' -t 5 part; do
       case $part in
@@ -315,7 +328,7 @@ __rustle_ready" ;;
       esac
       REPLY=$REPLY$part~
     done
-    builtin printf '\0338\033[J'
+    __rustle_print '\0338\033[J'
   }
 
   __rustle_ready() {
