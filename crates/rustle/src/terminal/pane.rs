@@ -936,7 +936,8 @@ impl TerminalPane {
                     && !terminal.modes().alt_screen
                     && terminal.live_lines().is_empty()
             }
-            _ => false,
+            Some(Phase::Running) => false,
+            None => self.run_file.is_some() && self.command.starting(),
         }
     }
 

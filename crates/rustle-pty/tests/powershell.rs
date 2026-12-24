@@ -172,11 +172,8 @@ fn texts_that_typing_would_break_arrive_whole() {
 fn unfinished_text_fails_at_once_and_the_next_command_is_whole() {
     both(|edition| {
         let pane = Start::new(edition).open();
-        let blocks = pane.run("if (");
-        assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].info.exit, Some(1));
-        let shown = texts(&blocks[0]).join(" ");
-        assert!(!shown.contains(">>") && !shown.is_empty(), "{shown}");
+        let problem = "Missing condition in if statement after 'if ('.";
+        pane.gives("if (", &[problem], 1);
         pane.gives("'alive'", &["alive"], 0);
     });
 }
