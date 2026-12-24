@@ -35,6 +35,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     stroke(&[VK_CONTROL, VK_SHIFT, VK_D])?;
     runs_other(&session, "split", 2)?;
     session.picture("session-split")?;
+    session.pin()?;
     session.press(label(Text::CloseSession))?;
     count(&session, 0)?;
     session.picture("session-closed")?;

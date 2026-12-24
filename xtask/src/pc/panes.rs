@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustle_core::i18n::Text;
 use rustle_windows::shells;
@@ -114,7 +114,15 @@ fn size(session: &Session<'_>) -> XResult<()> {
 /// Returns an error when the file is not there or holds something else.
 fn vim(session: &Session<'_>) -> XResult<()> {
     let file = session.app.root().join("notes.txt");
-    session.enter(&format!("vim '{}'", in_bash(session, "notes.txt")))?;
+    let opened = session.app.root().join("vim.txt");
+    let asked = Instant::now();
+    session.enter(&format!(
+        "vim -c \"call writefile([], '{}')\" '{}'",
+        in_bash(session, "vim.txt"),
+        in_bash(session, "notes.txt")
+    ))?;
+    wait_for("opening vim", LIMIT, || opened.exists().then_some(()))?;
+    println!("panes: vim opened after {} ms", asked.elapsed().as_millis());
     session.picture("vim-opened")?;
     write("iwritten in vim, ñ á €")?;
     session.picture("vim")?;
