@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use rustle_core::i18n::Language;
 use rustle_jobs::{BaseEnvironment, StepShell};
@@ -87,7 +88,10 @@ fn git_bash_hands_over_what_its_startup_files_set() {
         "echo Bienvenido\nexport FROM_PROFILE='ñ € \"a\" =b'\nexport PATH=\"$HOME/tools ñ:$PATH\"\n",
     )
     .unwrap();
-    let variables = home.source(StepShell::GitBash).read().unwrap();
+    let started = Instant::now();
+    let Some(variables) = home.source(StepShell::GitBash).read() else {
+        panic!("Git Bash gave nothing in {:?}", started.elapsed());
+    };
     assert_eq!(value(&variables, "FROM_PROFILE"), "ñ € \"a\" =b");
     let tools = home.0.join("tools ñ").to_string_lossy().to_lowercase();
     let path = value(&variables, "Path").to_lowercase();
