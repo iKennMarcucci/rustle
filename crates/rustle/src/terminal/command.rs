@@ -31,7 +31,7 @@ use super::paths::PathCache;
 const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
 const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
-const POWERSHELL_STARTUP_GRACE: Duration = Duration::from_secs(20);
+const SLOW_STARTUP_GRACE: Duration = Duration::from_secs(20);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
 const ELLIPSIS: char = '…';
@@ -1331,13 +1331,13 @@ impl CommandLine {
                 .is_some_and(|since| since.elapsed() < self.startup_grace())
     }
 
-    /// Returns how long the editor takes the keys while the shell loads its startup files.
+    /// Returns how long the shell may load its startup files without getting the keys.
     ///
     /// # Returns
-    /// The startup grace period, longer for PowerShell, whose profiles are slow and whose prompt reads no keys meanwhile.
+    /// The startup grace period, longer for PowerShell, whose profiles are slow, and for Git Bash, which loses the keys it finds.
     pub fn startup_grace(&self) -> Duration {
         match self.kind {
-            ShellKind::PowerShell => POWERSHELL_STARTUP_GRACE,
+            ShellKind::PowerShell | ShellKind::Other => SLOW_STARTUP_GRACE,
             _ => STARTUP_GRACE,
         }
     }
@@ -2130,6 +2130,19 @@ mod tests {
         assert!(command.starting() && command.holds_keys(&terminal));
         command.started_at = Some(long_ago);
         assert!(!command.starting() && !command.holds_keys(&terminal));
+    }
+
+    #[test]
+    fn a_shell_that_loses_early_keys_may_load_for_longer_than_the_others() {
+        for (kind, loads) in [
+            (ShellKind::Zsh, false),
+            (ShellKind::PowerShell, true),
+            (ShellKind::Other, true),
+        ] {
+            let mut command = CommandLine::new(kind);
+            command.started_at = Some(Instant::now() - STARTUP_GRACE);
+            assert_eq!(command.starting(), loads, "{kind:?}");
+        }
     }
 
     #[test]
