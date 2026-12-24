@@ -186,29 +186,21 @@ pub fn serve(pid: u32) -> Result<()> {
     Ok(())
 }
 
-/// Turns VT output on or off for this console and leaves it so.
-///
-/// # Arguments
-/// * `on` - The wanted state.
-///
-/// # Returns
-/// The state before.
+/// Turns VT output off for this console and leaves it so, as some programs do.
 ///
 /// # Errors
 /// Returns the system error.
-pub fn set_vt(on: bool) -> Result<bool> {
+pub fn turn_vt_off() -> Result<()> {
     let output = open("CONOUT$")?;
     let mut mode = 0;
     unsafe {
         GetConsoleMode(output.as_raw_handle(), &mut mode);
-        let wanted = if on {
-            mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING
-        } else {
-            mode & !ENABLE_VIRTUAL_TERMINAL_PROCESSING
-        };
-        SetConsoleMode(output.as_raw_handle(), wanted);
+        SetConsoleMode(
+            output.as_raw_handle(),
+            mode & !ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+        );
     }
-    Ok(mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0)
+    Ok(())
 }
 
 /// Runs a closure with VT output on, then restores the mode.

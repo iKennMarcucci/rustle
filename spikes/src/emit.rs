@@ -37,9 +37,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         }
         ["pager", rows] => pager(number(rows))?,
         ["key", limit, enough] => keys(number(limit), number(enough))?,
-        ["vt", "off"] => {
-            console::set_vt(false)?;
-        }
+        ["vt", "off"] => console::turn_vt_off()?,
         _ => return Ok(2),
     }
     Ok(0)
@@ -95,7 +93,7 @@ fn order(seed: u64, count: usize, code_page: u32, raw: bool) -> Result<()> {
                     console::write_coloured(&output, *attribute, text);
                 }
                 Step::Legacy(text) => {
-                    console::set_vt(false)?;
+                    console::turn_vt_off()?;
                     console::write_text(&output, text);
                     console::prepare(&output, code_page, raw);
                 }
