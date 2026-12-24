@@ -56,6 +56,14 @@ pub fn in_order(listed: &[&str]) -> Option<Vec<String>> {
     (files == wanted && folders.iter().all(known)).then_some(expected)
 }
 
+/// Lists the files an update puts in the place of older ones.
+///
+/// # Returns
+/// Every file but those of the console host.
+pub fn replaced() -> impl Iterator<Item = &'static str> {
+    LICENSES.into_iter().chain([HELPER, PROGRAM])
+}
+
 /// Tells whether a text is the version of a console host, which names its folder.
 ///
 /// # Arguments

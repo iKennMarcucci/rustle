@@ -5,8 +5,9 @@ mod release;
 mod swap;
 mod verify;
 
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,11 +16,12 @@ use rustle_update::{BundleFacts, BundleProbe, staging_path};
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, ERROR_USER_MAPPED_FILE,
 };
+use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_WRITE_ATTRIBUTES};
 
 use crate::edition::{OFFICIAL_BUILD, UPDATES_ITSELF};
 use crate::files::HELPER;
 use crate::signature::SIGNATURE_SUFFIX;
-use release::{CONSOLE_FOLDER, PROGRAM};
+use release::{CONSOLE_FOLDER, PROGRAM, replaced};
 
 pub use curl::{Download, Feed};
 pub use swap::Install;
@@ -40,6 +42,13 @@ const CHECK: &str = "check";
 
 pub struct Probe {
     folder: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Allows {
+    Nothing,
+    NoSecondNames,
+    Swaps,
 }
 
 /// Names the detached signature that travels beside a file.
@@ -135,26 +144,62 @@ impl Probe {
     }
 }
 
-/// Tries what a swap needs of a folder: new files, and a second name for one.
+/// Tells whether this user may replace a file, even while another program holds it.
+///
+/// # Arguments
+/// * `file` - The file; a missing one is fine.
+///
+/// # Returns
+/// False when its access rights forbid it.
+fn may_replace(file: &Path) -> bool {
+    let opened = OpenOptions::new()
+        .access_mode(DELETE | FILE_WRITE_ATTRIBUTES)
+        .open(file);
+    let refused = opened.err().and_then(|error| error.raw_os_error());
+    refused != Some(ERROR_ACCESS_DENIED.cast_signed())
+}
+
+/// Tries what a swap needs of a folder: to replace its files, new ones, and a second name for one.
 ///
 /// # Arguments
 /// * `folder` - The folder.
 ///
 /// # Returns
-/// Whether a file could be written and whether the disk can give it that second name.
-fn try_out(folder: &Path) -> (bool, bool) {
+/// How far it lets a swap go.
+fn try_out(folder: &Path) -> Allows {
     let staging = staging_path(folder);
-    let (first, second) = (
-        staging.join(CHECK),
-        staging.join(CHECK).with_extension("link"),
-    );
+    let first = staging.join(CHECK);
+    let second = first.with_extension("link");
     clear(&second);
-    let writes = fs::create_dir_all(&staging).is_ok() && fs::write(&first, CHECK).is_ok();
-    let links = writes && fs::hard_link(&first, &second).is_ok();
+    let writes = replaced().all(|name| may_replace(&folder.join(name)))
+        && fs::create_dir_all(&staging).is_ok()
+        && fs::write(&first, CHECK).is_ok();
+    let links = fs::hard_link(&first, &second).is_ok();
     clear(&second);
     clear(&first);
     let _ = fs::remove_dir(&staging);
-    (writes, links)
+    match (writes, links) {
+        (false, _) => Allows::Nothing,
+        (true, false) => Allows::NoSecondNames,
+        (true, true) => Allows::Swaps,
+    }
+}
+
+/// Describes a copy for the decision whether it may update itself.
+///
+/// # Arguments
+/// * `folder` - The folder of an installation.
+/// * `allows` - How far it lets a swap go.
+///
+/// # Returns
+/// The facts; a disk without second names counts as one that cannot be written.
+fn facts_of(folder: Option<PathBuf>, allows: Allows) -> BundleFacts {
+    BundleFacts {
+        bundle: folder,
+        read_only_volume: allows == Allows::NoSecondNames,
+        folder_writable: allows != Allows::Nothing,
+        official: UPDATES_ITSELF,
+    }
 }
 
 impl BundleProbe for Probe {
@@ -164,13 +209,8 @@ impl BundleProbe for Probe {
                 .iter()
                 .all(|name| folder.join(name).exists())
         });
-        let (writes, links) = folder.as_deref().map(try_out).unwrap_or_default();
-        BundleFacts {
-            bundle: folder,
-            read_only_volume: writes && !links,
-            folder_writable: writes,
-            official: UPDATES_ITSELF,
-        }
+        let allows = folder.as_deref().map_or(Allows::Nothing, try_out);
+        facts_of(folder, allows)
     }
 }
 

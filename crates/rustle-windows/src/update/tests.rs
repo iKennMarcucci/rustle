@@ -18,6 +18,8 @@ pub const FILES: [&str; 9] = [
     "rustle.exe",
 ];
 
+const EVERYONE: &str = "*S-1-1-0";
+
 pub struct Scratch(pub PathBuf);
 
 impl Scratch {
@@ -133,10 +135,7 @@ fn only_a_folder_with_the_whole_program_is_an_installation() {
         assert_eq!(probe.facts().bundle, None);
         scratch.write(&format!("installed/{name}"), "x");
     }
-    let facts = probe.facts();
-    assert_eq!(facts.bundle, Some(folder.clone()));
-    assert!(facts.folder_writable && !facts.read_only_volume);
-    assert_eq!(facts.official, UPDATES_ITSELF);
+    assert_eq!(probe.facts(), facts_of(Some(folder.clone()), Allows::Swaps));
     assert!(!folder.join(".update").exists());
     assert!(Probe::current("").folder.unwrap().is_absolute());
 }
@@ -147,8 +146,76 @@ fn trying_out_a_folder_leaves_a_waiting_update_alone() {
     let staging = scratch.0.join(".update");
     scratch.release(&staging, "0.6.1");
     let before = scratch.digests(".");
-    assert_eq!(try_out(&scratch.0), (true, true));
+    assert_eq!(try_out(&scratch.0), Allows::Swaps);
     assert_eq!(scratch.digests("."), before);
+}
+
+#[test]
+fn what_a_folder_allows_decides_what_the_user_is_told() {
+    for (allows, refusal) in [
+        (Allows::Nothing, Some(Reason::NotWritable)),
+        (Allows::NoSecondNames, Some(Reason::ReadOnlyVolume)),
+        (Allows::Swaps, None),
+    ] {
+        let facts = |official| BundleFacts {
+            official,
+            ..facts_of(Some(PathBuf::from(r"C:\Rustle")), allows)
+        };
+        let expected = refusal.map(Decision::Refused).unwrap_or(Decision::Allowed {
+            bundle: PathBuf::from(r"C:\Rustle"),
+            staging: PathBuf::from(r"C:\Rustle\.update"),
+        });
+        assert_eq!(decide(&facts(true)), expected);
+        assert!(matches!(decide(&facts(false)), Decision::Refused(_)));
+    }
+    assert_eq!(facts_of(None, Allows::Swaps).official, UPDATES_ITSELF);
+}
+
+fn rights(place: &Path, change: [&str; 2]) {
+    let changed = curl::system_tool("icacls.exe")
+        .unwrap()
+        .arg(place)
+        .args(change)
+        .status()
+        .unwrap();
+    assert!(changed.success(), "{} {change:?}", place.display());
+}
+
+#[test]
+fn a_folder_whose_files_this_user_may_not_replace_is_not_writable() {
+    let scratch = Scratch::new("rights");
+    for name in FILES {
+        scratch.write(name, "x");
+    }
+    let held = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(scratch.0.join(PROGRAM))
+        .unwrap();
+    assert_eq!(
+        try_out(&scratch.0),
+        Allows::Swaps,
+        "held by another program"
+    );
+    drop(held);
+    let cases: [&[(&str, &str)]; 3] = [
+        &[(PROGRAM, "(WA)")],
+        &[(".", "(DC)"), (HELPER, "(DE)")],
+        &[("licenses", "(DC)"), (FILES[4], "(DE,WA)")],
+    ];
+    for case in cases {
+        for (name, right) in case {
+            rights(
+                &scratch.0.join(name),
+                ["/deny", &format!("{EVERYONE}:{right}")],
+            );
+        }
+        assert_eq!(try_out(&scratch.0), Allows::Nothing, "{case:?}");
+        for (name, _) in case {
+            rights(&scratch.0.join(name), ["/remove:d", EVERYONE]);
+        }
+        assert_eq!(try_out(&scratch.0), Allows::Swaps, "{case:?} no more");
+    }
 }
 
 #[test]
