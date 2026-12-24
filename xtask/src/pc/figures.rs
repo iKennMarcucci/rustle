@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::iter;
 
 const LATE: f64 = 0.95;
 
@@ -219,6 +220,23 @@ pub fn delays(starts: &[f64], ends: &[f64]) -> Option<(f64, f64)> {
     Some(middle_and_late(&delays))
 }
 
+/// Measures the least time something can have taken when some starts share an end, as repeats that Windows joined.
+///
+/// # Arguments
+/// * `starts` - When it started, in milliseconds.
+/// * `ends` - When it ended, in the same order and not more often.
+///
+/// # Returns
+/// The middle time and the one that 95 of 100 do not pass, or `None` without an end or with too many.
+pub fn least_delays(starts: &[f64], ends: &[f64]) -> Option<(f64, f64)> {
+    let first = *ends.first()?;
+    let shared = starts.len().checked_sub(ends.len())?;
+    let earliest: Vec<f64> = iter::repeat_n(first, shared)
+        .chain(ends.iter().copied())
+        .collect();
+    delays(starts, &earliest)
+}
+
 /// Picks the middle value and the one that 95 of 100 do not pass.
 ///
 /// # Arguments
@@ -244,6 +262,19 @@ mod tests {
         assert_eq!(gap(&[90.0, 110.0, 150.0, 210.0]), 50.0);
         assert_eq!(gap(&[160.0, 170.0]), 60.0);
         assert_eq!(gap(&[120.0, 190.0]), 70.0);
+    }
+
+    #[test]
+    fn joined_repeats_took_at_least_as_long_as_the_earliest_end_they_can_have() {
+        let sent = [0.0, 30.0, 60.0, 90.0];
+        assert_eq!(delays(&sent, &[80.0, 110.0, 140.0]), None);
+        let least = least_delays(&sent, &[80.0, 110.0, 140.0]);
+        assert_eq!(least, delays(&sent, &[80.0, 80.0, 110.0, 140.0]));
+        assert_eq!(least, Some((50.0, 80.0)));
+        let ends = [10.0, 40.0, 70.0, 100.0];
+        assert_eq!(least_delays(&sent, &ends), delays(&sent, &ends));
+        assert_eq!(least_delays(&sent[..2], &ends), None);
+        assert_eq!(least_delays(&sent, &[]), None);
     }
 
     #[test]

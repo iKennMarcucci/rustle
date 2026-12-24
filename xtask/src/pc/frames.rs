@@ -9,7 +9,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_BACK, VK_CONTROL, VK_
 
 use super::awake;
 use super::desktop::{Desktop, click, point_at, wait_for};
-use super::figures::{Figure, Pause, Verdict, delays, longest_gap, next_frames, table, without};
+use super::figures::{
+    Figure, Pause, Verdict, delays, least_delays, longest_gap, next_frames, table, without,
+};
 use super::hands::scale;
 use super::keyboard::stroke;
 use super::live::{Session, label};
@@ -478,7 +480,7 @@ impl<'a> Bench<'a> {
     /// * `from` - Since when to look, on Rustle's clock.
     ///
     /// # Returns
-    /// The figure, not measured unless every key was answered.
+    /// The figure, not measured when keys are missing, unless they took too long however they were joined.
     fn keys(&self, case: &str, sent: &[f64], answer: &str, from: f64) -> Figure {
         let name = key_to_frame(case);
         let (arrived, answers) = (self.times(KEY, from), self.times(answer, from));
@@ -497,7 +499,12 @@ impl<'a> Bench<'a> {
                 "{} keys sent; arrived, answered, shown: {counts:?}",
                 sent.len()
             );
-            return Figure::unmeasured(&name, text);
+            return match least_delays(sent, &shown) {
+                Some((_, late)) if late > TWO_REFRESHES => {
+                    Figure::judged(&name, format!("{late:.1} ms at least; {text}"), false)
+                }
+                _ => Figure::unmeasured(&name, text),
+            };
         };
         Figure::judged(
             &name,
