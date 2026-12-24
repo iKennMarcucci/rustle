@@ -156,6 +156,24 @@ fn what_a_command_leaves_for_the_next_one_is_still_there() {
 }
 
 #[test]
+fn a_line_counts_as_read_before_it_runs() {
+    let pane = Start::new().open();
+    if !is_modern(&pane) {
+        println!("not run, this bash has no PS0");
+        return;
+    }
+    for text in ["(sleep 2)", "sleep 2", "( sleep 1\nsleep 1 )"] {
+        let before = pane.count();
+        pane.terminal.lock().take_markers();
+        pane.submit(text);
+        latest(&pane, MarkerKind::LineTaken);
+        assert_eq!(pane.count(), before, "{text}: {}", pane.shown());
+        pane.finish(before);
+    }
+    pane.gives("echo \"[$PS1$PS2]\"", &["[]"], 0);
+}
+
+#[test]
 fn ten_thousand_lines_and_a_last_one_without_its_end_are_kept() {
     let pane = Start::new().open();
     let blocks = pane.run(&format!("seq {ROWS}"));
@@ -216,6 +234,11 @@ fn what_a_command_writes_to_a_file_is_all_the_file_gets() {
         pane.gives("cat saved", &["a", "b"], 0);
         pane.gives("echo $(wc -c < saved)", &["4"], 0);
     }
+    pane.run("exec 2> saved");
+    pane.gives("(exit 3)", &[], 3);
+    pane.gives("echo fine", &["fine"], 0);
+    pane.run("exec 2> /dev/tty");
+    pane.gives("grep -c 7777 saved", &["0"], 1);
 }
 
 #[test]
@@ -247,6 +270,7 @@ fn no_startup_file_takes_codes_or_blocks_away() {
         "PROMPT_COMMAND=true; PROMPT_COMMAND+=(false)",
         &slow,
         &command,
+        "PS0='\\e[0m'",
         "PS1=$'\\\\[\\\\e]133;A\\\\a\\\\]two\\nlines '; PS2='... '",
         "set -o vi",
         "set -u",

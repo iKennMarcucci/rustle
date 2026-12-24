@@ -25,6 +25,7 @@ if [ -n "$__rustle_nonce" ]; then
   __rustle_folder=
   __rustle_hidden=
   __rustle_count=
+  __rustle_taken=
   __rustle_traced=
   __rustle_typed=
   __rustle_hook='__rustle_debug_trap "$_"'
@@ -34,6 +35,9 @@ if [ -n "$__rustle_nonce" ]; then
     __rustle_reset=$'\033[?1049l\033[?9l\033[?1000l\033[?1002l\033[?1003l\033[?1005l\033[?1006l\033[?1l\033[?66l\033[?25h\033[m\033[r'
     __rustle_hook="$__rustle_hook || ! :"
     __rustle_hex_limit=16384
+    if [ "$__rustle_version" -ge 404 ]; then
+      __rustle_taken=$'\033]7777;'$__rustle_nonce$';A;\007'
+    fi
     if [ -n "$__rustle_run_file" ] && { builtin : >| "$__rustle_run_file.out"; } 2>/dev/null; then
       __rustle_scratch=$__rustle_run_file.out
     fi
@@ -358,11 +362,21 @@ __rustle_ready" ;;
     __rustle_print '\0338\033[J'
   }
 
+  __rustle_tell_taken() {
+    [ -n "$__rustle_taken" ] || return 0
+    PS0=${PS0-}
+    PS0=${PS0#"$__rustle_taken"}
+    if [ -t 2 ]; then
+      PS0=$__rustle_taken$PS0
+    fi
+  }
+
   __rustle_ready() {
     local code=$? REPLY
     PS1=
     PS2=
     __rustle_typed=
+    __rustle_tell_taken
     if [ -z "$__rustle_history_known" ]; then
       __rustle_history_known=1
       __rustle_latest_history

@@ -312,7 +312,10 @@ impl BlockEngine {
             MarkerKind::PromptStart => self.prompt_started(marker.text(), term),
             MarkerKind::PromptEnd => self.prompt_seen(term),
             MarkerKind::ExitCode => self.code_seen(marker.exit_code(), term, parser),
-            MarkerKind::Metadata | MarkerKind::Refused | MarkerKind::Unread => {}
+            MarkerKind::LineTaken
+            | MarkerKind::Metadata
+            | MarkerKind::Refused
+            | MarkerKind::Unread => {}
         }
     }
 

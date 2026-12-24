@@ -8,6 +8,7 @@ pub const UNREAD_END: &[u8] = b"\x1b[23;8~";
 pub enum MarkerKind {
     Ready,
     EditorReady,
+    LineTaken,
     CommandStart,
     LateStart,
     CommandEnd,
@@ -21,9 +22,10 @@ pub enum MarkerKind {
     ExitCode,
 }
 
-const CODES: [(MarkerKind, u8); 13] = [
+const CODES: [(MarkerKind, u8); 14] = [
     (MarkerKind::Ready, b'R'),
     (MarkerKind::EditorReady, b'B'),
+    (MarkerKind::LineTaken, b'A'),
     (MarkerKind::CommandStart, b'C'),
     (MarkerKind::LateStart, b'E'),
     (MarkerKind::CommandEnd, b'D'),
