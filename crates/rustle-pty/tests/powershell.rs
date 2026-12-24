@@ -620,12 +620,18 @@ fn a_real_profile_file_keeps_its_prompt_and_keys() {
         let env = [("PSExecutionPolicyPreference", "RemoteSigned")];
         start.env = &env;
         let pane = start.open();
-        std::fs::remove_file(&path).unwrap();
         assert_eq!(
             texts(&pane.terminal.lock().blocks()[0]),
             ["from the profile"]
         );
         pane.gives("cmd /c exit 3", &[], 3);
         assert_eq!(pane.count(), 2);
+        let again = pane.run(". $PROFILE");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(again.len(), 1, "{edition:?} {}", pane.shown());
+        assert_eq!(texts(&again[0])[0], "from the profile", "{edition:?}");
+        pane.gives("cmd /c exit 4", &[], 4);
+        pane.gives("'fine'", &["fine"], 0);
+        assert_eq!(pane.count(), 5);
     });
 }
