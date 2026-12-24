@@ -1,6 +1,6 @@
 use rustle_alias::{Alias, AliasDocument, AliasShell};
 use rustle_core::config::FileIssue;
-use toml_edit::{Array, ArrayOfTables, Item, Table, Value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, RawString, Table, Value};
 
 use crate::doc::{Located, parse, parse_mut, set_value};
 
@@ -36,37 +36,81 @@ impl AliasDocument for TomlAliases {
         previous: Option<&str>,
         alias: &Alias,
     ) -> Result<String, String> {
-        let mut document = parse_mut(Some(text.unwrap_or(HEADER))).map_err(located)?;
-        let list = document
-            .entry(LIST)
-            .or_insert(Item::ArrayOfTables(ArrayOfTables::new()))
-            .as_array_of_tables_mut()
-            .ok_or(NOT_A_LIST)?;
-        let edited = previous.and_then(|name| {
-            let named = |at: &usize| list.get(*at).and_then(name_of) == Some(name);
-            (0..list.len()).rev().find(named)
-        });
-        match edited.and_then(|at| list.get_mut(at)) {
-            Some(table) => write_alias(table, alias),
-            None => {
-                let mut table = Table::new();
-                write_alias(&mut table, alias);
-                list.push(table);
+        let text = text.unwrap_or(HEADER);
+        let mut document = parse_mut(Some(text)).map_err(located)?;
+        if let Some(item) = document.get_mut(LIST) {
+            let list = item.as_array_of_tables_mut().ok_or(NOT_A_LIST)?;
+            let edited = previous.and_then(|name| {
+                let named = |at: &usize| list.get(*at).and_then(name_of) == Some(name);
+                (0..list.len()).rev().find(named)
+            });
+            if let Some(table) = edited.and_then(|at| list.get_mut(at)) {
+                write_alias(table, alias);
+                return Ok(document.to_string());
             }
         }
-        Ok(document.to_string())
+        Ok(with_new_alias(text, alias))
     }
 
     fn remove(&self, text: &str, name: &str) -> Result<String, String> {
         let mut document = parse_mut(Some(text)).map_err(located)?;
+        let mut comments = String::new();
         if let Some(list) = document
             .get_mut(LIST)
             .and_then(Item::as_array_of_tables_mut)
         {
-            list.retain(|table| name_of(table) != Some(name));
+            for mut table in std::mem::take(list) {
+                let above = format!("{comments}{}", text_of(table.decor().prefix()));
+                comments.clear();
+                if name_of(&table) != Some(name) {
+                    table.decor_mut().set_prefix(above);
+                    list.push(table);
+                } else if !above.trim().is_empty() {
+                    comments = above;
+                }
+            }
+        }
+        if !comments.is_empty() {
+            let trailing = format!("{comments}{}", text_of(Some(document.trailing())));
+            document.set_trailing(trailing);
         }
         Ok(document.to_string())
     }
+}
+
+/// Adds an alias at the end of the file.
+///
+/// # Arguments
+/// * `text` - The file's text.
+/// * `alias` - The alias.
+///
+/// # Returns
+/// The new text, with an empty line before the alias.
+fn with_new_alias(text: &str, alias: &Alias) -> String {
+    let mut table = Table::new();
+    write_alias(&mut table, alias);
+    let mut list = ArrayOfTables::new();
+    list.push(table);
+    let mut added = DocumentMut::new();
+    added.insert(LIST, Item::ArrayOfTables(list));
+    let gap = match text {
+        "" => "",
+        _ if text.ends_with("\n\n") => "",
+        _ if text.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    format!("{text}{gap}{added}")
+}
+
+/// Returns the comments and empty lines kept around a part of the file.
+///
+/// # Arguments
+/// * `around` - What the parser kept.
+///
+/// # Returns
+/// The text, empty without any.
+fn text_of(around: Option<&RawString>) -> &str {
+    around.and_then(RawString::as_str).unwrap_or_default()
 }
 
 /// Returns the name of an alias.
