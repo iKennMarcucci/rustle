@@ -1027,7 +1027,7 @@ mod tests {
         assert_eq!(
             judged(&frozen, &stopped),
             (
-                "310.0 ms, 50.0 without the machine's own pauses; the machine itself stood still once, for 290.0 ms; 1 changes in 3 looks, at most 160.0 ms apart".to_string(),
+                "310.0 ms, 20.0 without the machine's own pauses; the machine itself stood still once, for 290.0 ms; 1 changes in 3 looks, at most 160.0 ms apart".to_string(),
                 Verdict::Unmeasured
             )
         );
