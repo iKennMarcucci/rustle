@@ -10,6 +10,7 @@ use rustle_core::config_text::file_problem;
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text};
 use rustle_core::metrics::{font_size, font_weight, radius, spacing, terminal_font};
+use rustle_core::platform::Platform;
 use rustle_core::settings::{
     FONT_SIZE_MAX, FONT_SIZE_MIN, SettingIssue, SettingKey, SettingProblem,
 };
@@ -1334,7 +1335,10 @@ impl Render for Gallery {
                 .font_family(terminal_font::FAMILY)
                 .text_size(px(font_size::XS))
                 .text_color(theme.text.primary.hsla())
-                .child("rm -rf ~/Library/Caches/example");
+                .child(match cx.platform() {
+                    Platform::MacOs => "rm -rf ~/Library/Caches/example",
+                    Platform::Windows => "rm -rf ~/AppData/Local/example",
+                });
             let close = cx.listener(|this, _: &(), window, cx| this.close_modal(window, cx));
             let cancel = cx.listener(|this, _, window, cx| this.close_modal(window, cx));
             let confirm = cx.listener(|this, _, window, cx| {
