@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use rustle_core::i18n::Text;
 use rustle_windows::shells;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VK_V};
 
 use super::app::{Session, label};
 use super::desktop::{Desktop, drag, point_at, strike, wait_for, wheel, write};
@@ -186,13 +186,13 @@ fn differing(one: &[u8], other: &[u8]) -> usize {
         .count()
 }
 
-/// Selects text with the mouse and copies it.
+/// Selects text with the mouse, copies it with Ctrl+C and pastes it with Ctrl+Shift+V.
 ///
 /// # Arguments
 /// * `session` - The run.
 ///
 /// # Errors
-/// Returns an error when the clipboard holds something else.
+/// Returns an error when the clipboard or the pane gets something else.
 fn copy(session: &Session<'_>) -> XResult<()> {
     let row = "copied from a pane with the mouse ñ €";
     session.enter(&format!("clear; yes '{row}' | head -100"))?;
@@ -201,9 +201,7 @@ fn copy(session: &Session<'_>) -> XResult<()> {
     let left = area.left + (area.right - area.left) * 45 / 100;
     drag((left, middle), (area.right - 60, middle))?;
     session.picture("selected")?;
-    session.press(label(Text::AppMenu))?;
-    session.press(label(Text::MenuEdit))?;
-    session.press(label(Text::Copy))?;
+    strike(&[VK_CONTROL, VK_C])?;
     let output = Command::new("powershell.exe")
         .args([
             "-NoProfile",
@@ -216,6 +214,16 @@ fn copy(session: &Session<'_>) -> XResult<()> {
     println!("panes: copied \"{copied}\"");
     if copied.is_empty() || !row.contains(&copied) {
         return Err("the copied text is not what was selected".to_string());
+    }
+    session.enter("clear")?;
+    let proof = session.app.root().join("pasted.txt");
+    write("echo '")?;
+    strike(&[VK_CONTROL, VK_SHIFT, VK_V])?;
+    let rest = format!("' > '{}'", in_bash(session, "pasted.txt"));
+    let pasted = session.prove(&rest, &proof, REPLY)?;
+    println!("panes: pasted \"{pasted}\"");
+    if pasted != copied {
+        return Err("the pasted text is not what was copied".to_string());
     }
     Ok(())
 }

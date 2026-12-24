@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use rustle_core::dirs::{CONFIG_DIR, DATA_ROOT_VARIABLE};
 use rustle_core::i18n::{Language, Text, text};
+use rustle_core::platform::Platform;
 use rustle_core::secret::KEYCHAIN_VARIABLE;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 
@@ -163,7 +164,7 @@ impl Drop for App {
 /// # Returns
 /// The English one.
 pub fn label(key: Text) -> &'static str {
-    text(Language::En, key)
+    text(Platform::Windows, Language::En, key)
 }
 
 /// Starts a copy of Rustle on given folders.
