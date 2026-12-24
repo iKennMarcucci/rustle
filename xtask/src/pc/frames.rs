@@ -9,13 +9,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_BACK, VK_CONTROL, VK_
 
 use super::awake;
 use super::desktop::{Desktop, click, point_at, wait_for};
-use super::figures::{Figure, Verdict, delays, longest_gap, next_frames, table};
+use super::figures::{
+    Figure, Pause, Verdict, delays, longest_gap, messages, next_frames, per_repeat, table, without,
+};
 use super::hands::scale;
 use super::keyboard::stroke;
 use super::live::{Session, label};
 use super::load::{DONE, KEY, LOUD, QUIET, READY, SIZE};
 use super::measure;
 use super::meter::{Clock, Effort, colours, drawn_area, hold, set_size, tap};
+use super::pulse::Pulse;
 use super::sight::{Look, Sight};
 use crate::measure::write_step_summary;
 use crate::util::{XResult, io_context};
@@ -80,6 +83,116 @@ struct Held {
     from: f64,
     to: f64,
     sent: Vec<f64>,
+    trace: Vec<(f64, String)>,
+    pauses: Vec<Pause>,
+}
+
+impl Held {
+    /// Says what the machine did meanwhile, so that its own pauses are not taken for Rustle's.
+    ///
+    /// # Returns
+    /// How often it stood still itself and for how long at most.
+    fn machine(&self) -> String {
+        let during = |pause: &&Pause| pause.to > self.from && pause.from < self.to;
+        let lengths: Vec<f64> = (self.pauses.iter().filter(during))
+            .map(|pause| pause.to - pause.from)
+            .collect();
+        let longest = lengths.iter().copied().fold(0.0, f64::max);
+        match lengths.len() {
+            0 => "the machine itself never stood still".to_string(),
+            1 => format!("the machine itself stood still once, for {longest:.1} ms"),
+            times => {
+                format!("the machine itself stood still {times} times, for {longest:.1} ms at most")
+            }
+        }
+    }
+
+    /// Picks when something happened.
+    ///
+    /// # Arguments
+    /// * `event` - The first words of the wanted events.
+    ///
+    /// # Returns
+    /// The moments, from shortly before the key on.
+    fn times(&self, event: &str) -> Vec<f64> {
+        since(&self.trace, event, self.before)
+    }
+
+    /// Finds the message that brought each repeat.
+    ///
+    /// # Returns
+    /// The place of each repeat's message, or `None` when repeats got lost.
+    fn messages(&self) -> Option<Vec<usize>> {
+        messages(&self.sent, &self.times(KEY), &self.times("frame "))
+    }
+
+    /// Judges the longest pause, which counts even when keys are missing, as a long one makes Windows join them.
+    ///
+    /// # Arguments
+    /// * `name` - The figure's name.
+    /// * `longest` - The longest pause in milliseconds.
+    /// * `own` - The longest without the machine's own pauses.
+    /// * `counts` - What else was found.
+    ///
+    /// # Returns
+    /// The figure, not measured when only the machine's own pauses make it too long or a short one had too few keys.
+    fn judge(&self, name: &str, longest: f64, own: f64, counts: &str) -> Figure {
+        let text = format!(
+            "{longest:.1} ms, {own:.1} without the machine's own pauses; {}; {} keys, {} arrived, {counts}",
+            self.machine(),
+            self.sent.len(),
+            self.times(KEY).len()
+        );
+        let held = self.sent.len() >= FEWEST_KEYS && self.messages().is_some();
+        if longest <= LONGEST_GAP && !held {
+            return Figure::unmeasured(name, format!("keys got lost or were not sent; {text}"));
+        }
+        if longest > LONGEST_GAP && own <= LONGEST_GAP {
+            return Figure::unmeasured(name, text);
+        }
+        Figure::judged(name, text, longest <= LONGEST_GAP)
+    }
+
+    /// Looks for the longest time without a presented frame.
+    ///
+    /// # Arguments
+    /// * `place` - Where the key went.
+    ///
+    /// # Returns
+    /// The figure.
+    fn gap(&self, place: &str) -> Figure {
+        let frames = self.times("frame ");
+        let longest = longest_gap(self.from, self.to, &frames, &[]);
+        let own = longest_gap(self.from, self.to, &frames, &self.pauses);
+        let during = self.from..self.to;
+        let count = |event| {
+            let times = self.times(event);
+            times.iter().filter(|at| during.contains(at)).count()
+        };
+        let counts = format!(
+            "{} frames presented, {} drawn and not presented",
+            count("frame "),
+            count("unseen frame ")
+        );
+        self.judge(&gap_in(place), longest, own, &counts)
+    }
+
+    /// Judges the longest gap between frames and how long the keys took.
+    ///
+    /// # Arguments
+    /// * `place` - Where the key went.
+    /// * `answer` - The event after which the next frame shows a key.
+    ///
+    /// # Returns
+    /// Both figures.
+    fn figures(&self, place: &str, answer: &str) -> Vec<Figure> {
+        let case = format!("held {place}");
+        let (sent, messages) = (&self.sent, self.messages());
+        vec![
+            self.gap(place),
+            keys(&case, sent, messages, answer, &self.trace, self.before),
+        ]
+    }
 }
 
 /// Measures how each program rests, draws while a key is held, follows a resize and wakes up.
@@ -217,7 +330,7 @@ fn measure_all(
     figures.push(bench.seen_with_output()?);
     bench.session.press(label(Text::Search))?;
     let held = bench.hold()?;
-    figures.extend(bench.judge("in the search field", KEY, &held));
+    figures.extend(held.figures("in the search field", KEY));
     bench.leave_search()?;
     figures.extend(bench.resize()?);
     bench.keep_trace(title)?;
@@ -419,51 +532,12 @@ impl<'a> Bench<'a> {
             );
             Figure::unmeasured(&key_to_frame("from rest"), doubt)
         } else {
-            self.keys("from rest", &sent, KEY, from)
+            let trace = self.session.app.trace("frames.txt");
+            let messages = (0..sent.len()).collect();
+            keys("from rest", &sent, Some(messages), KEY, &trace, from)
         };
         stroke(&[VK_RETURN])?;
         Ok(figure)
-    }
-
-    /// Judges how long keys took to reach the screen.
-    ///
-    /// # Arguments
-    /// * `case` - What was going on.
-    /// * `sent` - When each key was sent.
-    /// * `answer` - The event after which the next frame shows a key.
-    /// * `from` - Since when to look, on Rustle's clock.
-    ///
-    /// # Returns
-    /// The figure, not measured unless every key was answered.
-    fn keys(&self, case: &str, sent: &[f64], answer: &str, from: f64) -> Figure {
-        let name = key_to_frame(case);
-        let (arrived, answers) = (self.times(KEY, from), self.times(answer, from));
-        let frames = self.times("frame ", from);
-        let shown = next_frames(&answers, &frames).unwrap_or_default();
-        let times = (|| {
-            Some((
-                delays(sent, &arrived)?,
-                delays(sent, &answers)?,
-                delays(sent, &shown)?,
-            ))
-        })();
-        let Some(((_, arrival), (_, effect), (middle, late))) = times else {
-            let counts = [arrived.len(), answers.len(), shown.len()];
-            let text = format!(
-                "{} keys sent; arrived, answered, shown: {counts:?}",
-                sent.len()
-            );
-            return Figure::unmeasured(&name, text);
-        };
-        Figure::judged(
-            &name,
-            format!(
-                "{late:.1} ms, median {middle:.1} (95 % arrive within {arrival:.1} and are answered within {effect:.1}); {} keys, {} frames",
-                sent.len(),
-                frames.len()
-            ),
-            late <= TWO_REFRESHES,
-        )
     }
 
     /// Holds a key for 15 s and waits until its frames are over.
@@ -477,63 +551,19 @@ impl<'a> Bench<'a> {
         let before = self.clock.now();
         thread::sleep(MOMENT);
         let from = self.clock.now();
-        let sent = hold(self.session.window, VK_A, HELD, &self.clock)?;
+        let pulse = Pulse::beside(self.clock);
+        let sent = hold(self.session.window, VK_A, HELD, &self.clock);
         let to = self.clock.now();
+        let pauses = pulse.end()?;
         thread::sleep(WARM_UP);
         Ok(Held {
             before,
             from,
             to,
-            sent,
+            sent: sent?,
+            trace: self.session.app.trace("frames.txt"),
+            pauses,
         })
-    }
-
-    /// Looks for the longest time without a presented frame while a key was held.
-    ///
-    /// # Arguments
-    /// * `place` - Where the key went.
-    /// * `answer` - The event after which the next frame shows a key.
-    /// * `held` - When it was held.
-    ///
-    /// # Returns
-    /// The gap and how long the keys took, not measured when keys are missing without a gap that explains it.
-    fn judge(&self, place: &str, answer: &str, held: &Held) -> Vec<Figure> {
-        let name = gap_in(place);
-        let gap = longest_gap(held.from, held.to, &self.times("frame ", held.before));
-        let gap = if let Some(lost) = self.lost(held).filter(|_| gap <= LONGEST_GAP) {
-            Figure::unmeasured(&name, lost)
-        } else {
-            let during = held.from..held.to;
-            let count = |event| {
-                let times = self.times(event, held.from);
-                times.iter().filter(|at| during.contains(at)).count()
-            };
-            let text = format!(
-                "{gap:.1} ms; {} keys, {} arrived, {} frames presented, {} drawn and not presented",
-                held.sent.len(),
-                self.times(KEY, held.before).len(),
-                count("frame "),
-                count("unseen frame ")
-            );
-            Figure::judged(&name, text, gap <= LONGEST_GAP)
-        };
-        vec![
-            gap,
-            self.keys(&format!("held {place}"), &held.sent, answer, held.before),
-        ]
-    }
-
-    /// Tells whether keys got lost while one was held.
-    ///
-    /// # Arguments
-    /// * `held` - When it was held.
-    ///
-    /// # Returns
-    /// How many were sent and arrived, when they are too few or not the same.
-    fn lost(&self, held: &Held) -> Option<String> {
-        let (sent, arrived) = (held.sent.len(), self.times(KEY, held.before).len());
-        (sent < FEWEST_KEYS || arrived != sent)
-            .then(|| format!("{sent} keys sent, {arrived} arrived"))
     }
 
     /// Holds a key while the program in the pane prints without rest.
@@ -547,8 +577,8 @@ impl<'a> Bench<'a> {
         let notes = self.load(LOUD, LOUD_SECONDS)?;
         thread::sleep(WARM_UP);
         let held = self.hold()?;
-        let mut figures = self.judge("with output", "title", &held);
-        let reached = self.times(KEY, held.before);
+        let mut figures = held.figures("with output", "title");
+        let reached = held.times(KEY);
         let notes = self.finished(&notes)?;
         let got = since(&notes, KEY, held.before);
         let printed: f64 = notes
@@ -586,10 +616,7 @@ impl<'a> Bench<'a> {
         let held = self.hold()?;
         let looks = sight.end()?;
         self.finished(&notes)?;
-        Ok(match self.lost(&held) {
-            Some(lost) => Figure::unmeasured(STILL, lost),
-            None => stillness(&looks, &held),
-        })
+        Ok(stillness(&looks, &held))
     }
 
     /// Finds a part of the pane that is full of text once a program has printed enough.
@@ -628,7 +655,7 @@ impl<'a> Bench<'a> {
                 .then_some(())
         });
         if announced.is_ok() {
-            return Ok(self.judge(place, KEY, &self.hold()?));
+            return Ok(self.hold()?.figures(place, KEY));
         }
         let missing = "no shell of this build has the command editor";
         Ok(vec![
@@ -831,6 +858,54 @@ impl<'a> Bench<'a> {
     }
 }
 
+/// Judges how long keys took to reach the screen.
+///
+/// # Arguments
+/// * `case` - What was going on.
+/// * `sent` - When each key was sent.
+/// * `messages` - The place of the message that brought each key, or `None` when keys got lost.
+/// * `answer` - The event after which the next frame shows a key.
+/// * `trace` - Rustle's frame trace.
+/// * `from` - Since when to look, on Rustle's clock.
+///
+/// # Returns
+/// The figure, not measured when keys or their frames are missing.
+fn keys(
+    case: &str,
+    sent: &[f64],
+    messages: Option<Vec<usize>>,
+    answer: &str,
+    trace: &[(f64, String)],
+    from: f64,
+) -> Figure {
+    let name = key_to_frame(case);
+    let (arrived, answers) = (since(trace, KEY, from), since(trace, answer, from));
+    let frames = since(trace, "frame ", from);
+    let shown = next_frames(&answers, &frames).unwrap_or_default();
+    let took = |ends: &[f64]| delays(sent, &per_repeat(ends, messages.as_ref()?)?);
+    let times = (|| Some((took(&arrived)?, took(&answers)?, took(&shown)?)))();
+    let Some(((_, arrival), (_, effect), (middle, late))) = times else {
+        let counts = [arrived.len(), answers.len(), shown.len()];
+        return Figure::unmeasured(
+            &name,
+            format!(
+                "{} keys sent; arrived, answered, shown: {counts:?}",
+                sent.len()
+            ),
+        );
+    };
+    Figure::judged(
+        &name,
+        format!(
+            "{late:.1} ms, median {middle:.1} (95 % arrive within {arrival:.1} and are answered within {effect:.1}); {} keys, {} arrived, {} frames",
+            sent.len(),
+            arrived.len(),
+            frames.len()
+        ),
+        late <= TWO_REFRESHES,
+    )
+}
+
 /// Looks for the longest time the text on the screen stood still while a key was held.
 ///
 /// # Arguments
@@ -849,25 +924,26 @@ fn stillness(looks: &[Look], held: &Held) -> Figure {
         .iter()
         .filter(|look| during.contains(&look.at))
         .collect();
-    let (mut since, mut longest, mut changes) = (held.from, 0.0_f64, 0);
+    let (mut since, mut longest, mut own, mut changes) = (held.from, 0.0_f64, 0.0_f64, 0);
     for look in &looks {
         if look.changed {
             since = look.at;
             changes += 1;
         } else {
             longest = longest.max(look.at - since);
+            own = own.max(without(since, look.at, &held.pauses));
         }
     }
     let times: Vec<f64> = looks.iter().map(|look| look.at).collect();
-    let apart = longest_gap(held.from, held.to, &times);
-    let text = format!(
-        "{longest:.1} ms; {changes} changes in {} looks, at most {apart:.1} ms apart",
+    let apart = longest_gap(held.from, held.to, &times, &[]);
+    let counts = format!(
+        "{changes} changes in {} looks, at most {apart:.1} ms apart",
         looks.len()
     );
     if longest <= LONGEST_GAP && apart > LONGEST_GAP {
-        return Figure::unmeasured(STILL, text);
+        return Figure::unmeasured(STILL, counts);
     }
-    Figure::judged(STILL, text, longest <= LONGEST_GAP)
+    held.judge(STILL, longest, own, &counts)
 }
 
 /// Names the figure of the longest gap with a key held.
@@ -913,15 +989,52 @@ fn since(events: &[(f64, String)], event: &str, from: f64) -> Vec<f64> {
 mod tests {
     use super::*;
 
+    const EVERY: f64 = 33.0;
+    const FIRST: f64 = 500.0;
+    const LAST: f64 = FIRST + 454.0 * EVERY;
+
+    /// Makes a trace in which every key arrives 3 ms after it was sent and a frame follows every 16.5 ms.
+    ///
+    /// # Arguments
+    /// * `still` - Meanwhile the window takes no key and shows no frame, so that Windows joins the repeats.
+    ///
+    /// # Returns
+    /// The hold of 15 s it belongs to.
+    fn held_with(still: Pause) -> Held {
+        let sent: Vec<f64> = (0..455).map(|key| FIRST + EVERY * f64::from(key)).collect();
+        let mut trace: Vec<(f64, String)> = Vec::new();
+        for at in &sent {
+            let events = [(3.0, KEY), (10.0, "frame"), (26.5, "frame")];
+            trace.extend(events.map(|(after, event)| (at + after, format!("{event} "))));
+        }
+        trace.retain(|(at, _)| !(still.from..still.to).contains(at));
+        if still.to > still.from {
+            trace.push((still.to, KEY.to_string()));
+        }
+        trace.sort_by(|one, other| one.0.total_cmp(&other.0));
+        Held {
+            before: 0.0,
+            from: FIRST,
+            to: LAST + EVERY,
+            sent,
+            trace,
+            pauses: Vec::new(),
+        }
+    }
+
     #[test]
     fn a_screen_that_stands_still_while_a_key_is_held_is_a_miss() {
-        let held = Held {
+        let sent: Vec<f64> = (0..400).map(|key| 500.0 + f64::from(key)).collect();
+        let arrived = |at: &f64| (at + 0.5, KEY.to_string());
+        let steady = Held {
             before: 0.0,
             from: 500.0,
             to: 900.0,
-            sent: Vec::new(),
+            trace: sent.iter().map(arrived).collect(),
+            sent,
+            pauses: Vec::new(),
         };
-        let judged = |looks: &[(f64, bool)]| {
+        let judged = |looks: &[(f64, bool)], held: &Held| {
             let looks: Vec<Look> = looks
                 .iter()
                 .map(|(at, changed)| Look {
@@ -929,7 +1042,7 @@ mod tests {
                     changed: *changed,
                 })
                 .collect();
-            let figure = stillness(&looks, &held);
+            let figure = stillness(&looks, held);
             (figure.found, figure.verdict)
         };
         let moving = [
@@ -942,22 +1055,87 @@ mod tests {
             (860.0, true),
         ];
         assert_eq!(
-            judged(&moving),
+            judged(&moving, &steady),
             (
-                "90.0 ms; 4 changes in 6 looks, at most 90.0 ms apart".to_string(),
+                "90.0 ms, 90.0 without the machine's own pauses; the machine itself never stood still; 400 keys, 400 arrived, 4 changes in 6 looks, at most 90.0 ms apart".to_string(),
                 Verdict::Met
             )
         );
         let frozen = [(400.0, true), (550.0, true), (700.0, false), (860.0, false)];
         assert_eq!(
-            judged(&frozen),
+            judged(&frozen, &steady),
             (
-                "310.0 ms; 1 changes in 3 looks, at most 160.0 ms apart".to_string(),
+                "310.0 ms, 310.0 without the machine's own pauses; the machine itself never stood still; 400 keys, 400 arrived, 1 changes in 3 looks, at most 160.0 ms apart".to_string(),
                 Verdict::Missed
             )
         );
-        assert_eq!(judged(&[(400.0, false)]).1, Verdict::Unmeasured);
+        assert_eq!(judged(&[(400.0, false)], &steady).1, Verdict::Unmeasured);
         let blind = [(400.0, true), (550.0, true), (860.0, true)];
-        assert_eq!(judged(&blind).1, Verdict::Unmeasured);
+        assert_eq!(judged(&blind, &steady).1, Verdict::Unmeasured);
+        let mut joined = Held {
+            sent: steady.sent.clone(),
+            trace: steady.trace.clone(),
+            pauses: Vec::new(),
+            ..steady
+        };
+        joined.trace.retain(|(at, _)| !(560.0..850.0).contains(at));
+        assert_eq!(
+            judged(&frozen, &joined),
+            (
+                "310.0 ms, 310.0 without the machine's own pauses; the machine itself never stood still; 400 keys, 110 arrived, 1 changes in 3 looks, at most 160.0 ms apart".to_string(),
+                Verdict::Missed
+            )
+        );
+        assert_eq!(judged(&moving, &joined).1, Verdict::Unmeasured);
+        let stopped = Held {
+            pauses: vec![Pause {
+                from: 560.0,
+                to: 850.0,
+            }],
+            ..steady
+        };
+        assert_eq!(
+            judged(&frozen, &stopped),
+            (
+                "310.0 ms, 20.0 without the machine's own pauses; the machine itself stood still once, for 290.0 ms; 400 keys, 400 arrived, 1 changes in 3 looks, at most 160.0 ms apart".to_string(),
+                Verdict::Unmeasured
+            )
+        );
+    }
+
+    #[test]
+    fn repeats_that_windows_joined_leave_the_figures_of_a_held_key_measured() {
+        let verdicts = |held: &Held| -> Vec<Verdict> {
+            let figures = held.figures("somewhere", KEY);
+            figures.iter().map(|figure| figure.verdict).collect()
+        };
+        let whole = held_with(Pause { from: 0.0, to: 0.0 });
+        assert_eq!(verdicts(&whole), [Verdict::Met, Verdict::Met]);
+        let short = held_with(Pause {
+            from: 5_800.0,
+            to: 5_888.0,
+        });
+        assert_eq!((short.times(KEY).len(), short.sent.len()), (453, 455));
+        assert_eq!(verdicts(&short), [Verdict::Met, Verdict::Met]);
+        let long = held_with(Pause {
+            from: 5_800.0,
+            to: 6_898.0,
+        });
+        assert_eq!(long.times(KEY).len(), 423);
+        assert_eq!(verdicts(&long), [Verdict::Missed, Verdict::Missed]);
+    }
+
+    #[test]
+    fn a_key_that_gets_lost_while_the_window_draws_leaves_both_figures_not_measured() {
+        let mut held = held_with(Pause { from: 0.0, to: 0.0 });
+        let lost = held
+            .trace
+            .iter()
+            .rposition(|(_, event)| event.starts_with(KEY));
+        held.trace.remove(lost.unwrap() - 300);
+        assert_eq!(held.times(KEY).len(), 454);
+        for figure in held.figures("somewhere", KEY) {
+            assert_eq!(figure.verdict, Verdict::Unmeasured, "{}", figure.found);
+        }
     }
 }

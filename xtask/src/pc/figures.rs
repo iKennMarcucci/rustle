@@ -1,5 +1,8 @@
 use std::fmt::Write;
+use std::iter;
+use std::time::Duration;
 
+pub const REPEAT: Duration = Duration::from_millis(33);
 const LATE: f64 = 0.95;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -16,6 +19,12 @@ pub struct Figure {
     pub name: String,
     pub found: String,
     pub verdict: Verdict,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pause {
+    pub from: f64,
+    pub to: f64,
 }
 
 impl Figure {
@@ -126,22 +135,56 @@ pub fn table(runs: &[(String, Vec<Figure>)]) -> String {
     text
 }
 
+/// Joins the pauses that overlap.
+///
+/// # Arguments
+/// * `pauses` - The pauses, in any order.
+///
+/// # Returns
+/// Pauses apart from each other, in order.
+pub fn merged(mut pauses: Vec<Pause>) -> Vec<Pause> {
+    pauses.sort_by(|one, other| one.from.total_cmp(&other.from));
+    let mut joined: Vec<Pause> = Vec::new();
+    for pause in pauses {
+        match joined.last_mut() {
+            Some(last) if pause.from <= last.to => last.to = last.to.max(pause.to),
+            _ => joined.push(pause),
+        }
+    }
+    joined
+}
+
+/// Measures the time between two moments without the pauses in it.
+///
+/// # Arguments
+/// * `from` - The first moment, in milliseconds.
+/// * `to` - The second.
+/// * `pauses` - The pauses, apart from each other.
+///
+/// # Returns
+/// The milliseconds left.
+pub fn without(from: f64, to: f64, pauses: &[Pause]) -> f64 {
+    let within = |pause: &Pause| (pause.to.min(to) - pause.from.max(from)).max(0.0);
+    to - from - pauses.iter().map(within).sum::<f64>()
+}
+
 /// Finds the longest time without a frame.
 ///
 /// # Arguments
 /// * `from` - When the watch began, in milliseconds.
 /// * `to` - When it ended.
 /// * `frames` - When each frame was presented, in order.
+/// * `pauses` - Times that do not count.
 ///
 /// # Returns
 /// The gap in milliseconds, counting the ones at both ends.
-pub fn longest_gap(from: f64, to: f64, frames: &[f64]) -> f64 {
+pub fn longest_gap(from: f64, to: f64, frames: &[f64], pauses: &[Pause]) -> f64 {
     let within = frames.iter().copied().filter(|at| (from..to).contains(at));
     let ends: Vec<f64> = within.chain([to]).collect();
     let starts = [from].into_iter().chain(ends.iter().copied());
     ends.iter()
         .zip(starts)
-        .map(|(end, start)| end - start)
+        .map(|(end, start)| without(start, *end, pauses))
         .fold(0.0, f64::max)
 }
 
@@ -179,6 +222,58 @@ pub fn delays(starts: &[f64], ends: &[f64]) -> Option<(f64, f64)> {
     Some(middle_and_late(&delays))
 }
 
+/// Finds the message that brought each repeat of a held key, as Windows joins the repeats a window leaves waiting.
+///
+/// # Arguments
+/// * `sent` - When each repeat was sent, in milliseconds.
+/// * `arrived` - When each message arrived, in order.
+/// * `frames` - When each frame was presented, in order.
+///
+/// # Returns
+/// The place of the latest message each can have come with, or `None` when no standstill explains the missing ones.
+pub fn messages(sent: &[f64], arrived: &[f64], frames: &[f64]) -> Option<Vec<usize>> {
+    let starts = sent.first().into_iter().chain(arrived);
+    let joinable: Vec<usize> = starts
+        .zip(arrived)
+        .map(|(from, to)| {
+            let waited = sent.iter().filter(|at| (from..=to).contains(at)).count();
+            let still = longest_gap(*from, *to, frames, &[]) / (REPEAT.as_secs_f64() * 1000.0);
+            waited.saturating_sub(1).min(still as usize)
+        })
+        .collect();
+    let mut missing = sent.len().checked_sub(arrived.len())?;
+    let mut later: usize = joinable.iter().sum();
+    if missing > later {
+        return None;
+    }
+    let mut messages = Vec::new();
+    for (message, joinable) in joinable.iter().enumerate() {
+        later -= joinable;
+        let joined = missing.saturating_sub(later);
+        missing -= joined;
+        messages.extend(iter::repeat_n(message, joined + 1));
+    }
+    let mut pairs = sent.iter().zip(per_repeat(arrived, &messages)?);
+    pairs
+        .all(|(sent, arrived)| *sent <= arrived)
+        .then_some(messages)
+}
+
+/// Gives each repeat of a held key what its message has.
+///
+/// # Arguments
+/// * `values` - What each message has, in order.
+/// * `messages` - The place of each repeat's message.
+///
+/// # Returns
+/// The value of each repeat, or `None` unless every message has one.
+pub fn per_repeat(values: &[f64], messages: &[usize]) -> Option<Vec<f64>> {
+    let count = messages.last().map_or(0, |last| last + 1);
+    let of = |message: &usize| values.get(*message).copied();
+    let found = messages.iter().map(of).collect();
+    if values.len() == count { found } else { None }
+}
+
 /// Picks the middle value and the one that 95 of 100 do not pass.
 ///
 /// # Arguments
@@ -199,13 +294,70 @@ mod tests {
 
     #[test]
     fn a_gap_counts_at_both_ends_and_a_window_without_frames_is_one_gap() {
-        assert_eq!(longest_gap(100.0, 200.0, &[]), 100.0);
+        let gap = |frames: &[f64]| longest_gap(100.0, 200.0, frames, &[]);
+        assert_eq!(gap(&[]), 100.0);
+        assert_eq!(gap(&[90.0, 110.0, 150.0, 210.0]), 50.0);
+        assert_eq!(gap(&[160.0, 170.0]), 60.0);
+        assert_eq!(gap(&[120.0, 190.0]), 70.0);
+    }
+
+    #[test]
+    fn repeats_that_waited_while_the_window_stood_still_came_with_one_message() {
+        let sent = [0.0, 33.0, 66.0, 99.0, 132.0, 165.0];
+        let every = [2.0, 35.0, 68.0, 101.0, 134.0, 167.0];
+        assert_eq!(messages(&sent, &every, &[]), Some(vec![0, 1, 2, 3, 4, 5]));
+        let joined = [2.0, 101.0, 134.0, 167.0];
+        let brought = messages(&sent, &joined, &[20.0, 100.0, 120.0]).unwrap();
+        assert_eq!(brought, [0, 1, 1, 1, 2, 3]);
         assert_eq!(
-            longest_gap(100.0, 200.0, &[90.0, 110.0, 150.0, 210.0]),
-            50.0
+            per_repeat(&joined, &brought),
+            Some(vec![2.0, 101.0, 101.0, 101.0, 134.0, 167.0])
         );
-        assert_eq!(longest_gap(100.0, 200.0, &[160.0, 170.0]), 60.0);
-        assert_eq!(longest_gap(100.0, 200.0, &[120.0, 190.0]), 70.0);
+        assert_eq!(per_repeat(&joined[..3], &brought), None);
+        assert_eq!(per_repeat(&every, &brought), None);
+        assert_eq!(messages(&[], &[], &[]), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_repeat_takes_the_latest_message_it_can_have_come_with() {
+        let sent = [0.0, 33.0, 66.0, 99.0, 132.0, 165.0, 198.0];
+        let arrived = [2.0, 70.0, 71.0, 134.0, 167.0, 200.0];
+        assert_eq!(
+            messages(&sent, &arrived, &[]),
+            Some(vec![0, 1, 2, 3, 3, 4, 5])
+        );
+    }
+
+    #[test]
+    fn a_missing_repeat_that_no_standstill_explains_got_lost() {
+        let sent = [0.0, 33.0, 66.0, 99.0, 132.0];
+        let frames = [10.0, 27.0, 43.0, 60.0, 77.0, 93.0, 110.0, 127.0];
+        let without = |lost: usize| -> Vec<f64> {
+            let kept = sent.iter().enumerate().filter(|(place, _)| *place != lost);
+            kept.map(|(_, at)| at + 2.0).collect()
+        };
+        assert_eq!(messages(&sent, &without(2), &frames), None);
+        assert_eq!(messages(&sent, &without(4), &[]), None);
+        assert_eq!(messages(&sent, &[2.0, 90.0, 91.0, 101.0], &[]), None);
+        assert_eq!(messages(&sent, &[], &[]), None);
+        assert_eq!(messages(&sent[..1], &[1.0, 2.0], &[]), None);
+    }
+
+    #[test]
+    fn a_gap_does_not_count_the_time_the_machine_itself_stood_still() {
+        let pause = |from, to| Pause { from, to };
+        let pauses = merged(vec![
+            pause(400.0, 520.0),
+            pause(150.0, 170.0),
+            pause(500.0, 530.0),
+        ]);
+        assert_eq!(pauses, [pause(150.0, 170.0), pause(400.0, 530.0)]);
+        let frames = [140.0, 380.0, 540.0];
+        assert_eq!(longest_gap(100.0, 600.0, &frames, &[]), 240.0);
+        assert_eq!(longest_gap(100.0, 600.0, &frames, &pauses), 220.0);
+        assert_eq!(without(380.0, 540.0, &pauses), 30.0);
+        assert_eq!(without(160.0, 165.0, &pauses), 0.0);
+        assert_eq!(without(200.0, 300.0, &pauses), 100.0);
     }
 
     #[test]

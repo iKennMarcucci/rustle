@@ -16,17 +16,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::desktop::{Shown, capture, failed, send};
+use super::figures::REPEAT;
 use super::front::NOT_IN_FRONT;
 use super::hands::is_in_front;
 use super::live::App;
 use super::processes::{Process, created, cycles};
 use crate::util::XResult;
 
-const REPEAT: Duration = Duration::from_millis(33);
 const MINUTE: f64 = 60.0;
 
 #[derive(Clone, Copy)]
-pub struct Clock(SystemTime);
+pub struct Clock(pub(super) SystemTime);
 
 pub struct Effort {
     at: Instant,

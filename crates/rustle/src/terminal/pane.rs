@@ -3532,7 +3532,7 @@ mod tests {
 
     #[test]
     fn every_applied_size_reaches_the_grid_and_the_frame_trace() {
-        if std::env::var_os(trace::FRAMES_VARIABLE).is_some() {
+        if let Some(path) = std::env::var_os(trace::FRAMES_VARIABLE) {
             let palette = palette(&Theme::builtin(Appearance::Dark));
             let terminal = SharedTerminal::new(Terminal::new(INITIAL_GRID, palette, 0));
             let mut resize = ResizeState::default();
@@ -3545,6 +3545,7 @@ mod tests {
                 assert_eq!(terminal.lock().size(), size);
                 assert_eq!(resize.applied, Some(size));
             }
+            trace::tests::written(Path::new(&path), 2);
             return;
         }
         let path = std::env::temp_dir().join(format!("rustle-resizes-{}", std::process::id()));
