@@ -26,17 +26,20 @@ jobs:
       - run: |
           cat > measure.ps1 <<'END'
           $clock = [Diagnostics.Stopwatch]::StartNew()
-          $times = New-Object System.Collections.ArrayList
+          $times = [System.Collections.ArrayList]::new()
           function Tick($name) { [void]$times.Add("$name $([int]$clock.Elapsed.TotalMilliseconds)"); $clock.Restart() }
           Import-Module PSReadLine; Tick 'readline'
           $env:RUSTLE_NONCE = 'x'; $env:RUSTLE_RUN = 'y'
           $text = [IO.File]::ReadAllText("$PWD\crates\rustle-shell\scripts\rustle.ps1"); Tick 'read'
+          if ($env:TICKS) {
+            $at = 0
+            $text = [regex]::Replace($text, '(?m)^  (function|\$env|if|__Rustle)', { param($m) $script:at++; "  Tick 'L$($script:at)'`n" + $m.Value })
+          }
           $block = [scriptblock]::Create($text); Tick 'parse'
           . $block; Tick 'load'
           __Rustle-Place; Tick 'place'
           __Rustle-Names; Tick 'names'
           __Rustle-Names; Tick 'names-again'
-          __Rustle-Names; Tick 'names-third'
           __Rustle-WrapRead; Tick 'wrap'
           $null = & $__Rustle.Prompts[0] 6>$null; Tick 'original'
           __Rustle-Ready; Tick 'ready'
@@ -44,14 +47,16 @@ jobs:
           $null = prompt; Tick 'prompt-again'
           __Rustle-WrapPrompt; Tick 'wrapprompt'
           __Rustle-Bind; Tick 'bind'
-          Add-Content times.txt "$($PSVersionTable.PSVersion) $($times -join ', ')"
+          "$env:RUSTLE_NONCE$env:RUSTLE_RUN$($Error | Out-String)" >> errors.txt
+          [IO.File]::AppendAllText("$PWD\times.txt", "$($PSVersionTable.PSVersion) $($times -join ', ')`n")
           END
-          for round in 1 2 3 4 5; do
-            powershell.exe -NoProfile -File measure.ps1 > /dev/null
-            pwsh.exe -NoProfile -File measure.ps1 > /dev/null
+          for ticks in "" "" "" 1 1; do
+            TICKS=$ticks powershell.exe -NoProfile -File measure.ps1 > /dev/null
+            TICKS=$ticks pwsh.exe -NoProfile -File measure.ps1 > /dev/null
           done
-          cat times.txt
+          cat times.txt; echo errors; cat errors.txt
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo xtask fetch-conpty
-      - run: cargo test --locked -p rustle-pty --test conpty clearing -- --nocapture
+      - run: cargo test --locked -p rustle-pty --test powershell the_integration -- --nocapture
+      - run: cargo test --locked -p rustle-pty --test powershell
