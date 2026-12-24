@@ -15,7 +15,7 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  windows:
+  tests:
     name: Lines typed across the prompt
     runs-on: windows-2025
     timeout-minutes: 60
@@ -33,3 +33,42 @@ jobs:
           shared-key: typed-ahead
       - run: cargo xtask fetch-conpty
       - run: cargo test --locked -p rustle --bin rustle ahead -- --nocapture
+      - run: cargo test --locked -p rustle-pty --no-fail-fast -- --nocapture
+        if: ${{ !cancelled() }}
+
+  blocks:
+    name: The blocks suite, five times
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [pwsh, powershell]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTLE_BUILD_VERSION: 0.6.0-dev.1
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: typed-ahead-release
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+      - run: cargo xtask package-windows
+      - run: |
+          for turn in 1 2 3 4 5; do
+            echo "== turn $turn"
+            cargo xtask pc blocks dist/rustle-windows/rustle.exe "target/live/$turn" ${{ matrix.shell }} || failed="$failed $turn"
+          done
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: typed-ahead-${{ matrix.shell }}
+          path: target/live
+          retention-days: 3
