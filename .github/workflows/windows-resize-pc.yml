@@ -25,10 +25,10 @@ jobs:
           persist-credentials: false
       - name: Run the command for the PC as it is, in Windows PowerShell
         run: |
-          $command = Get-Content -Raw builds/b2956c9/late.ps1
+          $command = Get-Content -Raw builds/941c0f6/late.ps1
           $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
           $time = Measure-Command { powershell -NoProfile -EncodedCommand $encoded | Out-Default }
           "It took $([int]$time.TotalSeconds) s"
           Get-Process rustle-check, OpenConsole, bash -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, StartTime
           if ($time.TotalSeconds -gt 600) { throw 'more than ten minutes' }
-          Get-ChildItem C:\rustle-pruebas\b2956c9-late\check-*.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 3 }
+          Get-ChildItem C:\rustle-pruebas\941c0f6-late\check-*.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 3 }
