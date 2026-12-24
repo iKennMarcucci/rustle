@@ -36,31 +36,6 @@ jobs:
       - shell: python
         run: |
           import re, subprocess
-          forms = {
-              "nothing": "$null",
-              "int key": "[int]$k.Key -eq 122",
-              "name key": "$k.Key -eq 'F11'",
-              "enum key": "$k.Key -eq [ConsoleKey]::F11",
-              "equals": "$k.Equals($f)",
-              "modifiers": "[int]$k.Modifiers -eq 7",
-              "both ints": "[int]$k.Key -eq 122 -and [int]$k.Modifiers -eq 7",
-              "sleep 0": "[Threading.Thread]::Sleep(0)",
-              "watch": "$w = [Diagnostics.Stopwatch]::StartNew(); $w.ElapsedMilliseconds -gt 1000",
-              "ticks": "$w = [Environment]::TickCount; [Environment]::TickCount - $w -gt 1000",
-              "builder": "$t = [Text.StringBuilder]::new(); $t.ToString()",
-              "string": "$t = ''; $t",
-              "available": "[Console]::KeyAvailable",
-          }
-          setup = "$k = New-Object ConsoleKeyInfo ([char]0), 'F11', $true, $true, $true; $f = New-Object ConsoleKeyInfo ([char]0), 'F11', $true, $true, $true; $s = New-Object Diagnostics.Stopwatch; $s.Start(); $s.Stop(); $s.Reset(); function t { $s.Start(); $null = %s; $s.Stop() }; t; $s.Elapsed.TotalMilliseconds"
-          setup = setup.replace("$null = %s", "%s | Out-Null") if False else setup
-          for shell in ["pwsh", "powershell"]:
-              for name, form in forms.items():
-                  times = []
-                  for _ in range(7):
-                      script = setup.replace("$null = %s", "$null = . { " + form + " }")
-                      out = subprocess.run([shell, "-NoLogo", "-NoProfile", "-Command", script], capture_output=True, text=True)
-                      times.append(float((out.stdout.strip().splitlines() or ["nan"])[-1].replace(",", ".")) if out.stdout.strip() else float("nan"))
-                  print(f"FORM {shell:10} {name:10} {sorted(times)[3]:6.2f} ms", flush=True)
           path = "crates/rustle-shell/scripts/rustle.ps1"
           new = open(path, encoding="utf-8", newline="").read()
           old = subprocess.run(["git", "show", "afa33e58f8613ad6f7a21f4be3817d1494360f3d:" + path], capture_output=True).stdout.decode("utf-8")
@@ -68,26 +43,34 @@ jobs:
           end = new.index("  function Global:__Rustle-Ready {")
           def unread(body):
               return new[:start] + "  function Global:__Rustle-Unread {\n" + body + "  }\n\n" + new[end:]
-          silent = unread("    ''\n")
-          only_ask = unread("    __Rustle-Send (__Rustle-Mark 'U' '')\n    ''\n")
-          block = unread("    __Rustle-Send (__Rustle-Mark 'U' '')\n    $null = [Console]::ReadKey($true)\n    ''\n")
-          plain = unread("""    __Rustle-Send (__Rustle-Mark 'U' '')
+          cheap = unread("""    __Rustle-Send (__Rustle-Mark 'U' '')
+              $end = [ConsoleKeyInfo]::new([char]0, 'F11', $true, $true, $true)
               $text = ''
-              for ($left = 1000; $left; $left--) {
+              $asked = [Diagnostics.Stopwatch]::StartNew()
+              while ($true) {
                 if ([Console]::KeyAvailable) {
                   $key = [Console]::ReadKey($true)
-                  if ([int]$key.Modifiers -eq 7 -and [int]$key.Key -eq 122) { break }
+                  if ($key.Equals($end)) { return $text }
                   $text += __Rustle-Typed $key
-                  $left = 1000
+                  $asked.Restart()
+                } elseif ($asked.ElapsedMilliseconds -gt 1000) {
+                  return $text
                 } else {
-                  [Threading.Thread]::Sleep(1)
+                  [Threading.Thread]::Sleep(0)
                 }
               }
-              $text
           """)
-          variants = [("old", old), ("silent", silent), ("only_ask", only_ask), ("block", block), ("plain", plain), ("new", new)]
+          first = cheap.index("    Moves   = @{")
+          last = cheap.index("    Submit  = {")
+          lazy = cheap[:first] + cheap[last:]
+          lazy = lazy.replace("""    $move = $Global:__Rustle.Moves["$($Key.Key)"]""", """    $move = @{
+                UpArrow = '1;{0}A'; DownArrow = '1;{0}B'; RightArrow = '1;{0}C'; LeftArrow = '1;{0}D'
+                Home = '1;{0}H'; End = '1;{0}F'; Delete = '3;{0}~'
+              }["$($Key.Key)"]""")
+          assert "Moves" not in lazy
+          variants = [("old", old), ("new", new), ("cheap", cheap), ("lazy", lazy)]
           added = {}
-          for turn in range(4):
+          for turn in range(7):
               for name, text in variants:
                   open(path, "w", encoding="utf-8", newline="").write(text)
                   run = subprocess.run(["cargo", "test", "--locked", "-p", "rustle-pty", "--test", "powershell_start", "--", "--nocapture"], capture_output=True)
