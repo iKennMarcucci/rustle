@@ -33,6 +33,7 @@ pub struct Start<'a> {
     pub env: &'a [(&'a str, &'a str)],
     pub folder: PathBuf,
     pub scripts: Option<PathBuf>,
+    pub aliases: Option<PathBuf>,
     pub profile: bool,
     pub own_history: bool,
     pub integrated: bool,
@@ -69,6 +70,7 @@ impl<'a> Start<'a> {
             env: &[],
             folder: std::env::temp_dir(),
             scripts: None,
+            aliases: None,
             profile: false,
             own_history: true,
             integrated: true,
@@ -123,7 +125,7 @@ impl<'a> Start<'a> {
                 integration_dir: self.scripts.as_deref().unwrap_or(&scratch),
                 nonce: NONCE,
                 inherited_zdotdir: None,
-                aliases: None,
+                aliases: self.aliases.as_deref(),
                 run_file: Some(&run_file),
             });
             args = launch.args;
