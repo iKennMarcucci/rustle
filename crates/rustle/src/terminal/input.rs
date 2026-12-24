@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use gpui::{App, Bounds, Entity, InputHandler, Pixels, Point, UTF16Selection, Window, point};
 
-use super::pane::TerminalPane;
+use super::pane::{Relay, TerminalPane};
 
 pub struct TerminalInputHandler {
     pane: Entity<TerminalPane>,

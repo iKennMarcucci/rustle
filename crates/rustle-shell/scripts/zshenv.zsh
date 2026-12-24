@@ -152,7 +152,18 @@ if [[ -o interactive && -n $__rustle_nonce ]]; then
     done
   }
 
+  __rustle_unread() {
+    emulate -L zsh
+    setopt no_multibyte
+    local key end=$'\e[23;8~'
+    REPLY=
+    __rustle_mark U ''
+    while [[ $REPLY != *$end ]] && builtin read -t 1 -k key; do REPLY+=$key; done
+    REPLY=${REPLY%$end}
+  }
+
   __rustle_line_init() {
+    local REPLY=
     __rustle_start
     __rustle_hooks
     if [[ -n $PS1$RPS1 ]]; then
@@ -160,7 +171,8 @@ if [[ -o interactive && -n $__rustle_nonce ]]; then
       zle .reset-prompt
       zle -R
     fi
-    __rustle_mark B ''
+    (( __rustle_running )) || __rustle_unread
+    __rustle_mark B "$REPLY"
   }
 
   builtin autoload -Uz add-zsh-hook

@@ -40,6 +40,7 @@ const SIZES: [[i32; 4]; 6] = [
 const INTERRUPTED: i32 = -1_073_741_510;
 const LEARNED: &str = "Get-OnlyInTheCache";
 const LEARNED_TYPED: &str = "Get-OnlyInTheC";
+const ACROSS: &str = "'typed across the prompt'\r";
 const VIM: &str = r"..\..\usr\bin\vim.exe";
 
 struct Step {
@@ -167,6 +168,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     resize(&session, &mut steps)?;
     prompts(&session, &mut steps)?;
     environment(&session, &mut steps)?;
+    across(&session, &mut steps)?;
     clear(&session, &mut steps)?;
     speed(&session)?;
     let names = names_file(&session, shell)?;
@@ -439,6 +441,49 @@ fn environment(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
             ("$null -ne $env:VIRTUAL_ENV", 0, &["False"]),
         ],
     )
+}
+
+/// Types a line while the prompt comes: before it, at places inside it, right before Enter and right after it.
+///
+/// # Arguments
+/// * `session` - The run.
+/// * `steps` - The commands typed so far.
+///
+/// # Errors
+/// Returns an error when a command does not end.
+fn across(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
+    let gate = session.app.root().join("gate");
+    let wait = format!(
+        "while (-not (Test-Path '{}')) {{ Start-Sleep -Milliseconds 5 }}",
+        gate.display()
+    );
+    let line = ACROSS.trim_end();
+    let enter = |text: &str| -> XResult<()> {
+        write(text.trim_end())?;
+        if text.ends_with('\r') {
+            stroke(&[VK_RETURN])?;
+        }
+        Ok(())
+    };
+    for place in [0, 1, line.len() / 2, line.len(), ACROSS.len()] {
+        for settled in [false, true] {
+            let before = prompt_count(session);
+            enter(&format!("{wait}\r"))?;
+            thread::sleep(PAUSE);
+            let (early, late) = ACROSS.split_at(place);
+            enter(early)?;
+            fs::write(&gate, "").map_err(io_context("end the wait"))?;
+            if settled {
+                prompt_after(session, before, "the prompt inside a line")?;
+            }
+            enter(late)?;
+            prompt_after(session, before + 1, "a line typed across the prompt")?;
+            fs::remove_file(&gate).map_err(io_context("remove the gate"))?;
+            steps.push(Step::new(&wait, Some(0), &[]));
+            steps.push(Step::new(line, Some(0), &["typed across the prompt"]));
+        }
+    }
+    session.picture("12-across").map(|_| ())
 }
 
 /// Clears the screen, alone and in the middle of a command, which keeps what it prints afterwards.

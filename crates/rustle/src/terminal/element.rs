@@ -17,7 +17,7 @@ use super::blocks::{Chrome, ChromeKind};
 use super::glyphs::{self, Piece};
 use super::input::TerminalInputHandler;
 use super::metrics::{CellMetrics, Face, PaneLayout};
-use super::pane::TerminalPane;
+use super::pane::{Relay, TerminalPane};
 
 const BEAM_WIDTH: f32 = 2.0;
 const UNDERLINE_CURSOR_HEIGHT: f32 = 2.0;

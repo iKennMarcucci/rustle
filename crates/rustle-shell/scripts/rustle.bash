@@ -192,6 +192,23 @@ __rustle_ready" ;;
     return $code
   }
 
+  __rustle_unread() {
+    local part end=$'\033[23;8'
+    REPLY=
+    builtin printf '\0337'
+    __rustle_mark U ''
+    while IFS= builtin read -r -s -d '~' -t 5 part; do
+      case $part in
+        *"$end")
+          REPLY=$REPLY${part%"$end"}
+          break
+          ;;
+      esac
+      REPLY=$REPLY$part~
+    done
+    builtin printf '\0338\033[J'
+  }
+
   __rustle_ready() {
     local code=$? REPLY
     PS1=
@@ -201,8 +218,9 @@ __rustle_ready" ;;
       __rustle_latest_history
       __rustle_history_number=$REPLY
     fi
+    __rustle_unread
     __rustle_at_prompt=1
-    __rustle_mark B ''
+    __rustle_mark B "$REPLY"
     return $code
   }
 

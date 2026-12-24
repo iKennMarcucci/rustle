@@ -1,3 +1,4 @@
+mod ahead;
 mod blocks;
 mod command;
 mod completion;

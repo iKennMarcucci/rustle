@@ -13,8 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pane::{Edition, LIMIT, Pane, Start, describe, quoted, texts};
+use rustle_core::shell::MarkerKind;
 use rustle_shell::{ShellMetadata, list_commands};
-use rustle_term::{Block, BlockKind, Phase};
+use rustle_term::{Block, BlockKind, Phase, Terminal};
 
 const VI: &str = "Set-PSReadLineOption -EditMode Vi";
 const NO_READLINE: &str = "Remove-Module PSReadLine";
@@ -224,12 +225,18 @@ fn ctrl_c_ends_a_cmdlet_and_a_program() {
 fn text_typed_while_a_command_runs_is_not_output() {
     both(|edition| {
         let pane = Start::new(edition).open();
+        let empty = pane.screen();
         pane.submit("Start-Sleep 2");
         pane.running();
-        pane.press(b"typed ahead");
-        pane.wait("the text at the prompt", |terminal| {
-            terminal.editing() && terminal.row_text(0) == "typed ahead"
-        });
+        pane.terminal.lock().take_markers();
+        pane.press("typed ñ ahead".as_bytes());
+        pane.wait("the prompt", Terminal::editing);
+        let markers = pane.terminal.lock().take_markers();
+        let ready = markers
+            .iter()
+            .find(|marker| marker.kind == MarkerKind::EditorReady);
+        assert_eq!(ready.unwrap().text(), "typed ñ ahead");
+        assert_eq!(pane.screen(), empty);
         pane.gives("'next'", &["next"], 0);
     });
 }
