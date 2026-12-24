@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -23,6 +24,7 @@ use crate::util::{XResult, io_context, run};
 const REPLY: Duration = Duration::from_secs(10);
 const FIRST_RUN: Duration = Duration::from_secs(45);
 const MAC: &str = "aliases.sh";
+const POWERSHELL_FILE: &str = r"state\aliases\aliases.ps1";
 const MAC_TEXT: &str = "# Rustle aliases.\n\n# Short status\nalias gs='git status'\nexport KEEP=\"ñ\"\nalias ll='ls -la'\n";
 const POLICY_VARIABLE: &str = "PSExecutionPolicyPreference";
 const LEFT_PANE: i32 = 420;
@@ -384,7 +386,45 @@ pub fn spanish(program: &Path, folder: &Path) -> XResult<()> {
     board.echoes("gp b", "traido b")?;
     board.session.picture("es-aliases-cmd")?;
     println!("alias-pictures: the open Command Prompt has the alias and its edit");
+    held_back(&board)?;
     board.session.close_in(Language::Es)?;
+    Ok(())
+}
+
+/// Edits an alias while another program holds the file of PowerShell, then lets go of it with its text broken.
+///
+/// # Arguments
+/// * `board` - The window, with an alias `gp` for Command Prompt and PowerShell.
+///
+/// # Errors
+/// Returns an error when the edit is lost, nobody says that PowerShell missed it, or a retry does not mend the file.
+fn held_back(board: &Board<'_>) -> XResult<()> {
+    let made = board.file(POWERSHELL_FILE);
+    let held = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&made)
+        .map_err(io_context("hold the aliases of PowerShell"))?;
+    board.open_row("gp")?;
+    board.fill(Text::AliasCommandPlaceholder, "echo otra")?;
+    strike(&[VK_RETURN])?;
+    board.named(Text::AliasesOutdated)?;
+    board.shows("gp")?;
+    board.session.picture("es-aliases-outdated")?;
+    board.echoes("gp c", "otra c")?;
+    drop(held);
+    fs::write(&made, b"# \xf1").map_err(io_context("break the aliases of PowerShell"))?;
+    board.press(Text::Retry)?;
+    wait_for("mending the aliases of PowerShell", REPLY, || {
+        fs::read_to_string(&made)
+            .ok()
+            .filter(|text| text.contains("@('gp', 'echo otra')"))
+    })?;
+    let notice = text(Platform::Windows, board.language, Text::AliasesOutdated);
+    wait_for("taking the notice away", REPLY, || {
+        board.find(notice).ok()?.is_empty().then_some(())
+    })?;
+    println!("alias-pictures: a file held by another program loses no alias and a retry mends it");
     Ok(())
 }
 
