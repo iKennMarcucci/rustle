@@ -144,12 +144,6 @@ impl RowBuilder {
     }
 }
 
-struct Waiting {
-    text: String,
-    cursor: usize,
-    explicit: bool,
-}
-
 pub struct CommandLine {
     editor: Editor,
     history: History,
@@ -160,7 +154,8 @@ pub struct CommandLine {
     files: FileCache,
     outputs: Outputs,
     menu: Option<Menu>,
-    waiting: Option<Waiting>,
+    suggested: Option<(String, usize)>,
+    waiting: Option<bool>,
     arrived: bool,
     dismissed: bool,
     enabled: bool,
@@ -197,6 +192,7 @@ impl CommandLine {
             files: FileCache::default(),
             outputs: Outputs::default(),
             menu: None,
+            suggested: None,
             waiting: None,
             arrived: false,
             dismissed: false,
@@ -531,11 +527,8 @@ impl CommandLine {
             return Vec::new();
         };
         let late = self.files.is_late();
-        self.waiting = late.then(|| Waiting {
-            text: text.to_string(),
-            cursor,
-            explicit,
-        });
+        self.suggested = Some((text.to_string(), cursor));
+        self.waiting = late.then_some(explicit);
         let mut stale: Vec<Vec<String>> = Vec::new();
         let asked = !cwd.as_os_str().is_empty() && (explicit || !is_remote(cwd));
         for generator in completion.generators.iter().filter(|_| asked) {
@@ -591,11 +584,18 @@ impl CommandLine {
     /// How the suggestions waiting for it were asked for, `None` when nothing waits for it or the text is another one.
     pub fn folder_arrived(&mut self, changed: bool) -> Option<bool> {
         self.generation += u64::from(changed);
-        let waiting = self
-            .waiting
-            .take_if(|waiting| changed || waiting.explicit)?;
-        self.arrived = self.wants_refresh(&waiting.text, waiting.cursor);
-        self.arrived.then_some(waiting.explicit)
+        let explicit = self.waiting.take_if(|explicit| changed || *explicit)?;
+        self.arrived = self.is_as_suggested();
+        self.arrived.then_some(explicit)
+    }
+
+    /// Tells whether the text and caret are still those of the last suggestions, so that more may join them.
+    ///
+    /// # Returns
+    /// False after an edit, a move of the caret or Escape.
+    pub fn is_as_suggested(&self) -> bool {
+        let suggested = self.suggested.as_ref();
+        suggested.is_some_and(|(text, cursor)| self.wants_refresh(text, *cursor))
     }
 
     /// Tells whether fresh generator output should refresh the suggestions for a text and caret.
@@ -1580,19 +1580,12 @@ mod tests {
         };
         command.suggest(&folder, &folder, false);
         next();
-        command.waiting = Some(Waiting {
-            text: "cat on".to_string(),
-            cursor: 6,
-            explicit: true,
-        });
+        command.waiting = Some(true);
         assert_eq!(command.folder_arrived(false), Some(true));
         command.suggest(&folder, &folder, true);
         assert_eq!(command.buffer().text(), "cat only.txt ");
-        command.waiting = Some(Waiting {
-            text: "cat on".to_string(),
-            cursor: 6,
-            explicit: true,
-        });
+        command.waiting = Some(true);
+        command.insert("x");
         assert_eq!(
             command.folder_arrived(true),
             None,

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use rustle_core::platform::Platform;
 use rustle_editor::complete::{MAKE_TARGETS, SSH_HOSTS, means_something_else, package_files};
 use rustle_pty::{Capture, capture};
+use rustle_shell::search_folders;
 
 use crate::platform::{PLATFORM, git_bash};
 
@@ -129,6 +130,21 @@ fn command(
     (bare && !linux && !means_something_else(stem)).then(|| script.to_vec())
 }
 
+/// Leaves the folders out of a `PATH` that depend on the current one, so that no program of a project is started.
+///
+/// # Arguments
+/// * `platform` - The system.
+/// * `path` - The value the shell reported.
+///
+/// # Returns
+/// The value as it is on macOS, and on Windows with the folders that say where they are.
+fn settled(platform: Platform, path: &str) -> String {
+    match platform {
+        Platform::MacOs => path.to_string(),
+        Platform::Windows => search_folders(path).collect::<Vec<_>>().join(";"),
+    }
+}
+
 /// Runs a generator in a folder, reading files directly for the generators Rustle provides itself.
 ///
 /// # Arguments
@@ -156,7 +172,7 @@ pub fn run(script: &[String], cwd: &Path, home: &Path, path: Option<&str>) -> Ar
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect();
             if let Some(path) = path.filter(|path| !path.is_empty()) {
-                env.push(("PATH".to_string(), path.to_string()));
+                env.push(("PATH".to_string(), settled(PLATFORM, path)));
             }
             capture(&Capture {
                 argv: &argv,
@@ -234,6 +250,14 @@ mod tests {
         }
         let line = script(&["bash", "-c", "ls"]);
         assert_eq!(command(Platform::Windows, &line, || None), None);
+    }
+
+    #[test]
+    fn a_search_path_never_leads_to_the_current_folder() {
+        let path = r#"C:\tools;.;bin;"D:\My Tools";\\server\share"#;
+        let expected = r"C:\tools;D:\My Tools;\\server\share";
+        assert_eq!(settled(Platform::Windows, path), expected);
+        assert_eq!(settled(Platform::MacOs, "bin:/bin"), "bin:/bin");
     }
 
     #[test]

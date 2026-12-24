@@ -956,7 +956,7 @@ impl TerminalPane {
             let folder = cwd.clone();
             let branch = cx
                 .background_executor()
-                .spawn(async move { git_branch(Path::new(&folder)) })
+                .spawn(async move { git_branch(&folder_of_disk(PLATFORM, &folder)?) })
                 .await;
             this.update(cx, |this, cx| {
                 if this.view.set_branch(&cwd, branch) {
@@ -1543,7 +1543,9 @@ impl TerminalPane {
                                 Commands::new(&metadata, paths.as_ref()),
                             )
                         };
-                    (complete.then_some(index), described(commands, &managed))
+                    let rules = commands.rules().clone();
+                    let commands = described(commands, &managed).with_rules(rules);
+                    (complete.then_some(index), commands)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -1909,8 +1911,6 @@ impl TerminalPane {
         if self.generator_tasks.contains_key(&script) {
             return;
         }
-        let buffer = self.command.buffer();
-        let (text, cursor) = (buffer.text().to_string(), buffer.cursor());
         let home = PathBuf::from(&self.home);
         let path = self
             .command
@@ -1928,8 +1928,7 @@ impl TerminalPane {
             this.update(cx, |this, cx| {
                 this.generator_tasks.remove(&script);
                 let changed = this.command.store_output(&cwd, &script, output);
-                if changed && this.paths_start() == cwd && this.command.wants_refresh(&text, cursor)
-                {
+                if changed && this.paths_start() == cwd && this.command.is_as_suggested() {
                     this.suggest(false, cx);
                     cx.notify();
                 }

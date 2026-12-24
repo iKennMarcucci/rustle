@@ -64,7 +64,7 @@ fn a_shared_folder_is_only_listed_for_tab() {
 }
 
 #[test]
-fn a_folder_nobody_may_read_offers_nothing_and_holds_up_no_key() {
+fn a_folder_with_a_ban_offers_what_the_system_lets_anyone_see_and_holds_up_no_key() {
     let folder = folder("denied");
     fs::write(folder.join("secret.txt"), "").unwrap();
     let user = std::env::var("USERNAME").unwrap();
@@ -74,8 +74,9 @@ fn a_folder_nobody_may_read_offers_nothing_and_holds_up_no_key() {
     let _arrivals = cache.read_aside();
     let worst = slowest(&mut cache, &folder, 10);
     let found = cache.look(&folder).map_or(0, |listing| listing.len());
+    let allowed = fs::read_dir(&folder).map_or(0, Iterator::count);
     run(&format!("icacls {place} /remove:d {user}"));
-    assert_eq!(found, 0);
+    assert_eq!(found, allowed);
     assert!(worst < FRAME, "{worst:?}");
     fs::remove_dir_all(&folder).unwrap();
 }

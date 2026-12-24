@@ -305,6 +305,8 @@ fn read_folder(folder: &Path) -> Listing {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod unix_tests;
     #[cfg(windows)]
     mod windows_tests;
 
