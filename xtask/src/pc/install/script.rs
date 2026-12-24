@@ -20,6 +20,7 @@ const PREVIEW: &str = "v9.2.0-alpha.1";
 const FAILING: &str = "failing.exe";
 const POWERSHELL_7: &str = r"C:\Program Files\PowerShell\7\pwsh.exe";
 const PIN_START: &str = "$pin = '";
+const LANGUAGE: &str = "$PSUICulture";
 
 type Files = HashMap<String, Arc<Vec<u8>>>;
 
@@ -90,6 +91,9 @@ pub fn check(
         .map_err(|error| format!("install.ps1 is not text: {error}"))?;
     let pin = sha256(&read(certificate)?).ok_or("no digest of the certificate")?;
     let trusting = with_pin(&original, &pin)?;
+    if !original.contains(LANGUAGE) {
+        return Err(format!("install.ps1 does not look at {LANGUAGE}"));
+    }
     let cases = cases(&material);
     let mut files = Files::new();
     for case in &cases {
@@ -105,7 +109,8 @@ pub fn check(
             text = text.replace(from, to);
         }
         let place = folder.join(format!("{}.ps1", case.name));
-        fs::write(&place, &text).map_err(io_context("write a script"))?;
+        fs::write(&place, text.replace(LANGUAGE, "'es-ES'"))
+            .map_err(io_context("write a script"))?;
         files.insert(format!("/{}/install.ps1", case.name), Arc::new(text.into()));
         if let Some(releases) = &case.releases {
             files.insert(
@@ -388,7 +393,6 @@ fn run(
     };
     let session = format!(
         "\u{feff}[Console]::OutputEncoding = [Text.Encoding]::UTF8\n\
-         [Globalization.CultureInfo]::CurrentUICulture = '{culture}'\n\
          $env:RUSTLE_UPDATE_FEED = '{address}/{}/releases.json'\n\
          Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility\n\
          {}\n\

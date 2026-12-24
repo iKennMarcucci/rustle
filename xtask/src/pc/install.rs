@@ -863,14 +863,12 @@ fn beside(setup: &Path, test: &Path, folder: &Path) -> XResult<()> {
         return Err("the passwords of the two programs are not apart".to_string());
     }
     let after = Snapshot::take(Scope::WholeUser)?;
-    let own_places = data_places(&real);
-    let touched: Vec<String> = before
-        .changes(&after)
-        .into_iter()
-        .filter(|change| !own_places.iter().any(|place| change.starts_with(place)))
-        .collect();
-    if !touched.is_empty() {
-        return Err(format!("the test copy changed or left {touched:?}"));
+    let data = [data_places(&real), data_places(&test)].concat();
+    let touched = outside(&test, &before.changes(&after), &data);
+    if !touched.is_empty() || test.data()[0].exists() {
+        return Err(format!(
+            "the test copy left its data or changed {touched:?}"
+        ));
     }
     open.close()?;
     worked("the removal of Rustle", real.uninstall()?)?;
