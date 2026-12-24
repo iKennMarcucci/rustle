@@ -1,3 +1,5 @@
+mod cmd;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -129,6 +131,7 @@ pub enum PaneEvent {
     BlocksFinished,
     ForeignConsole,
     LimitedShell,
+    LineTooLong,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +190,7 @@ pub struct TerminalPane {
     resize: ResizeState,
     frames: FrameStats,
     sync_timer: Option<Task<()>>,
+    settle_timer: Option<Task<()>>,
     stats_timer: Option<Task<()>>,
     blink_timer: Option<Task<()>>,
     caret_visible: bool,
@@ -573,6 +577,7 @@ impl TerminalPane {
             resize: ResizeState::default(),
             frames: FrameStats::default(),
             sync_timer: None,
+            settle_timer: None,
             stats_timer: None,
             blink_timer: None,
             caret_visible: true,
@@ -1052,8 +1057,11 @@ impl TerminalPane {
         }));
     }
 
-    /// Resizes the terminal grid and the PTY to the pending size.
+    /// Resizes the terminal grid and the PTY to the pending size, which waits while cmd's prompt is not settled.
     fn apply_pending_resize(&mut self) {
+        if self.terminal.lock().holds_keys() {
+            return;
+        }
         if let Some(size) = self.resize.pending.take() {
             self.resize
                 .apply(size, &self.terminal, self.channel.as_ref());
@@ -1096,7 +1104,7 @@ impl TerminalPane {
             size: pty_size(size),
         };
         if blocks {
-            self.integrate(&mut spec);
+            self.integrate(&mut spec, cx);
         }
         let (sender, mut receiver) = wake::channel();
         let mut feed = OutputFeed::new(self.terminal.clone());
@@ -1203,7 +1211,8 @@ impl TerminalPane {
     ///
     /// # Arguments
     /// * `spec` - The spawn spec, changed in place.
-    fn integrate(&mut self, spec: &mut SpawnSpec) {
+    /// * `cx` - The pane's context.
+    fn integrate(&mut self, spec: &mut SpawnSpec, cx: &mut Context<Self>) {
         let state = app_dirs().state;
         let (Ok(folder), Ok(nonce)) = (install_integration(&state), nonce()) else {
             return;
@@ -1225,6 +1234,9 @@ impl TerminalPane {
             aliases: Some(&aliases),
             run_file: self.run_file.as_deref(),
         });
+        if launch.kind == ShellKind::Cmd {
+            self.learn_names(spec, cx);
+        }
         spec.argv0 = Some(launch.argv0);
         spec.args = launch.args;
         spec.env.extend(launch.env);
@@ -1234,8 +1246,12 @@ impl TerminalPane {
         if launch.kind.integrated() {
             self.command.set_kind(launch.kind);
             let mut terminal = self.terminal.lock();
-            terminal.set_marker_nonce(&nonce);
-            terminal.start_shell_blocks();
+            if launch.kind == ShellKind::Cmd {
+                terminal.start_cmd_blocks(&nonce, TerminalSettings::get(cx).cmd_exit_codes);
+            } else {
+                terminal.set_marker_nonce(&nonce);
+                terminal.start_shell_blocks();
+            }
             if let Some(blocks) = self.restored.take() {
                 terminal.restore_blocks(blocks);
                 self.recorded_through = last_block_id(&terminal);
@@ -1266,6 +1282,7 @@ impl TerminalPane {
     /// # Arguments
     /// * `cx` - The pane's context.
     fn sync_terminal(&mut self, cx: &mut Context<Self>) {
+        self.settle_prompt(cx);
         let terminal = self.terminal.clone();
         let (events, dirty, deadline, markers, finished) = {
             let mut terminal = terminal.lock();
@@ -1282,6 +1299,7 @@ impl TerminalPane {
             cx.emit(PaneEvent::BlocksFinished);
         }
         self.on_markers(markers, cx);
+        self.release_held(cx);
         for event in events {
             match event {
                 TerminalEvent::Title(title) => {
@@ -1340,23 +1358,42 @@ impl TerminalPane {
                     }
                     rescan = true;
                 }
+                MarkerKind::ExitCode => {
+                    self.command.command_started();
+                    self.command.went_idle();
+                    self.arm_grace(self.command.grace(), cx);
+                }
                 MarkerKind::Refused => self.go_plain(cx),
-                MarkerKind::State | MarkerKind::Clear => {}
+                MarkerKind::State
+                | MarkerKind::Clear
+                | MarkerKind::PromptStart
+                | MarkerKind::PromptEnd => {}
             }
         }
         if ready && let Some(text) = self.typed_later.take() {
             self.replace_editor_text(&text, cx);
         }
-        if ready && let Some(text) = self.command.take_queued() {
-            if self.deliver_submission(&text, cx) {
-                let keys = self.command.take_held();
-                self.send_input(keys, cx);
-            } else {
-                self.command.queue(text);
-            }
+        if ready {
+            self.deliver_queued(cx);
         }
         if rescan {
             self.refresh_index(cx);
+        }
+    }
+
+    /// Sends the submission that waited for the shell's line editor, and the keys typed after it.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    fn deliver_queued(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.command.take_queued() else {
+            return;
+        };
+        if self.deliver_submission(&text, cx) {
+            let keys = self.command.take_held();
+            self.send_input(keys, cx);
+        } else {
+            self.command.queue(text);
         }
     }
 
@@ -1428,7 +1465,7 @@ impl TerminalPane {
                 Arc::default(),
                 CommandNames::get(&self.shell, &metadata.version, cx),
             ),
-            _ if kind.integrated() => (AliasBook::aliases(cx), None),
+            _ if kind.integrated() && kind != ShellKind::Cmd => (AliasBook::aliases(cx), None),
             _ => (Arc::default(), None),
         };
         self.index_task = Some(cx.spawn(async move |this, cx| {
@@ -1440,6 +1477,15 @@ impl TerminalPane {
                         (ShellKind::PowerShell, None) => None,
                         (ShellKind::PowerShell, Some(names)) => {
                             metadata.builtins.extend_from_slice(&names);
+                            let endings = PathExt::parse(&metadata.endings);
+                            Some(CommandIndex::windows(
+                                kind,
+                                &metadata,
+                                endings,
+                                paths.as_ref(),
+                            ))
+                        }
+                        (ShellKind::Cmd, _) => {
                             let endings = PathExt::parse(&metadata.endings);
                             Some(CommandIndex::windows(
                                 kind,
@@ -1484,12 +1530,14 @@ impl TerminalPane {
         }));
     }
 
-    /// Follows a change of the terminal settings: the default cursor shape and blinking.
+    /// Follows a change of the terminal settings: the default cursor shape, blinking and cmd's exit codes.
     ///
     /// # Arguments
     /// * `cx` - The pane's context.
     fn settings_changed(&mut self, cx: &mut Context<Self>) {
-        let cursor = TerminalSettings::get(cx).cursor;
+        let settings = TerminalSettings::get(cx);
+        self.terminal.lock().set_exit_codes(settings.cmd_exit_codes);
+        let cursor = settings.cursor;
         if cursor.terminal != self.cursor_style {
             self.cursor_style = cursor.terminal;
             self.terminal
@@ -1574,9 +1622,11 @@ impl TerminalPane {
         if self.status != PaneStatus::Running || bytes.is_empty() {
             return;
         }
+        self.forget_interrupted(&bytes);
         {
             let mut terminal = self.terminal.lock();
-            if bytes != [INTERRUPT] && self.command.holds_keys(&terminal) {
+            let waits = terminal.holds_keys() || self.command.holds_keys(&terminal);
+            if bytes != [INTERRUPT] && waits {
                 self.command.hold(&bytes);
                 return;
             }
@@ -1590,6 +1640,14 @@ impl TerminalPane {
             self.view.scroll_to_bottom();
             cx.notify();
         }
+        self.transmit(bytes);
+    }
+
+    /// Writes bytes to the shell, or keeps them until it has started.
+    ///
+    /// # Arguments
+    /// * `bytes` - The bytes.
+    fn transmit(&mut self, bytes: Vec<u8>) {
         match &self.channel {
             Some(channel) => channel.write(bytes),
             None => self.typed_early.extend(bytes),
@@ -1638,6 +1696,7 @@ impl TerminalPane {
         }
         trace::frame("key");
         self.restart_blink(cx);
+        self.release_held(cx);
         if self.editor_active() {
             if self.command.input().marked().is_some() {
                 return;
@@ -1881,7 +1940,7 @@ impl TerminalPane {
             return;
         }
         let text = sanitize(&self.command.take());
-        if !self.terminal.lock().editing() {
+        if !self.terminal.lock().editing() || self.learning() {
             self.command.queue(text);
         } else if !self.deliver_submission(&text, cx) {
             self.command.restore(&text);
@@ -1902,6 +1961,9 @@ impl TerminalPane {
     fn deliver_submission(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         if !self.terminal.lock().editing() {
             return false;
+        }
+        if self.command.kind() == ShellKind::Cmd {
+            return self.deliver_to_cmd(text, cx);
         }
         let (bytes, file) = match deliver(text, self.command.kind()) {
             Delivery::Keys(bytes) => (bytes, None),

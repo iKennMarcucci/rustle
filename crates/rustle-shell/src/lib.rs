@@ -21,7 +21,8 @@ use rustle_core::shell::NONCE_VARIABLE;
 pub use catalog::{ShellCatalog, ShellProfile};
 pub use cmd::CMD_BUILTINS;
 pub use cmd_launch::{
-    CMD_LINE_LIMIT, CmdSubmission, ask_exit_code, cmd_submissions, expand_first_word, parse_macros,
+    CLINK_VARIABLE, CMD_LINE_LIMIT, CmdSubmission, ask_exit_code, cmd_submissions,
+    expand_first_word, list_macros, parse_macros,
 };
 pub use commands::{CommandIndex, PathScanner};
 pub use history::{history_tail, parse_history};

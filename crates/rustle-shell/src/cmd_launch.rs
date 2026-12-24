@@ -4,10 +4,13 @@ use crate::language::{Language, analyze};
 use crate::submission::sanitize;
 
 pub const CMD_LINE_LIMIT: usize = 8191;
+pub const CLINK_VARIABLE: &str = "CLINK_NOAUTORUN";
 
 const EMPTY_LINE: &str =
     "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_\x1b[8;14;8;1;0;1_\x1b[8;14;8;0;0;1_";
 const STAY: &str = "/k";
+const RUN: &str = "/c";
+const LIST_MACROS: &str = "chcp 65001>nul&doskey /macros";
 const READY: &str = "%RUSTLE_R%";
 const START: &str = "%RUSTLE_C%";
 const START_VARIABLE: &str = "RUSTLE_C";
@@ -59,7 +62,7 @@ pub(crate) fn variables(nonce: &str) -> Vec<(String, String)> {
         ),
         ("RUSTLE_D", format!("{marker}d;")),
         ("RUSTLE_E", format!("\x07{RESET}{CLEAR}")),
-        ("CLINK_NOAUTORUN", "1".to_string()),
+        (CLINK_VARIABLE, "1".to_string()),
     ]
     .map(|(name, value)| (name.to_string(), value))
     .to_vec()
@@ -155,6 +158,20 @@ pub fn ask_exit_code() -> Vec<u8> {
 /// The keys: Escape empties the line, Backspace removes an Escape that was taken as text.
 fn typed(line: &str) -> Vec<u8> {
     format!("{EMPTY_LINE}{}\r", line.replace('\n', "\r")).into_bytes()
+}
+
+/// Builds the arguments that make a hidden cmd list the macros the user's `AutoRun` defines, as UTF-8.
+///
+/// # Arguments
+/// * `own` - The shell's own arguments.
+///
+/// # Returns
+/// The arguments.
+pub fn list_macros(own: &[String]) -> Vec<String> {
+    own.iter()
+        .cloned()
+        .chain([RUN.to_string(), LIST_MACROS.to_string()])
+        .collect()
 }
 
 /// Reads the macros that `doskey /macros` lists.
@@ -263,7 +280,9 @@ mod tests {
 
     #[test]
     fn cmd_stays_open_after_its_own_arguments() {
-        assert_eq!(arguments(&["/d".to_string()]), ["/d", "/k", "%RUSTLE_R%"]);
+        let own = ["/d".to_string()];
+        assert_eq!(arguments(&own), ["/d", "/k", "%RUSTLE_R%"]);
+        assert_eq!(list_macros(&own), ["/d", "/c", LIST_MACROS]);
     }
 
     #[test]
@@ -303,6 +322,14 @@ mod tests {
         let macros = [("long".to_string(), longest + "$*")];
         assert!(cmd_submissions("long", &macros).is_some());
         assert!(cmd_submissions("long x", &macros).is_none());
+    }
+
+    #[test]
+    fn a_line_cmd_refuses_is_sent_as_it_is() {
+        for text in ["if", "| dir", "for %i in", "echo a & & echo b", ")"] {
+            assert!(analyze(text, Language::Cmd).complete, "{text}");
+            assert_eq!(submitted(text), [pair(text, &format!("{START}{text}\r"))]);
+        }
     }
 
     #[test]

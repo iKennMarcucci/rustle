@@ -687,7 +687,8 @@ fn apply(cx: &mut App, changes: &[SettingChange]) {
             | SettingChange::TerminalCursor(_)
             | SettingChange::EditorCursor(_)
             | SettingChange::CursorBlink(_)
-            | SettingChange::CompactBlocks(_) => TerminalSettings::apply(cx, change),
+            | SettingChange::CompactBlocks(_)
+            | SettingChange::CmdExitCodes(_) => TerminalSettings::apply(cx, change),
             _ => {}
         }
         if matches!(change, SettingChange::FontFamily(_))

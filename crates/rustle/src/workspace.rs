@@ -939,6 +939,9 @@ impl Workspace {
                 PaneEvent::BlocksFinished => this.record_blocks(session, key, &view, cx),
                 PaneEvent::ForeignConsole => this.warn_once(Text::ForeignConsole, cx),
                 PaneEvent::LimitedShell => this.warn_once(Text::LimitedShell, cx),
+                PaneEvent::LineTooLong => {
+                    this.toast(ToastKind::Error, cx.tr(Text::CmdLineTooLong), cx)
+                }
                 PaneEvent::StatusChanged => {}
             }
             cx.notify();
