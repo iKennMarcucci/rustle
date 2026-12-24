@@ -3,10 +3,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use windows::Win32::System::Threading::{
-    GetCurrentThread, SetThreadAffinityMask, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+    GetCurrentThread, SetThreadAffinityMask, SetThreadPriority, Sleep,
+    THREAD_PRIORITY_TIME_CRITICAL,
 };
 
 use super::desktop::failed;
@@ -14,8 +14,10 @@ use super::figures::{Pause, merged};
 use super::meter::Clock;
 use crate::util::XResult;
 
-const BEAT: Duration = Duration::from_millis(5);
-const LATE: f64 = 25.0;
+const TICK: f64 = 15.625;
+const LATE: f64 = 2.0 * TICK;
+
+pub static LEVEL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
 
 pub struct Pulse {
     closed: Arc<AtomicBool>,
@@ -33,9 +35,11 @@ impl Pulse {
     pub fn beside(clock: Clock) -> Self {
         let closed = Arc::new(AtomicBool::new(false));
         let processors = thread::available_parallelism().map_or(1, usize::from);
+        let level = LEVEL.load(Ordering::Relaxed);
         let beats = (0..processors)
             .map(Some)
             .chain([None])
+            .filter(|_| level > 0)
             .map(|processor| {
                 let ending = Arc::clone(&closed);
                 thread::spawn(move || beat(processor, clock, &ending))
@@ -61,7 +65,7 @@ impl Pulse {
     }
 }
 
-/// Sleeps a moment again and again and notes when it was woken late.
+/// Sleeps until the next tick of Windows' clock again and again, which slows nobody down, and notes when it was woken late.
 ///
 /// # Arguments
 /// * `processor` - The processor to stay on ahead of all programs, or none to be served like any program.
@@ -87,11 +91,17 @@ fn beat(processor: Option<usize>, clock: Clock, ending: &AtomicBool) -> XResult<
     let mut pauses = Vec::new();
     let mut last = clock.now();
     while !ending.load(Ordering::Relaxed) {
-        thread::sleep(BEAT);
+        let fast = LEVEL.load(Ordering::Relaxed) == 1;
+        let (late, moment) = if fast { (25.0, 5.0) } else { (LATE, TICK) };
+        if fast {
+            thread::sleep(std::time::Duration::from_millis(5));
+        } else {
+            unsafe { Sleep(1) };
+        }
         let now = clock.now();
-        if now - last > LATE {
+        if now - last > late {
             pauses.push(Pause {
-                from: last,
+                from: last + moment,
                 to: now,
             });
         }
