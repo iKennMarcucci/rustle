@@ -18,7 +18,7 @@ if ($env:RUSTLE_NONCE) {
     Ready   = $false
     Busy    = $false
     Names   = $null
-    History = ''
+    History = $null
     Submit  = {
       $state = $Global:__Rustle
       if ([IO.File]::Exists($state.RunFile)) {
@@ -88,6 +88,10 @@ if ($env:RUSTLE_NONCE) {
     $state = $Global:__Rustle
     $us = [string][char]31
     $rs = [string][char]30
+    if ($null -eq $state.History) {
+      $saved = (Get-Module PSReadLine) -and (Get-PSReadLineOption).HistorySaveStyle -ne 'SaveNothing'
+      $state.History = if ($saved) { (Get-PSReadLineOption).HistorySavePath } else { '' }
+    }
     $names = [System.Text.StringBuilder]::new()
     $drives = $ExecutionContext.InvokeProvider.ChildItem
     foreach ($alias in $drives.Get('alias:', $false)) {
@@ -138,12 +142,12 @@ if ($env:RUSTLE_NONCE) {
         __Rustle-End $(if ($ours) { __Rustle-Status $Ok $code })
       }
       __Rustle-Place
-      __Rustle-Names
       __Rustle-WrapRead
       if (-not $Ok) { Write-Error 'x' -ErrorAction Ignore }
       $null = & $original 6>$null
       if ($fresh) { __Rustle-Send $state.Clear }
       __Rustle-Ready
+      __Rustle-Names
     } finally {
       $state.Busy = $false
       $Global:LASTEXITCODE = $code
@@ -226,9 +230,6 @@ if ($env:RUSTLE_NONCE) {
     & $Global:__Rustle.Cls
   }
 
-  if ((Get-Module PSReadLine) -and (Get-PSReadLineOption).HistorySaveStyle -ne 'SaveNothing') {
-    $Global:__Rustle.History = (Get-PSReadLineOption).HistorySavePath
-  }
   __Rustle-WrapPrompt
   __Rustle-WrapRead
   __Rustle-Send ((__Rustle-Mark 'R' "powershell $($PSVersionTable.PSVersion)") + $Global:__Rustle.Clear)

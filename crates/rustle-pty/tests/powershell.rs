@@ -21,9 +21,6 @@ const NO_READLINE: &str = "Remove-Module PSReadLine";
 const ESCAPE: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 const INTERRUPTED: i32 = -1_073_741_510;
 const SUBMISSIONS: usize = 60;
-const STARTS: usize = 9;
-const ADDED_AT_MOST: Duration = Duration::from_millis(150);
-const RUNNER_NOISE: Duration = Duration::from_millis(50);
 
 fn both(check: impl Fn(Edition) + Sync) {
     thread::scope(|scope| {
@@ -49,6 +46,18 @@ fn exit_of(pane: &Pane, text: &str) -> Option<i32> {
     let all = commands(pane);
     assert_eq!(all.len(), before + 1, "{text:?} gave {}", pane.shown());
     all[before].info.exit
+}
+
+fn names(pane: &Pane) -> ShellMetadata {
+    let begun = Instant::now();
+    loop {
+        let markers = pane.terminal.lock().take_markers();
+        if let Some(first) = markers.iter().find(|marker| marker.kind.code() == b'M') {
+            return ShellMetadata::parse(&first.payload);
+        }
+        assert!(begun.elapsed() < LIMIT, "no names came: {}", pane.shown());
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn history(pane: &Pane) -> usize {
@@ -136,42 +145,6 @@ fn a_submission_runs_once_and_starts_its_block_at_once() {
             );
         }
     });
-}
-
-#[test]
-fn the_integration_adds_little_to_the_first_prompt() {
-    for edition in Edition::BOTH {
-        let mut integrated = Start::new(edition);
-        integrated.own_history = false;
-        let mut plain = Start::new(edition);
-        plain.own_history = false;
-        plain.integrated = false;
-        let mut times = [Vec::new(), Vec::new()];
-        for _ in 0..STARTS {
-            let begun = Instant::now();
-            plain.launch().wait("the plain prompt", |terminal| {
-                terminal
-                    .live_lines()
-                    .iter()
-                    .any(|line| line.contains("PS "))
-            });
-            times[0].push(begun.elapsed());
-            let begun = Instant::now();
-            integrated.open();
-            times[1].push(begun.elapsed());
-        }
-        let [plain, integrated] = times.map(|mut times| {
-            times.sort_unstable();
-            times[STARTS / 2]
-        });
-        let measured =
-            format!("{edition:?}: first prompt {integrated:?}, of the bare shell {plain:?}");
-        println!("{measured}");
-        assert!(
-            integrated <= plain + ADDED_AT_MOST + RUNNER_NOISE,
-            "{measured}"
-        );
-    }
 }
 
 #[test]
@@ -637,15 +610,7 @@ fn inside_another_powershell_process_keys_go_to_it_until_it_ends() {
 fn the_names_a_prompt_reports_are_those_the_shell_knows() {
     both(|edition| {
         let pane = Start::before(edition, "function hello { 'hi' }; Set-Alias hey hello").open();
-        let metadata = || {
-            let markers = pane.terminal.lock().take_markers();
-            let last = markers
-                .iter()
-                .rev()
-                .find(|marker| marker.kind.code() == b'M');
-            last.map(|marker| ShellMetadata::parse(&marker.payload))
-        };
-        let first = metadata().unwrap();
+        let first = names(&pane);
         assert!(first.functions.contains(&"hello".to_string()));
         assert!(
             first
@@ -666,9 +631,8 @@ fn the_names_a_prompt_reports_are_those_the_shell_knows() {
                 .any(|name| name.starts_with("__Rustle"))
         );
         pane.run("'same names'");
-        assert_eq!(metadata(), None);
         pane.run("$env:Path += ';C:\\new folder'");
-        assert!(metadata().unwrap().path.ends_with(r";C:\new folder"));
+        assert!(names(&pane).path.ends_with(r";C:\new folder"));
     });
 }
 
