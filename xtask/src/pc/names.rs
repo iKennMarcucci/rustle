@@ -10,9 +10,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use super::blocks::{prompt_after, prompt_count};
-use super::desktop::{Desktop, wait_for};
+use super::desktop::{Desktop, strike, wait_for};
 use super::hands::write;
-use super::keyboard::stroke;
+use super::keyboard::{letter, stroke};
 use super::live::{Session, readable};
 use super::runner::only_on_a_runner;
 use crate::util::{XResult, io_context};
@@ -30,7 +30,9 @@ const IN_BIG: &str = "here-big.txt";
 const IN_DRIVE: &str = "here-drive.txt";
 const NOTHING: &str = "he";
 const LONG: usize = 100_000;
+const HANDS: usize = 8;
 const SILENT: &str = r"\\192.0.2.1\tools\x";
+const LINE: &str = "photo0999 ph01";
 const NAMES: [(&str, &str); 23] = [
     ("01", "01 my file.txt"),
     ("02", "02 a&b.txt"),
@@ -153,25 +155,36 @@ pub fn long(program: &Path, folder: &Path) -> XResult<()> {
     let mut typist = Typist::open(program, CMD, &desktop, &folder)?;
     let many = typist.work.join("many");
     fs::create_dir_all(&many).map_err(io_context("create the long folder"))?;
-    for file in 0..LONG {
-        File::create(many.join(format!("photo-{file:06}.jpg")))
-            .map_err(io_context("fill the long folder"))?;
+    let fill = |hand: usize| {
+        (hand..LONG).step_by(HANDS).all(|file| {
+            let place = many.join(format!("photo{file:06}.jpg"));
+            File::create(place).is_ok()
+        })
+    };
+    let filled = thread::scope(|scope| {
+        let hands: Vec<_> = (0..HANDS)
+            .map(|hand| scope.spawn(move || fill(hand)))
+            .collect();
+        hands
+            .into_iter()
+            .all(|hand| hand.join().is_ok_and(|filled| filled))
+    });
+    if !filled {
+        return Err("the long folder could not be filled".to_string());
     }
-    let short = typist.keys("type here-work.txt here-work.txt")?;
+    let short = typist.keys("type ", LINE)?;
     typist.run("cd many")?;
-    let first = typist.keys("type photo-0999 photo-012345")?;
-    typist.session.picture("01-long")?;
-    let again = typist.keys("type photo-0999 photo-012345")?;
-    let proved = typist.take(&["photo-09999", "photo-00000"])?;
-    let wanted = ["photo-099990.jpg", "photo-000000.jpg"];
+    let first = typist.keys("type ", LINE)?;
+    let again = typist.keys("type ", LINE)?;
+    let proved = typist.take(&["photo09999", "photo00000"])?;
+    let wanted = ["photo099990.jpg", "photo000000.jpg"];
     if proved != wanted {
         return Err(format!("the long folder gave {proved:?}"));
     }
-    let server = typist.keys(&format!("type {SILENT}"))?;
+    let server = typist.keys(&format!("type {SILENT}"), LINE)?;
     write(&format!("type {SILENT}"))?;
     stroke(&[VK_TAB])?;
-    let asked = typist.keys(" photo-0999")?;
-    typist.session.picture("02-silent-server")?;
+    let asked = typist.keys("", LINE)?;
     let waits = [short, first, again, server, asked];
     println!("names-long: from a key to its frame, median and worst in ms:");
     let kinds = ["short", "long", "long again", "server", "server after Tab"];
@@ -530,20 +543,25 @@ impl<'a> Typist<'a> {
         self.run("cd ..")
     }
 
-    /// Types a line slowly and measures how long each key waits for its frame.
+    /// Types a line and measures how long each of its last keys waits for its frame.
     ///
     /// # Arguments
-    /// * `line` - The line, which is not run.
+    /// * `start` - How the line starts.
+    /// * `rest` - The letters, digits and blanks that are measured; the line is not run.
     ///
     /// # Returns
     /// The median and the longest wait in milliseconds.
     ///
     /// # Errors
     /// Returns an error when no key was drawn.
-    fn keys(&self, line: &str) -> XResult<(f64, f64)> {
-        let before = self.session.app.trace(FRAMES).len();
-        write(line)?;
+    fn keys(&self, start: &str, rest: &str) -> XResult<(f64, f64)> {
+        write(start)?;
         thread::sleep(BRANCHES);
+        let before = self.session.app.trace(FRAMES).len();
+        for key in rest.to_ascii_uppercase().bytes() {
+            strike(&[letter(key)])?;
+        }
+        self.session.picture(&format!("keys-{before}"))?;
         let mut pressed = None;
         let mut waits = Vec::new();
         for (time, event) in self.session.app.trace(FRAMES).into_iter().skip(before) {
@@ -557,7 +575,7 @@ impl<'a> Typist<'a> {
         self.forget()?;
         match (waits.get(waits.len() / 2), waits.last()) {
             (Some(median), Some(worst)) => Ok((*median, *worst)),
-            _ => Err(format!("no key of `{line}` was drawn")),
+            _ => Err(format!("no key of `{start}{rest}` was drawn")),
         }
     }
 }
