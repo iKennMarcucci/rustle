@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use gpui::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, FocusHandle, Focusable,
-    FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    Styled, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
+    Focusable, FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Point, Styled, Subscription, Window, actions, div, prelude::*, px,
 };
 use rustle_alias::{
     Alias, Problem, SaveError, delete, description_problem, name_problem, save, value_problem,
@@ -11,6 +11,7 @@ use rustle_alias::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing};
+use rustle_core::platform::Platform;
 use rustle_store::FileAliasFs;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field, FieldMessage};
@@ -217,19 +218,38 @@ impl AliasTab {
     pub(super) fn editing(&self) -> bool {
         self.form.is_some()
     }
+
+    /// Returns the focus handle of the open form's name field.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The handle, or `None` without a form.
+    pub(super) fn name_focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.form.as_ref().map(|form| form.name.focus_handle(cx))
+    }
 }
 
-/// Gives Enter, Escape and Tab inside the alias form.
+/// Gives Enter, Escape and Tab inside the alias form; on Windows Tab goes round every control instead.
+///
+/// # Arguments
+/// * `platform` - The system.
 ///
 /// # Returns
 /// The bindings.
-pub fn bindings() -> Vec<KeyBinding> {
-    vec![
+pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
+    let mut bindings = vec![
         KeyBinding::new("enter", SaveAlias, Some(FORM_CONTEXT)),
         KeyBinding::new("escape", CancelAlias, Some(FORM_CONTEXT)),
-        KeyBinding::new("tab", NextField, Some(FORM_CONTEXT)),
-        KeyBinding::new("shift-tab", PreviousField, Some(FORM_CONTEXT)),
-    ]
+    ];
+    if platform == Platform::MacOs {
+        bindings.extend([
+            KeyBinding::new("tab", NextField, Some(FORM_CONTEXT)),
+            KeyBinding::new("shift-tab", PreviousField, Some(FORM_CONTEXT)),
+        ]);
+    }
+    bindings
 }
 
 /// Checks the name typed in the form.
@@ -606,6 +626,23 @@ impl Workspace {
             alias: form.draft(cx),
         };
         self.apply_alias_change(change, window, cx);
+    }
+
+    /// Saves the alias on Enter; on Windows, Enter on a button presses it.
+    ///
+    /// # Arguments
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn submit_alias_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typing = self.aliases.form.as_ref().is_some_and(|form| {
+            let mut fields = form.inputs().into_iter();
+            fields.any(|input| input.focus_handle(cx).is_focused(window))
+        });
+        if typing || cx.platform() == Platform::MacOs {
+            self.save_alias_form(window, cx);
+        } else {
+            cx.propagate();
+        }
     }
 
     /// Closes the form, asking first when it holds changes.
@@ -1207,13 +1244,9 @@ impl Workspace {
                         )
                         .size(ButtonSize::Small)
                         .on_click(cx.listener(
-                            move |this, _, window, cx| {
+                            move |this, event: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.open_alias_menu(
-                                    menu_more.clone(),
-                                    window.mouse_position(),
-                                    cx,
-                                );
+                                this.open_alias_menu(menu_more.clone(), event.position(), cx);
                             },
                         )),
                     ),
@@ -1360,7 +1393,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .on_action(
-                cx.listener(|this, _: &SaveAlias, window, cx| this.save_alias_form(window, cx)),
+                cx.listener(|this, _: &SaveAlias, window, cx| this.submit_alias_field(window, cx)),
             )
             .on_action(
                 cx.listener(|this, _: &CancelAlias, window, cx| this.cancel_alias_form(window, cx)),
@@ -1516,6 +1549,18 @@ mod tests {
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn tab_goes_round_the_fields_on_macos_and_every_control_on_windows() {
+        let tabs = |platform| {
+            bindings(platform)
+                .iter()
+                .filter(|binding| binding.keystrokes()[0].inner().key == "tab")
+                .count()
+        };
+        assert_eq!(tabs(Platform::MacOs), 2);
+        assert_eq!(tabs(Platform::Windows), 0);
     }
 
     #[test]
