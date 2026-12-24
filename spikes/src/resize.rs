@@ -459,9 +459,9 @@ impl<'a> Bench<'a> {
                 "stty raw -echo; printf '\\033[?9001h'; cat -v".to_string()
             }
             Family::Bash if self.options.layer == Layer::Reads => perl_reader(""),
-            Family::Bash if self.options.layer == Layer::Selects => perl_reader(
-                "vec($r=\"\",0,1)=1; next if select($r,undef,undef,undef)<1;",
-            ),
+            Family::Bash if self.options.layer == Layer::Selects => {
+                perl_reader("vec($r=\"\",0,1)=1; next if select($r,undef,undef,undef)<1;")
+            }
             Family::Bash => "stty raw -echo; cat -v".to_string(),
             Family::PowerShell => {
                 "while (1) { [Console]::Write([Console]::ReadKey($true).KeyChar) }".to_string()

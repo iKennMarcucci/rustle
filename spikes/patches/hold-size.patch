@@ -1,0 +1,397 @@
+diff --git a/crates/rustle-pty/src/lib.rs b/crates/rustle-pty/src/lib.rs
+index 9980cdc..5f40933 100644
+--- a/crates/rustle-pty/src/lib.rs
++++ b/crates/rustle-pty/src/lib.rs
+@@ -152,9 +152,20 @@ impl PtyHandle {
+     /// # Returns
+     /// False when the writer thread has stopped.
+     pub fn write(&self, bytes: Vec<u8>) -> bool {
++        if !bytes.is_empty() {
++            self.console.typed();
++        }
+         self.writer.write(bytes)
+     }
+ 
++    /// Tells whether the program may not have read everything yet and would lose it with a new size.
++    ///
++    /// # Returns
++    /// True until a moment after the last write to an MSYS2 program, never for others.
++    pub fn unread(&self) -> bool {
++        self.console.unread()
++    }
++
+     /// Applies a new grid size and tells the program about it.
+     ///
+     /// # Arguments
+diff --git a/crates/rustle-pty/src/sys/unix.rs b/crates/rustle-pty/src/sys/unix.rs
+index 57da69b..2eeb990 100644
+--- a/crates/rustle-pty/src/sys/unix.rs
++++ b/crates/rustle-pty/src/sys/unix.rs
+@@ -172,6 +172,17 @@ impl Console {
+     /// Does nothing, because no host keeps a screen of its own here.
+     pub(crate) fn clear(&self) {}
+ 
++    /// Does nothing, because a new size leaves the input queue alone here.
++    pub(crate) fn typed(&self) {}
++
++    /// Says no, because a new size leaves the input queue alone here.
++    ///
++    /// # Returns
++    /// Always false.
++    pub(crate) fn unread(&self) -> bool {
++        false
++    }
++
+     /// Tells whether a program reads whole lines without echo.
+     ///
+     /// # Returns
+diff --git a/crates/rustle-pty/src/sys/windows.rs b/crates/rustle-pty/src/sys/windows.rs
+index ee53a8d..45231be 100644
+--- a/crates/rustle-pty/src/sys/windows.rs
++++ b/crates/rustle-pty/src/sys/windows.rs
+@@ -33,7 +33,7 @@ use host::PseudoConsole;
+ use job::{Job, Paused};
+ pub use launch::own_environment;
+ use launch::{Attributes, Launch, Started, environment_block};
+-use settle::{Settling, Step, answers_cursor};
++use settle::{Settling, Step, Unread, answers_cursor};
+ 
+ const PIPE_BYTES: u32 = 128 * 1024;
+ const CLOSE_GRACE_MS: u32 = 5_000;
+@@ -64,6 +64,7 @@ struct Tree {
+ pub(crate) struct Console {
+     tree: ProcessTree,
+     host: ConsoleHost,
++    unread: Option<Arc<Unread>>,
+ }
+ 
+ #[derive(Debug, Default)]
+@@ -80,7 +81,7 @@ pub(crate) struct Reader {
+ pub(crate) struct Writer {
+     pipe: File,
+     tree: ProcessTree,
+-    settles: bool,
++    unread: Option<Arc<Unread>>,
+ }
+ 
+ pub(crate) struct Child {
+@@ -250,6 +251,22 @@ impl Console {
+         }
+     }
+ 
++    /// Notes that input is about to be queued for an MSYS2 program.
++    pub(crate) fn typed(&self) {
++        if let Some(unread) = &self.unread {
++            unread.sent(Instant::now());
++        }
++    }
++
++    /// Tells whether an MSYS2 program may have input left to read, which a new size could make it lose.
++    ///
++    /// # Returns
++    /// True until a moment after the last input was written, never for other programs.
++    pub(crate) fn unread(&self) -> bool {
++        let unread = self.unread.as_ref();
++        unread.is_some_and(|unread| unread.any(Instant::now()))
++    }
++
+     /// Says no, because the console host never gives back a part of a line that a program was reading.
+     ///
+     /// # Returns
+@@ -344,7 +361,9 @@ impl Writer {
+                     }
+                 }
+                 Ok(Piece::Bytes(bytes)) => input.extend(bytes),
+-                Ok(Piece::Resized) => settling = self.settles.then(|| Settling::new(now)),
++                Ok(Piece::Resized) => {
++                    settling = self.unread.is_some().then(|| Settling::new(now));
++                }
+                 Err(RecvTimeoutError::Timeout) => {}
+                 Err(RecvTimeoutError::Disconnected) => return self.pipe.write_all(&input),
+             }
+@@ -353,9 +372,17 @@ impl Writer {
+                 Some(Step::Finished) => settling = None,
+                 Some(Step::Wait) | None => {}
+             }
++            if input.is_empty() {
++                continue;
++            }
+             if settling.is_none() {
+                 self.pipe.write_all(&std::mem::take(&mut input))?;
+             }
++            match &self.unread {
++                Some(unread) if settling.is_some() => unread.kept(now),
++                Some(unread) => unread.sent(Instant::now()),
++                None => {}
++            }
+         }
+     }
+ 
+@@ -478,10 +505,12 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
+     let host = console.host();
+     let tree = ProcessTree::new(job, &started, Some(console))?;
+     let delivery = Arc::new(Delivery::default());
++    let unread = uses_msys(&program).then(Arc::default);
+     Ok(Spawned {
+         console: Console {
+             tree: tree.clone(),
+             host,
++            unread: unread.clone(),
+         },
+         reader: Reader {
+             pipe: reader,
+@@ -490,7 +519,7 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
+         writer: Writer {
+             pipe: writer,
+             tree: tree.clone(),
+-            settles: uses_msys(&program),
++            unread,
+         },
+         pid: started.pid,
+         child: Child {
+diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
+index 4fca811..d00e6d4 100644
+--- a/crates/rustle-pty/src/sys/windows/settle.rs
++++ b/crates/rustle-pty/src/sys/windows/settle.rs
+@@ -1,5 +1,8 @@
++use std::sync::Mutex;
+ use std::time::{Duration, Instant};
+ 
++use super::locked;
++
+ const PAUSE: Duration = Duration::from_millis(60);
+ const LONGEST_PAUSE: Duration = Duration::from_millis(400);
+ const PAUSE_PER_DELAY: u32 = 3;
+@@ -7,6 +10,7 @@ const NUDGE_AGAIN: Duration = Duration::from_millis(250);
+ const NOBODY_ASKS: Duration = Duration::from_secs(1);
+ const LONGEST: Duration = Duration::from_secs(3);
+ const CLEAN_NUDGES: u32 = 2;
++const READING: Duration = Duration::from_millis(100);
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum Step {
+@@ -104,6 +108,38 @@ impl Settling {
+     }
+ }
+ 
++#[derive(Debug, Default)]
++pub struct Unread(Mutex<Option<Instant>>);
++
++impl Unread {
++    /// Notes that input goes to the console, where the program still has to read it.
++    ///
++    /// # Arguments
++    /// * `now` - The current time.
++    pub fn sent(&self, now: Instant) {
++        *locked(&self.0) = Some(now + READING);
++    }
++
++    /// Notes that input is kept back until a new size settles.
++    ///
++    /// # Arguments
++    /// * `now` - The current time.
++    pub fn kept(&self, now: Instant) {
++        *locked(&self.0) = Some(now + LONGEST);
++    }
++
++    /// Tells whether an MSYS2 program may have input left, which some versions throw away when a new size comes.
++    ///
++    /// # Arguments
++    /// * `now` - The current time.
++    ///
++    /// # Returns
++    /// True until the program had the time to read.
++    pub fn any(&self, now: Instant) -> bool {
++        locked(&self.0).is_some_and(|until| now < until)
++    }
++}
++
+ /// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
+ ///
+ /// # Arguments
+@@ -250,6 +286,19 @@ mod tests {
+         assert_eq!(settling.step(start + LONGEST), Step::Finished);
+     }
+ 
++    #[test]
++    fn input_counts_as_unread_while_it_waits_and_a_moment_after_it_was_written() {
++        let start = Instant::now();
++        let unread = Unread::default();
++        assert!(!unread.any(start));
++        unread.kept(start);
++        assert!(unread.any(start) && unread.any(start + 2 * READING));
++        let written = start + 180 * MILLISECOND;
++        unread.sent(written);
++        assert!(unread.any(written + 99 * MILLISECOND));
++        assert!(!unread.any(written + READING));
++    }
++
+     #[test]
+     fn only_cursor_reports_count_as_answers() {
+         assert!(answers_cursor(b"\x1b[12;40R"));
+diff --git a/crates/rustle-pty/tests/conpty.rs b/crates/rustle-pty/tests/conpty.rs
+index 6465e63..e089105 100644
+--- a/crates/rustle-pty/tests/conpty.rs
++++ b/crates/rustle-pty/tests/conpty.rs
+@@ -748,6 +748,32 @@ fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
+     assert_eq!(session.exit_code(), 5);
+ }
+ 
++#[test]
++fn git_bash_runs_every_line_when_a_change_of_size_waits_until_it_was_read() {
++    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
++    let session = start_answering(bash, SLOW_ANSWER);
++    session.wait_screen("$");
++    for change in 1..=CHANGES {
++        let line = format!("echo =$((1000 + {change}))=\r");
++        assert!(session.handle.write(line.into_bytes()));
++        assert!(session.handle.unread());
++        wait_until(|| !session.handle.unread(), || session.screen());
++        session.resize(100 + 20 * (change % 2), 30);
++        session.wait_screen(&format!("={}=", 1000 + change));
++    }
++    session.handle.write(b"exit 5\r".to_vec());
++    assert_eq!(session.exit_code(), 5);
++}
++
++#[test]
++fn only_an_msys2_program_makes_a_change_of_size_wait() {
++    let session = start(spec(&system32("cmd.exe"), &["/d"]));
++    session.wait_screen(">");
++    assert!(session.handle.write(b"exit 5\r".to_vec()));
++    assert!(!session.handle.unread());
++    assert_eq!(session.exit_code(), 5);
++}
++
+ fn captured(argv: &[&str], timeout: Duration, limit: usize) -> (Option<Vec<u8>>, Duration) {
+     let argv: Vec<String> = argv.iter().map(|word| word.to_string()).collect();
+     captured_with(&argv, &[], timeout, limit)
+diff --git a/crates/rustle/src/terminal/command.rs b/crates/rustle/src/terminal/command.rs
+index 0542cba..569fd2c 100644
+--- a/crates/rustle/src/terminal/command.rs
++++ b/crates/rustle/src/terminal/command.rs
+@@ -1046,6 +1046,14 @@ impl CommandLine {
+         self.awaiting
+     }
+ 
++    /// Tells whether the shell may still be reading a submission.
++    ///
++    /// # Returns
++    /// True from the moment it was sent until the shell starts or refuses it.
++    pub fn on_its_way(&self) -> bool {
++        self.awaiting && self.queued.is_none()
++    }
++
+     /// Records that a submission went to the shell.
+     pub fn submitted(&mut self) {
+         self.awaiting = true;
+@@ -2069,6 +2077,21 @@ mod tests {
+         assert!(!command.starting());
+     }
+ 
++    #[test]
++    fn a_submission_is_on_its_way_from_sending_it_until_the_shell_starts_or_refuses_it() {
++        let mut command = CommandLine::new(ShellKind::Bash);
++        command.queue("ls".to_string());
++        assert!(!command.on_its_way());
++        command.take_queued();
++        command.submission(b"ls\n".to_vec());
++        assert!(command.on_its_way());
++        command.command_started();
++        assert!(!command.on_its_way());
++        command.submission(b"ls\n".to_vec());
++        command.editor_ready();
++        assert!(!command.on_its_way());
++    }
++
+     #[test]
+     fn a_plain_shell_gets_everything_typed_early_in_order() {
+         let mut command = line(ShellKind::PowerShell, "dir C:\\\ndir D:\\");
+diff --git a/crates/rustle/src/terminal/pane.rs b/crates/rustle/src/terminal/pane.rs
+index d065c11..be00062 100644
+--- a/crates/rustle/src/terminal/pane.rs
++++ b/crates/rustle/src/terminal/pane.rs
+@@ -82,6 +82,7 @@ use super::{
+ const HISTORY_LINES: usize = 10_000;
+ const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(3_333);
+ const RESIZE_INTERVAL: Duration = Duration::from_millis(33);
++const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
+ const STATS_REFRESH: Duration = Duration::from_secs(1);
+ const CURSOR_BLINK: Duration = Duration::from_millis(530);
+ const MAX_WHEEL_REPORTS: i32 = 12;
+@@ -172,6 +173,7 @@ struct ResizeState {
+     applied: Option<GridSize>,
+     applied_at: Option<Instant>,
+     pending: Option<GridSize>,
++    asked_at: Option<Instant>,
+     timer: Option<Task<()>>,
+     frozen: bool,
+ }
+@@ -1025,9 +1027,11 @@ impl TerminalPane {
+     fn request_resize(&mut self, size: GridSize, cx: &mut Context<Self>) {
+         if self.resize.applied == Some(size) {
+             self.resize.pending = None;
++            self.resize.asked_at = None;
+             return;
+         }
+         self.resize.pending = Some(size);
++        self.resize.asked_at.get_or_insert_with(Instant::now);
+         if self.resize.frozen || self.resize.timer.is_some() {
+             return;
+         }
+@@ -1035,17 +1039,23 @@ impl TerminalPane {
+             .resize
+             .applied_at
+             .map_or(RESIZE_INTERVAL, |applied| applied.elapsed());
+-        if elapsed >= RESIZE_INTERVAL {
++        let wait = if self.loses_input() {
++            RESIZE_INTERVAL
++        } else {
++            RESIZE_INTERVAL.saturating_sub(elapsed)
++        };
++        if wait.is_zero() {
+             self.apply_pending_resize();
+             return;
+         }
+-        let wait = RESIZE_INTERVAL - elapsed;
+         self.resize.timer = Some(cx.spawn(async move |this, cx| {
+             cx.background_executor().timer(wait).await;
+             this.update(cx, |this, cx| {
+                 this.resize.timer = None;
+-                if !this.resize.frozen {
+-                    this.apply_pending_resize();
++                if !this.resize.frozen
++                    && let Some(size) = this.resize.pending
++                {
++                    this.request_resize(size, cx);
+                     cx.notify();
+                 }
+             })
+@@ -1053,12 +1063,27 @@ impl TerminalPane {
+         }));
+     }
+ 
++    /// Tells whether Git Bash could lose what it has not read yet if it got the pending size now.
++    ///
++    /// # Returns
++    /// True while keys or a submission are on their way, for three seconds at most.
++    fn loses_input(&self) -> bool {
++        let Some(Channel::Pty(pty)) = &self.channel else {
++            return false;
++        };
++        let git_bash = PLATFORM == Platform::Windows && self.command.kind() == ShellKind::Bash;
++        let asked = self.resize.asked_at;
++        asked.is_some_and(|asked| asked.elapsed() < LONGEST_RESIZE_WAIT)
++            && (pty.unread() || git_bash && self.command.on_its_way())
++    }
++
+     /// Resizes the terminal grid and the PTY to the pending size, which waits while cmd's prompt is not settled.
+     fn apply_pending_resize(&mut self) {
+         if self.terminal.lock().holds_keys() {
+             return;
+         }
+         if let Some(size) = self.resize.pending.take() {
++            self.resize.asked_at = None;
+             self.resize
+                 .apply(size, &self.terminal, self.channel.as_ref());
+         }

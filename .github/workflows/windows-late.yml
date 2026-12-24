@@ -37,7 +37,6 @@ jobs:
       - name: Take the console host of the last PC build
         run: |
           Expand-Archive ../builds/1ed18c7/rustle-check-1ed18c7.zip "$env:RUNNER_TEMP\last"
-          Get-ChildItem "$env:RUNNER_TEMP\last" -Recurse | Select-Object FullName, Length
           Copy-Item -Recurse "$env:RUNNER_TEMP\last\conpty" target/release/conpty
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -50,19 +49,22 @@ jobs:
   rounds:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 3
       matrix:
-        shell:
-          - C:\Program Files\Git\bin\bash.exe
-          - C:\msys64\usr\bin\bash.exe
-          - C:\rtools45\usr\bin\bash.exe
-        layer: [blocks]
         include:
-          - shell: C:\Program Files\Git\bin\bash.exe
-            layer: readers
+          - name: a stand-in for runtime 3.6.10
+            shape: --layer blocks --near -30..30 --steps 1 --after prompt --patience 2 --path HERE\check\rustle-check.exe
+            seconds: 240, 240, 400
+          - name: blocks, line and size within 3 ms
+            shape: --layer blocks --near -30..30 --steps 1 --after prompt
+            seconds: 200, 200, 960
+          - name: plain, line and size within 3 ms
+            shape: --layer plain --near 1..30 --steps 1 --after prompt
+            seconds: 200, 200, 960
+    name: ${{ matrix.name }}
     defaults:
       run:
         shell: pwsh
@@ -73,13 +75,48 @@ jobs:
           path: check
       - name: Three repairs
         run: |
-          $common = 'resize', '--shell', 'bash', '--path', '${{ matrix.shell }}', '--count', '5000', '--looks', '3'
-          $checks = if ('${{ matrix.layer }}' -eq 'readers') {
-            foreach ($repair in 'no', 'both') { foreach ($layer in 'reads', 'selects', 'plain') { , @('--layer', $layer, '--near', '1..30', '--steps', '1', '--after', 'prompt', '--seconds', '240', '--repair', $repair) } }
-          } else {
-            foreach ($repair in 'no', 'input', 'both') { , @('--layer', 'blocks', '--near', '-30..30', '--steps', '1', '--after', 'prompt', '--seconds', '360', '--repair', $repair) }
-          }
-          foreach ($check in $checks) {
-            ./check/rustle-check.exe @common @check
+          $seconds = ${{ matrix.seconds }}
+          $number = 0
+          foreach ($repair in 'no', 'input', 'both') {
+            $shape = '${{ matrix.shape }}'.Replace('HERE', "$PWD") -split ' '
+            ./check/rustle-check.exe resize --shell bash --count 9999 --looks 3 @shape --seconds $seconds[$number] --repair $repair
+            $number++
           }
           exit 0
+
+  product:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: product
+    steps:
+      - name: Keep line ends as they are
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          ref: 7f31979863c46d0daf661de819e1b6d478a09098
+          path: product
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: product
+      - name: With the edit every test passes
+        run: |
+          git apply ../spikes/patches/hold-size.patch
+          cargo xtask fetch-conpty
+          cargo fmt --all --check
+          cargo clippy --locked -p rustle-pty --all-targets -- -D warnings
+          cargo test --locked -p rustle-pty --no-fail-fast
+          cargo test --locked -p rustle command::tests
+      - name: Twenty runs of the test for lines before a change of size
+        run: |
+          for run in $(seq 20); do
+            cargo test --locked -p rustle-pty --test conpty git_bash_runs_every_line
+          done

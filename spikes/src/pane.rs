@@ -463,32 +463,39 @@ impl Pane {
         self.later.is_some()
     }
 
-    /// Tells whether a new size must wait, because it would hurt what the shell has not read yet.
+    /// Tells whether a new size must wait, because an MSYS2 program may throw away what it has not read when one comes.
+    ///
+    /// # Arguments
+    /// * `asked` - When the size was asked for, which bounds the wait of Git Bash.
     ///
     /// # Returns
-    /// True for a moment after typed keys, and from a submission until the shell starts it or a limit is over.
-    fn holds_size(&self) -> bool {
-        let typing = self.last_input.elapsed() < LONGEST_HOLD
-            && self.last_input.max(self.last_output).elapsed() < QUIET_KEYS;
-        let unread = match (self.screen.shell, self.screen.phase) {
-            (Family::PowerShell, _) => typing,
-            (Family::Bash, Phase::Submitted) => {
-                self.repair == Repair::BothWait && self.submitted.elapsed() < LONGEST_START
+    /// True for a moment after typed keys, and for Git Bash also from a submission until the shell starts it.
+    fn holds_size(&self, asked: Instant) -> bool {
+        let unread = match self.screen.shell {
+            Family::PowerShell => {
+                self.last_input.elapsed() < LONGEST_HOLD
+                    && self.last_input.max(self.last_output).elapsed() < QUIET_KEYS
             }
-            (Family::Bash, Phase::Starting) => self.repair == Repair::BothWait && typing,
-            _ => false,
+            Family::Bash => {
+                let on_its_way = self.screen.phase == Phase::Submitted || !self.input.is_empty();
+                self.repair == Repair::BothWait
+                    && asked.elapsed() < LONGEST_START
+                    && (on_its_way || self.last_input.elapsed() < QUIET_KEYS)
+            }
+            Family::Cmd => false,
         };
         self.repair != Repair::Nothing && (unread || self.screen.holds_keys())
     }
 
     /// Changes the size on both sides, Rustle's first, once nothing is on its way.
     fn apply_size(&mut self) {
-        if self.holds_size() {
-            return;
-        }
-        let Some((size, asked)) = self.later.take() else {
+        let Some((size, asked)) = self.later else {
             return;
         };
+        if self.holds_size(asked) {
+            return;
+        }
+        self.later = None;
         self.held.push(asked.elapsed());
         self.size = size;
         self.screen.resize(size);

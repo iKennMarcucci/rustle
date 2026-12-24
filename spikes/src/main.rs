@@ -16,6 +16,8 @@ mod powershell;
 mod report;
 #[cfg(windows)]
 mod resize;
+#[cfg(windows)]
+mod runtime;
 #[cfg(any(windows, test))]
 mod scanner;
 #[cfg(any(windows, test))]
@@ -110,6 +112,7 @@ fn terminal(name: &str, args: &[String]) -> i32 {
         ("emit", _, [_, rest @ ..]) => emit::run(rest),
         ("probe", _, [_, path, id]) => console::probe(path, id).map(|()| 0),
         ("watch", _, [_, pid]) => console::serve(pid.parse().unwrap_or(0)).map(|()| 0),
+        ("--rcfile", ..) => runtime::shell().map(|()| 0),
         ("order", ..) => order::run(host, count(10_000)),
         ("screens", Some(shell), _) => screens::run(host, shell, count(200)),
         ("powershell", Some(shell), _) => powershell::run(host, shell, count(500)),
