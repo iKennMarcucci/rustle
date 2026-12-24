@@ -23,7 +23,7 @@ use super::sight::{Look, Sight};
 use crate::measure::write_step_summary;
 use crate::util::{XResult, io_context};
 
-pub const ROUNDS: usize = 5;
+pub const ROUNDS: usize = 2;
 const SHELL: &str = "cmd";
 const SHELL_PROGRAM: &str = "cmd.exe";
 const LIMIT: Duration = Duration::from_secs(30);
@@ -230,13 +230,9 @@ pub fn check(folder: &Path, programs: &[&str]) -> XResult<()> {
 pub fn check_held(folder: &Path, programs: &[&str]) -> XResult<()> {
     let missing = compare(folder, programs, |program, desktop, folder, title| {
         let bench = Bench::open(program, SHELL, desktop, folder)?;
-        let figures = bench.held_with_output()?;
+        let mut figures = bench.held_with_output()?;
+        figures.push(bench.seen_with_output()?);
         bench.keep_trace(title)?;
-        fs::rename(
-            folder.join("sent.txt"),
-            folder.join(format!("{title} sent.txt")),
-        )
-        .map_err(io_context("keep when the keys were sent"))?;
         bench.session.close()?;
         Ok(figures)
     })?;
@@ -581,9 +577,6 @@ impl<'a> Bench<'a> {
         let notes = self.load(LOUD, LOUD_SECONDS)?;
         thread::sleep(WARM_UP);
         let held = self.hold()?;
-        let sent: Vec<String> = held.sent.iter().map(|at| format!("{at:.3}\n")).collect();
-        fs::write(self.folder.join("sent.txt"), sent.concat())
-            .map_err(io_context("write when the keys were sent"))?;
         let mut figures = held.figures("with output", "title");
         let reached = held.times(KEY);
         let notes = self.finished(&notes)?;
