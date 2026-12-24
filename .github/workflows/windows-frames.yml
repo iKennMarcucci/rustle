@@ -2,6 +2,13 @@ name: Windows frames
 
 on:
   workflow_dispatch:
+  push:
+    branches: [feature/windows-app]
+    paths:
+      - vendor/**
+      - crates/rustle/**
+      - xtask/src/pc/**
+      - .github/workflows/windows-frames.yml
 
 concurrency:
   group: windows-frames-${{ github.ref }}
