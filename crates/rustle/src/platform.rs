@@ -7,6 +7,8 @@ pub use system::*;
 
 #[cfg(target_os = "macos")]
 mod login_env;
+#[cfg(windows)]
+mod shell_env;
 
 #[cfg(target_os = "macos")]
 mod system {
@@ -16,6 +18,7 @@ mod system {
 
     use rustle_core::dirs::AppDirs;
     use rustle_core::platform::Platform;
+    use rustle_jobs::BaseEnvironment;
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
@@ -123,6 +126,17 @@ mod system {
         EnvSource::current()
     }
 
+    /// Returns where the steps of a job take their environment from.
+    ///
+    /// # Arguments
+    /// * `_shell` - The job's shell.
+    ///
+    /// # Returns
+    /// The login shell, whatever the job runs in.
+    pub fn step_environment(_shell: &ShellProfile) -> Box<dyn BaseEnvironment> {
+        Box::new(base_environment())
+    }
+
     /// Tells the processes of a connection, which askpass helpers must be among.
     ///
     /// # Arguments
@@ -172,20 +186,23 @@ mod system {
     use rustle_core::i18n::{LanguagePreference, Text, text};
     use rustle_core::platform::Platform;
     use rustle_core::ports::SystemPreferences;
-    use rustle_jobs::BaseEnvironment;
+    use rustle_jobs::{BaseEnvironment, StepShell};
     use rustle_pty::{ConsoleHost, PtyHandle};
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
     use rustle_windows::{Instance, Launch};
 
     use super::MissingShell;
+    use super::shell_env::ShellEnvironment;
+    use crate::TEST_SHELL_VARIABLE;
 
     pub use rustle_windows::{
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
         Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, app_dirs as system_dirs,
         askpass_helper, base_environment, choose_file, command_name, create_private_file,
-        create_private_folder, family_installed, host_name, is_elevated, monospaced_families,
-        on_native_crash, process_started, random_bytes, run_as_helper, shells, system_name,
+        create_private_folder, decode_environment, family_installed, host_name, is_elevated,
+        monospaced_families, on_native_crash, process_started, random_bytes, run_as_helper,
+        shell_stamps, shells, system_name,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
@@ -223,6 +240,30 @@ mod system {
     /// The user's variables as they are now, or `None` to inherit Rustle's own when Windows does not give them.
     pub fn session_environment() -> Option<Vec<(String, String)>> {
         base_environment().read()
+    }
+
+    /// Returns where the steps of a job take their environment from.
+    ///
+    /// # Arguments
+    /// * `shell` - The job's shell.
+    ///
+    /// # Returns
+    /// What the shell leaves after the user's own files, or the user's variables alone for Command Prompt and in tests, which must not run those files.
+    pub fn step_environment(shell: &ShellProfile) -> Box<dyn BaseEnvironment> {
+        let asked = StepShell::from_id(&shell.id)
+            .filter(|_| std::env::var_os(TEST_SHELL_VARIABLE).is_none());
+        match (asked, askpass_helper()) {
+            (Some(kind), Ok(helper)) if kind != StepShell::CommandPrompt => {
+                Box::new(ShellEnvironment {
+                    shell: kind,
+                    program: shell.program.clone(),
+                    helper,
+                    home: super::home_dir(),
+                    variables: base_environment().read().unwrap_or_default(),
+                })
+            }
+            _ => Box::new(base_environment()),
+        }
     }
 
     /// Makes this process the only Rustle using a state folder.

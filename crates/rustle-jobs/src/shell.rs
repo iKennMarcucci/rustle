@@ -42,6 +42,19 @@ impl StepShell {
         Self::ALL.into_iter().find(|shell| shell.id() == id)
     }
 
+    /// Names the shell the way people know it.
+    ///
+    /// # Returns
+    /// The name, the same in every language.
+    pub fn name(self) -> &'static str {
+        match self {
+            StepShell::PowerShell => "PowerShell 7",
+            StepShell::WindowsPowerShell => "Windows PowerShell",
+            StepShell::CommandPrompt => "Command Prompt",
+            StepShell::GitBash => "Git Bash",
+        }
+    }
+
     /// Tells whether the shell is one of the two PowerShells, which read commands the same way.
     ///
     /// # Returns

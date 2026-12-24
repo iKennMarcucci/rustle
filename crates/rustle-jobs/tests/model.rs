@@ -357,6 +357,9 @@ fn a_job_of_windows_ignores_the_case_of_names_and_follows_its_folders() {
 fn a_shell_is_known_by_its_id() {
     for shell in StepShell::ALL {
         assert_eq!(StepShell::from_id(shell.id()), Some(shell));
+        for language in [Language::En, Language::Es] {
+            assert!(shell.missing_message(language).starts_with(shell.name()));
+        }
     }
     assert_eq!(StepShell::from_id("zsh"), None);
 }

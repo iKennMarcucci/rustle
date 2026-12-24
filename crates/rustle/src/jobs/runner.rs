@@ -8,10 +8,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustle_jobs::{
     Effect, Event, Outcome, Policy, ResolvedStep, Run, Signal, State, StepRecord, StepResult,
-    StepState,
+    StepShell, StepState,
 };
 use rustle_pty::{ProcessTree, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_term::{Block, GridSize, Palette, SharedTerminal, Terminal};
+
+use super::step::step_command;
 
 const HISTORY_LINES: usize = 10_000;
 const ZSH_SCRIPT: &str = "__c=$RUSTLE_JOB_COMMAND; __a=$RUSTLE_JOB_ALIASES; unset RUSTLE_JOB_COMMAND RUSTLE_JOB_ALIASES; [ -f \"$__a\" ] && . \"$__a\" 2>/dev/null; eval \"$__c\"";
@@ -48,6 +50,7 @@ impl Default for Timings {
 #[derive(Debug, Clone)]
 pub struct RunSpec {
     pub steps: Vec<ResolvedStep>,
+    pub kind: Option<StepShell>,
     pub shell: PathBuf,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
@@ -368,7 +371,9 @@ impl Runner {
                     current.code = Some(code);
                     current.ended = Some(Instant::now());
                 }
-                self.grace = None;
+                if !self.waits_for_tree() {
+                    self.grace = None;
+                }
                 self.drain = Some(Instant::now() + self.spec.timings.drain);
                 self.settle();
             }
@@ -397,8 +402,13 @@ impl Runner {
     fn expire(&mut self) {
         let now = Instant::now();
         if self.drain.is_some_and(|deadline| deadline <= now) {
-            self.drain = None;
-            self.end_attempt();
+            self.drain = self
+                .waits_for_tree()
+                .then_some(now + self.spec.timings.drain);
+            if self.drain.is_none() {
+                self.grace = None;
+                self.end_attempt();
+            }
         }
         if self.grace.is_some_and(|deadline| deadline <= now) {
             self.grace = None;
@@ -418,10 +428,21 @@ impl Runner {
             .current
             .as_ref()
             .is_some_and(|current| current.code.is_some() && current.closed)
+            && !self.waits_for_tree()
         {
             self.drain = None;
             self.end_attempt();
         }
+    }
+
+    /// Tells whether a stopped step on Windows still has programs in its grace time, though its shell has ended.
+    ///
+    /// # Returns
+    /// True until they end or the grace time does.
+    fn waits_for_tree(&self) -> bool {
+        self.spec.kind.is_some()
+            && self.grace.is_some()
+            && self.pty.as_ref().is_some_and(|pty| pty.tree().alive())
     }
 
     /// Freezes the attempt's block, closes its PTY and tells the machine how it ended.
@@ -460,7 +481,9 @@ impl Runner {
                     queue.extend(self.machine.handle(event));
                 }
                 Effect::Signal(signal) => {
-                    if let Some(pty) = self.pty.as_ref().filter(|pty| !pty.has_exited()) {
+                    let reachable =
+                        |pty: &&PtyHandle| self.spec.kind.is_some() || !pty.has_exited();
+                    if let Some(pty) = self.pty.as_ref().filter(reachable) {
                         send_signal(pty.tree(), signal).ok();
                     }
                 }
@@ -588,20 +611,20 @@ impl Runner {
             .get(step)
             .map(|step| step.command.clone())
             .unwrap_or_default();
+        let started = step_command(
+            self.spec.kind,
+            &self.spec.shell,
+            &command,
+            &self.spec.aliases,
+        );
         let mut env = self.spec.env.clone();
-        env.extend([
-            ("RUSTLE_JOB_STEP".to_string(), (step + 1).to_string()),
-            ("RUSTLE_JOB_COMMAND".to_string(), command),
-            (
-                "RUSTLE_JOB_ALIASES".to_string(),
-                self.spec.aliases.to_string_lossy().into_owned(),
-            ),
-        ]);
+        env.push(("RUSTLE_JOB_STEP".to_string(), (step + 1).to_string()));
+        env.extend(started.env);
         let spec = SpawnSpec {
             purpose: Purpose::JobStep,
             program: self.spec.shell.clone(),
             argv0: None,
-            args: vec!["-c".to_string(), step_script(&self.spec.shell)],
+            args: started.args,
             cwd: cwd.clone(),
             env,
             env_remove: Vec::new(),
@@ -639,6 +662,9 @@ impl Runner {
 mod tests {
     #[cfg(unix)]
     mod unix_tests;
+    mod watch;
+    #[cfg(windows)]
+    mod windows_tests;
 
     use super::*;
 

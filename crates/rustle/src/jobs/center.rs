@@ -4,7 +4,9 @@ use std::sync::Arc;
 use futures::channel::oneshot;
 use gpui::{App, Global, Task};
 use rustle_core::i18n::{Language, Text, text};
-use rustle_jobs::{Job, JobStore, JobStoreError, JobUid, RunSummary, RunUid, Skipped, list_order};
+use rustle_jobs::{
+    Job, JobStore, JobStoreError, JobUid, RunSummary, RunUid, Skipped, StepShell, list_order,
+};
 use rustle_session::Library;
 use rustle_store::SqliteStore;
 use rustle_term::Block;
@@ -15,6 +17,7 @@ use super::scheduler::{SEEN_KEY, closed_gap, skipped_entry};
 use crate::limits::run_retention;
 use crate::platform::{LocalClock, PLATFORM, random_bytes};
 use crate::recorder::{Recorder, now_ms};
+use crate::shells::shell_catalog;
 
 type RunMap = HashMap<JobUid, Arc<[RunSummary]>>;
 type Stored = (Vec<Job>, RunMap);
@@ -83,6 +86,17 @@ fn unavailable(language: Language) -> String {
 pub fn sorted(mut jobs: Vec<Job>) -> Vec<Job> {
     jobs.sort_by(list_order);
     jobs
+}
+
+/// Picks the shell of a new job.
+///
+/// # Arguments
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The shell new sessions run, or `None` on macOS, where jobs run in the login shell.
+pub fn default_shell(cx: &App) -> Option<StepShell> {
+    StepShell::from_id(&shell_catalog(cx).preferred().id)
 }
 
 /// Draws a new job id from the system random source.
@@ -164,7 +178,11 @@ impl JobCenter {
     /// * `cx` - Application context.
     /// * `stored` - The stored jobs and each job's newest run.
     fn set(cx: &mut App, stored: Stored) {
-        let (jobs, runs) = stored;
+        let (mut jobs, runs) = stored;
+        let preferred = default_shell(cx);
+        for job in &mut jobs {
+            job.shell = job.shell.or(preferred);
+        }
         cx.set_global(Self {
             jobs: sorted(jobs).into(),
             runs: Arc::new(runs),

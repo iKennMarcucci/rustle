@@ -7,6 +7,7 @@ use crate::model::{
     MAX_STEPS, Problem,
 };
 use crate::schedule::ScheduleError;
+use crate::shell::StepShell;
 use crate::template::{MAX_VALUE_BYTES, ResolveError, ValueProblem};
 
 /// Picks the English or the Spanish text.
@@ -190,6 +191,24 @@ fn network_folder_message(language: Language) -> String {
         "Command Prompt can't start in a network folder; choose PowerShell".into(),
         "Command Prompt no puede empezar en una carpeta de red; elige PowerShell".into(),
     )
+}
+
+impl StepShell {
+    /// Says that a job cannot run because its shell is gone.
+    ///
+    /// # Arguments
+    /// * `language` - The display language.
+    ///
+    /// # Returns
+    /// One short sentence.
+    pub fn missing_message(self, language: Language) -> String {
+        let name = self.name();
+        pick(
+            language,
+            format!("{name} is not installed on this PC"),
+            format!("{name} no está instalado en este PC"),
+        )
+    }
 }
 
 impl ResolveError {
