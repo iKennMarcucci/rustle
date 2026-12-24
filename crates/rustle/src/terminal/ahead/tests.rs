@@ -192,17 +192,18 @@ fn titled(rig: &Rig) -> Vec<Ran> {
     blocks
 }
 
-fn echoed(blocks: &[Ran], line: &str) -> bool {
-    PLATFORM == Platform::MacOs && blocks.iter().any(|(command, _)| command.contains(line))
-}
-
 fn typed_blocks(rig: &Rig) -> Vec<Ran> {
-    let mut blocks = rig.blocks();
-    let all = blocks.clone();
-    blocks.retain(|(command, lines)| {
-        !command.is_empty() || !lines.iter().all(|line| echoed(&all, line))
-    });
+    let blocks = rig.blocks();
+    let echoed = |(command, lines): &Ran| {
+        let text = lines.concat();
+        let typed = |(command, _): &Ran| command.contains(&text);
+        PLATFORM == Platform::MacOs && command.is_empty() && blocks.iter().any(typed)
+    };
     blocks
+        .iter()
+        .filter(|block| !echoed(block))
+        .cloned()
+        .collect()
 }
 
 fn commands(blocks: &[Ran]) -> usize {
@@ -216,9 +217,8 @@ fn assert_blocks(rig: &mut Rig, expected: &[Ran], what: &str) {
     finished(rig, commands(expected));
     let blocks = typed_blocks(rig);
     let fits = |(right, block): (&Ran, &Ran)| {
-        let more = block.1.strip_prefix(right.1.as_slice());
-        let typed = |line: &String| echoed(&blocks, line) || !right.0.starts_with("echo");
-        right.0 == block.0 && more.is_some_and(|more| more.iter().all(typed))
+        let echoed = PLATFORM == Platform::MacOs && !right.0.starts_with("echo");
+        right == block || (echoed && right.0 == block.0 && block.1.starts_with(&right.1))
     };
     assert!(
         blocks.len() == expected.len() && expected.iter().zip(&blocks).all(fits),
