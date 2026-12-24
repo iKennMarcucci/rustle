@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 use rustle_core::color::Rgba;
 use rustle_core::path_style;
 use rustle_core::theme::Theme;
-use rustle_editor::complete::{Commands, Completion, Item, Kind, Request, complete};
+use rustle_editor::complete::{Commands, Completion, Item, Kind, Request, complete_in};
 use rustle_editor::{Buffer, Editor, History, Layout, cells, width};
 use rustle_shell::{
-    Analysis, CommandIndex, Dialect, ShellKind, ShellMetadata, Span, SpanKind, analyze, sanitize,
+    Analysis, CommandIndex, Dialect, Language, ShellKind, ShellMetadata, Span, SpanKind, analyze,
+    sanitize,
 };
 use rustle_term::{CursorShape, CursorSnapshot, Row, SelectionSpan, TextRun, UnderlineStyle};
 use unicode_segmentation::UnicodeSegmentation;
@@ -151,7 +152,7 @@ pub struct CommandLine {
     enabled: bool,
     generation: u64,
     paths: Arc<PathCache>,
-    analysis: Option<(String, Dialect, Analysis)>,
+    analysis: Option<(String, Language, Analysis)>,
     revision: u64,
     lint: Option<(LintKey, Vec<Range<usize>>)>,
     layout: Layout,
@@ -474,7 +475,10 @@ impl CommandLine {
     pub fn suggest(&mut self, cwd: &Path, home: &Path, explicit: bool) -> Vec<Vec<String>> {
         self.menu = None;
         self.dismissed = false;
-        let comments = self.dialect().comments;
+        let comments = matches!(
+            self.language(),
+            Language::Posix(Dialect { comments: true, .. })
+        );
         let buffer = self.editor.buffer();
         if !self.enabled
             || self.editor.searching()
@@ -497,7 +501,7 @@ impl CommandLine {
             home,
             comments,
         };
-        let Some(completion) = complete(&request, &sources) else {
+        let Some(completion) = complete_in(self.kind, &request, &sources) else {
             return Vec::new();
         };
         let mut stale: Vec<Vec<String>> = Vec::new();
@@ -722,11 +726,11 @@ impl CommandLine {
     /// Picks the grammar details for the shell's current options.
     ///
     /// # Returns
-    /// The dialect.
-    fn dialect(&self) -> Dialect {
+    /// The language.
+    fn language(&self) -> Language {
         match &self.metadata {
-            Some(metadata) => Dialect::new(self.kind, metadata),
-            None => Dialect::new(self.kind, &ShellMetadata::default()),
+            Some(metadata) => Language::new(self.kind, metadata),
+            None => Language::new(self.kind, &ShellMetadata::default()),
         }
     }
 
@@ -872,16 +876,16 @@ impl CommandLine {
 
     /// Re-analyzes the text when it or the dialect changed.
     fn refresh_analysis(&mut self) {
-        let dialect = self.dialect();
+        let language = self.language();
         let text = self.editor.buffer().text();
         let fresh = self
             .analysis
             .as_ref()
-            .is_some_and(|(cached, cached_dialect, _)| {
-                cached == text && *cached_dialect == dialect
+            .is_some_and(|(cached, cached_language, _)| {
+                cached == text && *cached_language == language
             });
         if !fresh {
-            self.analysis = Some((text.to_string(), dialect, analyze(text, dialect)));
+            self.analysis = Some((text.to_string(), language, analyze(text, language)));
             self.revision += 1;
         }
     }

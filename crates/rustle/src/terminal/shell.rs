@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rustle_core::platform::Platform;
 use rustle_core::shell::{NONCE_BYTES, encode_hex};
-use rustle_shell::{INTEGRATION_FILES, ShellKind, ShellProfile, parse_history};
+use rustle_shell::{INTEGRATION_FILES, ShellKind, ShellProfile, history_tail, parse_history};
 
 use crate::platform::{create_private_file, create_private_folder, random_bytes};
 
@@ -169,25 +169,11 @@ pub fn read_history(kind: ShellKind, path: &Path) -> Vec<String> {
         return Vec::new();
     }
     let tail = if start > 0 {
-        entry_boundary(&bytes)
+        history_tail(kind, &bytes)
     } else {
         &bytes[..]
     };
     parse_history(kind, tail)
-}
-
-/// Skips to the first entry that starts inside a cut-off history tail.
-///
-/// # Arguments
-/// * `bytes` - The tail, which may start in the middle of an entry.
-///
-/// # Returns
-/// The bytes after the first line break that does not continue a line.
-fn entry_boundary(bytes: &[u8]) -> &[u8] {
-    bytes
-        .windows(2)
-        .position(|pair| pair[1] == b'\n' && pair[0] != b'\\')
-        .map_or(&[], |index| &bytes[index + 2..])
 }
 
 #[cfg(test)]
@@ -291,10 +277,10 @@ mod tests {
             vec!["ls", "for a\ndone"]
         );
         assert_eq!(
-            entry_boundary(b"art of one\\\nstill one\nnext\n"),
+            history_tail(ShellKind::Zsh, b"art of one\\\nstill one\nnext\n"),
             b"next\n"
         );
-        assert_eq!(entry_boundary(b"no break"), b"");
+        assert_eq!(history_tail(ShellKind::Zsh, b"no break"), b"");
         let large = root.join("large");
         let line = "echo 0123456789\n";
         let count = usize::try_from(HISTORY_TAIL).unwrap() / line.len() + 10;

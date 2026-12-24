@@ -9,7 +9,7 @@ fn sorted(mut names: Vec<String>) -> Vec<String> {
 
 #[test]
 fn listings_are_cached_until_the_folder_changes() {
-    let folder = std::env::temp_dir().join(format!("rustle-paths-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("rustle-listings-{}", std::process::id()));
     fs::create_dir_all(&folder).unwrap();
     let tool = folder.join("tool");
     fs::write(&tool, "#!/bin/sh\n").unwrap();

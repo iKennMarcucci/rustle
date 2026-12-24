@@ -37,6 +37,31 @@ fn generators_run_in_the_folder_and_read_builtin_files() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+#[test]
+fn package_scripts_are_read_without_a_shell_and_match_what_bash_printed() {
+    let folder = std::env::temp_dir().join(format!("rustle-scripts-{}", std::process::id()));
+    let deep = folder.join("src/deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    let package = "{\"scripts\":{\"dev\":\"vite\",\"build\":\"vite build\"}}\n";
+    std::fs::write(folder.join("package.json"), package).unwrap();
+    let reader = script(&[
+        "bash",
+        "-c",
+        "until [[ -f package.json ]] || [[ $PWD = '/' ]]; do cd ..; done; cat package.json",
+    ]);
+    let printed = capture(&Capture {
+        argv: &reader,
+        cwd: &deep,
+        env: &[],
+        timeout: Duration::from_secs(5),
+        limit: MAX_OUTPUT,
+    });
+    let read = run(&reader, &deep, &folder, Some("/nowhere"));
+    assert_eq!(&*read, package);
+    assert_eq!(printed.as_deref(), Some(package.as_bytes()));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 fn fs_setup(folder: &Path) {
     std::fs::create_dir_all(folder.join(".ssh")).unwrap();
     std::fs::write(folder.join(".ssh/config"), "Host web\n").unwrap();
