@@ -1,0 +1,51 @@
+name: Windows proof
+
+on:
+  push:
+    branches: [feature/windows-window]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: false
+      - run: cargo test --locked -p gpui_platform_windows test_characters_go_before_the_next_input
+      - run: |
+          python - <<'PYTHON'
+          import subprocess
+          path = "vendor/gpui_platform_windows/src/platform.rs"
+          kept = open(path, encoding="utf-8").read()
+          only = "[(WM_CHAR, WM_DEADCHAR), (WM_SYSCHAR, WM_IME_KEYLAST)]"
+          posted = "PeekMessageW(msg, None, first, last, PM_REMOVE) }"
+          again = "unsafe { PostQuitMessage(msg.wParam.0 as i32) };"
+          changes = {
+              "characters do not go first": [(only, "[(WM_APP, WM_APP); 0]")],
+              "with a flag": [(posted, posted.replace("PM_REMOVE", "PM_REMOVE | PM_QS_POSTMESSAGE"))],
+              "without giving the quit back": [(again, "")],
+          }
+          for name, change in changes.items():
+              text = kept
+              for old, new in change:
+                  assert text.count(old) == 1, old
+                  text = text.replace(old, new)
+              open(path, "w", encoding="utf-8", newline="").write(text)
+              run = subprocess.run("cargo test --locked -p gpui_platform_windows test_characters_go_before".split(), capture_output=True, text=True, encoding="utf-8", errors="replace")
+              print("==", name, "exit", run.returncode)
+              print(run.stdout[-900:], run.stderr[-600:] if "test result" not in run.stdout else "", flush=True)
+          PYTHON
