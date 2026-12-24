@@ -1,0 +1,49 @@
+name: Windows PowerShell
+
+on:
+  push:
+    branches: [feature/windows-powershell]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  look:
+    name: What stays and what the suites see
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - run: cargo test --locked -p rustle-pty --test conpty hidden -- --nocapture --test-threads=1
+      - run: cargo build --locked -p rustle -p rustle-helper -p xtask
+        if: ${{ !cancelled() }}
+      - name: Close every shell
+        if: ${{ !cancelled() }}
+        run: |
+          if target/debug/xtask.exe pc shells target/debug/rustle.exe target/pictures; then exit 0; fi
+          powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object Name -in powershell.exe,pwsh.exe,conhost.exe,OpenConsole.exe,rustle.exe | Format-List ProcessId,ParentProcessId,CreationDate,CommandLine"
+          exit 1
+      - run: target/debug/xtask.exe pc panes target/debug/rustle.exe target/pictures
+        if: ${{ !cancelled() }}
+      - run: target/debug/xtask.exe pc keyboard target/debug/rustle.exe
+        if: ${{ !cancelled() }}
+      - run: target/debug/xtask.exe pc pictures target/debug/rustle.exe target/pictures
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: look-pictures
+          path: target/pictures
+          retention-days: 3
