@@ -3,8 +3,10 @@
 use std::ffi::c_void;
 use std::ptr;
 
+use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegCloseKey, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW,
 };
 
 use crate::text::{from_wide, wide};
@@ -69,6 +71,43 @@ fn number(hive: HKEY, key: &str, value: &str) -> Option<u32> {
     read(hive, key, value, RRF_RT_REG_DWORD, data, u32::BITS / 8).then_some(number)
 }
 
+/// Tells when a value of a key last changed.
+///
+/// # Arguments
+/// * `hive` - The root key.
+/// * `key` - The key's path.
+///
+/// # Returns
+/// The moment as Windows counts it, or `None` when the key cannot be read.
+pub fn changed(hive: HKEY, key: &str) -> Option<u64> {
+    let path = wide(key);
+    let mut key: HKEY = ptr::null_mut();
+    if unsafe { RegOpenKeyExW(hive, path.as_ptr(), 0, KEY_READ, &mut key) } != 0 {
+        return None;
+    }
+    let mut time = FILETIME::default();
+    let nothing = ptr::null_mut();
+    let status = unsafe {
+        RegQueryInfoKeyW(
+            key,
+            ptr::null_mut(),
+            nothing,
+            nothing,
+            nothing,
+            nothing,
+            nothing,
+            nothing,
+            nothing,
+            nothing,
+            nothing,
+            &mut time,
+        )
+    };
+    unsafe { RegCloseKey(key) };
+    (status == 0)
+        .then(|| u64::from(time.dwHighDateTime) << u32::BITS | u64::from(time.dwLowDateTime))
+}
+
 /// Copies a value of one type.
 ///
 /// # Arguments
@@ -116,6 +155,17 @@ mod tests {
         assert_eq!(text(HKEY_LOCAL_MACHINE, VERSION_KEY, "UBR"), None);
         assert_eq!(
             number(HKEY_LOCAL_MACHINE, VERSION_KEY, "CurrentBuild"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_key_tells_when_it_changed() {
+        let changed_at = changed(HKEY_LOCAL_MACHINE, VERSION_KEY).unwrap();
+        assert!(changed_at > 0);
+        assert_eq!(changed(HKEY_LOCAL_MACHINE, VERSION_KEY), Some(changed_at));
+        assert_eq!(
+            changed(HKEY_LOCAL_MACHINE, r"Software\NoSuchKey-Rustle"),
             None
         );
     }

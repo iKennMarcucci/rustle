@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{KEYCHAIN_VARIABLE, Secret, SecretId};
-use rustle_windows::{Launch, SecretVault, claim};
+use rustle_windows::{Launch, SecretVault, claim, decode_environment};
 use windows_sys::Win32::System::Console::{
     AllocConsole, ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, SetConsoleMode,
 };
@@ -59,14 +59,17 @@ fn text(output: &Output) -> String {
 }
 
 #[test]
-fn the_environment_is_printed_in_utf8_between_markers() {
+fn the_environment_is_printed_between_markers_and_reads_back_whole() {
     let isolated = Isolated::new("env");
     let output = isolated.run(&["--print-env"], &[("RUSTLE_PRUEBA", "áé=ñ\n🚀")]);
     assert_eq!(output.status.code(), Some(0));
     let text = text(&output);
     assert!(text.starts_with("\u{1e}RUSTLE-ENV-BEGIN\u{1e}\n"));
     assert!(text.ends_with("\u{1e}RUSTLE-ENV-END\u{1e}\n"));
-    assert!(text.contains("\0RUSTLE_PRUEBA=áé=ñ\n🚀\0"));
+    assert!(text.is_ascii());
+    let variables = decode_environment(&output.stdout).unwrap();
+    let expected = ("RUSTLE_PRUEBA".to_string(), "áé=ñ\n🚀".to_string());
+    assert!(variables.contains(&expected));
 }
 
 #[test]
