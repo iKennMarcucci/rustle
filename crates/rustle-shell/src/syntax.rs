@@ -25,6 +25,7 @@ const REDIRECTIONS: &[&str] = &[
     "&>>", "<<<", "<<-", "&>", "<<", "<>", "<&", ">>", ">&", ">|", "<", ">",
 ];
 const CONDITION_OPERATORS: &[&str] = &["&&", "||", "(", ")", "<", ">", "&", "|", ";"];
+const MAX_NESTING: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpanKind {
@@ -143,6 +144,7 @@ struct Lexer<'a> {
     trailing: bool,
     open: bool,
     backticks: usize,
+    nesting: usize,
 }
 
 /// Splits shell input into highlight spans and command words, and tells whether it is complete.
@@ -167,6 +169,7 @@ pub fn analyze(text: &str, dialect: Dialect) -> Analysis {
         trailing: false,
         open: false,
         backticks: 0,
+        nesting: 0,
     };
     lexer.list(Closer::End);
     if lexer.frames.last() == Some(&Frame::Case(CasePart::Subject)) {
@@ -631,6 +634,10 @@ impl Lexer<'_> {
     /// # Returns
     /// True when the closer was found.
     fn nested(&mut self, closer: Closer) -> bool {
+        if self.nesting == MAX_NESTING {
+            return self.skip_nested(closer);
+        }
+        self.nesting += 1;
         let saved = (self.next, self.target, self.trailing);
         let depth = self.frames.len();
         self.next = Next::Command;
@@ -642,7 +649,45 @@ impl Lexer<'_> {
         }
         self.frames.truncate(depth);
         (self.next, self.target, self.trailing) = saved;
+        self.nesting -= 1;
         closed
+    }
+
+    /// Steps over a substitution that is nested too deep to be read.
+    ///
+    /// # Arguments
+    /// * `closer` - `)` or a backtick.
+    ///
+    /// # Returns
+    /// True when the closer was found.
+    fn skip_nested(&mut self, closer: Closer) -> bool {
+        let open = std::mem::take(&mut self.open);
+        if closer == Closer::Backtick {
+            self.skip_to_backtick();
+        } else {
+            self.pos -= 1;
+            self.balanced('(', ')');
+        }
+        let closed = !self.open;
+        self.open |= open;
+        closed
+    }
+
+    /// Moves past the next backtick, honoring backslash escapes.
+    fn skip_to_backtick(&mut self) {
+        while let Some(character) = self.peek() {
+            self.pos += character.len_utf8();
+            match character {
+                '`' => return,
+                '\\' => {
+                    if let Some(escaped) = self.peek() {
+                        self.pos += escaped.len_utf8();
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.open = true;
     }
 
     /// Skips to the end of a `$'…'` string, honoring backslash escapes.
