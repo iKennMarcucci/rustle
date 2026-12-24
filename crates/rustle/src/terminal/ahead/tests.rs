@@ -277,7 +277,8 @@ fn a_password_is_never_shown_or_kept() {
         thread::sleep(BEAT * 10);
         rig.press(SECRET);
         rig.until("the end of the question", |rig| {
-            rig.terminal().live_lines().contains(&"gave up".to_string())
+            let lines = rig.terminal().live_lines();
+            lines.iter().any(|line| line.ends_with("gave up"))
         });
         rig.press("echo");
         rig.press(" next");
@@ -291,7 +292,7 @@ fn a_password_is_never_shown_or_kept() {
 
 #[test]
 fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
-    let cases: [(&[&str], &str); 7] = [
+    let cases: [(&[&str], &str); 8] = [
         (&["echo á ñ ü", " 日本語"], "echo á ñ ü 日本語"),
         (&["echo 😀", "👩‍👧 e\u{301}"], "echo 😀👩‍👧 e\u{301}"),
         (&["echo ab~c", "\x7f", "~d"], "echo ab~~d"),
@@ -301,10 +302,12 @@ fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
             &["echo c", "\x1bOD", "a b ", "\x1bOF", " d"],
             "echo a b c d",
         ),
+        (&["cat ./only-h", "\t", "x"], "cat ./only-here x"),
         (&["echo x yz", "\x1b[1;5D", "\x1b[3~", "w"], "echo x wz"),
     ];
     everywhere(|start| {
         let mut rig = open(start, "");
+        fs::write(rig.folder().join("only-here"), "").unwrap();
         for (keys, text) in cases {
             busy(&mut rig);
             for key in keys {
@@ -393,7 +396,9 @@ fn keys_are_read_as_the_terminal_writes_them() {
     assert_eq!(
         found,
         [
-            text("ls\t-l"),
+            text("ls"),
+            Typed::Key(EditKey::Complete),
+            text("-l"),
             Typed::Key(EditKey::Enter),
             Typed::Key(EditKey::Move(Motion::LineStart, false)),
             Typed::Key(EditKey::Clear),

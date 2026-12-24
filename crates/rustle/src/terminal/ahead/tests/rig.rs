@@ -361,6 +361,9 @@ impl Rig {
             EditKey::Move(motion, extend) => buffer.move_to(motion, extend),
             EditKey::Up(extend) => self.command.up(extend),
             EditKey::Down(extend) => self.command.down(extend),
+            EditKey::Complete => {
+                self.command.suggest(&self.folder, &self.folder, true);
+            }
             _ => panic!("the test typed {key:?}"),
         }
     }

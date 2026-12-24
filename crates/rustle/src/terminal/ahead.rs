@@ -26,12 +26,13 @@ pub fn first_typed(keys: &[u8]) -> Option<(Typed, usize)> {
     let first = *keys.first()?;
     let (key, length) = match first {
         b'\r' | b'\n' => (EditKey::Enter, 1),
+        b'\t' => (EditKey::Complete, 1),
         BACKSPACE => (EditKey::Delete(Motion::Left), 1),
         ESCAPE => return Some(escaped(keys)),
-        b'\t' | b' '.. => {
+        b' '.. => {
             let end = keys
                 .iter()
-                .position(|byte| *byte != b'\t' && (*byte < b' ' || *byte == BACKSPACE));
+                .position(|byte| *byte < b' ' || *byte == BACKSPACE);
             let length = end.unwrap_or(keys.len());
             return Some((Typed::Text(readable(&keys[..length])), length));
         }
