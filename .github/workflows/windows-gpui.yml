@@ -34,6 +34,14 @@ jobs:
           workspaces: spikes-gpui
       - run: cargo build --release --locked --manifest-path plain/Cargo.toml
       - run: cargo build --release --locked
+      - name: Both programs start on a PC without the Visual C++ runtime
+        run: |
+          foreach ($name in 'plain', 'patched') {
+            $path = Resolve-Path "target/release/gpui-bench-$name.exe"
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path))
+            if ($text -match 'VCRUNTIME140') { "$name needs VCRUNTIME140.dll"; exit 1 }
+            "$name $((Get-Item $path).Length) bytes  sha256 $((Get-FileHash $path).Hash.ToLower())"
+          }
       - name: Plain GPUI
         timeout-minutes: 8
         run: |
