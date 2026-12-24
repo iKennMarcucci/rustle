@@ -145,7 +145,7 @@ pub(super) fn daily(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()>
 /// # Errors
 /// Returns an error when a file of Rustle has it.
 fn password(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
-    let line = "read -rsp 'Password: ' word; echo; echo ${#word} letters";
+    let line = "read -rsp 'Say it: ' word; echo; echo ${#word} letters";
     let before = prompt_count(session);
     write(line)?;
     stroke(&[VK_RETURN])?;
@@ -155,7 +155,7 @@ fn password(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     stroke(&[VK_RETURN])?;
     prompt_after(session, before, "taking the password")?;
     let letters = format!("{} letters", SECRET.len());
-    steps.push(Step::new(line, Some(0), &["Password:", &letters]));
+    steps.push(Step::new(line, Some(0), &["Say it:", &letters]));
     session.picture("08-password-taken")?;
     let kept = holding(session.app.root(), &[SECRET.as_bytes()])?;
     if kept.is_empty() {

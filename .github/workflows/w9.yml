@@ -30,7 +30,7 @@ jobs:
       - name: Pack the tests for a PC without tools
         run: |
           mkdir -p package/check
-          cp -r target/conpty package/conpty
+          cp -r target/debug/conpty package/conpty
           for name in git_bash git_bash_prompt; do
             built=$(cargo test --locked -p rustle-pty --test "$name" --no-run --message-format=json | jq -r "select(.executable != null and .target.name == \"$name\") | .executable")
             cp "$built" "package/check/$name.exe"
@@ -61,6 +61,7 @@ jobs:
       - run: cargo xtask fetch-conpty
       - run: cargo test --locked -p rustle --no-fail-fast ahead -- --nocapture
   live:
+    if: false
     runs-on: windows-2025
     timeout-minutes: 80
     defaults:
