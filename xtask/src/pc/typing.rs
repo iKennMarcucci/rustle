@@ -257,11 +257,11 @@ impl Typist {
     /// # Errors
     /// Returns an error when the first interrupts or the second does not.
     fn copy_or_interrupt(&self) -> XResult<()> {
-        self.run_and_wait("Start-Sleep 300; Set-Content never 1")?;
+        self.run_and_wait("'text to copy'; Start-Sleep 300; Set-Content never 1")?;
         stroke(&[VK_CONTROL, VK_SHIFT, letter(b'A')])?;
         stroke(&[VK_CONTROL, VK_C])?;
         let copied = clipboard()?;
-        if !copied.contains("Start-Sleep 300") {
+        if !copied.contains("text to copy") {
             return Err(format!("Ctrl+C with a selection copied {copied:?}"));
         }
         let early = self.file("early");
