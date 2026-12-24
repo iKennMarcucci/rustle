@@ -1401,9 +1401,9 @@ impl WindowsPlatformInner {
                             unsafe { DispatchMessageW(msg) };
                         }
                     };
-                    let peek_msg = |msg: &mut MSG, msg_kind| unsafe {
+                    let recorded = |msg: &mut MSG, peek_msg: fn(&mut MSG) -> bool| {
                         crate::key_record::PUMP.set("task");
-                        let found = PeekMessageW(msg, None, 0, 0, PM_REMOVE | msg_kind).as_bool();
+                        let found = peek_msg(msg);
                         crate::key_record::PUMP.set("foreign");
                         if found {
                             record_got("task", msg);
@@ -1412,10 +1412,10 @@ impl WindowsPlatformInner {
                     };
                     // We need to process a paint message here as otherwise we will re-enter `run_foreground_task` before painting if we have work remaining.
                     // The reason for this is that windows prefers custom application message processing over system messages.
-                    if peek_msg(&mut msg, PM_QS_PAINT) {
+                    if recorded(&mut msg, peek_paint_msg) {
                         process_message(&msg);
                     }
-                    while peek_msg(&mut msg, PM_QS_INPUT) {
+                    while recorded(&mut msg, peek_input_msg) {
                         process_message(&msg);
                     }
                     // Allow the main loop to process other gpui events before going back into `run_foreground_task`
@@ -1869,6 +1869,20 @@ fn is_key_message(message: u32) -> bool {
     (WM_KEYFIRST..=WM_IME_KEYLAST).contains(&message)
 }
 
+fn peek_paint_msg(msg: &mut MSG) -> bool {
+    unsafe { PeekMessageW(msg, None, 0, 0, PM_REMOVE | PM_QS_PAINT).as_bool() }
+}
+
+/// Takes the next input message. `TranslateMessage` posts characters, which `PM_QS_INPUT` doesn't take, so they go first:
+/// the key that was typed after a character must not overtake it.
+fn peek_input_msg(msg: &mut MSG) -> bool {
+    let posted = PM_REMOVE | PM_QS_POSTMESSAGE;
+    unsafe {
+        PeekMessageW(msg, None, WM_KEYFIRST, WM_IME_KEYLAST, posted).as_bool()
+            || PeekMessageW(msg, None, 0, 0, PM_REMOVE | PM_QS_INPUT).as_bool()
+    }
+}
+
 fn record_got(pump: &str, msg: &MSG) {
     if is_key_message(msg.message) && msg.message != WM_KEYUP {
         crate::key_record::note(format_args!(
@@ -2020,7 +2034,46 @@ mod tests {
     };
     use windows::core::{PCWSTR, PWSTR};
 
-    use super::{encode_restart_arguments, username_and_password};
+    use super::{encode_restart_arguments, peek_input_msg, username_and_password};
+
+    #[test]
+    fn test_characters_go_before_the_next_input() -> anyhow::Result<()> {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, HWND_MESSAGE, MSG, PM_REMOVE, PeekMessageW,
+            PostMessageW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CHAR,
+        };
+        use windows::core::w;
+
+        let mut msg = MSG::default();
+        unsafe {
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                None,
+                WINDOW_STYLE::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )?;
+            PostMessageW(Some(window), WM_APP, WPARAM(0), LPARAM(0))?;
+            for letter in *b"ls" {
+                PostMessageW(Some(window), WM_CHAR, WPARAM(letter.into()), LPARAM(0))?;
+            }
+            for letter in *b"ls" {
+                assert!(peek_input_msg(&mut msg));
+                assert_eq!((msg.message, msg.wParam.0), (WM_CHAR, letter.into()));
+            }
+            assert!(PeekMessageW(&mut msg, Some(window), WM_APP, WM_APP, PM_REMOVE).as_bool());
+            DestroyWindow(window)?;
+        }
+        Ok(())
+    }
 
     #[cfg(not(feature = "d3d11"))]
     #[test]
