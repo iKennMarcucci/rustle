@@ -88,7 +88,7 @@ if ($env:RUSTLE_NONCE) {
       $number = 1 + ($held -band 4) + 2 * ($held -band 1) + [int](($held -band 2) -ne 0)
       return [char]27 + '[' + ($move -f $number)
     }
-    if ($Key.Key -eq 'Backspace') { return [char]$(if ($held -band 4) { 23 } else { 127 }) }
+    if ($Key.Key -eq 'Backspace') { return [char]$(if ($held -band 5) { 23 } else { 127 }) }
     $alt = ($held -band 5) -eq 1
     if ($alt -and $Key.Key -eq 'Enter') { return [char]27 + "`r" }
     if ([int]$Key.KeyChar -and -not $alt) { return $Key.KeyChar }

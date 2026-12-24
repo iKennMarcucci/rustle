@@ -190,18 +190,17 @@ fn titled(rig: &Rig) -> Vec<Ran> {
     blocks
 }
 
+fn echoed(blocks: &[Ran], line: &str) -> bool {
+    PLATFORM == Platform::MacOs && blocks.iter().any(|(command, _)| command.contains(line))
+}
+
 fn typed_blocks(rig: &Rig) -> Vec<Ran> {
-    let blocks = rig.blocks();
-    let echoed = |(command, lines): &Ran| {
-        let text = lines.concat();
-        let typed = |(command, _): &Ran| command.contains(&text);
-        PLATFORM == Platform::MacOs && command.is_empty() && blocks.iter().any(typed)
-    };
+    let mut blocks = rig.blocks();
+    let all = blocks.clone();
+    blocks.retain(|(command, lines)| {
+        !command.is_empty() || !lines.iter().all(|line| echoed(&all, line))
+    });
     blocks
-        .iter()
-        .filter(|block| !echoed(block))
-        .cloned()
-        .collect()
 }
 
 fn commands(blocks: &[Ran]) -> usize {
@@ -215,8 +214,9 @@ fn assert_blocks(rig: &mut Rig, expected: &[Ran], what: &str) {
     finished(rig, commands(expected));
     let blocks = typed_blocks(rig);
     let fits = |(right, block): (&Ran, &Ran)| {
-        let echoed = PLATFORM == Platform::MacOs && !right.0.starts_with("echo");
-        right == block || (echoed && right.0 == block.0 && block.1.starts_with(&right.1))
+        let more = block.1.strip_prefix(right.1.as_slice());
+        let typed = |line: &String| echoed(&blocks, line) || !right.0.starts_with("echo");
+        right.0 == block.0 && more.is_some_and(|more| more.iter().all(typed))
     };
     assert!(
         blocks.len() == expected.len() && expected.iter().zip(&blocks).all(fits),
@@ -525,6 +525,24 @@ fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
         rig.open_gate();
         finished(&mut rig, count + 2);
         assert_eq!(typed_blocks(&rig)[count + 1], ran("echo again", &["again"]));
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn alt_and_backspace_delete_a_word_before_the_prompt() {
+    everywhere(|start| {
+        let mut rig = open(start, "");
+        busy(&mut rig);
+        for keys in ["echo a bcd", "\x1b\x7f", "e"] {
+            rig.press(keys);
+            thread::sleep(BEAT * 5);
+        }
+        rig.open_gate();
+        rig.until("the text", |rig| {
+            rig.terminal().editing() && !rig.command.buffer().is_empty()
+        });
+        assert_eq!(rig.command.buffer().text(), "echo a e", "{start:?}");
     });
 }
 

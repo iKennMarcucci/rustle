@@ -265,6 +265,7 @@ impl Rig {
         while began.elapsed() < limit {
             self.pump();
             if done(self) {
+                self.pump();
                 return true;
             }
             thread::sleep(Duration::from_millis(1));
