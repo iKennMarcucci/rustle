@@ -3,6 +3,7 @@
 use std::fmt::Write;
 use std::ptr;
 
+use crate::edition::THROWAWAY_CERTIFICATE;
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_ALG_HANDLE, BCRYPT_SHA1_ALG_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptHash,
     CRYPT_VERIFY_MESSAGE_PARA, CertFreeCertificateContext, CryptVerifyDetachedMessageSignature,
@@ -10,7 +11,39 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 
 pub const SIGNING_CERTIFICATE: &[u8] = include_bytes!("../../../packaging/signing-certificate.der");
+pub const UPDATE_CERTIFICATE: &[u8] = if THROWAWAY_CERTIFICATE.is_empty() {
+    SIGNING_CERTIFICATE
+} else {
+    &decoded::<{ THROWAWAY_CERTIFICATE.len() / 2 }>(THROWAWAY_CERTIFICATE)
+};
 pub const SIGNATURE_SUFFIX: &str = ".p7s";
+
+/// Reads bytes written as hexadecimal while compiling.
+///
+/// # Arguments
+/// * `text` - Two lowercase digits per byte.
+///
+/// # Returns
+/// The bytes.
+///
+/// # Panics
+/// Stops the compilation for any other text.
+const fn decoded<const N: usize>(text: &str) -> [u8; N] {
+    let text = text.as_bytes();
+    assert!(text.len() == 2 * N);
+    let mut bytes = [0; N];
+    let mut at = 0;
+    while at < text.len() {
+        let digit = match text[at] {
+            digit @ b'0'..=b'9' => digit - b'0',
+            letter @ b'a'..=b'f' => letter - b'a' + 10,
+            _ => panic!("a certificate is written in lowercase hexadecimal"),
+        };
+        bytes[at / 2] = bytes[at / 2] << 4 | digit;
+        at += 1;
+    }
+    bytes
+}
 
 /// Tells whether a detached CMS signature covers some bytes and was made with one certificate's key.
 ///
@@ -165,6 +198,16 @@ mod tests {
         changed[last] ^= 1;
         assert!(!signed_by(FILE, &changed, CERTIFICATE));
         assert!(!signed_by(FILE, FILE, CERTIFICATE));
+    }
+
+    #[test]
+    fn a_certificate_can_be_given_in_hexadecimal() {
+        assert_eq!(decoded("00ff10a9"), [0x00, 0xff, 0x10, 0xa9]);
+        assert_eq!(decoded::<0>(""), [0u8; 0]);
+        for wrong in ["0", "0g", "0F", "0011"] {
+            assert!(std::panic::catch_unwind(|| decoded::<1>(wrong)).is_err());
+        }
+        assert_eq!(UPDATE_CERTIFICATE, SIGNING_CERTIFICATE);
     }
 
     #[test]

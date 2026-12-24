@@ -130,7 +130,7 @@ pub fn left(processes: &[Process]) -> XResult<Vec<Process>> {
 ///
 /// # Errors
 /// Returns the Windows error.
-fn running() -> XResult<BTreeMap<u32, (u32, String)>> {
+pub fn running() -> XResult<BTreeMap<u32, (u32, String)>> {
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
         .map_err(|error| format!("could not list the processes: {error}"))?;
     let snapshot = Open(snapshot);

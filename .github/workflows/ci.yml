@@ -274,3 +274,120 @@ jobs:
             dist/Rustle-*-setup.exe
             target/debug/xtask.exe
           retention-days: 14
+
+  windows-updates:
+    name: Windows updates between two builds
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      OLDER: 0.6.0-dev.${{ github.run_number }}
+      NEWER: 0.7.0-dev.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Make two throwaway certificates and trust one of them in the builds to test
+        run: |
+          packaging/throwaway-certificate.sh target/signing
+          packaging/throwaway-certificate.sh target/other "Rustle other"
+          pin="$(sha1sum < target/signing/certificate.der | cut -d ' ' -f 1)"
+          certificate="$(od -An -v -tx1 target/signing/certificate.der | tr -d ' \r\n')"
+          printf 'RUSTLE_UPDATE_PIN=%s\nRUSTLE_UPDATE_CERTIFICATE=%s\n' "$pin" "$certificate" >> "$GITHUB_ENV"
+      - name: Check that an official build cannot be made to trust it
+        run: |
+          if RUSTLE_OFFICIAL_BUILD=1 cargo check --locked -p rustle-windows 2>&1 | tee target/refused.txt; then
+            echo "an official build took a throwaway certificate"
+            exit 1
+          fi
+          grep "an official build trusts Rustle's certificate alone" target/refused.txt
+      - name: Build and pack two versions
+        run: |
+          for version in "$OLDER" "$NEWER"; do
+            export RUSTLE_BUILD_VERSION="$version"
+            cargo build --release --locked -p rustle -p rustle-helper
+            cargo xtask package-windows
+            for file in dist/rustle-windows/licenses/* dist/rustle-windows/rustle-helper.exe; do
+              printf '%s' "$version" >> "$file"
+            done
+            cargo xtask release-windows
+          done
+          mkdir -p target/files
+          cp "dist/Rustle-$NEWER-windows-x64.zip" target/files/
+          cp "dist/Rustle-$OLDER-windows-x64.zip" target/files/older.zip
+          cp "dist/Rustle-$NEWER-windows-x64.zip" target/files/outside.zip
+          python -c "import zipfile; zipfile.ZipFile('target/files/outside.zip', 'a').writestr('../outside.txt', 'outside')"
+      - name: Sign them
+        run: |
+          sign() {
+            SIGNING_P12="$(cat "$1/signing.p12.base64")" SIGNING_PASSWORD="$(cat "$1/password.txt")" \
+              packaging/windows/sign.sh "$1/certificate.der" "${@:2}"
+          }
+          newer="target/files/Rustle-$NEWER-windows-x64.zip"
+          sign target/other "$newer"
+          mv "$newer.p7s" target/files/other.p7s
+          sign target/signing target/files/*.zip
+          rm target/{signing,other}/{signing.p12.base64,password.txt}
+      - name: Make a disk that cannot give a file a second name
+        run: |
+          printf '%s\r\n' 'create vdisk file="C:\rustle-exfat.vhdx" maximum=256 type=expandable' \
+            'select vdisk file="C:\rustle-exfat.vhdx"' 'attach vdisk' 'create partition primary' \
+            'format fs=exfat label=rustle quick' 'assign letter=R' > target/disk.txt
+          diskpart.exe //s target/disk.txt
+      - name: Update, break and restore it as a user without administrator rights
+        timeout-minutes: 45
+        run: |
+          folder='C:\Users\Public\rustle-suites'
+          mkdir -p "$folder"
+          cp target/debug/xtask.exe "dist/Rustle-$OLDER-windows-x64-setup.exe" "$folder/"
+          cp -r target/files "$folder/files"
+          part() {
+            echo "== $*"
+            "$folder/xtask.exe" pc ordinary-user "$folder" update "$@" || failed="$failed; $1 ${*: -1}"
+          }
+          suite() { part "$1" "$folder\Rustle-$OLDER-windows-x64-setup.exe" "$folder\files" "$folder\pictures" "$2"; }
+          part unzipped "$folder\files" "$folder\pictures" en
+          part no-second-names 'R:\Rustle' "$folder\files" "$folder\pictures" en
+          suite running en
+          suite whole en
+          suite whole es
+          suite refused en
+          suite refused es
+          suite held en
+          suite held es
+          suite late en
+          suite halfway en
+          suite read-only en
+          suite read-only es
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: rustle-windows-update-pictures
+          path: C:/Users/Public/rustle-suites/pictures
+          retention-days: 7
+      - name: Gather what a try on another PC needs
+        run: |
+          rm -rf target/trial
+          mkdir -p "target/trial/feed/v$NEWER"
+          cp target/debug/xtask.exe target/trial/
+          cp -r target/files target/trial/files
+          cp "target/files/Rustle-$NEWER-windows-x64.zip"* "target/trial/feed/v$NEWER/"
+          python - "$NEWER" > target/trial/feed/releases.json <<'PYTHON'
+          import json, os, sys
+          version = sys.argv[1]
+          name = f"Rustle-{version}-windows-x64.zip"
+          size = lambda file: os.path.getsize(f"target/trial/feed/v{version}/{file}")
+          assets = [{"name": file, "size": size(file), "digest": None} for file in (name, name + ".p7s")]
+          print(json.dumps([{"tag_name": f"v{version}", "draft": False, "assets": assets}]))
+          PYTHON
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rustle-windows-update-trial
+          path: target/trial
+          retention-days: 14

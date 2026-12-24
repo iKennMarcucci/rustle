@@ -628,6 +628,7 @@ pub enum Text {
     ProblemNoSpace,
     ProblemStageFailed,
     ProblemInstallFailed,
+    ProblemFilesInUse,
     BuiltinRulesTitle,
     BuiltinRulesDescription,
     RuleAws,
@@ -798,8 +799,16 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Rustle se ejecuta desde una carpeta temporal. Muévelo a una carpeta propia y vuelve a abrirlo.",
         ),
         Text::ReasonReadOnly => (
-            "Rustle is running from a read-only disk. Copy it to this PC first.",
-            "Rustle se ejecuta desde un disco de solo lectura. Cópialo antes a este equipo.",
+            "The disk Rustle runs from can't swap its files safely. Copy Rustle to this PC first.",
+            "El disco donde está Rustle no permite cambiar sus archivos de forma segura. Copia Rustle antes a este equipo.",
+        ),
+        Text::UpdateManualHint => (
+            "Close Rustle and run this command in another terminal, such as Windows PowerShell:",
+            "Cierra Rustle y ejecuta este comando en otra terminal, como Windows PowerShell:",
+        ),
+        Text::ReasonNotOfficial => (
+            "This copy wasn't built by Rustle's release process, so it doesn't update itself.",
+            "Esta copia no salió del proceso de publicación de Rustle, así que no se actualiza sola.",
         ),
         _ => return None,
     };
@@ -1444,6 +1453,7 @@ fn english(key: Text) -> &'static str {
         Text::ProblemNoSpace => "There isn't enough disk space",
         Text::ProblemStageFailed => "The update could not be prepared",
         Text::ProblemInstallFailed => "The update could not be installed",
+        Text::ProblemFilesInUse => "Another program is using its files",
         Text::BuiltinRulesTitle => "Always Hidden",
         Text::BuiltinRulesDescription => "Built in; they can’t be turned off.",
         Text::RuleAws => "AWS access keys",
@@ -2123,6 +2133,7 @@ fn spanish(key: Text) -> &'static str {
         Text::ProblemNoSpace => "No hay suficiente espacio en disco",
         Text::ProblemStageFailed => "No se pudo preparar la actualización",
         Text::ProblemInstallFailed => "No se pudo instalar la actualización",
+        Text::ProblemFilesInUse => "Otro programa está usando sus archivos",
         Text::BuiltinRulesTitle => "Siempre ocultos",
         Text::BuiltinRulesDescription => "Incluidos; no se pueden desactivar.",
         Text::RuleAws => "Claves de acceso de AWS",
@@ -2181,7 +2192,7 @@ mod tests {
         "CategoryTerminal",
     ];
 
-    const WINDOWS_TEXTS: [Text; 32] = [
+    const WINDOWS_TEXTS: [Text; 34] = [
         Text::MenuView,
         Text::ToggleSidebar,
         Text::IncognitoBody,
@@ -2214,6 +2225,8 @@ mod tests {
         Text::ShortcutNeedsModifier,
         Text::ReasonTranslocated,
         Text::ReasonReadOnly,
+        Text::UpdateManualHint,
+        Text::ReasonNotOfficial,
     ];
 
     fn names_macos(shown: &str) -> bool {

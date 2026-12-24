@@ -5911,6 +5911,7 @@ dependencies = [
  "rustle-shell",
  "rustle-store",
  "rustle-term",
+ "rustle-update",
  "rustle-windows",
  "serde_json",
  "windows 0.62.2",

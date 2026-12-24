@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 const EXTENSIONS_VARIABLE: &str = "PATHEXT";
 const DEFAULT_EXTENSIONS: &str = ".COM;.EXE;.BAT;.CMD";
-const HELPER: &str = "rustle-helper.exe";
+pub const HELPER: &str = "rustle-helper.exe";
 
 /// Creates a folder with its parents; it inherits the access rights of the profile it is in.
 ///
