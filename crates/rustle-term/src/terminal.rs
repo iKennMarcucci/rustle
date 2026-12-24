@@ -964,6 +964,9 @@ impl Terminal {
         key: Key,
         modifiers: Modifiers,
     ) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.encode_console_key(key, modifiers) {
+            return Some(bytes);
+        }
         let mode = *self.term.mode();
         let modes = KeyModes {
             app_cursor: mode.contains(TermMode::APP_CURSOR),

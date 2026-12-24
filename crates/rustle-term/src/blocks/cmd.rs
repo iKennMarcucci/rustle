@@ -182,6 +182,14 @@ impl BlockEngine {
         engine
     }
 
+    /// Tells whether the shell is cmd.
+    ///
+    /// # Returns
+    /// True for a session of cmd, whatever it shows.
+    pub fn is_cmd(&self) -> bool {
+        self.cmd.is_some()
+    }
+
     /// Turns the hidden line that reads exit codes on or off, from the next command's end on.
     ///
     /// # Arguments

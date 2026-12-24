@@ -4,7 +4,12 @@ use rustle_core::shell::{MarkerKind, ShellMarker};
 
 use super::Terminal;
 use crate::blocks::{BlockEngine, CmdEffects, Limits};
+use crate::input::{Key, Modifiers, NamedKey};
 use crate::markers::{MarkerScanner, Watch};
+
+const HELD_SHIFT: u8 = 0x10;
+const HELD_CONTROL: u8 = 0x08;
+const HELD_ALT: u8 = 0x02;
 
 impl Terminal {
     /// Splits the output of a cmd session into command blocks.
@@ -82,6 +87,31 @@ impl Terminal {
             self.drain_events();
         }
         asks
+    }
+
+    /// Encodes F3 with modifiers as a console key in cmd sessions, where the usual text reads as an answer about the cursor.
+    ///
+    /// # Arguments
+    /// * `key` - The key.
+    /// * `modifiers` - Modifiers held with it.
+    ///
+    /// # Returns
+    /// The key going down and up, or `None` for any other key or shell.
+    pub(super) fn encode_console_key(&self, key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
+        let meant = key == Key::Named(NamedKey::Function(3)) && modifiers != Modifiers::default();
+        if !meant || !self.engine.as_ref().is_some_and(BlockEngine::is_cmd) {
+            return None;
+        }
+        let held = [
+            (modifiers.shift, HELD_SHIFT),
+            (modifiers.control, HELD_CONTROL),
+            (modifiers.alt, HELD_ALT),
+        ]
+        .into_iter()
+        .filter_map(|(held, bit)| held.then_some(bit))
+        .sum::<u8>();
+        let keys = format!("\x1b[114;61;0;1;{held};1_\x1b[114;61;0;0;{held};1_");
+        Some(keys.into_bytes())
     }
 
     /// Tells whether a window title is the line Rustle sent, which cmd shows while a command runs.

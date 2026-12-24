@@ -4,9 +4,11 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use rustle_core::platform::Platform;
 use rustle_core::shell::{CMD_EXIT_CODE_LINE, MarkerKind, encode_marker};
 use rustle_term::{
-    CmdEffects, LiveExtent, MouseModes, Phase, ScreenOwner, Terminal, TerminalEvent,
+    CmdEffects, Key, LiveExtent, Modifiers, MouseModes, NamedKey, Phase, ScreenOwner, Terminal,
+    TerminalEvent,
 };
 use support::{grid, terminal};
 
@@ -675,4 +677,36 @@ fn other_shells_take_neither_cmds_markers_nor_its_rules() {
         term.feed(format!("\x1b]0;{NONCE}\x07").as_bytes());
         assert_eq!(term.take_events(), [TerminalEvent::Title(NONCE.into())]);
     }
+}
+
+#[test]
+fn f3_with_modifiers_is_not_taken_for_an_answer_about_the_cursor() {
+    let key = |terminal: &Terminal, modifiers: Modifiers| {
+        let bytes = terminal.encode_key(
+            Platform::Windows,
+            Key::Named(NamedKey::Function(3)),
+            modifiers,
+        );
+        String::from_utf8(bytes.unwrap()).unwrap()
+    };
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    let both = Modifiers {
+        control: true,
+        alt: true,
+        ..Modifiers::default()
+    };
+    let cmd = started(true);
+    assert_eq!(key(&cmd, Modifiers::default()), "\u{1b}OR");
+    assert_eq!(
+        key(&cmd, shift),
+        "\u{1b}[114;61;0;1;16;1_\u{1b}[114;61;0;0;16;1_"
+    );
+    assert_eq!(
+        key(&cmd, both),
+        "\u{1b}[114;61;0;1;10;1_\u{1b}[114;61;0;0;10;1_"
+    );
+    assert_eq!(key(&terminal(80, 24), shift), "\u{1b}[1;2R");
 }
