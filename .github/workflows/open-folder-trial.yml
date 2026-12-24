@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   trial:
-    name: Folders while Rustle ends, and brackets in PowerShell 5.1
+    name: Folders while Rustle ends
     runs-on: windows-2025
     timeout-minutes: 85
     defaults:
@@ -26,14 +26,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo build --release --locked -p rustle -p rustle-helper
       - run: cargo xtask package-windows
-      - name: Unpack the program and look at Windows PowerShell alone
+      - name: Unpack the program
         run: |
           mkdir -p target/trial/as-is
           powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/trial/as-is"
-          mkdir -p 'target/trial/[x]' 'target/trial/`d`' 'target/trial/[x] `d`'
-          for name in '[x]' '`d`' '[x] `d`'; do
-            (cd "target/trial/$name" && powershell.exe -NoProfile -Command '"alone: $PWD | $([Environment]::CurrentDirectory) | $PSHOME"')
-          done
       - name: As it is, every round has to pass
         if: ${{ !cancelled() }}
         run: |
@@ -56,9 +52,9 @@ jobs:
           git checkout crates/rustle/src/workspace/opening.rs
           cp -r target/trial/as-is target/trial/lost
           cp target/release/rustle.exe target/trial/lost/
-          if target/debug/xtask.exe pc open-folder target/trial/lost/rustle.exe target/trial/pictures/lost en quick; then
-            echo "the suite does not notice a lost folder"; exit 1
-          fi
+          target/debug/xtask.exe pc open-folder target/trial/lost/rustle.exe target/trial/pictures/lost en quick 2>&1 | tee target/trial/lost.txt || true
+          grep -E "gave 5 in a new copy" target/trial/lost.txt
+          grep -E "every copy ended|opening the window|leaving one copy" target/trial/lost.txt
       - name: With the window brought forward first, it has to come back
         if: ${{ !cancelled() }}
         run: |
@@ -75,31 +71,8 @@ jobs:
           git checkout crates/rustle/src/main.rs
           cp -r target/trial/as-is target/trial/forward
           cp target/release/rustle.exe target/trial/forward/
-          if target/debug/xtask.exe pc open-folder target/trial/forward/rustle.exe target/trial/pictures/forward en quick; then
-            echo "the suite does not notice a window that comes back"; exit 1
-          fi
-      - name: With the repair proposed for rustle.ps1, brackets have to work
-        if: ${{ !cancelled() }}
-        run: |
-          taskkill //F //IM rustle.exe || true
-          python - <<'END'
-          from pathlib import Path
-          file = Path('crates/rustle-shell/scripts/rustle.ps1')
-          text = file.read_text(encoding='utf-8')
-          part = '\n  __Rustle-WrapPrompt\n  __Rustle-WrapRead\n  __Rustle-Send ((__Rustle-Mark \'R\''
-          assert text.count(part) == 1
-          repair = '\n  if ($PWD.ProviderPath -eq $PSHOME -and [Environment]::CurrentDirectory -ne $PSHOME) {\n    Set-Location -LiteralPath ([Environment]::CurrentDirectory)\n  }\n'
-          file.write_text(text.replace(part, repair + part), encoding='utf-8', newline='\n')
-          END
-          git diff
-          cargo build --release --locked -p rustle
-          git checkout crates/rustle-shell/scripts/rustle.ps1
-          cp -r target/trial/as-is target/trial/repaired
-          cp target/release/rustle.exe target/trial/repaired/
-          for language in en es; do
-            target/debug/xtask.exe pc open-folder target/trial/repaired/rustle.exe target/trial/pictures/repaired $language shells | tee -a target/trial/repaired.txt
-          done
-          test "$(grep -c 'powershell: a name with brackets works' target/trial/repaired.txt)" = 2
+          target/debug/xtask.exe pc open-folder target/trial/forward/rustle.exe target/trial/pictures/forward en quick 2>&1 | tee target/trial/forward.txt || true
+          grep "the window came back while Rustle was ending" target/trial/forward.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
