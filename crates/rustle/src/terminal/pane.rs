@@ -425,6 +425,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut pane = Self::build(run.terminal(), name, window, cx);
+        pane.shell.program = run.program().to_path_buf();
         pane.channel = Some(Channel::Run(run));
         pane.run = true;
         pane.status = PaneStatus::Running;

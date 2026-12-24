@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -87,6 +87,7 @@ enum Input {
 pub struct RunHandle {
     sender: Sender<Input>,
     terminal: SharedTerminal,
+    program: PathBuf,
 }
 
 struct Attempt {
@@ -238,6 +239,7 @@ impl RunHandle {
     /// Returns the OS error when the thread cannot be created.
     pub fn start(spec: RunSpec, observer: RunObserver) -> io::Result<Self> {
         let terminal = SharedTerminal::new(Terminal::new(spec.size, spec.palette, HISTORY_LINES));
+        let program = spec.shell.clone();
         let (sender, receiver) = mpsc::channel();
         let runner_terminal = terminal.clone();
         let runner_sender = sender.clone();
@@ -266,7 +268,11 @@ impl RunHandle {
                 runner.apply(effects);
                 runner.serve(&receiver);
             })?;
-        Ok(Self { sender, terminal })
+        Ok(Self {
+            sender,
+            terminal,
+            program,
+        })
     }
 
     /// Pauses the run.
@@ -306,6 +312,14 @@ impl RunHandle {
     /// A shared handle to it.
     pub fn terminal(&self) -> SharedTerminal {
         self.terminal.clone()
+    }
+
+    /// Returns the shell that runs the steps, whose path Windows gives a new console as its title.
+    ///
+    /// # Returns
+    /// Its path.
+    pub fn program(&self) -> &Path {
+        &self.program
     }
 }
 
