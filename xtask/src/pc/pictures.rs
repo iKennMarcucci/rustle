@@ -9,11 +9,18 @@ use rustle_core::i18n::{Language, Text, text};
 use rustle_core::platform::Platform;
 use rustle_core::secret::KEYCHAIN_VARIABLE;
 use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::Accessibility::{
+    UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CheckBoxControlTypeId,
+    UIA_ComboBoxControlTypeId, UIA_EditControlTypeId, UIA_MenuControlTypeId,
+    UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_SliderControlTypeId,
+    UIA_TabItemControlTypeId,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F11, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
 };
 
 use super::desktop::{Control, Desktop, Shown, capture, click, point_at, strike, wait_for};
+use super::keyboard::stroke;
 use super::png;
 use crate::util::{XResult, io_context};
 
@@ -43,6 +50,27 @@ const SECTIONS: [Text; 9] = [
     Text::SectionData,
 ];
 
+const NOT_TAB_STOPS: [Text; 6] = [
+    Text::Minimize,
+    Text::MaximizeWindow,
+    Text::RestoreWindow,
+    Text::Close,
+    Text::ResetAllShortcuts,
+    Text::DeleteAll,
+];
+const MOST_STOPS: usize = 400;
+const NAMED: [UIA_CONTROLTYPE_ID; 9] = [
+    UIA_ButtonControlTypeId,
+    UIA_CheckBoxControlTypeId,
+    UIA_ComboBoxControlTypeId,
+    UIA_EditControlTypeId,
+    UIA_MenuControlTypeId,
+    UIA_MenuItemControlTypeId,
+    UIA_RadioButtonControlTypeId,
+    UIA_SliderControlTypeId,
+    UIA_TabItemControlTypeId,
+];
+
 const MACOS_WORDS: [&str; 8] = [
     "⌘", "⌥", "⇧", "Keychain", "Llavero", "Finder", "macOS", " Mac",
 ];
@@ -57,6 +85,7 @@ struct Tour<'a> {
     folder: &'a Path,
     language: Language,
     names: RefCell<String>,
+    unreached: RefCell<Vec<String>>,
 }
 
 impl App {
@@ -160,6 +189,7 @@ pub fn take(program: &Path, folder: &Path) -> XResult<()> {
             folder,
             language,
             names: RefCell::default(),
+            unreached: RefCell::default(),
         };
         let done = tour.run(program);
         if done.is_err() {
@@ -209,6 +239,7 @@ impl Tour<'_> {
         for section in SECTIONS {
             self.press(settings, section)?;
             self.picture(&format!("settings-{section:?}"), settings)?;
+            self.walk(settings)?;
         }
         self.press(settings, Text::Close)?;
         wait_for("closing Settings", REPLY, || {
@@ -223,7 +254,51 @@ impl Tour<'_> {
         })?;
         wait_for("reopening maximised", REPLY, || {
             again.is_maximized().then_some(())
-        })
+        })?;
+        match self.unreached.take().join(", ") {
+            missed if missed.is_empty() => Ok(()),
+            missed => Err(format!("Tab never stops at {missed}")),
+        }
+    }
+
+    /// Goes round a window with Tab and notes its stops and the controls it misses.
+    ///
+    /// # Arguments
+    /// * `window` - The window.
+    ///
+    /// # Errors
+    /// Returns an error when Tab does not come back to where it started.
+    fn walk(&self, window: Shown) -> XResult<()> {
+        let mut stops: Vec<Control> = Vec::new();
+        for _ in 0..MOST_STOPS {
+            let before = self.desktop.focused();
+            stroke(&[VK_TAB])?;
+            let stop = wait_for("moving with Tab", REPLY, || {
+                self.desktop
+                    .focused()
+                    .filter(|stop| before.as_ref() != Some(stop))
+            })?;
+            if stops.first() == Some(&stop) {
+                let idle = Language::ALL.map(|language| {
+                    NOT_TAB_STOPS.map(|name| text(Platform::Windows, language, name))
+                });
+                let missed = self
+                    .desktop
+                    .controls(window)?
+                    .into_iter()
+                    .filter(|control| control.kind != UIA_MenuItemControlTypeId)
+                    .filter(|control| NAMED.contains(&control.kind))
+                    .filter(|control| !idle.as_flattened().contains(&control.name.as_str()))
+                    .filter(|control| !stops.iter().any(|stop| stop.name == control.name))
+                    .map(|control| control.name);
+                self.unreached.borrow_mut().extend(missed);
+                return Ok(());
+            }
+            let line = format!("Tab {}\n", stop.name);
+            self.names.borrow_mut().push_str(&line);
+            stops.push(stop);
+        }
+        Err(format!("Tab made {MOST_STOPS} stops without coming back"))
     }
 
     /// Opens the application menu and each of its submenus.
@@ -278,6 +353,7 @@ impl Tour<'_> {
         strike(&[VK_TAB])?;
         strike(&[VK_TAB])?;
         self.picture("sidebar-by-keyboard", main)?;
+        self.walk(main)?;
         strike(&[VK_CONTROL, VIRTUAL_KEY(u16::from(b'1'))])?;
         strike(&[VK_ESCAPE])?;
         strike(&[VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(u16::from(b'W'))])?;
@@ -369,20 +445,23 @@ impl Tour<'_> {
         click()
     }
 
-    /// Keeps a picture of a window and the names of what it shows.
+    /// Keeps a picture of a window and the names of what it shows, which screen readers say.
     ///
     /// # Arguments
     /// * `name` - The picture's name.
     /// * `window` - The window.
     ///
     /// # Errors
-    /// Returns an error when the picture cannot be taken or written.
+    /// Returns an error when a name is missing or meant for macOS, or the picture fails.
     fn picture(&self, name: &str, window: Shown) -> XResult<()> {
         let mut names = self.names.borrow_mut();
         names.push_str(&format!("== {name}\n"));
         for control in self.desktop.controls(window)? {
             if MACOS_WORDS.iter().any(|word| control.name.contains(word)) {
                 return Err(format!("{name} says \"{}\"", control.name));
+            }
+            if control.name.is_empty() && NAMED.contains(&control.kind) {
+                return Err(format!("{name} has a nameless {}", control.kind.0));
             }
             names.push_str(&format!("{} {}\n", control.kind.0, control.name));
         }

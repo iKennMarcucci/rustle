@@ -346,6 +346,7 @@ impl SettingsView {
                 window.set_window_title(cx.tr(Text::SettingsWindowTitle));
                 this.retitle_key_search(cx);
                 this.retitle_redact_input(cx);
+                this.retitle_limit_fields(cx);
             }),
             cx.observe_global::<SettingsCenter>(|this, cx| {
                 this.shells = this.shells.prefer(&SettingsCenter::get(cx).shell.default);
