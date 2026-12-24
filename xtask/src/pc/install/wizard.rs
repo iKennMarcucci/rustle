@@ -189,21 +189,26 @@ pub fn install(
 /// # Arguments
 /// * `product` - What is running.
 /// * `child` - The installer or the uninstaller.
+/// * `removing` - Whether it is the uninstaller, which asks whether to go on first.
 /// * `desktop` - The connection to UI Automation.
 /// * `folder` - Where the pictures go.
-/// * `name` - The picture's name.
 ///
 /// # Errors
 /// Returns an error when it does not ask or goes on.
 pub fn cancel_while_open(
     product: &Product,
     child: Child,
+    removing: bool,
     desktop: &Desktop,
     folder: &Path,
-    name: &str,
 ) -> XResult<()> {
     let wizard = Wizard::follow(child, product, desktop, folder);
-    wizard.picture(&RUNNING, name)?;
+    if removing {
+        wizard.press(&COMPONENTS, &YES)?;
+        wizard.picture(&RUNNING, "5-app-open-uninstall")?;
+    } else {
+        wizard.picture(&RUNNING, "5-app-open")?;
+    }
     wizard.press(&RUNNING, &CANCEL)?;
     refused(wizard.ended()?)
 }

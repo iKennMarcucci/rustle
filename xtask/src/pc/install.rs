@@ -22,6 +22,7 @@ use super::live::all_gone;
 use super::png;
 use super::processes::{family, left};
 use super::runner::only_on_a_runner;
+use crate::conpty::system_tool;
 use crate::util::{XResult, io_context, output};
 use product::Product;
 use snapshot::{Scope, Snapshot};
@@ -34,7 +35,7 @@ these parts of `install` only run on a CI runner, like every use of the real ins
   install versions <setup.exe> <folder>            refuses to replace a newer version
   install pages <setup.exe> <folder> <en|es>       walks through every page and question with pictures
   install beside <setup.exe> <test setup.exe> <folder>  keeps Rustle and \"Rustle Test\" apart
-  install script <setup.exe> <install.ps1> <certificate.der> <folder>  runs the install command in both PowerShells
+  install script <setup.exe> <install.ps1> <certificate.der> <folder> <powershell|pwsh>  runs the install command
   ordinary-user <folder> <suite...>                runs a suite as a user without administrator rights";
 const START: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_secs(3);
@@ -62,6 +63,8 @@ const STANDARD_PARENTS: [&str; 2] = [
 const VERB_PLACE: &str = r"registry HKEY_CURRENT_USER\Software\Classes\Directory\";
 const PATH_PLACE: &str = r"registry HKEY_CURRENT_USER\Environment\Path";
 
+struct Tree(u32);
+
 struct Open {
     child: Child,
     window: Shown,
@@ -86,11 +89,12 @@ pub fn run(args: &[&str]) -> XResult<()> {
         ["beside", setup, test, folder] => {
             beside(Path::new(setup), Path::new(test), Path::new(folder))
         }
-        ["script", setup, file, certificate, folder] => script::check(
+        ["script", setup, file, certificate, folder, shell] => script::check(
             Path::new(setup),
             Path::new(file),
             Path::new(certificate),
             Path::new(folder),
+            shell,
         ),
         _ => Err(format!("usage:\n{USAGE}")),
     }
@@ -162,6 +166,15 @@ impl Open {
             self.child.try_wait().ok().flatten()
         })?;
         all_gone(&started)
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let id = self.0.to_string();
+        let _ = Command::new(system_tool("taskkill.exe"))
+            .args(["/F", "/T", "/PID", &id])
+            .output();
     }
 }
 
@@ -245,7 +258,7 @@ fn cycle(setup: &Path, folder: &Path, language: &str) -> XResult<()> {
         product.install(&[&format!("/TASKS={tasks}")])?,
     )?;
     let installed = Snapshot::take(scope)?;
-    check_installed(&product, &before, &installed)?;
+    check_installed(&product, &before, &installed, &[])?;
     println!(
         "install: {} {} in {} added {} things of the user's and nothing else",
         product.name,
@@ -393,17 +406,23 @@ fn own_places(product: &Product) -> Vec<String> {
 /// * `product` - The product.
 /// * `before` - The list from before.
 /// * `after` - The list from after.
+/// * `others` - The starts of the names another open program may change meanwhile.
 ///
 /// # Errors
 /// Returns an error naming what is missing or too much.
-fn check_installed(product: &Product, before: &Snapshot, after: &Snapshot) -> XResult<()> {
+fn check_installed(
+    product: &Product,
+    before: &Snapshot,
+    after: &Snapshot,
+    others: &[String],
+) -> XResult<()> {
     let mut places = own_places(product);
     if !product.is_test_copy() {
         places.push(PATH_PLACE.to_string());
         places.push(VERB_PLACE.to_string());
     }
     let changes = before.changes(after);
-    let extra = outside(product, &changes, &places);
+    let extra = outside(product, &changes, &[places.as_slice(), others].concat());
     if !extra.is_empty() {
         return Err(format!("the installation also changed {extra:?}"));
     }
@@ -761,22 +780,18 @@ fn pages(setup: &Path, folder: &Path, language: &str) -> XResult<()> {
             .find_map(|id| Some((id, Shown::find(id, "Rustle")?)))
     })?;
     thread::sleep(SETTLE);
+    let opened = Tree(id);
     let started = family(id)?;
     let installer = product.open_installer()?;
-    wizard::cancel_while_open(&product, installer, &desktop, folder, "5-app-open")?;
+    wizard::cancel_while_open(&product, installer, false, &desktop, folder)?;
     let uninstaller = product.open_uninstaller()?;
-    wizard::cancel_while_open(
-        &product,
-        uninstaller,
-        &desktop,
-        folder,
-        "5-app-open-uninstall",
-    )?;
+    wizard::cancel_while_open(&product, uninstaller, true, &desktop, folder)?;
     if left(&started)?.len() != started.len() || !window.is_open() {
         return Err("the open program was closed".to_string());
     }
     ask_to_close(window);
     all_gone(&started)?;
+    drop(opened);
     product.pretend("99.0.0")?;
     wizard::decline_downgrade(&product, &desktop, folder)?;
     product.pretend(&product.version)?;
@@ -833,7 +848,8 @@ fn beside(setup: &Path, test: &Path, folder: &Path) -> XResult<()> {
         "the installation of the test copy with Rustle open",
         test.install(&[&format!("/TASKS={TEST_TASKS}")])?,
     )?;
-    check_installed(&test, &before, &Snapshot::take(Scope::WholeUser)?)?;
+    let both = Snapshot::take(Scope::WholeUser)?;
+    check_installed(&test, &before, &both, &data_places(&real))?;
     let mut other = Open::start(&test)?;
     other.picture(folder, "test-copy")?;
     open.still_open()?;

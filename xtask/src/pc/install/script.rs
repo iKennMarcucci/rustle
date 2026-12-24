@@ -46,18 +46,30 @@ enum Way {
     File,
 }
 
-/// Runs `install.ps1` in both PowerShells, piped and as a file, against a local list of releases that is right or wrong in every way it must notice.
+/// Runs `install.ps1` in one PowerShell, piped and as a file, against a local list of releases that is right or wrong in every way it must notice.
 ///
 /// # Arguments
 /// * `setup` - The installer, with its signature beside it and `failing.exe`, a signed program that fails, too.
 /// * `script` - `install.ps1`.
 /// * `certificate` - The certificate the signatures were made with.
 /// * `folder` - Where the scripts and logs go.
+/// * `shell` - `powershell` or `pwsh`.
 ///
 /// # Errors
 /// Returns an error outside a CI runner, or naming the first answer that is not the expected one.
-pub fn check(setup: &Path, script: &Path, certificate: &Path, folder: &Path) -> XResult<()> {
+pub fn check(
+    setup: &Path,
+    script: &Path,
+    certificate: &Path,
+    folder: &Path,
+    shell: &str,
+) -> XResult<()> {
     only_on_a_runner()?;
+    let shell = match shell {
+        "powershell" => system_tool(r"WindowsPowerShell\v1.0\powershell.exe"),
+        "pwsh" => PathBuf::from(POWERSHELL_7),
+        _ => return Err(format!("{shell} is not powershell or pwsh")),
+    };
     let product = Product::open(setup, folder, "en")?;
     if !product.details()?.is_empty() {
         return Err(format!("{} is already installed", product.name));
@@ -107,21 +119,17 @@ pub fn check(setup: &Path, script: &Path, certificate: &Path, folder: &Path) -> 
     }
     let address = serve(files)?;
     let mut runs = 0;
-    for shell in [
-        system_tool(r"WindowsPowerShell\v1.0\powershell.exe"),
-        PathBuf::from(POWERSHELL_7),
-    ] {
-        for case in &cases {
-            for (way, spanish) in [(Way::Piped, false), (Way::File, true)] {
-                run(&shell, case, way, spanish, &address, folder, &product)?;
-                runs += 1;
-            }
+    for case in &cases {
+        for (way, spanish) in [(Way::Piped, false), (Way::File, true)] {
+            run(&shell, case, way, spanish, &address, folder, &product)?;
+            runs += 1;
         }
-        plain_file(&shell, &folder.join("wrong-digest.ps1"), &address)?;
     }
+    plain_file(&shell, &folder.join("wrong-digest.ps1"), &address)?;
     println!(
-        "install script: {} situations, {runs} runs in Windows PowerShell and PowerShell 7, piped and as a file, in English and Spanish",
-        cases.len()
+        "install script: {} situations, {runs} runs of {}, piped in English and as a file in Spanish",
+        cases.len(),
+        shell.display()
     );
     Ok(())
 }
@@ -382,6 +390,7 @@ fn run(
         "\u{feff}[Console]::OutputEncoding = [Text.Encoding]::UTF8\n\
          [Globalization.CultureInfo]::CurrentUICulture = '{culture}'\n\
          $env:RUSTLE_UPDATE_FEED = '{address}/{}/releases.json'\n\
+         Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility\n\
          {}\n\
          $before = $null; $names = $null; $problem = $null\n\
          $before = (Get-ChildItem function:, variable:, alias:).Name\n\
