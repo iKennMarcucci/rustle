@@ -21,7 +21,6 @@ const FIRST: u32 = 1;
 const SECOND: u32 = 2;
 const LATE: u32 = 3;
 const KEY_REPEAT: Duration = Duration::from_millis(33);
-const SLOW_DRAW: Duration = Duration::from_millis(25);
 const MOMENT: Duration = Duration::from_millis(500);
 const STEP: Duration = Duration::from_millis(50);
 const LIMIT: Duration = Duration::from_secs(3);
@@ -103,13 +102,11 @@ pub async fn run(options: Options, cx: AsyncApp) -> Result<usize> {
         bench
             .held("held key, no rest", Load::Unpaced, &[VK_A], rate)
             .await?;
-        bench.with(|screen, _| screen.slow_down(SLOW_DRAW))?;
-        bench
-            .held("held key, slow draws", rustle, &[VK_A], rate)
-            .await?;
-        bench
-            .held("typing, slow draws", rustle, &[VK_A, VK_B], rate)
-            .await?;
+        for (name, effort) in [("typing, slow draws", 15), ("typing, overload", 25)] {
+            let effort = Duration::from_millis(effort);
+            bench.with(|screen, _| screen.slow_down(effort))?;
+            bench.held(name, rustle, &[VK_A, VK_B], rate).await?;
+        }
         bench.with(|screen, _| screen.slow_down(Duration::ZERO))?;
     }
     if wanted("flood") {
@@ -117,7 +114,7 @@ pub async fn run(options: Options, cx: AsyncApp) -> Result<usize> {
     }
     if wanted("wheel") {
         bench.wheel("mouse wheel").await?;
-        bench.with(|screen, _| screen.slow_down(SLOW_DRAW))?;
+        bench.with(|screen, _| screen.slow_down(Duration::from_millis(25)))?;
         bench.wheel("mouse wheel, slow draws").await?;
         bench.with(|screen, _| screen.slow_down(Duration::ZERO))?;
     }
