@@ -1229,6 +1229,7 @@ impl TerminalPane {
         for event in events {
             match event {
                 TerminalEvent::Title(title) => {
+                    trace::frame("title");
                     self.title = Some(title);
                     cx.emit(PaneEvent::TitleChanged);
                 }
@@ -1820,10 +1821,12 @@ impl TerminalPane {
     /// * `text` - The committed text.
     /// * `cx` - The pane's context.
     pub(super) fn commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.ime = None;
-        self.menu = None;
+        let composed = self.ime.take().is_some();
+        let had_menu = self.menu.take().is_some();
+        if composed || had_menu {
+            cx.notify();
+        }
         self.send_input(text.as_bytes().to_vec(), cx);
-        cx.notify();
     }
 
     /// Shows or clears the IME composition.
@@ -1851,8 +1854,8 @@ impl TerminalPane {
     /// # Arguments
     /// * `cx` - The pane's context.
     pub(super) fn unmark_text(&mut self, cx: &mut Context<Self>) {
-        if let Some(ime) = self.ime.take() {
-            self.commit_text(&ime.text, cx);
+        if let Some(text) = self.ime.as_ref().map(|ime| ime.text.clone()) {
+            self.commit_text(&text, cx);
         }
     }
 
