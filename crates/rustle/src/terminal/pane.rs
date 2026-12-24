@@ -1144,7 +1144,8 @@ impl TerminalPane {
     fn start_plain(&mut self, size: GridSize, cx: &mut Context<Self>) {
         self.plain = true;
         self.terminal = shell_terminal(size, cx.theme());
-        self.command.set_kind(ShellKind::Other);
+        let typed = self.leave_editor();
+        self.typed_early.extend(typed);
         self.spawn(size, cx);
     }
 
@@ -1346,17 +1347,26 @@ impl TerminalPane {
     /// # Arguments
     /// * `cx` - The pane's context.
     fn go_plain(&mut self, cx: &mut Context<Self>) {
-        let typed = match self.command.take_queued() {
-            Some(text) => format!("{text}\r"),
-            None => self.command.take(),
-        };
-        self.command.set_kind(ShellKind::Other);
+        let typed = self.leave_editor();
         logs::note(format_args!(
             "{} may not run its integration",
             self.shell.name
         ));
         cx.emit(PaneEvent::LimitedShell);
-        self.send_input(typed.replace('\n', "\r").into_bytes(), cx);
+        self.send_input(typed, cx);
+    }
+
+    /// Gives up the command editor for good.
+    ///
+    /// # Returns
+    /// What was typed in it, as keys for the shell.
+    fn leave_editor(&mut self) -> Vec<u8> {
+        let typed = match self.command.take_queued() {
+            Some(text) => format!("{text}\r"),
+            None => self.command.take(),
+        };
+        self.command.set_kind(ShellKind::Other);
+        typed.replace('\n', "\r").into_bytes()
     }
 
     /// Redraws once a grace period for the shell's line editor ends, falling back to raw keys.
