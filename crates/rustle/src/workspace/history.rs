@@ -824,11 +824,16 @@ impl Workspace {
     /// Renders the open menus and the confirmation over the window.
     ///
     /// # Arguments
+    /// * `height` - The window's height.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The overlays that are open.
-    pub(super) fn render_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_overlays(
+        &mut self,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut overlays = Vec::new();
         if let Some((row, position)) = self.history.row_menu {
             let entries = self.row_entries(row, cx);
@@ -867,7 +872,7 @@ impl Workspace {
         if let Some(confirm) = self.history.confirm {
             overlays.push(self.render_confirm(confirm, cx));
         }
-        overlays.extend(self.render_alias_overlays(cx));
+        overlays.extend(self.render_alias_overlays(height, cx));
         overlays.extend(self.render_job_overlays(cx));
         overlays.extend(self.render_host_overlays(cx));
         overlays.extend(self.render_play_dialog(cx));

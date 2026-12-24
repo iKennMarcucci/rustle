@@ -115,14 +115,19 @@ pub fn create_folder(folder: &Path, _creation: Creation) -> io::Result<()> {
 /// # Arguments
 /// * `temp` - The temporary file, which must not exist.
 /// * `path` - The file to replace.
-/// * `text` - The contents.
+/// * `bytes` - The contents.
 /// * `_creation` - Not needed: a new file inherits its access rights.
 ///
 /// # Errors
 /// Any I/O error.
-pub fn fill_and_swap(temp: &Path, path: &Path, text: &str, _creation: Creation) -> io::Result<()> {
+pub fn fill_and_swap(
+    temp: &Path,
+    path: &Path,
+    bytes: &[u8],
+    _creation: Creation,
+) -> io::Result<()> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(temp)?;
-    file.write_all(text.as_bytes())?;
+    file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
     match fs::metadata(path) {

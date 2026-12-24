@@ -1,5 +1,7 @@
 use rustle_shell::RESERVED_WORDS;
 
+use crate::shells::AliasShell;
+
 pub const MAX_NAME: usize = 64;
 pub const MAX_VALUE: usize = 4096;
 pub const MAX_DESCRIPTION: usize = 200;
@@ -14,6 +16,7 @@ pub struct Alias {
     pub name: String,
     pub value: String,
     pub description: Option<String>,
+    pub shells: Vec<AliasShell>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +32,9 @@ pub enum Problem {
     MultilineValue,
     DescriptionTooLong,
     MultilineDescription,
+    NoShell,
+    Unusable(AliasShell),
+    Unfinished(AliasShell),
 }
 
 impl Alias {
@@ -49,7 +55,23 @@ impl Alias {
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
                 .map(str::to_string),
+            shells: Vec::new(),
         }
+    }
+
+    /// Says which shells of Windows the alias works in; on macOS nothing does.
+    ///
+    /// # Arguments
+    /// * `shells` - The shells, in any order.
+    ///
+    /// # Returns
+    /// The alias for those shells.
+    pub fn in_shells(mut self, shells: &[AliasShell]) -> Self {
+        self.shells = AliasShell::ALL
+            .into_iter()
+            .filter(|shell| shells.contains(shell))
+            .collect();
+        self
     }
 
     /// Lists what keeps the alias from being saved.
@@ -72,6 +94,20 @@ impl Alias {
 /// # Returns
 /// The first problem found, or `None` for a valid name.
 pub fn name_problem(name: &str) -> Option<Problem> {
+    name_form_problem(name).or_else(|| {
+        let reserved = RESERVED_WORDS.contains(&name) || ZSH_RESERVED.contains(&name);
+        (reserved || name == SOURCE_COMMAND).then_some(Problem::ReservedWord)
+    })
+}
+
+/// Checks the length and the characters of a name, whatever shell it is for.
+///
+/// # Arguments
+/// * `name` - The name.
+///
+/// # Returns
+/// The first problem found.
+pub(crate) fn name_form_problem(name: &str) -> Option<Problem> {
     let Some(first) = name.chars().next() else {
         return Some(Problem::EmptyName);
     };
@@ -84,11 +120,9 @@ pub fn name_problem(name: &str) -> Option<Problem> {
     {
         return Some(Problem::BadCharacter(bad));
     }
-    if BAD_START.contains(first) {
-        return Some(Problem::BadStart(first));
-    }
-    let reserved = RESERVED_WORDS.contains(&name) || ZSH_RESERVED.contains(&name);
-    (reserved || name == SOURCE_COMMAND).then_some(Problem::ReservedWord)
+    BAD_START
+        .contains(first)
+        .then_some(Problem::BadStart(first))
 }
 
 /// Checks the command an alias stands for.

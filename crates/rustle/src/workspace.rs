@@ -22,7 +22,7 @@ use gpui::{
     ParentElement, Pixels, Render, SharedString, Styled, Subscription, Task, Window, WindowBounds,
     div, prelude::*, px, relative,
 };
-use rustle_alias::Alias;
+use rustle_alias::{Alias, same_name};
 use rustle_core::config::{Frame, SavedWindow, WindowState};
 use rustle_core::format;
 use rustle_core::i18n::Text;
@@ -100,24 +100,12 @@ pub enum SidebarTab {
 }
 
 impl SidebarTab {
-    /// Lists the tabs that work on a system, in the strip's order.
-    ///
-    /// # Arguments
-    /// * `platform` - The system.
-    ///
-    /// # Returns
-    /// The tabs; the rest reach Windows with aliases.
-    fn shown(platform: Platform) -> &'static [SidebarTab] {
-        match platform {
-            Platform::MacOs => &[
-                SidebarTab::Sessions,
-                SidebarTab::Jobs,
-                SidebarTab::Control,
-                SidebarTab::Alias,
-            ],
-            Platform::Windows => &[SidebarTab::Sessions, SidebarTab::Jobs, SidebarTab::Control],
-        }
-    }
+    const ALL: [SidebarTab; 4] = [
+        SidebarTab::Sessions,
+        SidebarTab::Jobs,
+        SidebarTab::Control,
+        SidebarTab::Alias,
+    ];
 
     /// Returns the tab icon.
     ///
@@ -841,10 +829,11 @@ impl Workspace {
         let blocks = if remote {
             blocks
         } else {
+            let shell = view.read(cx).shell();
             local_blocks(
-                view.read(cx).shell().kind,
+                shell.kind,
                 blocks,
-                &AliasBook::aliases(cx),
+                &AliasBook::aliases_in(cx, shell),
                 cx.tr(Text::RemoteOutputNotKept),
             )
         };
@@ -1298,15 +1287,12 @@ impl Workspace {
         }
     }
 
-    /// Shows a tab this system has, opening the sidebar if needed.
+    /// Shows a tab, opening the sidebar if needed.
     ///
     /// # Arguments
     /// * `tab` - The tab to show.
     /// * `cx` - The view's context.
     fn show_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
-        if !SidebarTab::shown(cx.platform()).contains(&tab) {
-            return;
-        }
         self.tab = tab;
         if tab == SidebarTab::Alias {
             AliasBook::reload(cx);
@@ -1547,8 +1533,7 @@ impl Workspace {
         };
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let width = sidebar_beside_captions(width, viewport, insets);
-        let shown = SidebarTab::shown(cx.platform());
-        let tabs = shown
+        let tabs = SidebarTab::ALL
             .iter()
             .map(|tab| TabSpec {
                 icon: tab.icon(),
@@ -1587,16 +1572,14 @@ impl Workspace {
                             ),
                     ),
             )
-            .when(shown.len() > 1, |el| {
-                let selected = shown.iter().position(|tab| *tab == self.tab);
-                el.child(
-                    TabStrip::new("sidebar-tabs", tabs, selected.unwrap_or(0)).on_select(
-                        move |index, _, cx| {
-                            entity
-                                .update(cx, |this, cx| this.show_tab(shown[*index], cx))
-                                .ok();
-                        },
-                    ),
+            .child({
+                let selected = SidebarTab::ALL.iter().position(|tab| *tab == self.tab);
+                TabStrip::new("sidebar-tabs", tabs, selected.unwrap_or(0)).on_select(
+                    move |index, _, cx| {
+                        entity
+                            .update(cx, |this, cx| this.show_tab(SidebarTab::ALL[*index], cx))
+                            .ok();
+                    },
                 )
             })
             .children(page)
@@ -1906,7 +1889,8 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         trace::presented("frame", window, cx);
         let theme = cx.theme().clone();
-        let viewport = window.viewport_size().width;
+        let room = window.viewport_size();
+        let viewport = room.width;
         let insets = title_insets(window);
         let show_sidebar = self.sidebar_open || self.sidebar_animating;
         let show_handle = self.sidebar_open && !self.sidebar_animating;
@@ -1993,7 +1977,7 @@ impl Render for Workspace {
                 )
             })
             .child(self.render_pane(insets, cx))
-            .children(self.render_overlays(cx))
+            .children(self.render_overlays(room.height, cx))
             .child(self.toasts.clone())
             .child(CaptionButtons)
     }
@@ -2030,7 +2014,7 @@ fn local_blocks(
     let alias = |name: &str| {
         aliases
             .iter()
-            .find(|alias| alias.name == name)
+            .find(|alias| same_name(kind, &alias.name, name))
             .map(|alias| alias.value.clone())
     };
     blocks
@@ -2079,6 +2063,7 @@ fn saved_window(window: &Window, cx: &App) -> Option<SavedWindow> {
 mod tests {
     use std::time::SystemTime;
 
+    use rustle_alias::AliasShell;
     use rustle_term::{BlockId, BlockInfo, BlockKind, FrozenLine};
 
     use super::*;
@@ -2111,6 +2096,7 @@ mod tests {
             name: "prod".to_string(),
             value: "ssh deploy@prod".to_string(),
             description: None,
+            shells: Vec::new(),
         }];
         let blocks = vec![
             (
@@ -2141,5 +2127,22 @@ mod tests {
         assert_eq!(kept[0].0.info.command, "ssh prod");
         assert_eq!(kept[0].0.info.exit, Some(0));
         assert_eq!(kept[0].1.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn an_alias_to_ssh_is_remote_in_any_case_where_the_shell_runs_it_so() {
+        let aliases = [Alias::new("prod", "ssh deploy@prod", None).in_shells(&AliasShell::ALL)];
+        let stored = |kind, line| {
+            let blocks = vec![(block(BlockKind::Command, line), None)];
+            output(&local_blocks(kind, blocks, &aliases, "not kept"))
+        };
+        for line in ["prod", "Prod", "PROD uptime"] {
+            assert_eq!(stored(ShellKind::PowerShell, line), ["not kept"], "{line}");
+            assert_eq!(stored(ShellKind::Cmd, line), ["not kept"], "{line}");
+        }
+        for kind in [ShellKind::Bash, ShellKind::Zsh] {
+            assert_eq!(stored(kind, "prod"), ["not kept"]);
+            assert_eq!(stored(kind, "Prod"), ["prod$ cat token"]);
+        }
     }
 }

@@ -5,6 +5,8 @@ use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::ptr;
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, SystemTime};
 
 use rustle_core::shell::{decode_hex, encode_hex};
@@ -32,7 +34,7 @@ const VARIABLE_KEYS: [(HKEY, &str); 3] = [
 ];
 const PROFILES: [&str; 2] = ["profile.ps1", "Microsoft.PowerShell_profile.ps1"];
 const BASH_FILES: [&str; 4] = [".bash_profile", ".bash_login", ".profile", ".bashrc"];
-const HOME_VARIABLE: &str = "HOME";
+const ANSWER_LIMIT: Duration = Duration::from_secs(3);
 const BEGIN: &str = "\u{1e}RUSTLE-ENV-BEGIN\u{1e}";
 const END: &str = "\u{1e}RUSTLE-ENV-END\u{1e}";
 
@@ -143,14 +145,51 @@ fn startup_files(shell: StepShell, program: &Path) -> Vec<PathBuf> {
 /// Finds the folder Git Bash takes as home.
 ///
 /// # Returns
-/// `HOME` when the user set it, else the profile.
-fn bash_home() -> Option<PathBuf> {
-    fresh_environment()
-        .ok()?
-        .into_iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(HOME_VARIABLE))
-        .map(|(_, value)| PathBuf::from(value))
-        .or_else(|| known_folder(Folder::Profile))
+/// The folder, or `None` when Windows does not give the user's variables.
+pub fn bash_home() -> Option<PathBuf> {
+    home_from(&fresh_environment().ok()?, is_folder).or_else(|| known_folder(Folder::Profile))
+}
+
+/// Looks for the home of Git Bash in the order of Git for Windows.
+///
+/// # Arguments
+/// * `variables` - The user's variables.
+/// * `is_folder` - Tells whether a folder exists.
+///
+/// # Returns
+/// `HOME`, else `HOMEDRIVE` and `HOMEPATH` together when that folder exists, else `USERPROFILE`.
+fn home_from(variables: &[(String, String)], is_folder: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let value = |wanted: &str| {
+        let named = |(name, _): &&(String, String)| name.eq_ignore_ascii_case(wanted);
+        let (_, value) = variables.iter().find(named)?;
+        Some(value.as_str()).filter(|value| !value.is_empty())
+    };
+    let drive = || {
+        let folder = format!(
+            "{}{}",
+            value("HOMEDRIVE").unwrap_or_default(),
+            value("HOMEPATH")?
+        );
+        Some(PathBuf::from(folder)).filter(|folder| is_folder(folder))
+    };
+    value("HOME")
+        .map(PathBuf::from)
+        .or_else(drive)
+        .or_else(|| value("USERPROFILE").map(PathBuf::from))
+}
+
+/// Tells whether a folder exists, without waiting for a network that does not answer.
+///
+/// # Arguments
+/// * `path` - The folder.
+///
+/// # Returns
+/// True for a folder, and for one that takes too long to tell, which is then seen as unanswered when it is read.
+fn is_folder(path: &Path) -> bool {
+    let (sender, receiver) = mpsc::channel();
+    let path = path.to_path_buf();
+    thread::spawn(move || sender.send(path.is_dir()));
+    receiver.recv_timeout(ANSWER_LIMIT).unwrap_or(true)
 }
 
 /// Writes this process's environment so that no shell in between can damage it.
@@ -312,6 +351,57 @@ mod tests {
             unsafe { read_block(block.as_ptr()) },
             [entry("A", "1=2"), entry("ñ", "🚀"), entry("Empty", "")]
         );
+    }
+
+    #[test]
+    fn the_home_of_git_bash_is_the_one_its_own_program_picks() {
+        let folder = std::env::temp_dir().join(format!("rustle home ñ {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let folder = folder.to_str().unwrap().trim_start_matches(r"\\?\");
+        let (drive, path) = folder.split_at(2);
+        let profile = std::env::var("USERPROFILE").unwrap();
+        let system = std::env::var("SystemRoot").unwrap();
+        let bash = known_folder(Folder::Programs)
+            .unwrap()
+            .join(r"Git\bin\bash.exe");
+        let cases: [(&[(&str, &str)], &str); 5] = [
+            (
+                &[("HOME", &system), ("HOMEDRIVE", drive), ("HOMEPATH", path)],
+                &system,
+            ),
+            (&[("HOMEDRIVE", drive), ("HOMEPATH", path)], folder),
+            (
+                &[("HOMEDRIVE", drive), ("HOMEPATH", r"\no such folder")],
+                &profile,
+            ),
+            (&[("HOMEDRIVE", drive)], &profile),
+            (&[], &profile),
+        ];
+        for (own, home) in cases {
+            let mut variables = fresh_environment().unwrap();
+            variables.retain(|(name, _)| !name.to_uppercase().starts_with("HOME"));
+            let own = own
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()));
+            variables.extend(own);
+            assert_eq!(
+                home_from(&variables, is_folder),
+                Some(home.into()),
+                "{variables:?}"
+            );
+            let output = std::process::Command::new(&bash)
+                .args(["-c", "cygpath -w \"$HOME\""])
+                .env_clear()
+                .envs(variables)
+                .current_dir(drive.to_string() + r"\")
+                .output()
+                .unwrap();
+            let asked = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(asked.trim_end().to_lowercase(), home.to_lowercase());
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+        assert!(bash_home().unwrap().is_absolute());
     }
 
     #[test]

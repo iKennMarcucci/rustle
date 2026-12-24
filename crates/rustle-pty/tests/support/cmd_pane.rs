@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustle_pty::{PtySize, Purpose, SpawnSpec};
-use rustle_shell::{LaunchRequest, ask_exit_code, cmd_submissions, launch};
+use rustle_shell::{LaunchRequest, ask_exit_code, cmd_submissions, expand_first_word, launch};
 use rustle_term::{Block, CmdEffects, Phase, Terminal};
 
 use crate::console_host::bring_console_host;
@@ -232,7 +232,9 @@ impl CmdPane {
     }
 
     pub fn submit_with(&self, text: &str, macros: &[(String, String)]) {
-        for submission in cmd_submissions(text, macros).expect("a line cmd accepts") {
+        for submission in cmd_submissions(text, |line| expand_first_word(line, macros))
+            .expect("a line cmd accepts")
+        {
             self.wait("a prompt", Terminal::editing);
             let effects = CmdEffects {
                 clears_blocks: submission.clears_blocks,

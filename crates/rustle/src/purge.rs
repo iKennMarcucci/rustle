@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use rustle_alias::{RcRemoval, remove_rc_lines};
+use rustle_alias::{RcRemoval, remove_rc_lines, remove_startup_lines, startup_targets};
 use rustle_core::dirs::AppDirs;
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
@@ -10,8 +10,10 @@ use rustle_core::secret::{KEYCHAIN_VARIABLE, SecretError, Service};
 use rustle_store::{FileAliasFs, PurgeReport, purge};
 use rustle_update::{bundle_of, staging_path};
 
-use crate::aliases::user_zdotdir;
-use crate::platform::{AskpassEndpoint, PLATFORM, Preferences, SecretVault, app_dirs, keep_closed};
+use crate::aliases::{refusal_text, user_zdotdir};
+use crate::platform::{
+    AskpassEndpoint, PLATFORM, Preferences, SecretVault, app_dirs, keep_closed, startup_folders,
+};
 
 pub const FLAG: &str = "--purge-all-data";
 
@@ -33,7 +35,7 @@ impl PurgeOutcome {
             || self
                 .lines
                 .iter()
-                .any(|line| matches!(line, RcRemoval::Failed(_)))
+                .any(|line| matches!(line, RcRemoval::Refused(..) | RcRemoval::Failed(_)))
     }
 }
 
@@ -50,7 +52,7 @@ fn staged_update() -> Option<PathBuf> {
 ///
 /// # Arguments
 /// * `dirs` - Rustle's folders; an isolated run's leave everything outside them alone.
-/// * `zdotdir` - The user's `ZDOTDIR`, when set.
+/// * `remove_lines` - Takes Rustle's line out of the startup files; an isolated run does not call it.
 /// * `secrets` - The Keychain.
 /// * `separate` - Whether the Keychain is this run's own, which lets an isolated run empty it.
 ///
@@ -58,14 +60,14 @@ fn staged_update() -> Option<PathBuf> {
 /// What was edited, kept, removed and what could not be.
 pub fn purge_home_in(
     dirs: &AppDirs,
-    zdotdir: Option<&Path>,
+    remove_lines: impl FnOnce() -> Vec<RcRemoval>,
     secrets: &dyn SecretStore,
     separate: bool,
 ) -> PurgeOutcome {
     let mut places: Vec<PathBuf> = dirs.written().map(Path::to_path_buf).into();
     let mut lines = Vec::new();
     if dirs.is_default() {
-        lines = remove_rc_lines(&FileAliasFs, &dirs.home, zdotdir);
+        lines = remove_lines();
         places.extend(staged_update());
     }
     let files = purge(&places);
@@ -101,15 +103,33 @@ fn remove_secrets(secrets: &dyn SecretStore) -> Result<usize, SecretError> {
         })
 }
 
+/// Takes Rustle's line out of the user's startup files.
+///
+/// # Arguments
+/// * `home` - The user's home folder.
+///
+/// # Returns
+/// What happened to each file that had the line.
+fn remove_own_lines(home: &Path) -> Vec<RcRemoval> {
+    match PLATFORM {
+        Platform::MacOs => remove_rc_lines(&FileAliasFs, home, user_zdotdir().as_deref()),
+        Platform::Windows => startup_folders().map_or_else(Vec::new, |(documents, home)| {
+            let targets = startup_targets(&FileAliasFs, &documents, &home);
+            remove_startup_lines(&FileAliasFs, &targets)
+        }),
+    }
+}
+
 /// Purges what this run may remove, and the socket folders left by exited runs.
 ///
 /// # Returns
 /// What was edited, kept, removed and what could not be.
 pub fn purge_home() -> PurgeOutcome {
     AskpassEndpoint::sweep();
+    let dirs = app_dirs();
     purge_home_in(
-        &app_dirs(),
-        user_zdotdir().as_deref(),
+        &dirs,
+        || remove_own_lines(&dirs.home),
         &SecretVault::from_env(),
         std::env::var_os(KEYCHAIN_VARIABLE).is_some_and(|name| !name.is_empty()),
     )
@@ -131,6 +151,10 @@ pub fn describe(platform: Platform, language: Language, outcome: &PurgeOutcome) 
         .map(|line| match line {
             RcRemoval::Removed(path) => format::rc_line_removed(language, &path.to_string_lossy()),
             RcRemoval::KeptManual(path) => format::rc_line_kept(language, &path.to_string_lossy()),
+            RcRemoval::Refused(path, refusal) => {
+                let reason = text(platform, language, refusal_text(*refusal));
+                format::rc_line_not_removed(language, &path.to_string_lossy(), reason)
+            }
             RcRemoval::Failed(error) => {
                 format::rc_line_not_removed(language, &error.path.to_string_lossy(), &error.message)
             }
@@ -214,7 +238,7 @@ mod tests {
     #[cfg(windows)]
     mod windows_tests;
 
-    use rustle_alias::RC_LINE;
+    use rustle_alias::{RC_LINE, Refusal};
     use rustle_core::dirs::CONFIG_DIR;
     use rustle_core::secret::{MemorySecrets, Secret, SecretId};
 
@@ -227,6 +251,10 @@ mod tests {
         home
     }
 
+    fn zsh_lines(home: &Path) -> Vec<RcRemoval> {
+        remove_rc_lines(&FileAliasFs, home, None)
+    }
+
     #[test]
     fn purging_a_home_removes_every_rustle_folder_and_reports_it() {
         let home = fresh_home("purge");
@@ -237,7 +265,12 @@ mod tests {
         std::fs::write(places[0].join("index.sqlite"), vec![7u8; 3072]).unwrap();
         std::fs::create_dir_all(places[1]).unwrap();
         std::fs::write(home.join("keep.txt"), "mine").unwrap();
-        let outcome = purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false);
+        let outcome = purge_home_in(
+            &AppDirs::macos(&home),
+            || zsh_lines(&home),
+            &MemorySecrets::new(),
+            false,
+        );
         assert_eq!(outcome.files.removed.len(), 2);
         assert!(!outcome.failed());
         assert!(places.iter().all(|place| !place.exists()));
@@ -249,7 +282,12 @@ mod tests {
         let again = describe(
             Platform::MacOs,
             Language::Es,
-            &purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false),
+            &purge_home_in(
+                &AppDirs::macos(&home),
+                || zsh_lines(&home),
+                &MemorySecrets::new(),
+                false,
+            ),
         );
         assert_eq!(again, vec!["No hay nada que borrar".to_string()]);
         std::fs::remove_dir_all(&home).unwrap();
@@ -264,7 +302,12 @@ mod tests {
         std::fs::write(home.join(".bashrc"), bashrc).unwrap();
         std::fs::create_dir_all(home.join(CONFIG_DIR)).unwrap();
         std::fs::write(home.join(CONFIG_DIR).join("aliases.sh"), "alias a='b'\n").unwrap();
-        let outcome = purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false);
+        let outcome = purge_home_in(
+            &AppDirs::macos(&home),
+            || zsh_lines(&home),
+            &MemorySecrets::new(),
+            false,
+        );
         assert!(!outcome.failed());
         assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap(), zshrc);
         assert_eq!(
@@ -280,7 +323,12 @@ mod tests {
         let again = describe(
             Platform::MacOs,
             Language::En,
-            &purge_home_in(&AppDirs::macos(&home), None, &MemorySecrets::new(), false),
+            &purge_home_in(
+                &AppDirs::macos(&home),
+                || zsh_lines(&home),
+                &MemorySecrets::new(),
+                false,
+            ),
         );
         assert_eq!(again.len(), 1);
         assert!(again[0].starts_with("Left your own line in "));
@@ -304,7 +352,7 @@ mod tests {
         let saved = SecretId::host("aa");
         let secret = Secret::new(b"value".to_vec()).unwrap();
         secrets.set(&saved, &secret, "label").unwrap();
-        let outcome = purge_home_in(&dirs, None, &secrets, false);
+        let outcome = purge_home_in(&dirs, || zsh_lines(&home), &secrets, false);
         assert!(outcome.lines.is_empty());
         assert_eq!(outcome.keychain, Ok(0));
         assert!(secrets.get(&saved).unwrap().is_some());
@@ -312,7 +360,10 @@ mod tests {
         assert!(dirs.written().iter().all(|folder| !folder.exists()));
         assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap(), zshrc);
         assert!(own.exists());
-        assert_eq!(purge_home_in(&dirs, None, &secrets, true).keychain, Ok(1));
+        assert_eq!(
+            purge_home_in(&dirs, || zsh_lines(&home), &secrets, true).keychain,
+            Ok(1)
+        );
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -331,7 +382,7 @@ mod tests {
             let secret = Secret::new(format!("value-{index}").into_bytes()).unwrap();
             secrets.set(&id, &secret, "label").unwrap();
         }
-        let outcome = purge_home_in(&AppDirs::macos(&home), None, &secrets, false);
+        let outcome = purge_home_in(&AppDirs::macos(&home), || zsh_lines(&home), &secrets, false);
         assert_eq!(outcome.keychain, Ok(3));
         assert!(!outcome.failed());
         assert_eq!(
@@ -346,17 +397,17 @@ mod tests {
             describe(
                 Platform::MacOs,
                 Language::Es,
-                &purge_home_in(&AppDirs::macos(&home), None, &secrets, false)
+                &purge_home_in(&AppDirs::macos(&home), || zsh_lines(&home), &secrets, false)
             ),
             vec!["No hay nada que borrar".to_string()]
         );
         secrets.fail_with(Some(SecretError::Unavailable));
         assert_eq!(
-            purge_home_in(&AppDirs::macos(&home), None, &secrets, false).keychain,
+            purge_home_in(&AppDirs::macos(&home), || zsh_lines(&home), &secrets, false).keychain,
             Ok(0)
         );
         secrets.fail_with(Some(SecretError::Denied));
-        let denied = purge_home_in(&AppDirs::macos(&home), None, &secrets, false);
+        let denied = purge_home_in(&AppDirs::macos(&home), || zsh_lines(&home), &secrets, false);
         assert!(denied.failed());
         assert_eq!(
             describe(Platform::MacOs, Language::En, &denied),
@@ -374,7 +425,7 @@ mod tests {
         let dirs = AppDirs::macos(&home);
         std::fs::create_dir_all(dirs.state.join("sessions")).unwrap();
         std::fs::write(dirs.state.join("index.sqlite"), "sessions").unwrap();
-        let purge = || purge_home_in(&dirs, None, &MemorySecrets::new(), false);
+        let purge = || purge_home_in(&dirs, || zsh_lines(&home), &MemorySecrets::new(), false);
         let (lines, failed) = purge_closed(&dirs.state, Language::En, purge);
         assert!(!failed, "{lines:?}");
         assert!(lines[0].starts_with("Removed "), "{lines:?}");
@@ -400,6 +451,23 @@ mod tests {
         assert_eq!(
             describe(Platform::MacOs, Language::Es, &outcome),
             vec!["No se pudo quitar la línea de Rustle de /x/.zshrc: denied".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_startup_file_left_alone_in_the_middle_of_a_purge_fails_it_with_the_reason() {
+        let path = PathBuf::from("/net/profile.ps1");
+        let outcome = PurgeOutcome {
+            lines: vec![RcRemoval::Refused(path, Refusal::Unanswered)],
+            files: PurgeReport::default(),
+            keychain: Ok(0),
+        };
+        assert!(outcome.failed());
+        assert_eq!(
+            describe(Platform::Windows, Language::En, &outcome),
+            [
+                "Couldn't remove Rustle's line from /net/profile.ps1: The folder of this file does not answer"
+            ]
         );
     }
 }

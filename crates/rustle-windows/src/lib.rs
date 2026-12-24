@@ -32,8 +32,8 @@ pub use crash::on_native_crash;
 pub use dirs::{Folder, app_dirs, known_folder};
 pub use elevation::is_elevated;
 pub use environment::{
-    UserEnvironment, base_environment, decode_environment, encode_environment, fresh_environment,
-    host_name, shell_stamps,
+    UserEnvironment, base_environment, bash_home, decode_environment, encode_environment,
+    fresh_environment, host_name, shell_stamps,
 };
 pub use file_dialog::choose_file;
 pub use files::{

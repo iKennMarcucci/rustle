@@ -15,7 +15,6 @@ use gpui::{
     StyledText, Subscription, Task, UTF16Selection, UnderlineStyle, Window, div, point, prelude::*,
     px,
 };
-use rustle_alias::aliases_path;
 use rustle_core::format;
 use rustle_core::i18n::Text;
 use rustle_core::metrics::{font_size, radius, spacing};
@@ -44,7 +43,7 @@ use rustle_ui::input;
 use rustle_ui::overlay::{MenuAction, MenuEntry, PopoverMenu};
 use rustle_ui::state::{ToHsla, UiExt, UiState};
 
-use crate::aliases::{AliasBook, described, with_managed};
+use crate::aliases::{AliasBook, alias_file, described, with_managed};
 use crate::jobs::runner::RunHandle;
 use crate::logs;
 use crate::platform::{
@@ -1221,18 +1220,19 @@ impl TerminalPane {
     /// * `spec` - The spawn spec, changed in place.
     /// * `cx` - The pane's context.
     fn integrate(&mut self, spec: &mut SpawnSpec, cx: &mut Context<Self>) {
-        let state = app_dirs().state;
-        let (Ok(folder), Ok(nonce)) = (install_integration(&state), nonce()) else {
+        let dirs = app_dirs();
+        let state = &dirs.state;
+        let (Ok(folder), Ok(nonce)) = (install_integration(state), nonce()) else {
             return;
         };
         self.run_file = match self.shell.kind {
-            ShellKind::PowerShell => run_path(&state).ok(),
+            ShellKind::PowerShell => run_path(state).ok(),
             _ => None,
         };
         let zdotdir = std::env::var("ZDOTDIR")
             .ok()
             .filter(|value| !value.is_empty());
-        let aliases = aliases_path(&app_dirs().settings_home);
+        let aliases = alias_file(&dirs, &self.shell);
         let launch = launch(LaunchRequest {
             program: &spec.program,
             args: &spec.args,
@@ -1471,19 +1471,20 @@ impl TerminalPane {
         };
         let paths = self.command.paths();
         let kind = self.command.kind();
-        let (managed, names) = match kind {
-            ShellKind::PowerShell => (
-                Arc::default(),
-                CommandNames::get(&self.shell, &metadata.version, cx),
-            ),
-            _ if kind.integrated() && kind != ShellKind::Cmd => (AliasBook::aliases(cx), None),
-            _ => (Arc::default(), None),
+        let managed = if kind.integrated() {
+            AliasBook::aliases_in(cx, &self.shell)
+        } else {
+            Arc::default()
+        };
+        let names = match kind {
+            ShellKind::PowerShell => CommandNames::get(&self.shell, &metadata.version, cx),
+            _ => None,
         };
         self.index_task = Some(cx.spawn(async move |this, cx| {
             let (index, commands) = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut metadata = with_managed(&metadata, &managed);
+                    let mut metadata = with_managed(&metadata, &managed, kind);
                     let index = match (kind, names) {
                         (ShellKind::PowerShell, None) => None,
                         (ShellKind::PowerShell, Some(names)) => {
@@ -1508,7 +1509,7 @@ impl TerminalPane {
                         _ => Some(CommandIndex::new(&metadata, paths.as_ref())),
                     };
                     let commands = Commands::new(&metadata, paths.as_ref());
-                    (index, described(commands, &managed))
+                    (index, described(commands, &managed, kind))
                 })
                 .await;
             this.update(cx, |this, cx| {

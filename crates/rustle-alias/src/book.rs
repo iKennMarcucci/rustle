@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use crate::file::AliasFile;
 use crate::model::{Alias, Problem};
 use crate::rc::{
-    BASH_LOGIN_FILES, BASH_RC, RcShell, RcState, RcTarget, bash_rc, rc_candidates, rc_state,
-    with_rc_line, without_rc_line, zsh_rc,
+    BASH_LOGIN_FILES, BASH_RC, RcShell, RcState, RcTarget, Refusal, bash_rc, rc_candidates,
+    rc_state, with_rc_line, without_rc_line, zsh_rc,
 };
 
 pub const ALIAS_FILE: &str = ".config/rustle/aliases.sh";
@@ -82,6 +82,7 @@ pub struct RcStatus {
 pub enum RcRemoval {
     Removed(PathBuf),
     KeptManual(PathBuf),
+    Refused(PathBuf, Refusal),
     Failed(FsError),
 }
 
@@ -272,7 +273,7 @@ pub fn remove_rc_lines(fs: &dyn AliasFs, home: &Path, zdotdir: Option<&Path>) ->
                 }
             }
             RcState::Manual => report.push(RcRemoval::KeptManual(path)),
-            RcState::Missing | RcState::Absent => {}
+            RcState::Missing | RcState::Absent | RcState::Refused(_) => {}
         }
     }
     report

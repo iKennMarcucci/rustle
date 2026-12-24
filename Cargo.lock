@@ -3967,6 +3967,7 @@ dependencies = [
 name = "rustle-config"
 version = "0.0.0"
 dependencies = [
+ "rustle-alias",
  "rustle-core",
  "rustle-update",
  "toml_edit",
@@ -4026,6 +4027,7 @@ name = "rustle-pty"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "rustle-alias",
  "rustle-core",
  "rustle-shell",
  "rustle-term",
@@ -5901,6 +5903,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide 0.9.1",
+ "rustle-alias",
  "rustle-core",
  "rustle-editor",
  "rustle-session",

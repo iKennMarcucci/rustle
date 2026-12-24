@@ -1,3 +1,4 @@
+mod aliases;
 mod awake;
 mod blocks;
 mod cmd;
@@ -62,6 +63,8 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   jobs <rustle.exe> <folder>       makes jobs by keyboard and mouse, runs, pauses and stops them
   job-secret <rustle.exe> <folder> runs a job with a saved secret and looks for traces of it
   job-clock <rustle.exe> <folder>  waits in Spanish for a scheduled run and opens its history
+  aliases <rustle.exe> <folder> <shell>  makes, edits and removes aliases and uses them in the pwsh or powershell of this PC
+  alias-pictures <rustle.exe> <folder>  shows the Alias tab in Spanish and uses an alias in Command Prompt
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
@@ -69,6 +72,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
 these change the PC or delete everything of a copy, so they only run on a CI runner:
   quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
   as-user <rustle.exe> <folder>    does what shells does with the user's own profile and history
+  blocked <rustle.exe> <folder>    uses aliases while a policy stops the profile of Windows PowerShell
   cmd-macros <rustle.exe> <folder> uses doskey macros that an AutoRun of the user defines
   broken <rustle.exe> <folder>     takes Git Bash away and puts a dead server on the search path
   ssh <rustle.exe> <folder> <language>  adds hosts and logs in with a password, a passphrase and a jump host";
@@ -128,6 +132,13 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["jobs", program, folder] => jobs::check(Path::new(program), Path::new(folder)),
         ["job-secret", program, folder] => jobs::secret(Path::new(program), Path::new(folder)),
         ["job-clock", program, folder] => jobs::clock(Path::new(program), Path::new(folder)),
+        ["aliases", program, folder, shell] => {
+            aliases::check(Path::new(program), Path::new(folder), shell)
+        }
+        ["alias-pictures", program, folder] => {
+            aliases::spanish(Path::new(program), Path::new(folder))
+        }
+        ["blocked", program, folder] => aliases::blocked(Path::new(program), Path::new(folder)),
         ["no-display", program] => no_display::check(Path::new(program)),
         ["panes", program, folder] => panes::check(Path::new(program), Path::new(folder)),
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),

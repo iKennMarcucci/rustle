@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use rustle_alias::expand_alias;
 use rustle_jobs::{
     Effect, Event, Outcome, Policy, ResolvedStep, Run, Signal, State, StepRecord, StepResult,
     StepShell, StepState,
@@ -56,6 +57,7 @@ pub struct RunSpec {
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
     pub aliases: PathBuf,
+    pub first_words: Vec<(String, String)>,
     pub notice: Option<String>,
     pub size: GridSize,
     pub palette: Palette,
@@ -164,7 +166,7 @@ fn now_ms() -> i64 {
 /// The `-c` argument.
 pub fn step_script(shell: &std::path::Path) -> String {
     let bash = shell
-        .file_name()
+        .file_stem()
         .is_some_and(|name| name.to_string_lossy() == "bash");
     if bash {
         format!("{BASH_PREFIX}{ZSH_SCRIPT}")
@@ -640,6 +642,7 @@ impl Runner {
             .get(step)
             .map(|step| step.command.clone())
             .unwrap_or_default();
+        let command = expand_alias(&command, &self.spec.first_words).unwrap_or(command);
         let started = step_command(
             self.spec.kind,
             &self.spec.shell,

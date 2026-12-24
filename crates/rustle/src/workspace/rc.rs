@@ -1,12 +1,21 @@
 use std::path::PathBuf;
+use std::thread;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, IntoElement, ParentElement, Pixels, Styled,
+    Window, div, prelude::*, px,
 };
-use rustle_alias::{AliasFs, RC_LINE, RcShell, RcState, RcStatus, offer_rc, set_rc};
-use rustle_core::i18n::Text;
-use rustle_core::metrics::{font_size, radius, spacing, terminal_font};
+use rustle_alias::{
+    AliasFs, POLICY_COMMAND, RC_LINE, RcShell, RcState, RcStatus, Refusal, ScriptPolicy,
+    StartupError, StartupFs, WindowsAliases, loader_line, offer_rc, policy_question, set_rc,
+    set_startup,
+};
+use rustle_core::format;
+use rustle_core::i18n::{Language, Text, text};
+use rustle_core::metrics::{font_size, radius, size, spacing, terminal_font};
+use rustle_core::platform::Platform;
+use rustle_pty::{Capture, capture};
 use rustle_store::FileAliasFs;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
 use rustle_ui::icon::Icon;
@@ -15,9 +24,15 @@ use rustle_ui::state::{ToHsla, UiExt};
 use rustle_ui::switch::Switch;
 
 use super::Workspace;
-use crate::aliases::{RcEntry, bash_login, read_rc, user_zdotdir};
-use crate::platform::home_dir;
+use crate::aliases::{
+    RcEntry, bash_login, profile_id, read_rc, read_startup, refusal_text, user_zdotdir,
+};
+use crate::platform::{PLATFORM, app_dirs, home_dir, session_environment, shells, startup_folders};
 use crate::terminal::display_path;
+
+const POLICY_TIMEOUT: Duration = Duration::from_secs(10);
+const POLICY_LIMIT: usize = 4096;
+const RC_FRAME: f32 = 240.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RcDialog {
@@ -29,6 +44,7 @@ pub(super) struct RcDialog {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct RcPanel {
     entries: Vec<RcEntry>,
+    policies: Option<Vec<(RcShell, ScriptPolicy)>>,
     dialog: Option<RcDialog>,
 }
 
@@ -48,19 +64,146 @@ impl RcPanel {
     pub(super) fn entries(&self) -> &[RcEntry] {
         &self.entries
     }
+
+    /// Tells which policy keeps a shell from running its profile.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell.
+    ///
+    /// # Returns
+    /// The policy, or `None` when there is none or the shell has not told.
+    fn blocked(&self, shell: RcShell) -> Option<ScriptPolicy> {
+        self.policies
+            .iter()
+            .flatten()
+            .find(|(asked, policy)| *asked == shell && *policy != ScriptPolicy::Allowed)
+            .map(|(_, policy)| *policy)
+    }
+
+    /// Tells whether a file can be switched: not one that Rustle or a policy leaves without the line.
+    ///
+    /// # Arguments
+    /// * `entry` - The file.
+    ///
+    /// # Returns
+    /// True when the line can go in or out.
+    fn switchable(&self, entry: &RcEntry) -> bool {
+        match entry.state() {
+            Some(RcState::Installed) => true,
+            Some(RcState::Absent | RcState::Missing) => self.blocked(entry.target.shell).is_none(),
+            Some(RcState::Manual | RcState::Refused(_)) | None => false,
+        }
+    }
+
+    /// Tells whether setting up could change anything.
+    ///
+    /// # Returns
+    /// True unless every file is left alone; one that could not be read still counts, to show why.
+    pub(super) fn can_change(&self) -> bool {
+        let shown = |entry: &RcEntry| entry.status.is_err() || self.switchable(entry);
+        self.entries.iter().any(shown)
+    }
+
+    /// Counts the files that bring the aliases to their shell, which one kept back by a policy does not.
+    ///
+    /// # Returns
+    /// How many files do.
+    fn in_use(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.state(), Some(RcState::Installed | RcState::Manual)))
+            .filter(|entry| self.blocked(entry.target.shell).is_none())
+            .count()
+    }
+
+    /// Switches off, in the open dialog, the files a policy keeps from working.
+    fn respect_policies(&mut self) {
+        let Some(mut dialog) = self.dialog.take() else {
+            return;
+        };
+        for (choice, entry) in dialog.choices.iter_mut().zip(&self.entries) {
+            let kept = !matches!(entry.state(), Some(RcState::Absent | RcState::Missing));
+            *choice = *choice && (kept || self.switchable(entry));
+        }
+        self.dialog = Some(dialog);
+    }
 }
 
-/// Reads the user's startup files with the user's own `ZDOTDIR` and login shell.
+/// Reads the user's startup files with the user's own `ZDOTDIR` and login shell, or on Windows those of its shells.
 ///
 /// # Returns
 /// One entry per file to offer.
 pub(super) fn read_user_rc() -> Vec<RcEntry> {
-    read_rc(
-        &FileAliasFs,
-        &home_dir(),
-        user_zdotdir().as_deref(),
-        bash_login(),
-    )
+    match PLATFORM {
+        Platform::MacOs => read_rc(
+            &FileAliasFs,
+            &home_dir(),
+            user_zdotdir().as_deref(),
+            bash_login(),
+        ),
+        Platform::Windows => startup_folders().map_or_else(Vec::new, |(documents, home)| {
+            read_startup(&FileAliasFs, &documents, &home, &shells())
+        }),
+    }
+}
+
+/// Asks each PowerShell of this PC whether it runs its profile, which changes nothing.
+///
+/// # Returns
+/// The policies of those that answered; none on macOS.
+fn ask_policies() -> Vec<(RcShell, ScriptPolicy)> {
+    if PLATFORM == Platform::MacOs {
+        return Vec::new();
+    }
+    let environment = session_environment();
+    let (home, env) = (home_dir(), environment.as_deref().unwrap_or_default());
+    let ask = |program: PathBuf| {
+        let program = program.to_string_lossy().into_owned();
+        let argv: Vec<String> = std::iter::once(program).chain(policy_question()).collect();
+        let answer = capture(&Capture {
+            argv: &argv,
+            cwd: &home,
+            env,
+            clear_env: environment.is_some(),
+            timeout: POLICY_TIMEOUT,
+            limit: POLICY_LIMIT,
+        })?;
+        ScriptPolicy::parse(&String::from_utf8_lossy(&answer))
+    };
+    let installed = shells();
+    thread::scope(|scope| {
+        let asked: Vec<_> = [RcShell::PowerShell, RcShell::WindowsPowerShell]
+            .into_iter()
+            .filter_map(|shell| {
+                let mut found = installed.iter();
+                let found = found.find(|found| Some(found.id.as_str()) == profile_id(shell))?;
+                let (ask, program) = (&ask, found.program.clone());
+                Some((shell, scope.spawn(move || ask(program))))
+            })
+            .collect();
+        asked
+            .into_iter()
+            .filter_map(|(shell, answer)| Some((shell, answer.join().ok()??)))
+            .collect()
+    })
+}
+
+/// Writes the line that loads the aliases in a shell's startup file.
+///
+/// # Arguments
+/// * `shell` - The shell.
+///
+/// # Returns
+/// The line, naming the folder of an isolated run in full.
+fn line_for(shell: RcShell) -> String {
+    match shell {
+        RcShell::Zsh | RcShell::Bash => RC_LINE.to_string(),
+        _ => {
+            let dirs = app_dirs();
+            let file = WindowsAliases::powershell_file(&dirs.state);
+            loader_line(shell, file.parent().filter(|_| !dirs.is_default()))
+        }
+    }
 }
 
 /// Summarizes the startup files for the tab footer.
@@ -77,7 +220,7 @@ pub(super) fn rc_summary(entries: &[RcEntry]) -> String {
             let mark = match entry.state() {
                 Some(RcState::Installed | RcState::Manual) => "✓",
                 Some(RcState::Absent | RcState::Missing) => "—",
-                None => "!",
+                Some(RcState::Refused(_)) | None => "!",
             };
             format!("{} {mark}", shell_name(entry.target.shell))
         })
@@ -99,7 +242,7 @@ pub(super) fn initial_choices(entries: &[RcEntry], offer: bool) -> Vec<bool> {
         .map(|entry| match entry.state() {
             Some(RcState::Installed | RcState::Manual) => true,
             Some(RcState::Absent | RcState::Missing) => offer,
-            None => false,
+            Some(RcState::Refused(_)) | None => false,
         })
         .collect()
 }
@@ -117,7 +260,7 @@ pub(super) fn rc_changes(entries: &[RcEntry], choices: &[bool]) -> Vec<(PathBuf,
         .iter()
         .zip(choices)
         .filter_map(|(entry, on)| match entry.state()? {
-            RcState::Manual => None,
+            RcState::Manual | RcState::Refused(_) => None,
             RcState::Installed => (!on).then(|| (entry.target.path.clone(), false)),
             RcState::Absent | RcState::Missing => on.then(|| (entry.target.path.clone(), true)),
         })
@@ -147,11 +290,14 @@ pub(super) fn should_offer(before: usize, after: usize, entries: &[RcEntry]) -> 
 /// * `shell` - The shell.
 ///
 /// # Returns
-/// `zsh` or `bash`.
+/// Such as `zsh` or `bash`, or on Windows the name of the shell.
 fn shell_name(shell: RcShell) -> &'static str {
     match shell {
         RcShell::Zsh => "zsh",
         RcShell::Bash => "bash",
+        RcShell::PowerShell => "PowerShell 7",
+        RcShell::WindowsPowerShell => "Windows PowerShell",
+        RcShell::GitBash => "Git Bash",
     }
 }
 
@@ -164,6 +310,22 @@ fn shell_name(shell: RcShell) -> &'static str {
 /// # Returns
 /// The shell and the path under `~`, with the real file after an arrow when it is a link.
 pub(super) fn rc_label(entry: &RcEntry, home: &str) -> String {
+    format!(
+        "{} · {}",
+        shell_name(entry.target.shell),
+        rc_path(entry, home)
+    )
+}
+
+/// Shows where a startup file is.
+///
+/// # Arguments
+/// * `entry` - The file.
+/// * `home` - The home folder.
+///
+/// # Returns
+/// The path under `~`, with the real file after an arrow when it is a link.
+fn rc_path(entry: &RcEntry, home: &str) -> String {
     let path = display_path(&entry.target.path.to_string_lossy(), home);
     let real = entry
         .status
@@ -173,8 +335,8 @@ pub(super) fn rc_label(entry: &RcEntry, home: &str) -> String {
         .filter(|real| *real != entry.target.path)
         .map(|real| display_path(&real.to_string_lossy(), home));
     match real {
-        Some(real) => format!("{} · {path} → {real}", shell_name(entry.target.shell)),
-        None => format!("{} · {path}", shell_name(entry.target.shell)),
+        Some(real) => format!("{path} → {real}"),
+        None => path,
     }
 }
 
@@ -200,15 +362,57 @@ pub(super) fn apply_rc_changes(
         .collect()
 }
 
+/// Adds or removes the line of each shell in its startup file on Windows.
+///
+/// # Arguments
+/// * `fs` - The file system.
+/// * `language` - The display language.
+/// * `entries` - The files.
+/// * `changes` - The files to change and whether the line goes in.
+///
+/// # Returns
+/// The files that could not be changed, with the reason.
+fn apply_startup_changes(
+    fs: &dyn StartupFs,
+    language: Language,
+    entries: &[RcEntry],
+    changes: &[(PathBuf, bool)],
+) -> Vec<(PathBuf, String)> {
+    changes
+        .iter()
+        .filter_map(|(path, on)| {
+            let entry = entries.iter().find(|entry| entry.target.path == *path)?;
+            let line = on.then(|| line_for(entry.target.shell));
+            let message = match set_startup(fs, &entry.target, line.as_deref()).err()? {
+                StartupError::Fs(error) => error.message,
+                StartupError::Refused(refusal) => {
+                    text(PLATFORM, language, refusal_text(refusal)).to_string()
+                }
+            };
+            Some((path.clone(), message))
+        })
+        .collect()
+}
+
 /// Writes every change to the user's files, then reads them again.
 ///
 /// # Arguments
+/// * `language` - The display language.
+/// * `entries` - The files.
 /// * `changes` - The files to change and whether the line goes in.
 ///
 /// # Returns
 /// The files that could not be changed with the reason, and the fresh states.
-fn run_rc_changes(changes: &[(PathBuf, bool)]) -> (Vec<(PathBuf, String)>, Vec<RcEntry>) {
-    (apply_rc_changes(&FileAliasFs, changes), read_user_rc())
+fn run_rc_changes(
+    language: Language,
+    entries: &[RcEntry],
+    changes: &[(PathBuf, bool)],
+) -> (Vec<(PathBuf, String)>, Vec<RcEntry>) {
+    let errors = match PLATFORM {
+        Platform::MacOs => apply_rc_changes(&FileAliasFs, changes),
+        Platform::Windows => apply_startup_changes(&FileAliasFs, language, entries, changes),
+    };
+    (errors, read_user_rc())
 }
 
 impl Workspace {
@@ -217,6 +421,9 @@ impl Workspace {
     /// # Arguments
     /// * `cx` - The view's context.
     pub(super) fn refresh_rc(&mut self, cx: &mut Context<Self>) {
+        if self.aliases.rc().policies.is_none() {
+            self.refresh_policies(cx);
+        }
         cx.spawn(async move |this, cx| {
             let entries = cx
                 .background_executor()
@@ -233,12 +440,34 @@ impl Workspace {
         .detach();
     }
 
+    /// Asks off the main thread whether each PowerShell runs its profile.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    fn refresh_policies(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let policies = cx
+                .background_executor()
+                .spawn(async { ask_policies() })
+                .await;
+            this.update(cx, |this, cx| {
+                let rc = this.aliases.rc_mut();
+                rc.policies = Some(policies);
+                rc.respect_policies();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Reads the startup files again, then opens the dialog on what they hold now.
     ///
     /// # Arguments
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn set_up_rc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_policies(cx);
         cx.spawn_in(window, async move |this, cx| {
             let entries = cx
                 .background_executor()
@@ -271,6 +500,7 @@ impl Workspace {
             errors: Vec::new(),
             applying: false,
         });
+        self.aliases.rc_mut().respect_policies();
         self.aliases.focus_modal(window, cx);
         cx.notify();
     }
@@ -330,10 +560,11 @@ impl Workspace {
             dialog.applying = true;
             dialog.errors.clear();
         }
+        let (language, entries) = (cx.language(), self.aliases.rc().entries().to_vec());
         cx.spawn_in(window, async move |this, cx| {
             let (errors, entries) = cx
                 .background_executor()
-                .spawn(async move { run_rc_changes(&changes) })
+                .spawn(async move { run_rc_changes(language, &entries, &changes) })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.rc_applied(errors, entries, window, cx)
@@ -377,12 +608,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Copies Rustle's line so the user can paste it by hand.
+    /// Copies a line the user can paste or run by hand.
     ///
     /// # Arguments
+    /// * `line` - The line.
     /// * `cx` - The view's context.
-    fn copy_rc_line(&mut self, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(RC_LINE.to_string()));
+    fn copy_rc_line(&mut self, line: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(line.to_string()));
         let message = cx.tr(Text::Copied);
         self.toasts.update(cx, |toasts, cx| {
             toasts.push(ToastKind::Success, message, cx)
@@ -398,7 +630,11 @@ impl Workspace {
     /// The footer.
     pub(super) fn render_rc_footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let summary = rc_summary(self.aliases.rc().entries());
+        let rc = self.aliases.rc();
+        let summary = match PLATFORM {
+            Platform::MacOs => rc_summary(rc.entries()),
+            Platform::Windows => format::part_of(cx.language(), rc.in_use(), rc.entries().len()),
+        };
         let label = if summary.is_empty() {
             cx.tr(Text::OtherTerminals).to_string()
         } else {
@@ -431,116 +667,169 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Renders one startup file of the dialog: its switch and why it cannot or could not change.
+    ///
+    /// # Arguments
+    /// * `index` - The file's position.
+    /// * `entry` - The file.
+    /// * `dialog` - The dialog's choices and errors.
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The row.
+    fn render_rc_row(
+        &self,
+        index: usize,
+        entry: &RcEntry,
+        dialog: &RcDialog,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let home = home_dir().to_string_lossy().into_owned();
+        let on = dialog.choices.get(index).copied().unwrap_or(false);
+        let state = entry.state();
+        let failure = match &entry.status {
+            Err(error) => Some(error.message.clone()),
+            Ok(_) => dialog
+                .errors
+                .iter()
+                .find(|(path, _)| *path == entry.target.path)
+                .map(|(_, message)| message.clone()),
+        };
+        let note = match state {
+            Some(RcState::Manual) => Some(Text::RcAddedByYou),
+            Some(RcState::Missing) if on => Some(Text::RcCreatesFile),
+            Some(RcState::Refused(refusal)) => Some(refusal_text(refusal)),
+            _ => None,
+        };
+        let by_hand =
+            matches!(state, Some(RcState::Refused(refusal)) if refusal != Refusal::Unanswered);
+        let policy = self.aliases.rc().blocked(entry.target.shell);
+        let line = line_for(entry.target.shell);
+        let copy_line = |id: &'static str| copy_button((id, index), Text::CopyLine, &line, cx);
+        let entity = cx.entity().downgrade();
+        let dim = |text: String| {
+            div()
+                .text_size(px(font_size::SM))
+                .text_color(theme.text.tertiary.hsla())
+                .child(text)
+        };
+        let small = |text: Text| dim(cx.tr(text).to_string());
+        let (name, path) = match PLATFORM {
+            Platform::MacOs => (rc_label(entry, &home), None),
+            Platform::Windows => (
+                shell_name(entry.target.shell).to_string(),
+                Some(rc_path(entry, &home)),
+            ),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S4))
+            .child(
+                Switch::new(("rc-switch", index), on)
+                    .label(name)
+                    .named(rc_label(entry, &home))
+                    .disabled(dialog.applying || !self.aliases.rc().switchable(entry))
+                    .on_toggle(move |on, _, cx| {
+                        let on = *on;
+                        entity
+                            .update(cx, |this, cx| this.set_rc_choice(index, on, cx))
+                            .ok();
+                    }),
+            )
+            .children(path.map(dim))
+            .children(note.map(small))
+            .when(by_hand, |el| {
+                el.child(small(Text::RcByHand))
+                    .child(div().flex().child(copy_line("rc-by-hand")))
+            })
+            .when_some(policy, |el, policy| {
+                el.child(
+                    div()
+                        .text_size(px(font_size::SM))
+                        .text_color(theme.status.warn.hsla())
+                        .child(cx.tr(Text::PolicyBlocked)),
+                )
+                .map(|el| match policy {
+                    ScriptPolicy::BlockedByOrganization => {
+                        el.child(small(Text::PolicyOrganization))
+                    }
+                    _ => el
+                        .child(small(Text::PolicyCommand))
+                        .child(code_box(POLICY_COMMAND, cx))
+                        .child(div().flex().child(copy_button(
+                            ("rc-copy-command", index),
+                            Text::CopyCommand,
+                            POLICY_COMMAND,
+                            cx,
+                        ))),
+                })
+                .child(small(Text::AliasesStillWork))
+            })
+            .when_some(failure, |el, message| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::S4))
+                        .child(
+                            div()
+                                .text_size(px(font_size::SM))
+                                .text_color(theme.status.error.hsla())
+                                .child(cx.tr(Text::RcEditFailed)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(font_size::XS))
+                                .text_color(theme.text.secondary.hsla())
+                                .child(message),
+                        )
+                        .child(div().flex().child(copy_line("rc-copy-line"))),
+                )
+            })
+            .into_any_element()
+    }
+
     /// Renders the startup-file dialog when it is open.
     ///
     /// # Arguments
+    /// * `height` - The window's height.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The dialog, or `None`.
-    pub(super) fn render_rc_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_rc_dialog(
+        &self,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let dialog = self.aliases.rc().dialog.clone()?;
-        let theme = cx.theme().clone();
-        let home = home_dir().to_string_lossy().into_owned();
-        let entity = cx.entity().downgrade();
-        let rows: Vec<AnyElement> = self
-            .aliases
-            .rc()
-            .entries()
+        let entries = self.aliases.rc().entries();
+        let mut lines: Vec<String> = Vec::new();
+        for entry in entries {
+            let line = line_for(entry.target.shell);
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        let rows: Vec<AnyElement> = entries
             .iter()
             .enumerate()
-            .map(|(index, entry)| {
-                let on = dialog.choices.get(index).copied().unwrap_or(false);
-                let state = entry.state();
-                let failure = match &entry.status {
-                    Err(error) => Some(error.message.clone()),
-                    Ok(_) => dialog
-                        .errors
-                        .iter()
-                        .find(|(path, _)| *path == entry.target.path)
-                        .map(|(_, message)| message.clone()),
-                };
-                let note = match state {
-                    Some(RcState::Manual) => Some(cx.tr(Text::RcAddedByYou)),
-                    Some(RcState::Missing) if on => Some(cx.tr(Text::RcCreatesFile)),
-                    _ => None,
-                };
-                let entity = entity.clone();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::S4))
-                    .child(
-                        Switch::new(("rc-switch", index), on)
-                            .label(rc_label(entry, &home))
-                            .disabled(
-                                dialog.applying || matches!(state, None | Some(RcState::Manual)),
-                            )
-                            .on_toggle(move |on, _, cx| {
-                                let on = *on;
-                                entity
-                                    .update(cx, |this, cx| this.set_rc_choice(index, on, cx))
-                                    .ok();
-                            }),
-                    )
-                    .when_some(note, |el, note| {
-                        el.child(
-                            div()
-                                .text_size(px(font_size::SM))
-                                .text_color(theme.text.tertiary.hsla())
-                                .child(note),
-                        )
-                    })
-                    .when_some(failure, |el, message| {
-                        el.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(spacing::S4))
-                                .child(
-                                    div()
-                                        .text_size(px(font_size::SM))
-                                        .text_color(theme.status.error.hsla())
-                                        .child(cx.tr(Text::RcEditFailed)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(font_size::XS))
-                                        .text_color(theme.text.secondary.hsla())
-                                        .child(message),
-                                )
-                                .child(
-                                    div().flex().child(
-                                        Button::new(("rc-copy-line", index), cx.tr(Text::CopyLine))
-                                            .variant(ButtonVariant::Secondary)
-                                            .size(ButtonSize::Small)
-                                            .icon(Icon::Copy)
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.copy_rc_line(cx)),
-                                            ),
-                                    ),
-                                ),
-                        )
-                    })
-                    .into_any_element()
-            })
+            .map(|(index, entry)| self.render_rc_row(index, entry, &dialog, cx))
             .collect();
         let content = div()
+            .id("rc-files")
             .flex()
             .flex_col()
             .gap(px(spacing::S12))
-            .child(
-                div()
-                    .p(px(spacing::S8))
-                    .rounded(px(radius::CONTROL))
-                    .bg(theme.surface[1].hsla())
-                    .border_1()
-                    .border_color(theme.border.subtle.hsla())
-                    .font_family(terminal_font::FAMILY)
-                    .text_size(px(font_size::XS))
-                    .text_color(theme.text.primary.hsla())
-                    .child(RC_LINE),
-            )
+            .when(PLATFORM == Platform::Windows, |el| {
+                el.max_h(height - px(RC_FRAME))
+                    .overflow_y_scroll()
+                    .p(px(size::FOCUS_RING))
+                    .m(px(-size::FOCUS_RING))
+            })
+            .children(lines.iter().map(|line| code_box(line, cx)))
             .children(rows);
         let dismiss = cx.entity().downgrade();
         Some(
@@ -573,11 +862,58 @@ impl Workspace {
     }
 }
 
+/// Draws a line of code the user can read before it is written or run.
+///
+/// # Arguments
+/// * `line` - The line.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The box.
+fn code_box(line: &str, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .p(px(spacing::S8))
+        .rounded(px(radius::CONTROL))
+        .bg(theme.surface[1].hsla())
+        .border_1()
+        .border_color(theme.border.subtle.hsla())
+        .font_family(terminal_font::FAMILY)
+        .text_size(px(font_size::XS))
+        .text_color(theme.text.primary.hsla())
+        .child(line.to_string())
+}
+
+/// Builds a button that copies a line.
+///
+/// # Arguments
+/// * `id` - The button's id.
+/// * `label` - What it says.
+/// * `line` - The line to copy.
+/// * `cx` - The workspace's context.
+///
+/// # Returns
+/// The button.
+fn copy_button(
+    id: (&'static str, usize),
+    label: Text,
+    line: &str,
+    cx: &Context<Workspace>,
+) -> Button {
+    let line = line.to_string();
+    Button::new(id, cx.tr(label))
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Small)
+        .icon(Icon::Copy)
+        .on_click(cx.listener(move |this, _, _, cx| this.copy_rc_line(&line, cx)))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use rustle_alias::{FsError, FsErrorKind, RcTarget};
+    use rustle_shell::{ShellKind, ShellProfile};
 
     use super::*;
 
@@ -655,6 +991,101 @@ mod tests {
         assert!(!should_offer(0, 1, &manual));
         let unreadable = vec![entry(RcShell::Zsh, "/h/.zshrc", None)];
         assert!(should_offer(0, 1, &unreadable));
+    }
+
+    #[test]
+    fn a_policy_or_a_refusal_keeps_the_line_out_but_never_in() {
+        use RcShell::{GitBash, PowerShell, WindowsPowerShell};
+        let mut panel = RcPanel {
+            entries: vec![
+                entry(PowerShell, "/d/a.ps1", Some(RcState::Absent)),
+                entry(WindowsPowerShell, "/d/b.ps1", Some(RcState::Installed)),
+                entry(GitBash, "/h/.bashrc", Some(RcState::Refused(Refusal::Link))),
+            ],
+            policies: Some(vec![
+                (PowerShell, ScriptPolicy::Blocked),
+                (WindowsPowerShell, ScriptPolicy::BlockedByOrganization),
+            ]),
+            dialog: None,
+        };
+        let switchable = |panel: &RcPanel| -> Vec<bool> {
+            let entries = panel.entries.iter();
+            entries.map(|entry| panel.switchable(entry)).collect()
+        };
+        assert_eq!(switchable(&panel), [false, true, false]);
+        assert!(panel.can_change());
+        assert_eq!(panel.in_use(), 0);
+        let choices = initial_choices(&panel.entries, true);
+        assert_eq!(choices, [true, true, false]);
+        panel.dialog = Some(RcDialog {
+            choices,
+            errors: Vec::new(),
+            applying: false,
+        });
+        panel.respect_policies();
+        let kept = panel.dialog.as_ref().unwrap().choices.clone();
+        assert_eq!(kept, [false, true, false]);
+        assert!(rc_changes(&panel.entries, &kept).is_empty());
+        panel.policies = Some(vec![(PowerShell, ScriptPolicy::Allowed)]);
+        assert_eq!(switchable(&panel), [true, true, false]);
+        assert_eq!(panel.in_use(), 1);
+        panel.entries.drain(..2);
+        assert!(!panel.can_change());
+    }
+
+    #[test]
+    fn the_line_goes_in_and_out_of_the_file_of_each_shell() {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct Files(Mutex<HashMap<PathBuf, Vec<u8>>>);
+
+        impl StartupFs for Files {
+            fn read_bytes(&self, path: &Path) -> Result<Option<Vec<u8>>, StartupError> {
+                if path.ends_with(".bashrc") {
+                    return Err(StartupError::Refused(Refusal::ReadOnly));
+                }
+                Ok(self.0.lock().unwrap().get(path).cloned())
+            }
+
+            fn write_bytes(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+                let mut files = self.0.lock().unwrap();
+                files.insert(path.to_path_buf(), bytes.to_vec());
+                Ok(())
+            }
+        }
+
+        let shell = |id: &str| ShellProfile {
+            id: id.to_string(),
+            kind: ShellKind::Other,
+            program: PathBuf::from(id),
+            args: Vec::new(),
+            name: id.to_string(),
+        };
+        let shells = [shell("powershell"), shell("cmd"), shell("git-bash")];
+        let files = Files::default();
+        let read = || read_startup(&files, Path::new("/docs"), Path::new("/home"), &shells);
+        let entries = read();
+        let states: Vec<_> = entries.iter().map(RcEntry::state).collect();
+        assert_eq!(
+            states,
+            [
+                Some(RcState::Missing),
+                Some(RcState::Refused(Refusal::ReadOnly))
+            ]
+        );
+        let apply = |entries: &[RcEntry], choices: &[bool]| {
+            let changes = rc_changes(entries, choices);
+            apply_startup_changes(&files, Language::En, entries, &changes)
+        };
+        assert!(apply(&entries, &initial_choices(&entries, true)).is_empty());
+        assert_eq!(read()[0].state(), Some(RcState::Installed));
+        assert!(apply(&read(), &[false, false]).is_empty());
+        assert_eq!(read()[0].state(), Some(RcState::Absent));
+        let forced = [(entries[1].target.path.clone(), true)];
+        let failed = apply_startup_changes(&files, Language::En, &entries, &forced);
+        assert!(failed[0].1.contains("read-only"), "{failed:?}");
     }
 
     #[test]

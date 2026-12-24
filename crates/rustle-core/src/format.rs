@@ -918,6 +918,67 @@ pub fn alias_replaces_shell_alias(language: Language, name: &str) -> String {
     }
 }
 
+/// Counts part of a few things.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `part` - How many.
+/// * `total` - Of how many.
+///
+/// # Returns
+/// Such as `1 of 3`.
+pub fn part_of(language: Language, part: usize, total: usize) -> String {
+    match language {
+        Language::En => format!("{part} of {total}"),
+        Language::Es => format!("{part} de {total}"),
+    }
+}
+
+/// Explains that a shell cannot run a command by an alias's name.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `shell` - The shell's name.
+///
+/// # Returns
+/// The message.
+pub fn alias_unusable(language: Language, shell: &str) -> String {
+    match language {
+        Language::En => format!("{shell} can't run a command with this name"),
+        Language::Es => format!("{shell} no puede ejecutar un comando con este nombre"),
+    }
+}
+
+/// Explains that none of the shells an alias is for is installed.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `shells` - The names of the shells.
+///
+/// # Returns
+/// The message.
+pub fn alias_shell_missing(language: Language, shells: &str) -> String {
+    match language {
+        Language::En => format!("This alias needs {shells}, which is not installed"),
+        Language::Es => format!("Este alias necesita {shells}, que no está instalado"),
+    }
+}
+
+/// Explains that a shell would wait for the rest of an alias's command.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `shell` - The shell's name.
+///
+/// # Returns
+/// The message.
+pub fn alias_unfinished(language: Language, shell: &str) -> String {
+    match language {
+        Language::En => format!("In {shell} this command is not complete"),
+        Language::Es => format!("En {shell} este comando no está completo"),
+    }
+}
+
 /// Reports a startup file the purge took Rustle's line out of.
 ///
 /// # Arguments
@@ -1600,6 +1661,10 @@ mod tests {
         );
         assert!(alias_hides_command(Language::Es, "ls").contains("“ls”"));
         assert!(alias_replaces_shell_alias(Language::En, "ll").contains("“ll”"));
+        assert!(alias_unusable(Language::Es, "PowerShell").starts_with("PowerShell no puede"));
+        assert_eq!(part_of(Language::En, 1, 3), "1 of 3");
+        assert_eq!(part_of(Language::Es, 0, 3), "0 de 3");
+        assert!(alias_unfinished(Language::En, "Git Bash").contains("Git Bash"));
     }
 
     #[test]

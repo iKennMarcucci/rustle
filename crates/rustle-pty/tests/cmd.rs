@@ -110,7 +110,7 @@ fn an_open_parenthesis_asks_for_more_and_ctrl_c_ends_it() {
     let before = pane.count();
     let mut terminal = pane.console.terminal.lock();
     let text = "for %i in (a b do echo %i";
-    let submission = cmd_submissions(text, &[]).unwrap().remove(0);
+    let submission = cmd_submissions(text, str::to_string).unwrap().remove(0);
     assert!(terminal.submit(text));
     drop(terminal);
     pane.console.handle.write(submission.keys);
@@ -359,7 +359,7 @@ fn the_longest_line_that_is_sent_runs_and_a_longer_one_would_not() {
     .open();
     let room = (1..=CMD_LINE_LIMIT)
         .rev()
-        .find(|count| cmd_submissions(&"x".repeat(*count), &[]).is_some())
+        .find(|count| cmd_submissions(&"x".repeat(*count), str::to_string).is_some())
         .unwrap();
     let longest = "y".repeat(room - "echo ".len());
     pane.gives(&format!("echo {longest}"), &[&longest], Some(0));
@@ -435,7 +435,7 @@ fn commands_that_never_reset_the_code_are_the_ones_said_to_keep_it() {
         "doskey rustlex=dir",
     ] {
         pane.run("cmd /c exit 7");
-        let submission = cmd_submissions(text, &[]).unwrap().remove(0);
+        let submission = cmd_submissions(text, str::to_string).unwrap().remove(0);
         pane.run(text);
         let code = texts(&pane.run_one("echo %errorlevel%")).join("");
         let keeps = code == "7";

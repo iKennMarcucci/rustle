@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustle_alias::{Alias, AliasShell, bash_aliases, cmd_aliases, powershell_aliases};
 use rustle_core::i18n::Language;
 use rustle_core::platform::Platform;
 use rustle_jobs::{
@@ -87,6 +88,7 @@ impl Lab {
             cwd: self.0.clone(),
             env,
             aliases: self.file("aliases.sh"),
+            first_words: Vec::new(),
             notice: None,
             size: DEFAULT_SIZE,
             palette: palette(),
@@ -288,6 +290,85 @@ fn a_step_ends_with_the_code_of_its_command() {
         })
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn steps_use_the_aliases_of_their_shell_and_end_with_their_code() {
+    let cases = [
+        (StepShell::PowerShell, AliasShell::PowerShell),
+        (StepShell::WindowsPowerShell, AliasShell::PowerShell),
+        (StepShell::CommandPrompt, AliasShell::CommandPrompt),
+        (StepShell::GitBash, AliasShell::GitBash),
+    ];
+    for (shell, marked) in cases {
+        let lab = Lab::new();
+        let fails = probe::line(shell, "exit 3");
+        let list = [
+            Alias::new("gp", "echo pushed", None).in_shells(&[marked]),
+            Alias::new("fails", &fails, None).in_shells(&[marked]),
+        ];
+        let text = match marked {
+            AliasShell::GitBash => bash_aliases(&list),
+            _ => powershell_aliases(&list),
+        };
+        fs::write(lab.file("aliases.sh"), text).unwrap();
+        let third = joined(shell, "fails", "echo end");
+        let policy = Policy::Continue;
+        let mut spec = lab.spec(
+            shell,
+            &[("gp now", policy), ("fails", policy), (&third, policy)],
+        );
+        spec.env
+            .push(("PSExecutionPolicyPreference".into(), "Restricted".into()));
+        spec.first_words = cmd_aliases(&list);
+        let mut watch = Watch::start(spec);
+        watch.outcome();
+        let blocks = watch.blocks();
+        assert_eq!(blocks[0].info.command, "1/3 · gp now");
+        let said = lines(&blocks[0]).join(" ");
+        assert_eq!(said, "pushed now", "{shell:?}");
+        let last = match shell {
+            StepShell::PowerShell | StepShell::WindowsPowerShell => Some(0),
+            StepShell::CommandPrompt | StepShell::GitBash => Some(3),
+        };
+        assert_eq!(exits(&watch), [Some(0), Some(3), last], "{shell:?}");
+    }
+}
+
+#[test]
+fn a_step_sees_whether_an_alias_failed_before_it_goes_on() {
+    for shell in [StepShell::PowerShell, StepShell::WindowsPowerShell] {
+        let lab = Lab::new();
+        let list =
+            [Alias::new("fails", "cmd /c exit 3", None).in_shells(&[AliasShell::PowerShell])];
+        fs::write(lab.file("aliases.sh"), powershell_aliases(&list)).unwrap();
+        let mut cases = vec![
+            ("fails; if ($?) { echo end }", "", 3),
+            ("fails; if (-not $?) { echo seen }", "seen", 0),
+        ];
+        if shell == StepShell::PowerShell {
+            cases.extend([
+                ("fails && echo end", "", 3),
+                ("fails || echo saved", "saved", 0),
+                ("echo first && fails", "first", 3),
+            ]);
+        }
+        let steps: Vec<_> = cases
+            .iter()
+            .map(|(command, _, _)| (*command, Policy::Continue))
+            .collect();
+        let mut watch = Watch::start(lab.spec(shell, &steps));
+        watch.outcome();
+        let said: Vec<String> = watch
+            .blocks()
+            .iter()
+            .map(|block| lines(block).join(" "))
+            .collect();
+        let wanted: Vec<&str> = cases.iter().map(|(_, said, _)| *said).collect();
+        assert_eq!(said, wanted, "{shell:?}");
+        let codes: Vec<Option<i32>> = cases.iter().map(|(_, _, code)| Some(*code)).collect();
+        assert_eq!(exits(&watch), codes, "{shell:?}");
+    }
 }
 
 #[test]

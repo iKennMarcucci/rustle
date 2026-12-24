@@ -43,7 +43,7 @@ fn exit_check_the_first_alias_offer_brings_the_alias_to_plain_zsh_and_bash_login
     let entries = read_rc(&FileAliasFs, root, None, false);
     assert_eq!(entries.len(), 2);
     assert!(entries[1].target.path.ends_with(".bashrc"));
-    assert!(should_offer(0, saved.len(), &entries));
+    assert!(should_offer(0, saved.aliases.len(), &entries));
 
     let choices = initial_choices(&entries, true);
     let errors = apply_rc_changes(&FileAliasFs, &rc_changes(&entries, &choices));

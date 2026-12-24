@@ -152,6 +152,9 @@ jobs:
           suite jobs "$program" target/live/pictures
           suite job-secret "$program" target/live/pictures
           suite job-clock "$program" target/live/pictures
+          suite aliases "$program" target/live/pictures/pwsh pwsh
+          suite aliases "$program" target/live/pictures/powershell powershell
+          suite alias-pictures "$program" target/live/pictures
           suite blocks "$program" target/live/pictures pwsh
           suite blocks "$program" target/live/pictures powershell
           suite cmd "$program" target/live/pictures en
@@ -173,6 +176,7 @@ jobs:
           suite ssh "$program" target/live/pictures es
           suite guard compare target/live/places.txt
           suite as-user "$program" target/live/pictures/as-user
+          suite blocked "$program" target/live/pictures
           suite cmd-macros "$program" target/live/pictures
           suite broken "$program" target/live/pictures/broken
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
