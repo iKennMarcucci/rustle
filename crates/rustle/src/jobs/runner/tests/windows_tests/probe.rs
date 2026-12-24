@@ -10,7 +10,7 @@ use std::time::Duration;
 use rustle_jobs::StepShell;
 
 const ENTRY: &str = "jobs::runner::tests::windows_tests::probe::probe_entry";
-const FLAGS: [&str; 3] = ["--exact", "--nocapture", "--test-threads=1"];
+const FLAGS: [&str; 4] = ["--exact", "--nocapture", "--test-threads=1", "--"];
 const TICK: Duration = Duration::from_millis(50);
 const LONG: Duration = Duration::from_secs(120);
 
@@ -52,10 +52,12 @@ pub fn said(lines: &[String]) -> Vec<String> {
 #[test]
 fn probe_entry() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(words) = args.strip_prefix(&[ENTRY, FLAGS[0], FLAGS[1], FLAGS[2]].map(String::from))
-    else {
+    let [entry, _, _, _, _, words @ ..] = args.as_slice() else {
         return;
     };
+    if entry != ENTRY {
+        return;
+    }
     println!();
     act(words);
     exit(0);

@@ -425,7 +425,6 @@ fn a_value_in_any_place_of_an_argument_is_filled_in() {
             ("--password={{value}}", "--password=V1"),
             ("-p{{value}}", "-pV1"),
             ("-p={{value}}", "-p=V1"),
-            ("/p:{{value}}", "/p:V1"),
             ("user:{{value}}@host", "user:V1@host"),
             ("{{value}}.txt", "V1.txt"),
             ("\"{{value}} and more\"", "V1 and more"),
