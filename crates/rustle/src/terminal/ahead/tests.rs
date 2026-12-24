@@ -97,6 +97,14 @@ fn question(start: Start, hidden: bool) -> String {
     text.to_string()
 }
 
+fn asked(rig: &mut Rig, question: &str) {
+    rig.until("the question", |rig| rig.runs(question));
+    thread::sleep(BEAT * 10);
+    rig.until("the hidden question", |rig| {
+        rig.hides_input() == (PLATFORM == Platform::MacOs)
+    });
+}
+
 fn given_up_question(start: Start) -> String {
     match start.kind() {
         ShellKind::PowerShell => format!(
@@ -167,7 +175,8 @@ fn screen_taker(start: Start, on: &Path, off: &Path) -> String {
     match kind {
         ShellKind::PowerShell => {
             let say = |code| format!("[Console]::Write([char]27 + \"[?1049{code}\")");
-            let script = format!("{on}; {}; {off}; {}", say('h'), say('l')).replace('\'', "''");
+            let shown = off.replace("{ ", &format!("{{ {}; ", say('h')));
+            let script = format!("{on}; {shown}; {}", say('l')).replace('\'', "''");
             format!("$null = [powershell]::Create().AddScript('{script}').BeginInvoke()")
         }
         _ => format!("({{ {on}; printf '\\033[?1049h'; {off}; printf '\\033[?1049l'; }} &)"),
@@ -441,9 +450,7 @@ fn a_password_is_never_shown_or_kept() {
         let mut rig = open(start, "");
         let question = question(start, true);
         rig.enter_line(&question);
-        rig.until("the question", |rig| rig.runs(&question));
-        thread::sleep(BEAT * 10);
-        assert_eq!(rig.hides_input(), PLATFORM == Platform::MacOs);
+        asked(&mut rig, &question);
         rig.enter_line(SECRET);
         rig.until("the end of the question", |rig| !rig.hides_input());
         rig.press("echo ");
@@ -457,8 +464,7 @@ fn a_password_is_never_shown_or_kept() {
         let gate = wait_for_gate(start.kind(), rig.folder());
         let given_up = format!("{}; {gate}", given_up_question(start));
         rig.enter_line(&given_up);
-        rig.until("the question", |rig| rig.runs(&given_up));
-        thread::sleep(BEAT * 10);
+        asked(&mut rig, &given_up);
         rig.press(SECRET);
         rig.until("the end of the question", |rig| {
             let lines = rig.terminal().live_lines();
@@ -474,8 +480,7 @@ fn a_password_is_never_shown_or_kept() {
         rig.command.buffer_mut().take();
         let given_up = given_up_question(start);
         rig.enter_line(&given_up);
-        rig.until("the question", |rig| rig.runs(&given_up));
-        thread::sleep(BEAT * 10);
+        asked(&mut rig, &given_up);
         rig.press(SECRET);
         finished(&mut rig, 3);
         assert_eq!(rig.command.buffer().text(), "");
