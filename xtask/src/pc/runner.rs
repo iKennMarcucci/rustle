@@ -108,6 +108,7 @@ fn without_git_bash(program: &Path, desktop: &Desktop, folder: &Path) -> XResult
     let mut session = Session::open(program, GIT_BASH, desktop, folder)?;
     let proof = session.app.root().join("before.txt");
     session.prove(&greeting(GIT_BASH, &proof), &proof, LIMIT)?;
+    session.pin()?;
     let _away = Away::hide(bash.program.clone())?;
     session.restart(program)?;
     let stored = session.matching("the Git Bash session", |name| name.contains(GIT_BASH_TITLE))?;

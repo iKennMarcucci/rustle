@@ -436,6 +436,15 @@ impl<'a> Session<'a> {
         Ok(pixels)
     }
 
+    /// Pins the lowest session, because one that ran nothing Rustle recorded is forgotten when it closes.
+    ///
+    /// # Errors
+    /// Returns an error when its menu does not open.
+    pub fn pin(&self) -> XResult<()> {
+        self.press(label(Text::SessionOptions))?;
+        self.press(label(Text::Pin))
+    }
+
     /// Closes the window and starts Rustle again on the same folders the moment the window is gone.
     ///
     /// # Arguments
