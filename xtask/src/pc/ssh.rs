@@ -37,10 +37,11 @@ const START: Duration = Duration::from_secs(30);
 const REPLY: Duration = Duration::from_secs(15);
 const LOGIN: Duration = Duration::from_secs(90);
 const ATTEMPT: Duration = Duration::from_secs(6);
-const SAVED: Duration = Duration::from_secs(30);
+const SETTLED: Duration = Duration::from_secs(12);
 const GONE: Duration = Duration::from_secs(12);
 const GATE: &str = "Gate";
 const INSIDE: &str = "Inside";
+const CHANGED_KEY: &str = "REMOTE HOST IDENTIFICATION HAS CHANGED";
 const CRASH_CODE: &str = "0xC0000005";
 const OURS: [&str; 2] = ["ssh.exe", "rustle-helper.exe"];
 
@@ -223,12 +224,9 @@ impl<'a> Visit<'a> {
         if !user.eq_ignore_ascii_case(&self.server.user) {
             return Err(format!("the server says {user}"));
         }
-        self.picture("connected")?;
         self.keeps_quiet()?;
-        self.shows(
-            &format::secret_saved(Platform::Windows, self.language, GATE),
-            SAVED,
-        )?;
+        thread::sleep(SETTLED);
+        self.picture("connected")?;
         self.disconnect()
     }
 
@@ -348,8 +346,12 @@ impl<'a> Visit<'a> {
             self.rustle.child.try_wait().ok().flatten()
         })?;
         self.gone(&started)?;
-        if files_with(&self.rustle.root, &self.marker("gate.txt"))?.is_empty() {
-            return Err("the output of the session was not saved, so nothing was proved".into());
+        let missing = self.say(Text::SshMissing);
+        let missing = missing.split('.').next().unwrap_or(missing);
+        for saved in [&self.marker("gate.txt"), CHANGED_KEY, missing] {
+            if files_with(&self.rustle.root, saved)?.is_empty() {
+                return Err(format!("the saved output does not hold \"{saved}\""));
+            }
         }
         self.wrote_no_secret()?;
         println!("ssh: no secret in what Rustle saved and logged");
