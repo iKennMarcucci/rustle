@@ -9,9 +9,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, ensure};
 use windows::Win32::Foundation::{COLORREF, FILETIME, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWM_TIMING_INFO, DWMWA_CLOAK, DwmFlush, DwmGetCompositionTimingInfo, DwmSetWindowAttribute,
+    DWM_TIMING_INFO, DWMWA_CLOAK, DWMWA_CLOAKED, DwmFlush, DwmGetCompositionTimingInfo,
+    DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::{ClientToScreen, GetDC, GetPixel, ReleaseDC};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+    GetDC, GetPixel, ReleaseDC, SRCCOPY, SelectObject,
+};
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 use windows::Win32::System::WindowsProgramming::QueryProcessCycleTime;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -20,9 +24,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowRect, PostMessageW, SC_MOVE, SHOW_WINDOW_CMD, SWP_NOACTIVATE,
-    SWP_NOZORDER, SendMessageW, SetCursorPos, SetWindowPos, ShowWindowAsync, WM_DPICHANGED,
-    WM_SYSCOMMAND,
+    GUI_INMOVESIZE, GUITHREADINFO, GetClientRect, GetForegroundWindow, GetGUIThreadInfo,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SC_MOVE,
+    SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursorPos, SetWindowPos,
+    ShowWindowAsync, WM_DPICHANGED, WM_KEYDOWN, WM_SYSCOMMAND,
 };
 
 #[derive(Clone, Copy)]
@@ -62,11 +67,6 @@ impl<T: Send + 'static> Background<T> {
         }
     }
 
-    /// Tells the work to stop, without waiting.
-    pub fn stop(&self) {
-        self.stop.store(true, Ordering::Release);
-    }
-
     /// Returns whether the work ended.
     pub fn is_finished(&self) -> bool {
         self.thread.is_finished()
@@ -77,7 +77,7 @@ impl<T: Send + 'static> Background<T> {
     /// # Errors
     /// Returns an error when the thread panicked.
     pub fn finish(self) -> Result<T> {
-        self.stop();
+        self.stop.store(true, Ordering::Release);
         self.thread
             .join()
             .map_err(|_| anyhow::anyhow!("a helper thread panicked"))
@@ -142,6 +142,31 @@ impl Handle {
         unsafe { GetForegroundWindow() == self.raw() }
     }
 
+    /// Checks that this window is in front, before anything is sent to it or read from the screen.
+    ///
+    /// # Errors
+    /// Returns an error when another window has the keyboard.
+    fn stay_in_front(self) -> Result<()> {
+        ensure!(self.has_keyboard(), "another window took the keyboard");
+        Ok(())
+    }
+
+    /// Returns whether nobody can see the window: hidden, minimised or on another desktop.
+    pub fn is_hidden(self) -> bool {
+        let mut cloaked = 0_u32;
+        unsafe {
+            let asked = DwmGetWindowAttribute(
+                self.raw(),
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            );
+            !IsWindowVisible(self.raw()).as_bool()
+                || IsIconic(self.raw()).as_bool()
+                || (asked.is_ok() && cloaked != 0)
+        }
+    }
+
     /// Shows, hides, minimises or restores the window.
     ///
     /// # Arguments
@@ -183,6 +208,29 @@ impl Handle {
                 LPARAM(0),
             )?;
         }
+        Ok(())
+    }
+
+    /// Returns whether Windows runs its own loop to move the window.
+    ///
+    /// # Errors
+    /// Returns an error when the window is gone.
+    pub fn is_moving(self) -> Result<bool> {
+        let mut thread = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe { GetGUIThreadInfo(GetWindowThreadProcessId(self.raw(), None), &mut thread)? };
+        Ok(thread.flags.contains(GUI_INMOVESIZE))
+    }
+
+    /// Ends the loop that moves the window, with a message that only this window gets.
+    ///
+    /// # Errors
+    /// Returns an error when the message is not delivered.
+    pub fn stop_moving(self) -> Result<()> {
+        let escape = WPARAM(usize::from(VK_ESCAPE.0));
+        unsafe { PostMessageW(Some(self.raw()), WM_KEYDOWN, escape, LPARAM(0))? };
         Ok(())
     }
 
@@ -235,18 +283,39 @@ impl Handle {
         Ok(())
     }
 
-    /// Reads the colour on screen near the top left corner of the window.
+    /// Reads what the screen shows at the top left, right and bottom edges, from one picture.
+    ///
+    /// # Returns
+    /// The three colours, taken after the desktop composed at least once.
     ///
     /// # Errors
-    /// Returns an error when the screen cannot be read.
-    pub fn corner_colour(self) -> Result<u32> {
-        let mut corner = POINT { x: 8, y: 8 };
+    /// Returns an error when the window is not in front or the screen cannot be read.
+    pub fn edge_colours(self) -> Result<[u32; 3]> {
+        self.stay_in_front()?;
+        let mut client = RECT::default();
+        let mut origin = POINT::default();
         unsafe {
-            ensure!(ClientToScreen(self.raw(), &mut corner).as_bool());
+            DwmFlush()?;
+            GetClientRect(self.raw(), &mut client)?;
+            ensure!(ClientToScreen(self.raw(), &mut origin).as_bool());
+            let (width, height) = (client.right, client.bottom);
             let screen = GetDC(None);
-            let COLORREF(colour) = GetPixel(screen, corner.x, corner.y);
+            let picture = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, width, height);
+            let before = SelectObject(picture, bitmap.into());
+            let (x, y) = (origin.x, origin.y);
+            let copied = BitBlt(picture, 0, 0, width, height, Some(screen), x, y, SRCCOPY);
+            let edges = [(8, 8), (width - 3, height / 2), (width / 2, height - 3)];
+            let colours = edges.map(|(x, y)| {
+                let COLORREF(colour) = GetPixel(picture, x, y);
+                (colour & 0xFF) << 16 | colour & 0xFF00 | colour >> 16 & 0xFF
+            });
+            SelectObject(picture, before);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(picture);
             ReleaseDC(None, screen);
-            Ok((colour & 0xFF) << 16 | colour & 0xFF00 | colour >> 16 & 0xFF)
+            copied?;
+            Ok(colours)
         }
     }
 
@@ -265,58 +334,51 @@ impl Handle {
         Ok(())
     }
 
-    /// Presses a key once, only while the window has the keyboard.
+    /// Presses a key once.
     ///
     /// # Arguments
     /// * `code` - The key.
     ///
     /// # Returns
-    /// When it was pressed, or `None` when the keyboard was elsewhere.
-    pub fn press(self, code: VIRTUAL_KEY) -> Option<Instant> {
-        if !self.has_keyboard() {
-            return None;
-        }
+    /// When it was pressed.
+    ///
+    /// # Errors
+    /// Returns an error when the keyboard is elsewhere or Windows refuses the key.
+    pub fn press(self, code: VIRTUAL_KEY) -> Result<Instant> {
+        self.stay_in_front()?;
         let at = Instant::now();
-        send(key(code, KEYBD_EVENT_FLAGS::default()));
-        Some(at)
+        send(key(code, KEYBD_EVENT_FLAGS::default()))?;
+        Ok(at)
     }
 
-    /// Lets a key go.
+    /// Turns the mouse wheel one step.
     ///
-    /// # Arguments
-    /// * `code` - The key.
-    pub fn release(self, code: VIRTUAL_KEY) {
-        send(key(code, KEYEVENTF_KEYUP));
-    }
-
-    /// Presses and lets go Escape, only while the window has the keyboard.
-    pub fn escape(self) {
-        if self.has_keyboard() {
-            send(key(VK_ESCAPE, KEYBD_EVENT_FLAGS::default()));
-            send(key(VK_ESCAPE, KEYEVENTF_KEYUP));
-        }
-    }
-
-    /// Turns the mouse wheel one step, only while the window has the keyboard.
-    ///
-    /// # Returns
-    /// Whether it was turned.
-    pub fn wheel(self) -> bool {
-        let ready = self.has_keyboard();
-        if ready {
-            send(INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        mouseData: 120,
-                        dwFlags: MOUSEEVENTF_WHEEL,
-                        ..Default::default()
-                    },
+    /// # Errors
+    /// Returns an error when the keyboard is elsewhere or Windows refuses the step.
+    pub fn wheel(self) -> Result<()> {
+        self.stay_in_front()?;
+        send(INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    mouseData: 120,
+                    dwFlags: MOUSEEVENTF_WHEEL,
+                    ..Default::default()
                 },
-            });
-        }
-        ready
+            },
+        })
     }
+}
+
+/// Lets go a key that was pressed, wherever the keyboard is now, so that it does not stay down.
+///
+/// # Arguments
+/// * `code` - The key.
+///
+/// # Errors
+/// Returns an error when Windows refuses it.
+pub fn release(code: VIRTUAL_KEY) -> Result<()> {
+    send(key(code, KEYEVENTF_KEYUP))
 }
 
 /// Builds the event of one key.
@@ -344,8 +406,13 @@ fn key(code: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 ///
 /// # Arguments
 /// * `input` - The event.
-fn send(input: INPUT) {
-    unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+///
+/// # Errors
+/// Returns an error when Windows does not take it.
+fn send(input: INPUT) -> Result<()> {
+    let taken = unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+    ensure!(taken == 1, "Windows blocked the input");
+    Ok(())
 }
 
 /// Converts a processor time given by Windows.

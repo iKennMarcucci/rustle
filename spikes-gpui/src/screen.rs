@@ -28,6 +28,7 @@ pub struct Screen {
     scrolls: Scrolls,
     spinning: bool,
     effort: Duration,
+    cropped: bool,
     task: Option<Task<()>>,
 }
 
@@ -73,6 +74,7 @@ impl Screen {
             scrolls: Scrolls::default(),
             spinning: false,
             effort: Duration::ZERO,
+            cropped: false,
             task: None,
         }
     }
@@ -118,6 +120,14 @@ impl Screen {
     /// * `effort` - The processor time added to each one.
     pub fn slow_down(&mut self, effort: Duration) {
         self.effort = effort;
+    }
+
+    /// Fills only a corner of the window, as a build that forgets the new space would.
+    ///
+    /// # Arguments
+    /// * `on` - Whether to leave the rest empty.
+    pub fn crop(&mut self, on: bool) {
+        self.cropped = on;
     }
 
     /// Changes the content at a fixed interval, as a blinking cursor does.
@@ -235,6 +245,7 @@ impl Render for Screen {
             keys: self.keys,
             width: (f32::from(size.width) * scale).round() as u32,
             height: (f32::from(size.height) * scale).round() as u32,
+            scale,
         });
         if self.spinning {
             window.request_animation_frame();
@@ -258,6 +269,7 @@ impl Render for Screen {
                 this.change(cx);
             }))
             .size_full()
+            .when(self.cropped, |it| it.w(px(400.0)).h(px(250.0)))
             .bg(rgb(BACKGROUND))
             .p(px(24.0))
             .child(

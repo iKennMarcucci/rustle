@@ -37,6 +37,7 @@ static RECORD: Mutex<Record> = Mutex::new(Record {
         keys: 0,
         width: 0,
         height: 0,
+        scale: 0.0,
     },
     draws: 0,
     frames: Vec::new(),
@@ -51,6 +52,14 @@ pub struct Drawn {
     pub keys: usize,
     pub width: u32,
     pub height: u32,
+    pub scale: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Buffers {
+    pub at: Instant,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -63,7 +72,7 @@ pub struct Record {
     drawn: Drawn,
     pub draws: usize,
     pub frames: Vec<Frame>,
-    pub resizes: Vec<Instant>,
+    pub resizes: Vec<Buffers>,
     pub turns: usize,
 }
 
@@ -209,7 +218,12 @@ unsafe extern "system" fn resize(
         return HRESULT(0);
     };
     let result = unsafe { original(this, count, width, height, format, flags) };
-    record().resizes.push(Instant::now());
+    let mut record = record();
+    record.resizes.push(Buffers {
+        at: Instant::now(),
+        width,
+        height,
+    });
     result
 }
 

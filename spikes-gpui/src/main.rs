@@ -4,12 +4,15 @@ mod screen;
 mod system;
 
 use std::cell::Cell;
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
 use std::rc::Rc;
+use std::thread;
 use std::time::Duration;
 
 use checks::Options;
 use gpui::App;
+
+const LONGEST_RUN: Duration = Duration::from_secs(360);
 
 /// Measures how GPUI draws on this PC and exits by itself.
 fn main() -> ExitCode {
@@ -24,20 +27,39 @@ fn main() -> ExitCode {
         eprintln!("cannot count frames: {error:#}");
         return ExitCode::from(2);
     }
+    stop_after(options.idle + LONGEST_RUN);
     let result = Rc::new(Cell::new(2));
     let code = Rc::clone(&result);
     gpui_platform::application().run(move |cx: &mut App| {
         cx.spawn(async move |cx| {
             match checks::run(options, cx.clone()).await {
-                Ok(0) => code.set(0),
-                Ok(_) => code.set(1),
-                Err(error) => eprintln!("stopped: {error:#}"),
+                Ok(0) => {
+                    println!("finished: every situation correct");
+                    code.set(0);
+                }
+                Ok(failures) => {
+                    println!("finished: {failures} situations failed");
+                    code.set(1);
+                }
+                Err(error) => println!("stopped: {error:#}"),
             }
             cx.update(|cx| cx.quit());
         })
         .detach();
     });
     ExitCode::from(result.get())
+}
+
+/// Ends the program with code 2 if it still runs after a time, whatever holds it.
+///
+/// # Arguments
+/// * `limit` - The time.
+fn stop_after(limit: Duration) {
+    thread::spawn(move || {
+        thread::sleep(limit);
+        println!("stopped: not finished after {} s", limit.as_secs());
+        process::exit(2);
+    });
 }
 
 /// Reads the command line.

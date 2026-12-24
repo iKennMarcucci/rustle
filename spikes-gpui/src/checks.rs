@@ -13,14 +13,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE,
 };
 
-use crate::hooks::{self, Frame};
+use crate::hooks::{self, Buffers, Frame};
 use crate::screen::{BACKGROUND, Load, Screen};
-use crate::system::{Background, Handle, Usage, measured_rate, refresh_rate};
+use crate::system::{Background, Handle, Usage, measured_rate, refresh_rate, release};
 
 const FIRST: u32 = 1;
 const SECOND: u32 = 2;
 const LATE: u32 = 3;
 const KEY_REPEAT: Duration = Duration::from_millis(33);
+const HOLD: Duration = Duration::from_secs(15);
 const MOMENT: Duration = Duration::from_millis(500);
 const STEP: Duration = Duration::from_millis(50);
 const LIMIT: Duration = Duration::from_secs(3);
@@ -35,6 +36,19 @@ struct Bench {
     handle: Handle,
     cx: AsyncApp,
     failures: usize,
+}
+
+struct Hidden {
+    really: bool,
+    revision: u64,
+    record: hooks::Record,
+}
+
+#[derive(Default)]
+struct Sizes {
+    steps: i32,
+    looks: usize,
+    empty: usize,
 }
 
 /// Runs every check asked for and prints what it measures.
@@ -285,7 +299,7 @@ impl Bench {
         );
         target(
             "idle: at most 60 ms in 60 s and no frames",
-            used <= Duration::from_millis(60) && seen.frames.is_empty(),
+            Some(used <= Duration::from_millis(60) && seen.frames.is_empty()),
         );
         Ok(())
     }
@@ -334,83 +348,27 @@ impl Bench {
     async fn key(&mut self, rate: f64) -> Result<()> {
         self.settle().await?;
         let handle = self.handle;
-        let typing = Background::start(move |stop| {
+        let typing = Background::start(move |_| -> Result<Vec<Instant>> {
             let mut sent = Vec::new();
             let mut pause = 7;
-            while !stop.load(Ordering::Acquire) && sent.len() < 100 {
-                sent.extend(handle.press(VK_A));
-                handle.release(VK_A);
+            for _ in 0..100 {
+                sent.push(handle.press(VK_A)?);
+                release(VK_A)?;
                 pause = (pause * 73 + 41) % 97;
                 thread::sleep(Duration::from_millis(90 + pause));
             }
-            sent
+            Ok(sent)
         });
         while !typing.is_finished() {
             self.rest(STEP).await;
         }
-        let sent = typing.finish()?;
+        let sent = typing.finish()??;
         self.rest(MOMENT).await;
         let frames = hooks::take().frames;
-        let quick = self.report_keys("key to present", &sent, &frames, rate)?;
+        let received = self.with(|screen, _| screen.take_keys())?;
+        let quick = report_keys("key to present", &sent, received, &frames, rate);
         target("key to present: 95 % within two refreshes", quick);
         Ok(())
-    }
-
-    /// Prints how long each key took to be on a presented frame.
-    ///
-    /// # Arguments
-    /// * `name` - What was measured.
-    /// * `sent` - When each key was pressed.
-    /// * `frames` - The frames presented since the first key.
-    /// * `rate` - The refreshes per second.
-    ///
-    /// # Returns
-    /// Whether 95 % took at most two refreshes.
-    ///
-    /// # Errors
-    /// Returns an error when the window is gone.
-    fn report_keys(
-        &mut self,
-        name: &str,
-        sent: &[Instant],
-        frames: &[Frame],
-        rate: f64,
-    ) -> Result<bool> {
-        let received = self.with(|screen, _| screen.take_keys())?;
-        let mut waits: Vec<Duration> = sent
-            .iter()
-            .enumerate()
-            .filter_map(|(index, at)| {
-                let shown = frames.iter().find(|frame| frame.drawn.keys > index)?;
-                Some(shown.at.saturating_duration_since(*at))
-            })
-            .collect();
-        waits.sort();
-        let at = |part: f64| {
-            let last = waits.len().saturating_sub(1);
-            waits
-                .get((last as f64 * part).round() as usize)
-                .copied()
-                .unwrap_or_default()
-        };
-        if received < sent.len() {
-            let text = format!("Windows merged {} into {received} repeats", sent.len());
-            say(name, &text);
-            return Ok(false);
-        }
-        let limit = Duration::from_secs_f64(2.0 / rate);
-        say(
-            name,
-            &format!(
-                "median {}, 95 % {}, worst {}; {} keys, {} shown",
-                millis(at(0.5)),
-                millis(at(0.95)),
-                millis(at(1.0)),
-                sent.len(),
-                waits.len()
-            ),
-        );
-        Ok(!sent.is_empty() && waits.len() == sent.len() && at(0.95) <= limit)
     }
 
     /// Measures keys that repeat for 15 s while text pours in.
@@ -423,41 +381,46 @@ impl Bench {
     ///
     /// # Returns
     /// Whether no gap passed 100 ms, and whether 95 % of the keys took at most two refreshes.
+    /// Each is `None` when too few keys arrived to tell.
     ///
     /// # Errors
-    /// Returns an error when the window is gone.
+    /// Returns an error when the window is gone or loses the keyboard.
     async fn held(
         &mut self,
         name: &str,
         load: Load,
         keys: &'static [VIRTUAL_KEY],
         rate: f64,
-    ) -> Result<(bool, bool)> {
+    ) -> Result<(Option<bool>, Option<bool>)> {
         self.settle().await?;
         self.with(|screen, cx| screen.print(load, cx))?;
         self.rest(MOMENT).await;
         hooks::take();
         let handle = self.handle;
         let start = Instant::now();
-        let hold = Background::start(move |stop| {
+        let hold = Background::start(move |stop| -> Result<Vec<Instant>> {
             let mut sent = Vec::new();
+            let mut refused = None;
             for key in keys.iter().cycle() {
-                if stop.load(Ordering::Acquire) {
+                if stop.load(Ordering::Acquire) || refused.is_some() {
                     break;
                 }
-                sent.extend(handle.press(*key));
+                match handle.press(*key) {
+                    Ok(at) => sent.push(at),
+                    Err(error) => refused = Some(error),
+                }
                 thread::sleep(KEY_REPEAT);
             }
-            for key in keys {
-                handle.release(*key);
+            for key in keys.iter().take(sent.len()) {
+                release(*key)?;
             }
-            sent
+            refused.map_or(Ok(sent), Err)
         });
-        self.rest(Duration::from_secs(15)).await;
+        self.rest(HOLD).await;
         let end = Instant::now();
         let seen = hooks::take();
         let mut frames = seen.frames;
-        let sent = hold.finish()?;
+        let sent = hold.finish()??;
         let gap = longest_gap(start, end, &frames);
         say(
             name,
@@ -473,8 +436,15 @@ impl Bench {
         self.with(|screen, _| screen.stop())?;
         self.rest(MOMENT).await;
         frames.extend(hooks::take().frames);
-        let quick = self.report_keys(&format!("{name}, to present"), &sent, &frames, rate)?;
-        Ok((gap <= Duration::from_millis(100), quick))
+        let received = self.with(|screen, _| screen.take_keys())?;
+        let quick = report_keys(
+            &format!("{name}, to present"),
+            &sent,
+            received,
+            &frames,
+            rate,
+        );
+        Ok((judge_hold(gap, sent.len(), received), quick))
     }
 
     /// Measures text that pours in with nobody typing.
@@ -508,19 +478,20 @@ impl Bench {
         hooks::take();
         let handle = self.handle;
         let start = Instant::now();
-        let turning = Background::start(move |stop| {
+        let turning = Background::start(move |stop| -> Result<usize> {
             let mut sent = 0;
             while !stop.load(Ordering::Acquire) {
-                sent += usize::from(handle.wheel());
+                handle.wheel()?;
+                sent += 1;
                 thread::sleep(Duration::from_millis(4));
             }
-            sent
+            Ok(sent)
         });
         self.rest(Duration::from_secs(5)).await;
         let end = Instant::now();
         let frames = hooks::take().frames;
         let received = self.with(|screen, _| screen.take_scrolls())?.wheel;
-        let sent = turning.finish()?;
+        let sent = turning.finish()??;
         say(
             name,
             &format!(
@@ -546,76 +517,82 @@ impl Bench {
             .await
     }
 
-    /// Measures a window that changes size for 5 s.
+    /// Measures a window that changes size for 5 s, after proving that empty space is noticed.
     async fn resize(&mut self) -> Result<()> {
-        self.settle().await?;
-        let handle = self.handle;
-        let start = Instant::now();
-        let sizing = Background::start(move |stop| -> Result<i32> {
-            let mut step = 0;
-            while !stop.load(Ordering::Acquire) {
-                let phase = (step * 6) % 600;
-                let grown = phase.min(600 - phase);
-                handle.place(40, 40, 600 + grown, 400 + grown * 4 / 5)?;
-                step += 1;
-                thread::sleep(Duration::from_millis(12));
-            }
-            Ok(step)
-        });
-        let watching = Background::start(move |stop| -> Result<(usize, usize)> {
-            let (mut looks, mut empty) = (0, 0);
-            while !stop.load(Ordering::Acquire) {
-                looks += 1;
-                empty += usize::from(handle.corner_colour()? != BACKGROUND);
-                thread::sleep(Duration::from_millis(3));
-            }
-            Ok((looks, empty))
-        });
-        self.rest(Duration::from_secs(5)).await;
-        let end = Instant::now();
-        let seen = hooks::take();
-        sizing.stop();
-        watching.stop();
-        while !sizing.is_finished() || !watching.is_finished() {
-            self.rest(STEP).await;
-        }
-        let steps = sizing.finish()??;
-        let (looks, empty) = watching.finish()??;
-        let blank = seen
-            .resizes
-            .iter()
-            .filter_map(|at| {
-                let next = seen.frames.iter().find(|frame| frame.at >= *at)?;
-                Some(next.at - *at)
-            })
-            .max()
-            .unwrap_or_default();
+        self.with(|screen, _| screen.crop(true))?;
+        let (control, _) = self.change_sizes(Duration::from_secs(1)).await?;
+        self.with(|screen, _| screen.crop(false))?;
+        let (sizes, seen) = self.change_sizes(Duration::from_secs(5)).await?;
+        let waits = waits_for_size(&seen.resizes, &seen.frames);
+        let missing = waits.iter().filter(|wait| wait.is_none()).count();
         say(
             "resize",
             &format!(
-                "{steps} sizes, {} buffer changes, {} frames in {}, longest gap {}, \
-                 longest wait from new buffers to a frame {}, {empty} empty of {looks} looks",
-                seen.resizes.len(),
+                "{} sizes, {} buffer changes, {} frames, {missing} buffer changes without a frame \
+                 of their size, longest wait for it {}, {} of {} looks with an empty edge",
+                sizes.steps,
+                waits.len(),
                 seen.frames.len(),
-                millis(end - start),
-                millis(longest_gap(start, end, &seen.frames)),
-                millis(blank)
+                millis(waits.into_iter().flatten().max().unwrap_or_default()),
+                sizes.empty,
+                sizes.looks
             ),
         );
-        target("resize: no empty frame", looks > 0 && empty == 0);
+        say(
+            "resize, edges left empty",
+            &format!("noticed in {} of {} looks", control.empty, control.looks),
+        );
+        let trusted = control.looks > 0 && control.empty == control.looks && sizes.looks > 0;
+        target(
+            "resize: no empty frame",
+            trusted.then_some(missing == 0 && sizes.empty == 0),
+        );
         self.handle.place(40, 40, 900, 640)
+    }
+
+    /// Changes the size of the window without rest and looks at its edges at every fifth size.
+    ///
+    /// # Arguments
+    /// * `time` - How long.
+    ///
+    /// # Returns
+    /// What the looks saw, and what was presented.
+    ///
+    /// # Errors
+    /// Returns an error when the window is gone or not in front.
+    async fn change_sizes(&mut self, time: Duration) -> Result<(Sizes, hooks::Record)> {
+        self.settle().await?;
+        let handle = self.handle;
+        let sizing = Background::start(move |_| -> Result<Sizes> {
+            let start = Instant::now();
+            let mut sizes = Sizes::default();
+            while start.elapsed() < time {
+                let phase = (sizes.steps * 6) % 600;
+                let grown = phase.min(600 - phase);
+                handle.place(40, 40, 600 + grown, 400 + grown * 4 / 5)?;
+                sizes.steps += 1;
+                if sizes.steps % 5 == 0 {
+                    sizes.looks += 1;
+                    sizes.empty += usize::from(handle.edge_colours()? != [BACKGROUND; 3]);
+                } else {
+                    thread::sleep(Duration::from_millis(12));
+                }
+            }
+            Ok(sizes)
+        });
+        while !sizing.is_finished() {
+            self.rest(STEP).await;
+        }
+        Ok((sizing.finish()??, hooks::take()))
     }
 
     /// Checks a window that changed while minimised.
     async fn minimised(&mut self) -> Result<()> {
         self.settle().await?;
         self.handle.show(SW_MINIMIZE);
-        self.rest(MOMENT).await;
-        hooks::take();
-        let revision = self.change(10).await?;
-        let hidden = hooks::take();
+        let hidden = self.change_hidden().await?;
         self.handle.show(SW_RESTORE);
-        let detail = self.comes_back(revision, &hidden).await;
+        let detail = self.comes_back(&hidden).await;
         self.situation("minimised", detail.0, detail.1).await
     }
 
@@ -623,19 +600,36 @@ impl Bench {
     async fn cloaked(&mut self) -> Result<()> {
         self.settle().await?;
         self.handle.cloak(true)?;
-        self.rest(MOMENT).await;
-        hooks::take();
-        let revision = self.change(10).await?;
-        let hidden = hooks::take();
+        let hidden = self.change_hidden().await?;
         self.handle.cloak(false)?;
-        let detail = self.comes_back(revision, &hidden).await;
+        let detail = self.comes_back(&hidden).await;
         self.situation("another desktop", detail.0, detail.1).await
     }
 
+    /// Changes a window that was just hidden, then leaves it alone for a second.
+    async fn change_hidden(&mut self) -> Result<Hidden> {
+        self.rest(MOMENT).await;
+        let really = self.handle.is_hidden();
+        hooks::take();
+        let revision = self.change(10).await?;
+        let mut record = hooks::take();
+        self.rest(2 * MOMENT).await;
+        let later = hooks::take();
+        record.frames.extend(later.frames);
+        record.turns = later.turns;
+        Ok(Hidden {
+            really: really && self.handle.is_hidden(),
+            revision,
+            record,
+        })
+    }
+
     /// Waits until a window that was hidden shows its last content.
-    async fn comes_back(&self, revision: u64, hidden: &hooks::Record) -> (bool, String) {
+    async fn comes_back(&self, hidden: &Hidden) -> (bool, String) {
         let start = Instant::now();
+        let revision = hidden.revision;
         let ready = hidden
+            .record
             .frames
             .iter()
             .any(|frame| frame.drawn.revision == revision);
@@ -648,11 +642,16 @@ impl Bench {
             None => "never".into(),
         };
         let detail = format!(
-            "{} frames and {} turns while hidden, last content {wait}",
-            hidden.frames.len(),
-            hidden.turns
+            "{} while changed: {} frames, then {} turns/s with nothing new, last content {wait}",
+            if hidden.really {
+                "hidden"
+            } else {
+                "NOT HIDDEN"
+            },
+            hidden.record.frames.len(),
+            hidden.record.turns
         );
-        (ready || shown.is_some(), detail)
+        (hidden.really && (ready || shown.is_some()), detail)
     }
 
     /// Checks a window that fills the screen and goes back.
@@ -685,14 +684,17 @@ impl Bench {
     async fn other_scale(&mut self) -> Result<()> {
         self.settle().await?;
         let dpi = self.handle.dpi();
-        let mut passed = true;
+        let mut drawn = Vec::new();
         for dpi in [dpi * 3 / 2, dpi] {
             hooks::take();
             self.handle.change_dpi(dpi)?;
-            passed &= self.frame(LIMIT, |_| true).await.is_some();
+            let scale = dpi as f32 / 96.0;
+            let shown = self.frame(LIMIT, move |frame| frame.drawn.scale == scale);
+            drawn.extend(shown.await.map(|frame| frame.drawn.scale));
         }
-        let detail = "a frame at 150 % and at the first scale";
-        self.situation("another scale", passed, detail.into()).await
+        let detail = format!("frames drawn at the scales {drawn:?}");
+        self.situation("another scale", drawn.len() == 2, detail)
+            .await
     }
 
     /// Checks a window that changes while Windows runs its own loop to move it.
@@ -700,32 +702,42 @@ impl Bench {
         self.settle().await?;
         self.handle.start_moving()?;
         self.rest(MOMENT).await;
+        let entered = self.handle.is_moving()?;
         hooks::take();
         let start = Instant::now();
         self.change(20).await?;
         let frames = hooks::take().frames;
         let gap = longest_gap(start, Instant::now(), &frames);
-        self.handle.escape();
+        let stayed = self.handle.is_moving()?;
+        self.handle.stop_moving()?;
         self.rest(MOMENT).await;
+        let left = !self.handle.is_moving()?;
         let detail = format!(
-            "{} frames for 20 changes, gap {}",
+            "{} frames for 20 changes, gap {}; in the loop before {entered}, after {stayed}, \
+             left it {left}",
             frames.len(),
             millis(gap)
         );
-        self.situation("while moved", frames.len() >= 18, detail)
-            .await
+        let passed = entered && stayed && left && frames.len() >= 18;
+        self.situation("while moved", passed, detail).await
     }
 
-    /// Checks a window at rest whose graphics device disappears.
+    /// Checks a window at rest whose graphics device disappears, at five moments of its rest.
     async fn device_lost(&mut self) -> Result<()> {
-        self.settle().await?;
-        hooks::lose_device();
-        let start = Instant::now();
-        let shown = self.frame(LIMIT, |_| true).await;
-        let wait = shown.map_or("never".into(), |frame| millis(frame.at - start));
-        let detail = format!("drew again by itself after {wait}");
-        self.situation("graphics device lost", shown.is_some(), detail)
-            .await
+        const TIMES: u32 = 5;
+        let mut waits = Vec::new();
+        for turn in 0..TIMES {
+            self.settle().await?;
+            self.rest(MOMENT * turn / TIMES).await;
+            hooks::lose_device();
+            let start = Instant::now();
+            let shown = self.frame(LIMIT, |_| true).await;
+            waits.extend(shown.map(|frame| frame.at - start));
+        }
+        let passed = waits.len() == TIMES as usize;
+        let waits: Vec<String> = waits.into_iter().map(millis).collect();
+        let detail = format!("drew again by itself after {}", waits.join(", "));
+        self.situation("graphics device lost", passed, detail).await
     }
 
     /// Checks a window opened hidden and shown later.
@@ -734,6 +746,7 @@ impl Bench {
         let late = open(LATE, false, &mut self.cx).await?;
         let handle = handle_of(late, &mut self.cx)?;
         self.rest(2 * MOMENT).await;
+        let hidden = handle.is_hidden();
         hooks::take();
         handle.show(SW_SHOWNOACTIVATE);
         let start = Instant::now();
@@ -742,8 +755,8 @@ impl Bench {
         late.update(&mut self.cx, |_, window, _| window.remove_window())?;
         self.situation(
             "opened hidden",
-            shown.is_some(),
-            format!("drew {wait} after it was shown"),
+            hidden && shown.is_some(),
+            format!("hidden {hidden}, drew {wait} after it was shown"),
         )
         .await
     }
@@ -752,8 +765,10 @@ impl Bench {
     async fn two_windows(&mut self) -> Result<()> {
         self.settle().await?;
         let second = open(SECOND, true, &mut self.cx).await?;
-        handle_of(second, &mut self.cx)?.place(40, 40, 900, 640)?;
+        let above = handle_of(second, &mut self.cx)?;
+        above.place(40, 40, 900, 640)?;
         self.rest(2 * MOMENT).await;
+        let covers = above.has_keyboard();
         hooks::take();
         self.change(20).await?;
         let covered = count(&hooks::take().frames);
@@ -765,10 +780,10 @@ impl Bench {
         second.update(&mut self.cx, |_, window, _| window.remove_window())?;
         self.rest(MOMENT).await;
         let detail = format!(
-            "20 changes below: {} and {} frames; 20 changes above: {} and {}",
+            "covered {covers}, 20 changes below: {} and {} frames; 20 changes above: {} and {}",
             covered.0, covered.1, covering.0, covering.1
         );
-        let passed = covered.0 >= 18 && covering.1 >= 18;
+        let passed = covers && covered.0 >= 18 && covering.1 >= 18;
         self.situation("covered by a second window", passed, detail)
             .await
     }
@@ -812,6 +827,113 @@ fn handle_of(window: WindowHandle<Screen>, cx: &mut AsyncApp) -> Result<Handle> 
             _ => anyhow::bail!("not a window of Windows"),
         }
     })?
+}
+
+/// Prints how long each key took to be on a presented frame.
+///
+/// # Arguments
+/// * `name` - What was measured.
+/// * `sent` - When each key was pressed.
+/// * `received` - How many arrived.
+/// * `frames` - The frames presented since the first key.
+/// * `rate` - The refreshes per second.
+///
+/// # Returns
+/// Whether 95 % took at most two refreshes, or `None` when not every key arrived by itself.
+fn report_keys(
+    name: &str,
+    sent: &[Instant],
+    received: usize,
+    frames: &[Frame],
+    rate: f64,
+) -> Option<bool> {
+    if received < sent.len() {
+        let reason = if received == 0 {
+            "input blocked"
+        } else {
+            "Windows joins repeats that wait"
+        };
+        let keys = sent.len();
+        say(
+            name,
+            &format!("{received} of {keys} keys arrived: {reason}"),
+        );
+        return None;
+    }
+    let mut waits: Vec<Duration> = sent
+        .iter()
+        .enumerate()
+        .filter_map(|(index, at)| {
+            let shown = frames.iter().find(|frame| frame.drawn.keys > index)?;
+            Some(shown.at.saturating_duration_since(*at))
+        })
+        .collect();
+    waits.sort();
+    let at = |part: f64| {
+        let last = waits.len().saturating_sub(1);
+        waits
+            .get((last as f64 * part).round() as usize)
+            .copied()
+            .unwrap_or_default()
+    };
+    say(
+        name,
+        &format!(
+            "median {}, 95 % {}, worst {}; {} keys, {} shown",
+            millis(at(0.5)),
+            millis(at(0.95)),
+            millis(at(1.0)),
+            sent.len(),
+            waits.len()
+        ),
+    );
+    let limit = Duration::from_secs_f64(2.0 / rate);
+    Some(waits.len() == sent.len() && at(0.95) <= limit)
+}
+
+/// Judges the frames of a held key, which prove nothing unless the key was really held.
+///
+/// # Arguments
+/// * `gap` - The longest time without a new frame.
+/// * `sent` - How many keys were sent.
+/// * `received` - How many arrived.
+///
+/// # Returns
+/// Whether no gap passed 100 ms, or `None` when too few keys were sent or arrived to tell.
+fn judge_hold(gap: Duration, sent: usize, received: usize) -> Option<bool> {
+    let expected = HOLD.div_duration_f64(KEY_REPEAT);
+    let held = sent as f64 >= 0.9 * expected;
+    let arrived = received as f64 >= 0.9 * sent as f64;
+    let steady = gap <= Duration::from_millis(100);
+    if held && (arrived || (received > 0 && !steady)) {
+        Some(steady)
+    } else {
+        None
+    }
+}
+
+/// Finds how long each change of buffers waited for a frame of its size.
+///
+/// # Arguments
+/// * `resizes` - The changes in order.
+/// * `frames` - The frames in order.
+///
+/// # Returns
+/// The waits, `None` where the next change came first.
+fn waits_for_size(resizes: &[Buffers], frames: &[Frame]) -> Vec<Option<Duration>> {
+    resizes
+        .iter()
+        .enumerate()
+        .map(|(index, buffers)| {
+            let next = resizes.get(index + 1);
+            let shown = frames.iter().find(|frame| {
+                frame.at >= buffers.at
+                    && next.is_none_or(|next| frame.at <= next.at)
+                    && (frame.drawn.width, frame.drawn.height) == (buffers.width, buffers.height)
+            })?;
+            Some(shown.at - buffers.at)
+        })
+        .collect()
 }
 
 /// Finds the longest time without a frame of new content.
@@ -890,9 +1012,14 @@ fn say(name: &str, text: &str) {
 ///
 /// # Arguments
 /// * `name` - The target.
-/// * `met` - Whether it is.
-fn target(name: &str, met: bool) {
-    println!("    {} {name}", if met { "[met]    " } else { "[not met]" });
+/// * `met` - Whether it is, or `None` when the check could not tell.
+fn target(name: &str, met: Option<bool>) {
+    let verdict = match met {
+        Some(true) => "[met]",
+        Some(false) => "[not met]",
+        None => "[not measured]",
+    };
+    println!("    {verdict:<14} {name}");
 }
 
 /// Writes a time in milliseconds.
@@ -904,4 +1031,59 @@ fn target(name: &str, met: bool) {
 /// The text with its unit.
 fn millis(time: Duration) -> String {
     format!("{:.1} ms", time.as_secs_f64() * 1_000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::Drawn;
+
+    /// Builds a frame of a size at a moment.
+    fn frame(at: Instant, width: u32) -> Frame {
+        Frame {
+            at,
+            drawn: Drawn {
+                window: FIRST,
+                revision: 0,
+                keys: 0,
+                width,
+                height: 100,
+                scale: 1.0,
+            },
+        }
+    }
+
+    #[test]
+    fn a_held_key_is_judged_only_when_it_was_held() {
+        let (short, long) = (Duration::from_millis(50), Duration::from_millis(150));
+        assert_eq!(judge_hold(short, 450, 448), Some(true));
+        assert_eq!(judge_hold(long, 450, 448), Some(false));
+        assert_eq!(judge_hold(long, 450, 40), Some(false));
+        assert_eq!(judge_hold(short, 450, 40), None);
+        assert_eq!(judge_hold(short, 450, 0), None);
+        assert_eq!(judge_hold(long, 450, 0), None);
+        assert_eq!(judge_hold(short, 0, 0), None);
+        assert_eq!(judge_hold(short, 200, 200), None);
+    }
+
+    #[test]
+    fn a_size_counts_as_shown_only_by_its_own_frame_before_the_next() {
+        let start = Instant::now();
+        let at = |step: u32| start + STEP * step;
+        let resizes = [(0, 100), (2, 110), (4, 120), (6, 130)].map(|(step, width)| Buffers {
+            at: at(step),
+            width,
+            height: 100,
+        });
+        let frames = [
+            frame(at(1), 100),
+            frame(at(3), 100),
+            frame(at(5), 120),
+            frame(at(9), 130),
+        ];
+        assert_eq!(
+            waits_for_size(&resizes, &frames),
+            [Some(STEP), None, Some(STEP), Some(STEP * 3)]
+        );
+    }
 }
