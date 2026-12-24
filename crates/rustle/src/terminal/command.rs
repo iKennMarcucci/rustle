@@ -171,6 +171,7 @@ pub struct CommandLine {
     held: Vec<u8>,
     awaiting: bool,
     idle_since: Option<Instant>,
+    launching: bool,
     started_at: Option<Instant>,
     seeded: bool,
 }
@@ -209,6 +210,7 @@ impl CommandLine {
             held: Vec::new(),
             awaiting: false,
             idle_since: None,
+            launching: false,
             started_at: None,
             seeded: false,
         }
@@ -242,6 +244,7 @@ impl CommandLine {
         self.held.clear();
         self.awaiting = false;
         self.idle_since = None;
+        self.launching = false;
         self.started_at = None;
     }
 
@@ -1062,7 +1065,10 @@ impl CommandLine {
     /// # Returns
     /// False once the wait is long, and for a program that asks something while the shell loads.
     pub fn holds_keys(&self, terminal: &Terminal) -> bool {
-        let recent = |(_, since): &(String, Instant)| since.elapsed() < self.startup_grace();
+        let recent = |(_, since): &(String, Instant)| {
+            let since = self.started_at.map_or(*since, |start| start.max(*since));
+            self.launching || since.elapsed() < self.startup_grace()
+        };
         self.queued.as_ref().is_some_and(recent)
             && match terminal.phase() {
                 Some(Phase::Starting) => {
@@ -1143,18 +1149,26 @@ impl CommandLine {
             .is_some_and(|since| since.elapsed() < self.grace())
     }
 
+    /// Records that the shell is about to start, which takes long while its folder is on a server that does not answer.
+    pub fn shell_launches(&mut self) {
+        self.launching = true;
+    }
+
     /// Records that the shell process started.
     pub fn shell_started(&mut self) {
+        self.launching = false;
         self.started_at = Some(Instant::now());
     }
 
-    /// Tells whether the shell started so recently that its integration may still be loading.
+    /// Tells whether the shell is about to start, or started so recently that its integration may still be loading.
     ///
     /// # Returns
-    /// True within the startup grace period.
+    /// True until the startup grace period is over.
     pub fn starting(&self) -> bool {
-        self.started_at
-            .is_some_and(|since| since.elapsed() < self.startup_grace())
+        self.launching
+            || self
+                .started_at
+                .is_some_and(|since| since.elapsed() < self.startup_grace())
     }
 
     /// Returns how long the editor takes the keys while the shell loads its startup files.
@@ -1465,6 +1479,13 @@ mod tests {
     use std::fs;
 
     use crate::terminal::pane::palette;
+
+    const INITIAL: GridSize = GridSize {
+        columns: 40,
+        rows: 6,
+        cell_width: 8,
+        cell_height: 16,
+    };
 
     struct Names(&'static [&'static str]);
 
@@ -1910,6 +1931,22 @@ mod tests {
     }
 
     #[test]
+    fn a_shell_that_waits_for_its_folder_has_its_whole_grace_period_once_it_starts() {
+        let mut command = CommandLine::new(ShellKind::Zsh);
+        command.shell_launches();
+        assert!(command.starting());
+        let long_ago = Instant::now() - STARTUP_GRACE;
+        command.queued = Some(("ls".to_string(), long_ago));
+        let mut terminal = Terminal::new(INITIAL, palette(&Theme::builtin(Appearance::Dark)), 100);
+        terminal.start_shell_blocks();
+        assert!(command.holds_keys(&terminal));
+        command.shell_started();
+        assert!(command.starting() && command.holds_keys(&terminal));
+        command.started_at = Some(long_ago);
+        assert!(!command.starting() && !command.holds_keys(&terminal));
+    }
+
+    #[test]
     fn a_plain_shell_gets_everything_typed_early_in_order() {
         let mut command = line(ShellKind::PowerShell, "dir C:\\\ndir D:\\");
         assert_eq!(command.hand_over(), b"dir C:\\\rdir D:\\");
@@ -1942,17 +1979,8 @@ mod tests {
     fn keys_wait_behind_a_held_submission_unless_a_program_asks_for_them() {
         let nonce = "0123456789abcdef";
         let mark = |kind| encode_marker(nonce, kind, b"");
-        let mut terminal = Terminal::new(
-            GridSize {
-                columns: 40,
-                rows: 6,
-                cell_width: 8,
-                cell_height: 16,
-            },
-            palette(&Theme::builtin(Appearance::Dark)),
-            100,
-        )
-        .with_owner(ScreenOwner::Host);
+        let mut terminal = Terminal::new(INITIAL, palette(&Theme::builtin(Appearance::Dark)), 100)
+            .with_owner(ScreenOwner::Host);
         terminal.set_marker_nonce(nonce);
         terminal.start_shell_blocks();
         let mut command = CommandLine::new(ShellKind::PowerShell);

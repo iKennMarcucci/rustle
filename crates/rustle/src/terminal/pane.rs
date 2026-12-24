@@ -47,9 +47,7 @@ use rustle_ui::state::{ToHsla, UiExt, UiState};
 use crate::aliases::{AliasBook, alias_file, described, with_managed};
 use crate::jobs::runner::RunHandle;
 use crate::logs;
-use crate::platform::{
-    PLATFORM, Preferences, SCREEN_OWNER, app_dirs, has_own_console, home_dir, session_environment,
-};
+use crate::platform::{PLATFORM, Preferences, SCREEN_OWNER, app_dirs, has_own_console, home_dir};
 use crate::remote::connection::ConnectionHandle;
 use crate::shells::{shell_name, wants_blocks};
 use crate::trace;
@@ -69,7 +67,7 @@ use super::open::open_link;
 use super::paths::{folder_of_disk, local_folders};
 use super::shell::{
     install_integration, nonce, read_history, readable_title, run_path, shield_user_files,
-    terminal_variables, write_run_file,
+    start_shell, terminal_variables, write_run_file,
 };
 use super::wake::{self, Wake};
 use super::{
@@ -1123,12 +1121,8 @@ impl TerminalPane {
         self.command.set_kind(ShellKind::Other);
         let mut shell = self.shell.clone();
         let blocks = shell.kind.integrated() && !self.plain && wants_blocks(&shell, cx);
-        let cwd = self
-            .start_cwd
-            .clone()
-            .filter(|folder| folder.is_dir())
-            .unwrap_or_else(home_dir);
-        let mut env = session_env(&cwd);
+        let home = home_dir();
+        let mut env = session_env(&home);
         if std::env::var_os(TEST_SHELL_VARIABLE).is_some_and(|value| value == "1") {
             shield_user_files(&mut shell, &mut env, &app_dirs().state);
         }
@@ -1137,7 +1131,7 @@ impl TerminalPane {
             argv0: Some(login_argv0(&shell.program)),
             program: shell.program,
             args: shell.args,
-            cwd,
+            cwd: home,
             env,
             env_remove: REMOVED_ENV
                 .iter()
@@ -1179,16 +1173,11 @@ impl TerminalPane {
             exited: Box::new(move |code| sender.exited(code)),
         };
         self.status = PaneStatus::Running;
-        self.command.shell_started();
-        self.arm_grace(self.command.startup_grace(), cx);
-        let starting = cx.background_executor().spawn(async move {
-            if let Some(mut fresh) = session_environment() {
-                fresh.append(&mut spec.env);
-                spec.env = fresh;
-                spec.clear_env = true;
-            }
-            PtyHandle::spawn(spec, callbacks)
-        });
+        self.command.shell_launches();
+        let folder = self.start_cwd.clone();
+        let starting =
+            cx.background_executor()
+                .spawn(start_shell(spec, folder, Path::is_dir, callbacks));
         self.launch = Some(cx.spawn(async move |this, cx| {
             let started = starting.await;
             this.update(cx, |this, cx| this.launched(started, size, cx))
@@ -1254,6 +1243,8 @@ impl TerminalPane {
                     channel.resize(current);
                 }
                 self.channel = Some(channel);
+                self.command.shell_started();
+                self.arm_grace(self.command.startup_grace(), cx);
             }
             Err(error) => {
                 logs::note(format_args!("{} could not start: {error}", self.shell.name));
