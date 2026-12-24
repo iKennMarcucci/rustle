@@ -157,7 +157,7 @@ fn contents_of(file: &Path) -> String {
     fs::read(file).map_or(ABSENT.to_string(), |bytes| fingerprint(&bytes))
 }
 
-/// Takes the fingerprint of the names, sizes and dates under a folder, without opening any file.
+/// Takes the fingerprint of the names, sizes and dates under a folder, without reading any file.
 ///
 /// # Arguments
 /// * `folder` - The folder.
@@ -181,18 +181,20 @@ fn listing_of(folder: &Path) -> String {
 /// * `entries` - The list to extend.
 fn collect(folder: &Path, entries: &mut Vec<(PathBuf, u64, u128)>) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let Ok(metadata) = entry.metadata() else {
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
         if metadata.is_dir() {
-            collect(&entry.path(), entries);
+            collect(&path, entries);
+            continue;
         }
         let modified = metadata
             .modified()
             .ok()
             .and_then(|date| date.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_nanos());
-        entries.push((entry.path(), metadata.len(), modified));
+        entries.push((path, metadata.len(), modified));
     }
 }
 
