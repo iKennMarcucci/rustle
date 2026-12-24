@@ -419,7 +419,7 @@ impl Relay for Rig {
         self.apply(key);
     }
 
-    fn transmit(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, _: &mut ()) {
+    fn write(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, _: &mut ()) {
         terminal.keys_sent(&bytes);
         self.pty.write(bytes);
     }

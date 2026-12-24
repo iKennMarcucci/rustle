@@ -1043,7 +1043,7 @@ impl CommandLine {
     ///
     /// # Arguments
     /// * `unread` - The bytes no program read, where a line break stands for Enter.
-    pub fn give_back(&mut self, unread: &[u8]) {
+    pub fn take_unread(&mut self, unread: &[u8]) {
         let secret = std::mem::take(&mut self.secret);
         let wheel = std::mem::take(&mut self.wheel);
         let at = self.sent.take().unwrap_or(0).min(self.held.len());
@@ -1943,7 +1943,7 @@ mod tests {
         terminal.feed(b"\r\n");
         assert_eq!(sent(&mut command, &terminal, "five\r"), None);
         assert!(command.sent_keys());
-        command.give_back(b"three\nfour\n");
+        command.take_unread(b"three\nfour\n");
         assert!(!command.sent_keys());
         assert_eq!(command.take_queued().as_deref(), Some("one"));
         assert_eq!(command.release(), b"two\rthree\rfour\rfive\r");
@@ -1954,18 +1954,18 @@ mod tests {
         let mut terminal = starting_shell();
         let mut command = CommandLine::new(ShellKind::Zsh);
         assert!(command.route(b"a".to_vec(), true, &terminal).is_some());
-        command.give_back(b"secret");
+        command.take_unread(b"secret");
         assert!(command.take_held().is_empty());
         assert!(command.route(b"a".to_vec(), false, &terminal).is_some());
         assert_eq!(command.turn_wheel(-1, false), b"\x1b[B");
-        command.give_back(b"\x1b[Aa\x1b[1;2A\x10\x1bOB");
+        command.take_unread(b"\x1b[Aa\x1b[1;2A\x10\x1bOB");
         assert_eq!(command.take_held(), b"a\x1b[1;2A\x10");
         assert!(
             command
                 .route(b"\x1b[A".to_vec(), false, &terminal)
                 .is_some()
         );
-        command.give_back(b"\x1b[A");
+        command.take_unread(b"\x1b[A");
         assert_eq!(command.take_held(), b"\x1b[A");
         terminal.feed(&mark(MarkerKind::Ready));
         terminal.feed(&mark(MarkerKind::EditorReady));

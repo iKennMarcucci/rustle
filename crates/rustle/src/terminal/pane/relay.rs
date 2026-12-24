@@ -96,7 +96,7 @@ pub trait Relay {
     /// * `bytes` - The bytes.
     /// * `terminal` - The locked terminal.
     /// * `cx` - The context.
-    fn transmit(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, cx: &mut Self::Cx<'_>);
+    fn write(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, cx: &mut Self::Cx<'_>);
 
     /// Tells whether the editor is on screen.
     ///
@@ -151,7 +151,7 @@ pub trait Relay {
                 }
                 MarkerKind::EditorReady => {
                     self.command_mut().editor_ready();
-                    self.command_mut().give_back(&marker.payload);
+                    self.command_mut().take_unread(&marker.payload);
                     ready = true;
                 }
                 _ => {}
@@ -202,7 +202,7 @@ pub trait Relay {
             if ended && let Some(pty) = self.pty() {
                 pty.drop_unread();
             }
-            self.transmit(bytes, &mut terminal, cx);
+            self.write(bytes, &mut terminal, cx);
         }
     }
 }
@@ -268,7 +268,7 @@ impl Relay for TerminalPane {
         self.apply(key, cx);
     }
 
-    fn transmit(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, cx: &mut Context<Self>) {
+    fn write(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, cx: &mut Context<Self>) {
         self.send_now(bytes, terminal, cx);
     }
 }
