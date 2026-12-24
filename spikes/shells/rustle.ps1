@@ -12,6 +12,8 @@ if ($env:RUSTLE_NONCE) {
     Line     = $null
     Broken   = $false
     Failure  = $null
+    Code     = $null
+    History  = $null
     Running  = $false
     Ready    = $false
     Busy     = $false
@@ -40,10 +42,19 @@ if ($env:RUSTLE_NONCE) {
   }
 
   function Global:__Rustle-Status([bool]$Ok, $Code) {
+    $state = $Global:__Rustle
+    if ($state.Broken) { return '1' }
     if ($Ok) { return '0' }
-    if ((Get-History -Count 1).ExecutionStatus -eq 'Stopped') { return '-1073741510' }
-    $new = $Error.Count -and -not [object]::ReferenceEquals($Error[0], $Global:__Rustle.Failure)
-    if ($Code -and -not $new) { "$Code" } else { '1' }
+    $last = Get-History -Count 1
+    if ($last.Id -ne $state.History -and $last.ExecutionStatus -eq 'Stopped') { return '-1073741510' }
+    $native = $false
+    foreach ($entry in $Error) {
+      if ([object]::ReferenceEquals($entry, $state.Failure)) { break }
+      if ($entry.FullyQualifiedErrorId -notmatch '^(NativeCommand|ProgramExitedWithNonZeroCode)') { return '1' }
+      $native = $true
+    }
+    $ran = -not [object]::ReferenceEquals($Code, $state.Code)
+    if ($ran -and ($Code -or $native)) { "$Code" } else { '1' }
   }
 
   function Global:__Rustle-End([string]$Status) {
@@ -112,7 +123,7 @@ if ($env:RUSTLE_NONCE) {
     try {
       if ($state.Running) {
         $ours = "$function:prompt" -match '^__Rustle-Prompt '
-        __Rustle-End $(if ($ours) { __Rustle-Status ($Ok -and -not $state.Broken) $code })
+        __Rustle-End $(if ($ours) { __Rustle-Status $Ok $code })
       }
       __Rustle-Place
       __Rustle-Names
@@ -155,6 +166,7 @@ if ($env:RUSTLE_NONCE) {
   function Global:__Rustle-Unfinished {
     $state = $Global:__Rustle
     $state.Broken = $true
+    __Rustle-Send $state.Clear
     $tokens = $null
     $errors = $null
     [void][System.Management.Automation.Language.Parser]::ParseInput($state.Line, [ref]$tokens, [ref]$errors)
@@ -188,6 +200,8 @@ if ($env:RUSTLE_NONCE) {
       $state.Broken = $false
       $state.Line = $line
       $state.Failure = $Error[0]
+      $state.Code = $Global:LASTEXITCODE
+      $state.History = (Get-History -Count 1).Id
       __Rustle-Send ((__Rustle-Mark 'C' $line) + $state.Clear)
     }
     $line
