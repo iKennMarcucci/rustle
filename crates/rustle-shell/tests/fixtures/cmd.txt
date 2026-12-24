@@ -1,0 +1,2421 @@
+> foo
++ C:foo
+= foo
+> foo.exe a
++ C:foo.exe A:a
+= foo.exe
+> "my tool" a
++ S:"my tool" A:a
+= "my tool"=>my tool
+> .\foo a
++ C:.\foo A:a
+= .\foo
+> sub\bar a
++ C:sub\bar A:a
+= sub\bar
+> sub/bar a
++ C:sub O:/bar A:a
+= sub
+> foo/?
++ C:foo O:/?
+= foo
+> FOO A
++ C:FOO A:A
+= FOO
+> foo & bar
++ C:foo P:& C:bar
+= foo | bar
+> foo&bar
++ C:foo P:& C:bar
+= foo | bar
+> foo && bar
++ C:foo P:&& C:bar
+= foo | bar
+> foo || bar
++ C:foo P:|| C:bar
+= foo | ?bar
+> bad || bar
++ C:bad P:|| C:bar
+= bad | bar
+> bad && bar
++ C:bad P:&& C:bar
+= bad | ?bar
+> foo | bar
++ C:foo P:| C:bar
+= foo | bar
+> foo|bar
++ C:foo P:| C:bar
+= foo | bar
+> foo & bar & baz
++ C:foo P:& C:bar P:& C:baz
+= foo | bar | baz
+> foo && bar || baz
++ C:foo P:&& C:bar P:|| C:baz
+= foo | bar | ?baz
+> bad && bar || baz
++ C:bad P:&& C:bar P:|| C:baz
+= bad | ?bar | baz
+> foo &
++ C:foo P:&
+= foo
+> foo &&
+! C:foo P:&&
+= foo
+> foo ||
+! C:foo P:||
+= foo
+> foo |
+! C:foo P:|
+= foo
+> & foo
+! P:& C:foo
+= foo
+> && foo
+! P:&& C:foo
+= foo
+> || foo
+! P:|| C:foo
+= foo
+> | foo
+! P:| C:foo
+= foo
+> foo & & bar
+! C:foo P:& P:& C:bar
+= foo | bar
+> foo &&& bar
+! C:foo P:&& P:& C:bar
+= foo | bar
+> foo | | bar
+! C:foo P:| P:| C:bar
+= foo | bar
+> foo &| bar
+! C:foo P:& P:| C:bar
+= foo | bar
+> foo ;bar
++ C:foo A:;bar
+= foo
+> foo,bar
++ C:foo A:,bar
+= foo
+> ;foo
++ C:foo
+= foo
+> =foo
++ C:foo
+= foo
+> @foo
++ P:@ C:foo
+= foo
+> @@foo
++ P:@ P:@ C:foo
+= foo
+> @
++ P:@
+=
+> foo & @bar
++ C:foo P:& P:@ C:bar
+= foo | bar
+> ( foo )
++ P:( C:foo P:)
+= foo
+> (foo) & bar
++ P:( C:foo P:) P:& C:bar
+= foo | bar
+> (foo) && bar
++ P:( C:foo P:) P:&& C:bar
+= foo | bar
+> (foo) | bar
++ P:( C:foo P:) P:| C:bar
+= foo | bar
+> (foo & bar)
++ P:( C:foo P:& C:bar P:)
+= foo | bar
+> ((foo))
++ P:( P:( C:foo P:) P:)
+= foo
+> ((foo) & bar)
++ P:( P:( C:foo P:) P:& C:bar P:)
+= foo | bar
+> (foo
+- P:( C:foo
+= foo
+> (foo & bar
+- P:( C:foo P:& C:bar
+= foo | bar
+> (foo) bar
+! P:( C:foo P:) A:bar
+= foo
+> (foo)bar
+! P:( C:foo P:) A:bar
+= foo
+> (foo) (bar)
+! P:( C:foo P:) A:(bar)
+= foo
+> ()
++ P:( P:)
+=
+> ( )
++ P:( P:)
+=
+> (
+- P:(
+=
+> ((
+- P:( P:(
+=
+> )
++ P:)
+=
+> ) foo
++ P:) #: foo
+=
+> foo ) bar
++ C:foo A:) A:bar
+= foo
+> foo )&bar
++ C:foo A:) P:& C:bar
+= foo | bar
+> foo (
++ C:foo A:(
+= foo
+> foo (a b) c
++ C:foo A:(a A:b) A:c
+= foo
+> foo( a
++ C:foo A:( A:a
+= foo
+> foo & (bar)
++ C:foo P:& P:( C:bar P:)
+= foo | bar
+> foo & (bar
+- C:foo P:& P:( C:bar
+= foo | bar
+> foo (bar) & baz
++ C:foo A:(bar) P:& C:baz
+= foo | baz
+> (foo (a) b)
+! P:( C:foo A:(a P:) A:b)
+= foo
+> (foo ^) a)
++ P:( C:foo A:^) A:a P:)
+= foo
+> (foo ")" a)
++ P:( C:foo S:")" A:a P:)
+= foo
+> (foo a)&bar
++ P:( C:foo A:a P:) P:& C:bar
+= foo | bar
+> @(foo)
++ P:@ P:( C:foo P:)
+= foo
+> ^(foo)
++ C:^(foo)
+= ^(foo)=>(foo)
+> foo ^& bar
++ C:foo A:^& A:bar
+= foo
+> foo ^| bar
++ C:foo A:^| A:bar
+= foo
+> foo ^> bar
++ C:foo A:^> A:bar
+= foo
+> foo a^b
++ C:foo A:a^b
+= foo
+> foo ^^ b
++ C:foo A:^^ A:b
+= foo
+> foo a^
+- C:foo A:a^
+= foo
+> foo ^
+- C:foo A:^
+= foo
+> ^
+- 
+=
+> f^oo a
++ C:f^oo A:a
+= f^oo=>foo
+> ^foo a
++ C:^foo A:a
+= ^foo=>foo
+> foo "^" a
++ C:foo S:"^" A:a
+= foo
+> foo "a ^& b"
++ C:foo S:"a ^& b"
+= foo
+> foo "a & b
++ C:foo S:"a & b
+= foo
+> foo "a & b" & bar
++ C:foo S:"a & b" P:& C:bar
+= foo | bar
+> foo a"b & c"d & bar
++ C:foo A:a S:"b & c" A:d P:& C:bar
+= foo | bar
+> foo ^"a & bar
++ C:foo A:^"a P:& C:bar
+= foo | bar
+> foo ^"a ^& b^"
++ C:foo A:^"a A:^& A:b^"
+= foo
+> "foo" & "bar"
++ S:"foo" P:& S:"bar"
+= "foo"=>foo | "bar"=>bar
+> foo"bar" a
++ C:foo S:"bar" A:a
+= foo"bar"=>foobar
+> foo >out.txt
++ C:foo R:> A:out.txt
+= foo
+> foo > out.txt a
++ C:foo R:> A:out.txt A:a
+= foo
+> foo 2> out.txt
++ C:foo R:2> A:out.txt
+= foo
+> foo 2 > out.txt
++ C:foo A:2 R:> A:out.txt
+= foo
+> foo > "my out.txt"
++ C:foo R:> S:"my out.txt"
+= foo
+> foo >&2
++ C:foo R:>&2
+= foo
+> foo 2>&1 | bar
++ C:foo R:2>&1 P:| C:bar
+= foo | bar
+> foo < a.txt
++ C:foo R:< A:a.txt
+= foo
+> foo < a.txt > out.txt
++ C:foo R:< A:a.txt R:> A:out.txt
+= foo
+> > out.txt foo a
++ R:> A:out.txt C:foo A:a
+= foo
+> >out.txt
++ R:> A:out.txt
+=
+> foo >
+! C:foo R:>
+= foo
+> foo 2>
+! C:foo R:2>
+= foo
+> foo <
+! C:foo R:<
+= foo
+> foo >>
+! C:foo R:>>
+= foo
+> foo > & bar
+! C:foo R:> P:& C:bar
+= foo | bar
+> foo >out.txt&bar
++ C:foo R:> A:out.txt P:& C:bar
+= foo | bar
+> foo >out.txt|bar
++ C:foo R:> A:out.txt P:| C:bar
+= foo | bar
+> (foo & bar) > out.txt
++ P:( C:foo P:& C:bar P:) R:> A:out.txt
+= foo | bar
+> (foo)>out.txt
++ P:( C:foo P:) R:> A:out.txt
+= foo
+> echo hi
++ C:echo A:hi
+= echo
+> echo hi & foo
++ C:echo A:hi P:& C:foo
+= echo | foo
+> echo.
++ C:echo A:.
+= echo
+> echo(hi
++ C:echo A:(hi
+= echo
+> echo:hi
++ C:echo A::hi
+= echo
+> echo\hi
++ C:echo A:\hi
+= echo
+> echo;hi
++ C:echo A:;hi
+= echo
+> echo+hi
++ C:echo A:+hi
+= echo
+> echo]hi
++ C:echo A:]hi
+= echo
+> echo-hi
++ C:echo-hi
+= echo-hi
+> echo
++ C:echo
+= echo
+> echo on
++ C:echo A:on
+= echo
+> echo off
++ C:echo A:off
+= echo
+> echo a^
+- C:echo A:a^
+= echo
+> echo "a
++ C:echo S:"a
+= echo
+> echo a & echo b
++ C:echo A:a P:& C:echo A:b
+= echo | echo
+> echo (a)
++ C:echo A:(a)
+= echo
+> (echo a) & echo b
++ P:( C:echo A:a P:) P:& C:echo A:b
+= echo | echo
+> echo a > out.txt
++ C:echo A:a R:> A:out.txt
+= echo
+> echo %x%
++ C:echo E:%x%
+= echo
+> echo %X
++ C:echo A:%X
+= echo
+> echo 50% of 60%
++ C:echo A:50% A:of A:60%
+= echo
+> echo %X:~0,1%
++ C:echo E:%X:~0,1%
+= echo
+> echo "%X%"
++ C:echo S:" E:%X% S:"
+= echo
+> echo ^%X^%
++ C:echo A:^%X^%
+= echo
+> echo %%X%%
++ C:echo A:% E:%X% A:%
+= echo
+> echo %CD%
++ C:echo E:%CD%
+= echo
+> echo %*
++ C:echo A:%*
+= echo
+> echo %X% & foo
++ C:echo E:%X% P:& C:foo
+= echo | foo
+> foo %X% %Y%
++ C:foo E:%X% E:%Y%
+= foo
+> %UNDEF%
++ E:%UNDEF%
+= %UNDEF%=>
+> %CMDVAR%.exe a
++ E:%CMDVAR% C:.exe A:a
+= %CMDVAR%.exe=>
+> "%DIRVAR%\foo.exe" a
++ S:" E:%DIRVAR% S:\foo.exe" A:a
+= "%DIRVAR%\foo.exe"=>
+> cd
++ C:cd
+= cd
+> cd..
++ C:cd A:..
+= cd
+> cd /
++ C:cd A:/
+= cd
+> cd /d sub
++ C:cd O:/d A:sub
+= cd
+> cd my dir
++ C:cd A:my A:dir
+= cd
+> chdir sub
++ C:chdir A:sub
+= chdir
+> C:
++ C:C:
+= C:
+> c:foo
++ C:c:foo
+= c:foo
+> dir
++ C:dir
+= dir
+> dir/b
++ C:dir O:/b
+= dir
+> dir.
++ C:dir A:.
+= dir
+> dir "my dir"
++ C:dir S:"my dir"
+= dir
+> type a.txt
++ C:type A:a.txt
+= type
+> type a.txt | foo
++ C:type A:a.txt P:| C:foo
+= type | foo
+> type"a.txt"
++ C:type S:"a.txt"
+= type"a.txt"=>typea.txt
+> copy a.txt+a.txt c.txt
++ C:copy A:a.txt+a.txt A:c.txt
+= copy
+> erase b.txt
++ C:erase A:b.txt
+= erase
+> mkdir new
++ C:mkdir A:new
+= mkdir
+> rmdir new
++ C:rmdir A:new
+= rmdir
+> rename a.txt a.txt
++ C:rename A:a.txt A:a.txt
+= rename
+> set
++ C:set
+= set
+> set A=1 & foo
++ C:set A:A=1 P:& C:foo
+= set | foo
+> set "A=a & b" & foo
++ C:set S:"A=a & b" P:& C:foo
+= set | foo
+> set /a A=1+2
++ C:set O:/a A:A=1+2
+= set
+> set /p A=prompt
++ C:set O:/p A:A=prompt
+= set
+> set A= 1
++ C:set A:A= A:1
+= set
+> setlocal
++ C:setlocal
+= setlocal
+> ver
++ C:ver
+= ver
+> path
++ C:path
+= path
+> prompt
++ C:prompt
+= prompt
+> title x & foo
++ C:title A:x P:& C:foo
+= title | foo
+> cls
++ C:cls
+= cls
+> date /t
++ C:date O:/t
+= date
+> break
++ C:break
+= break
+> ftype txtfile
++ C:ftype A:txtfile
+= ftype
+> pushd sub
++ C:pushd A:sub
+= pushd
+> shift
++ C:shift
+= shift
+> call foo a
++ C:call C:foo A:a
+= call | foo
+> call :label
++ C:call A::label
+= call
+> goto :eof
++ C:goto A::eof
+= goto
+> exit /b 1 & foo
++ C:exit O:/b A:1 P:& C:foo
+= exit | foo
+> rem
++ #:rem
+=
+> rem comment
++ #:rem comment
+=
+> rem comment & foo
++ #:rem comment & foo
+=
+> rem & foo
++ #:rem & foo
+=
+> rem a b & foo
++ #:rem a b & foo
+=
+> rem.a & foo
++ C:rem A:.a P:& C:foo
+= rem | foo
+> rem/a & foo
++ C:rem O:/a P:& C:foo
+= rem | foo
+> rem;a & foo
++ #:rem;a & foo
+=
+> rem | foo
++ #:rem | foo
+=
+> rem a | foo
++ #:rem a | foo
+=
+> rem ^
+- #:rem ^
+=
+> rem a ^
++ #:rem a ^
+=
+> REM comment
++ #:REM comment
+=
+> foo & rem a & bar
++ C:foo P:& #:rem a & bar
+= foo
+> (rem a)
+- P:( #:rem a)
+=
+> (rem)
+- P:( #:rem)
+=
+> @rem a
++ P:@ #:rem a
+=
+> rem "a" & foo
++ #:rem "a" & foo
+=
+> rem(a & foo
++ #:rem(a & foo
+=
+> remark a
++ C:remark A:a
+= remark
+> :: comment
++ #::: comment
+=
+> ::comment
++ #:::comment
+=
+> :: a & foo
++ #::: a & foo
+=
+> :label
++ #::label
+=
+> :label & foo
++ #::label & foo
+=
+> : foo
++ #:: foo
+=
+> foo :: comment
++ C:foo A::: A:comment
+= foo
+> (:: a)
+- P:( #::: a)
+=
+> :: a ^
+- #::: a ^
+=
+> :: a | foo
++ #::: a | foo
+=
+> if 1==1 foo
++ K:if A:1 P:== A:1 C:foo
+= foo
+> if 1==2 foo
++ K:if A:1 P:== A:2 C:foo
+= ?foo
+> if 1==1 foo a b
++ K:if A:1 P:== A:1 C:foo A:a A:b
+= foo
+> if 1==1 (foo)
++ K:if A:1 P:== A:1 P:( C:foo P:)
+= foo
+> if 1==1 (foo) else bar
++ K:if A:1 P:== A:1 P:( C:foo P:) K:else C:bar
+= foo | ?bar
+> if 1==2 (foo) else bar
++ K:if A:1 P:== A:2 P:( C:foo P:) K:else C:bar
+= ?foo | bar
+> if 1==1 (foo) else (bar)
++ K:if A:1 P:== A:1 P:( C:foo P:) K:else P:( C:bar P:)
+= foo | ?bar
+> if 1==2 (foo) else (bar)
++ K:if A:1 P:== A:2 P:( C:foo P:) K:else P:( C:bar P:)
+= ?foo | bar
+> if 1==1 foo else bar
++ K:if A:1 P:== A:1 C:foo A:else A:bar
+= foo
+> if 1==2 foo else bar
++ K:if A:1 P:== A:2 C:foo A:else A:bar
+= ?foo
+> if 1==1 (foo)else(bar)
+! K:if A:1 P:== A:1 P:( C:foo P:) A:else(bar)
+= foo
+> if 1==2 (foo) else if 1==1 (bar)
++ K:if A:1 P:== A:2 P:( C:foo P:) K:else K:if A:1 P:== A:1 P:( C:bar P:)
+= ?foo | bar
+> if 1==2 (foo) else if 1==2 (bar) else baz
++ K:if A:1 P:== A:2 P:( C:foo P:) K:else K:if A:1 P:== A:2 P:( C:bar P:) K:else C:baz
+= ?foo | ?bar | baz
+> if not 1==1 foo
++ K:if K:not A:1 P:== A:1 C:foo
+= ?foo
+> if not 1==2 foo
++ K:if K:not A:1 P:== A:2 C:foo
+= foo
+> if /i a==A foo
++ K:if O:/i A:a P:== A:A C:foo
+= foo
+> if /I a==A foo
++ K:if O:/I A:a P:== A:A C:foo
+= foo
+> if /i not a==b foo
++ K:if O:/i K:not A:a P:== A:b C:foo
+= foo
+> if not /i a==b foo
++ K:if K:not O:/i A:a P:== A:b C:foo
+= ?foo
+> IF 1==1 foo
++ K:IF A:1 P:== A:1 C:foo
+= foo
+> if "a"=="a" foo
++ K:if S:"a" P:== S:"a" C:foo
+= foo
+> if "a b"=="a b" foo
++ K:if S:"a b" P:== S:"a b" C:foo
+= foo
+> if "%X%"=="val" foo
++ K:if S:" E:%X% S:" P:== S:"val" C:foo
+= foo
+> if %X%==val foo
++ K:if E:%X% P:== A:val C:foo
+= foo
+> if [%X%]==[val] foo
++ K:if A:[ E:%X% A:] P:== A:[val] C:foo
+= foo
+> if a == a foo
++ K:if A:a P:== A:a C:foo
+= foo
+> if a== a foo
++ K:if A:a P:== A:a C:foo
+= foo
+> if a ==a foo
++ K:if A:a P:== A:a C:foo
+= foo
+> if a equ a foo
++ K:if A:a P:equ A:a C:foo
+= foo
+> if a EQU a foo
++ K:if A:a P:EQU A:a C:foo
+= foo
+> if 1 lss 2 foo
++ K:if A:1 P:lss A:2 C:foo
+= foo
+> if 1 LSS 2 (foo) else (bar)
++ K:if A:1 P:LSS A:2 P:( C:foo P:) K:else P:( C:bar P:)
+= foo | ?bar
+> if 1 gtr 2 foo
++ K:if A:1 P:gtr A:2 C:foo
+= ?foo
+> if 1 neq 2 foo
++ K:if A:1 P:neq A:2 C:foo
+= foo
+> if 2 geq 2 foo
++ K:if A:2 P:geq A:2 C:foo
+= foo
+> if 2 leq 2 foo
++ K:if A:2 P:leq A:2 C:foo
+= foo
+> if 1 foo 2 bar
+! K:if A:1 A:foo A:2 C:bar
+= bar
+> if exist a.txt foo
++ K:if K:exist A:a.txt C:foo
+= foo
+> if exist a.txt (foo) else (bar)
++ K:if K:exist A:a.txt P:( C:foo P:) K:else P:( C:bar P:)
+= foo | ?bar
+> if not exist a.txt foo
++ K:if K:not K:exist A:a.txt C:foo
+= ?foo
+> if exist "my dir" foo
++ K:if K:exist S:"my dir" C:foo
+= foo
+> if exist missing.txt foo
++ K:if K:exist A:missing.txt C:foo
+= ?foo
+> if exist a.txt del b.txt
++ K:if K:exist A:a.txt C:del A:b.txt
+= del
+> if defined X foo
++ K:if K:defined A:X C:foo
+= foo
+> if not defined X foo
++ K:if K:not K:defined A:X C:foo
+= ?foo
+> if defined UNDEF foo
++ K:if K:defined A:UNDEF C:foo
+= ?foo
+> if errorlevel 0 foo
++ K:if K:errorlevel A:0 C:foo
+= foo
+> if errorlevel 1 foo
++ K:if K:errorlevel A:1 C:foo
+= ?foo
+> if not errorlevel 1 foo
++ K:if K:not K:errorlevel A:1 C:foo
+= foo
+> if %errorlevel%==0 foo
++ K:if E:%errorlevel% P:== A:0 C:foo
+= foo
+> if %errorlevel% neq 0 foo
++ K:if E:%errorlevel% P:neq A:0 C:foo
+= ?foo
+> if cmdextversion 1 foo
++ K:if K:cmdextversion A:1 C:foo
+= foo
+> if 1==1 foo & bar
++ K:if A:1 P:== A:1 C:foo P:& C:bar
+= foo | bar
+> if 1==2 foo & bar
++ K:if A:1 P:== A:2 C:foo P:& C:bar
+= ?foo | ?bar
+> if 1==1 foo && bar
++ K:if A:1 P:== A:1 C:foo P:&& C:bar
+= foo | bar
+> if 1==1 foo | bar
++ K:if A:1 P:== A:1 C:foo P:| C:bar
+= foo | bar
+> if 1==1 (foo & bar)
++ K:if A:1 P:== A:1 P:( C:foo P:& C:bar P:)
+= foo | bar
+> if 1==1 (foo) & bar
++ K:if A:1 P:== A:1 P:( C:foo P:) P:& C:bar
+= foo | bar
+> if 1==2 (foo) & bar
++ K:if A:1 P:== A:2 P:( C:foo P:) P:& C:bar
+= ?foo | ?bar
+> if 1==1 if 2==2 foo
++ K:if A:1 P:== A:1 K:if A:2 P:== A:2 C:foo
+= foo
+> if 1==1 if 2==2 (foo) else bar
++ K:if A:1 P:== A:1 K:if A:2 P:== A:2 P:( C:foo P:) K:else C:bar
+= foo | ?bar
+> if
++ K:if
+=
+> if 1
++ K:if A:1
+=
+> if 1==1
++ K:if A:1 P:== A:1
+=
+> if 1==1 (
+- K:if A:1 P:== A:1 P:(
+=
+> if 1==1 (foo
+- K:if A:1 P:== A:1 P:( C:foo
+= foo
+> if 1==1 (foo) else
+! K:if A:1 P:== A:1 P:( C:foo P:) K:else
+= foo
+> if 1==1 (foo) else (
+- K:if A:1 P:== A:1 P:( C:foo P:) K:else P:(
+= foo
+> if 1==1 (foo) else (bar
+- K:if A:1 P:== A:1 P:( C:foo P:) K:else P:( C:bar
+= foo | bar
+> if exist
++ K:if K:exist
+=
+> if exist a.txt
++ K:if K:exist A:a.txt
+=
+> if defined X
++ K:if K:defined A:X
+=
+> if not
++ K:if K:not
+=
+> if /i
++ K:if O:/i
+=
+> if a==
++ K:if A:a P:==
+=
+> if ==a foo
++ K:if A:a A:foo
+=
+> if 1==1 foo ^
+- K:if A:1 P:== A:1 C:foo A:^
+= foo
+> if(1==1) foo
+! K:if A:(1 P:== A:1) C:foo
+= foo
+> if,1==1,foo
++ K:if A:1 P:== A:1 C:foo
+= foo
+> if;1==1 foo
++ K:if A:1 P:== A:1 C:foo
+= foo
+> if 1==1 @foo
++ K:if A:1 P:== A:1 P:@ C:foo
+= foo
+> if 1==1 echo hi
++ K:if A:1 P:== A:1 C:echo A:hi
+= echo
+> if 1==1 (echo a) else echo b
++ K:if A:1 P:== A:1 P:( C:echo A:a P:) K:else C:echo A:b
+= echo | ?echo
+> if 1==2 (echo a) else echo b
++ K:if A:1 P:== A:2 P:( C:echo A:a P:) K:else C:echo A:b
+= ?echo | echo
+> if 1==1 set A=1
++ K:if A:1 P:== A:1 C:set A:A=1
+= set
+> if 1==1 > out.txt foo
++ K:if A:1 P:== A:1 R:> A:out.txt C:foo
+= foo
+> if 1==1 rem a
++ K:if A:1 P:== A:1 #:rem a
+=
+> ^if 1==1 foo
++ K:^if A:1 P:== A:1 C:foo
+= foo
+> i^f 1==1 foo
++ K:i^f A:1 P:== A:1 C:foo
+= foo
+> if 1==1, foo
++ K:if A:1 P:== A:1 C:foo
+= foo
+> if 1==1foo
++ K:if A:1 P:== A:1foo
+=
+> if 1 ==1 foo
++ K:if A:1 P:== A:1 C:foo
+= foo
+> if 1= =1 foo
++ K:if A:1 A:1 A:foo
+=
+> if a.b==a.b foo
++ K:if A:a.b P:== A:a.b C:foo
+= foo
+> foo & if 1==1 bar
++ C:foo P:& K:if A:1 P:== A:1 C:bar
+= foo | bar
+> (if 1==1 foo)
++ P:( K:if A:1 P:== A:1 C:foo P:)
+= foo
+> (if 1==1 (foo) else bar)
++ P:( K:if A:1 P:== A:1 P:( C:foo P:) K:else C:bar P:)
+= foo | ?bar
+> if 1==1 (foo) else(bar) & baz
+! K:if A:1 P:== A:1 P:( C:foo P:) A:else(bar) P:& C:baz
+= foo | baz
+> if 1==1 (foo) ELSE bar
++ K:if A:1 P:== A:1 P:( C:foo P:) K:ELSE C:bar
+= foo | ?bar
+> if 1==1 (foo) bar
+! K:if A:1 P:== A:1 P:( C:foo P:) A:bar
+= foo
+> if 1==1 (foo) els bar
+! K:if A:1 P:== A:1 P:( C:foo P:) A:els A:bar
+= foo
+> if 1==1 (foo) & else bar
++ K:if A:1 P:== A:1 P:( C:foo P:) P:& C:else A:bar
+= foo | else
+> else
++ C:else
+= else
+> in
++ C:in
+= in
+> for %i in (a b) do foo %i
++ K:for E:%i K:in P:( A:a A:b P:) K:do C:foo E:%i
+= foo
+> for %i in (a b) do (foo %i)
++ K:for E:%i K:in P:( A:a A:b P:) K:do P:( C:foo E:%i P:)
+= foo
+> for %i in (a b) do (foo %i & bar)
++ K:for E:%i K:in P:( A:a A:b P:) K:do P:( C:foo E:%i P:& C:bar P:)
+= foo | bar
+> for %i in (a b) do @foo %i
++ K:for E:%i K:in P:( A:a A:b P:) K:do P:@ C:foo E:%i
+= foo
+> for %i in (*.txt) do foo "%i"
++ K:for E:%i K:in P:( A:*.txt P:) K:do C:foo S:" E:%i S:"
+= foo
+> for %i in (*.txt) do foo %~ni %~xi %~nxi
++ K:for E:%i K:in P:( A:*.txt P:) K:do C:foo E:%~ni E:%~xi E:%~nxi
+= foo
+> for %i in (a,b) do foo %i
++ K:for E:%i K:in P:( A:a A:b P:) K:do C:foo E:%i
+= foo
+> for %i in (a;b) do foo %i
++ K:for E:%i K:in P:( A:a A:b P:) K:do C:foo E:%i
+= foo
+> for %i in ("a b" c) do foo %i
++ K:for E:%i K:in P:( S:"a b" A:c P:) K:do C:foo E:%i
+= foo
+> for %i in (a) do foo & bar
++ K:for E:%i K:in P:( A:a P:) K:do C:foo P:& C:bar
+= foo | bar
+> for %i in (a) do foo | bar
++ K:for E:%i K:in P:( A:a P:) K:do C:foo P:| C:bar
+= foo | bar
+> for %i in (a) do foo && bar
++ K:for E:%i K:in P:( A:a P:) K:do C:foo P:&& C:bar
+= foo | bar
+> for /l %i in (1,1,3) do foo %i
++ K:for O:/l E:%i K:in P:( A:1 A:1 A:3 P:) K:do C:foo E:%i
+= foo
+> for /L %i in (1 1 2) do foo %i
++ K:for O:/L E:%i K:in P:( A:1 A:1 A:2 P:) K:do C:foo E:%i
+= foo
+> for /d %i in (*) do foo %i
++ K:for O:/d E:%i K:in P:( A:* P:) K:do C:foo E:%i
+= foo
+> for /D %i in (*) do foo %i
++ K:for O:/D E:%i K:in P:( A:* P:) K:do C:foo E:%i
+= foo
+> for /r %i in (*.txt) do foo "%i"
++ K:for O:/r E:%i K:in P:( A:*.txt P:) K:do C:foo S:" E:%i S:"
+= foo
+> for /r sub %i in (*.txt) do foo "%i"
++ K:for O:/r A:sub E:%i K:in P:( A:*.txt P:) K:do C:foo S:" E:%i S:"
+= ?foo
+> for /r "my dir" %i in (*.txt) do foo "%i"
++ K:for O:/r S:"my dir" E:%i K:in P:( A:*.txt P:) K:do C:foo S:" E:%i S:"
+= ?foo
+> for /f %i in (a.txt) do foo %i
++ K:for O:/f E:%i K:in P:( A:a.txt P:) K:do C:foo E:%i
+= foo
+> for /f "tokens=1,2" %i in (a.txt) do foo %i %j
++ K:for O:/f S:"tokens=1,2" E:%i K:in P:( A:a.txt P:) K:do C:foo E:%i E:%j
+= foo
+> for /f "tokens=*" %i in ('foo a b') do bar %i
++ K:for O:/f S:"tokens=*" E:%i K:in P:( P:' C:foo A:a A:b P:' P:) K:do C:bar E:%i
+= foo | ?bar
+> for /f "delims=" %i in ('foo ^| bar') do baz %i
++ K:for O:/f S:"delims=" E:%i K:in P:( P:' C:foo P:| C:bar P:' P:) K:do C:baz E:%i
+= foo | bar | ?baz
+> for /f %i in ("a b") do foo %i
++ K:for O:/f E:%i K:in P:( S:"a b" P:) K:do C:foo E:%i
+= foo
+> for /f "usebackq" %i in (`foo`) do bar %i
++ K:for O:/f S:"usebackq" E:%i K:in P:( P:` C:foo P:` P:) K:do C:bar E:%i
+= foo | ?bar
+> FOR %i IN (a) DO foo %i
++ K:FOR E:%i K:IN P:( A:a P:) K:DO C:foo E:%i
+= foo
+> for %i in (a) do if %i==a foo
++ K:for E:%i K:in P:( A:a P:) K:do K:if E:%i P:== A:a C:foo
+= foo
+> for %i in (a b) do if %i==a (foo) else bar
++ K:for E:%i K:in P:( A:a A:b P:) K:do K:if E:%i P:== A:a P:( C:foo P:) K:else C:bar
+= foo | bar
+> for %i in (a) do for %j in (b) do foo %i %j
++ K:for E:%i K:in P:( A:a P:) K:do K:for E:%j K:in P:( A:b P:) K:do C:foo E:%i E:%j
+= foo
+> for %i in (a) do echo %i
++ K:for E:%i K:in P:( A:a P:) K:do C:echo E:%i
+= echo
+> for %i in (a) do set A=%i
++ K:for E:%i K:in P:( A:a P:) K:do C:set A:A= E:%i
+= set
+> for %i in ()  do foo
++ K:for E:%i K:in P:( P:) K:do C:foo
+= ?foo
+> for
++ K:for
+=
+> for %i
++ K:for E:%i
+=
+> for %i in
++ K:for E:%i K:in
+=
+> for %i in (
+- K:for E:%i K:in P:(
+=
+> for %i in (a
+- K:for E:%i K:in P:( A:a
+=
+> for %i in (a)
++ K:for E:%i K:in P:( A:a P:)
+=
+> for %i in (a) do
++ K:for E:%i K:in P:( A:a P:) K:do
+=
+> for %i in (a) do (
+- K:for E:%i K:in P:( A:a P:) K:do P:(
+=
+> for %i in (a) do (foo
+- K:for E:%i K:in P:( A:a P:) K:do P:( C:foo
+= foo
+> for %i (a) do foo
++ K:for E:%i A:(a) A:do A:foo
+=
+> for i in (a) do foo
++ K:for A:i A:in A:(a) A:do A:foo
+=
+> for %i in a do foo
++ K:for E:%i K:in A:a A:do A:foo
+=
+> for %i in (a) foo
++ K:for E:%i K:in P:( A:a P:) A:foo
+=
+> for %i in(a)do foo
++ K:for E:%i A:in(a)do A:foo
+=
+> for %i in (a)do foo
++ K:for E:%i K:in P:( A:a P:) K:do C:foo
+= foo
+> for %I in (a) do foo %i
++ K:for E:%I K:in P:( A:a P:) K:do C:foo A:%i
+= foo
+> for %ii in (a) do foo
++ K:for A:%ii A:in A:(a) A:do A:foo
+=
+> for %%i in (a) do foo
++ K:for A:%%i A:in A:(a) A:do A:foo
+=
+> for %i in (a) do(foo)
++ K:for E:%i K:in P:( A:a P:) A:do(foo)
+=
+> for %i in (a & b) do foo
+! K:for E:%i K:in P:( A:a P:& A:b P:) K:do C:foo
+= foo
+> for %i in (a^&b) do foo %i
++ K:for E:%i K:in P:( A:a^&b P:) K:do C:foo E:%i
+= foo
+> for %i in ((a)) do foo %i
++ K:for E:%i K:in P:( P:( A:a P:) A:) A:do A:foo E:%i
+=
+> for %i in (a) do foo) bar
++ K:for E:%i K:in P:( A:a P:) K:do C:foo) A:bar
+= foo)
+> for /x %i in (a) do foo
+! K:for O:/x E:%i K:in P:( A:a P:) K:do C:foo
+= foo
+> foo & for %i in (a) do bar
++ C:foo P:& K:for E:%i K:in P:( A:a P:) K:do C:bar
+= foo | bar
+> nope & foo
++ C:nope P:& C:foo
+= nope | foo
+> foo a b c d
++ C:foo A:a A:b A:c A:d
+= foo
+> foo --opt="a b"
++ C:foo O:--opt= S:"a b"
+= foo
+> foo /a /b:c
++ C:foo O:/a O:/b:c
+= foo
+> foo a,b;c
++ C:foo A:a,b;c
+= foo
+> foo 'a & bar'
++ C:foo A:'a P:& C:bar'
+= foo | bar'
+> foo $x
++ C:foo A:$x
+= foo
+> foo a:b
++ C:foo A:a:b
+= foo
+> foo "https://x.test/?a=b&c=d"
++ C:foo S:"https://x.test/?a=b&c=d"
+= foo
+> foo https://x.test/?a=b&bar
++ C:foo A:https://x.test/?a=b P:& C:bar
+= foo | bar
+> foo+a
++ C:foo+a
+= foo+a
+> foo-bar a
++ C:foo-bar A:a
+= foo-bar
+> foo{a
++ C:foo{a
+= foo{a
+> foo'a
++ C:foo'a
+= foo'a
+> a+b x
++ C:a+b A:x
+= a+b
+> foo:bar a
++ C:foo:bar A:a
+= foo:bar
+> foo& bar
++ C:foo P:& C:bar
+= foo | bar
+> foo &bar
++ C:foo P:& C:bar
+= foo | bar
+> foo a&bar b
++ C:foo A:a P:& C:bar A:b
+= foo | bar
+> foo a|bar b
++ C:foo A:a P:| C:bar A:b
+= foo | bar
+> foo a||bar b
++ C:foo A:a P:|| C:bar A:b
+= foo | ?bar
+> foo a&&bar b
++ C:foo A:a P:&& C:bar A:b
+= foo | bar
+> bad a||bar b
++ C:bad A:a P:|| C:bar A:b
+= bad | bar
+> cmd /c "foo a & bar"
++ C:cmd O:/c S:"foo a & bar"
+= cmd
+> %comspec% /c "foo"
++ E:%comspec% O:/c S:"foo"
+= %comspec%=>
+> findstr a a.txt
++ C:findstr A:a A:a.txt
+= findstr
+> git commit -m "fix: a & b" && git push
++ C:git A:commit O:-m S:"fix: a & b" P:&& C:git A:push
+= git | git
+> npm install && npm run build
++ C:npm A:install P:&& C:npm A:run A:build
+= npm | npm
+> cd sub && foo
++ C:cd A:sub P:&& C:foo
+= cd | foo
+> cd sub & bar
++ C:cd A:sub P:& C:bar
+= cd | bar
+> pushd sub && bar && popd
++ C:pushd A:sub P:&& C:bar P:&& C:popd
+= pushd | bar | popd
+> echo a | foo
++ C:echo A:a P:| C:foo
+= echo | foo
+> echo a|foo
++ C:echo A:a P:| C:foo
+= echo | foo
+> echo a && foo
++ C:echo A:a P:&& C:foo
+= echo | foo
+> echo "a" & foo
++ C:echo S:"a" P:& C:foo
+= echo | foo
+> echo a ^& foo
++ C:echo A:a A:^& A:foo
+= echo
+> echo a ^
+- C:echo A:a A:^
+= echo
+> echo a^^
++ C:echo A:a^^
+= echo
+> echo a^^^
+- C:echo A:a^^^
+= echo
+> "echo" hi
++ S:"echo" A:hi
+= "echo"=>echo
+> e^cho hi
++ C:e^cho A:hi
+= e^cho=>echo
+> echo hi 1>out.txt
++ C:echo A:hi R:1> A:out.txt
+= echo
+> echo hi 2>out.txt
++ C:echo A:hi R:2> A:out.txt
+= echo
+> if exist a.txt echo a) else echo b
++ K:if K:exist A:a.txt C:echo A:a) A:else A:echo A:b
+= echo
+> dir > out.txt & type out.txt
++ C:dir R:> A:out.txt P:& C:type A:out.txt
+= dir | type
+> type out.txt 2>nul || foo
++ C:type A:out.txt R:2> A:nul P:|| C:foo
+= type | ?foo
+> type missing.txt 2>nul || foo
++ C:type A:missing.txt R:2> A:nul P:|| C:foo
+= type | ?foo
+> type missing.txt && foo
++ C:type A:missing.txt P:&& C:foo
+= type | foo
+> date/t
++ C:date O:/t
+= date
+> ver&foo
++ C:ver P:& C:foo
+= ver | foo
+> ver & foo
++ C:ver P:& C:foo
+= ver | foo
+> ver|foo
++ C:ver P:| C:foo
+= ver | foo
+> md a\b\c
++ C:md A:a\b\c
+= md
+> cd /d c:\windows
++ C:cd O:/d A:c:\windows
+= cd
+> d:foo
++ C:d:foo
+= d:foo
+> cd;sub
++ C:cd A:;sub
+= cd
+> cd"sub"
++ C:cd S:"sub"
+= cd"sub"=>cdsub
+> cd[sub
++ C:cd A:[sub
+= cd
+> cd(sub
++ C:cd A:(sub
+= cd
+> set.A
++ C:set A:.A
+= set
+> set,A=1
++ C:set A:,A=1
+= set
+> rem,a & foo
++ #:rem,a & foo
+=
+> del/q b.txt
++ C:del O:/q A:b.txt
+= del
+> path.
++ C:path A:.
+= path
+> ver/?
++ C:ver O:/?
+= ver
+> call,foo
++ C:call C:foo
+= call | foo
+> call"foo"
++ C:call S:"foo"
+= call"foo"=>callfoo
+> for/l %i in (1,1,1) do foo
++ C:for O:/l A:%i A:in A:(1,1,1) A:do A:foo
+= for
+> goto.eof
++ C:goto A:.eof
+= goto
+> title a
++ C:title A:a
+= title
+> type\a.txt
++ C:type A:\a.txt
+= type
+> pause>nul
++ C:pause R:> A:nul
+= pause
+> pause < nul & foo
++ C:pause R:< A:nul P:& C:foo
+= pause | foo
+> doskey /macros
++ C:doskey O:/macros
+= doskey
+> echo a > out.txt b & foo
++ C:echo A:a R:> A:out.txt A:b P:& C:foo
+= echo | foo
+> echo a >out.txt& foo
++ C:echo A:a R:> A:out.txt P:& C:foo
+= echo | foo
+> foo > out.txt > other.txt
++ C:foo R:> A:out.txt R:> A:other.txt
+= foo
+> foo 3>out.txt
++ C:foo R:3> A:out.txt
+= foo
+> foo "a"2>out.txt
++ C:foo S:"a" R:2> A:out.txt
+= foo
+> foo ^>out.txt
++ C:foo A:^>out.txt
+= foo
+> foo =>out.txt
++ C:foo A:= R:> A:out.txt
+= foo
+> foo %X:&=;% a
++ C:foo E:%X:&=;% A:a
+= foo
+> foo %X: =_%
++ C:foo E:%X: =_%
+= foo
+> foo %X%Y%
++ C:foo E:%X% A:Y%
+= foo
+> foo %PATH:;= %
++ C:foo E:%PATH:;= %
+= foo
+> foo␤bar
++ C:foo C:bar
+= foo | bar
+> (foo␤bar)
++ P:( C:foo C:bar P:)
+= foo | bar
+> (␤foo␤)
++ P:( C:foo P:)
+= foo
+> (␤foo␤bar␤)
++ P:( C:foo C:bar P:)
+= foo | bar
+> (␤foo␤) & bar
++ P:( C:foo P:) P:& C:bar
+= foo | bar
+> (␤foo␤
+- P:( C:foo
+= foo
+> (foo␤)
++ P:( C:foo P:)
+= foo
+> (foo)␤bar
++ P:( C:foo P:) C:bar
+= foo | bar
+> if 1==1 (␤foo␤)
++ K:if A:1 P:== A:1 P:( C:foo P:)
+= foo
+> if 1==1 (␤foo␤) else (␤bar␤)
++ K:if A:1 P:== A:1 P:( C:foo P:) K:else P:( C:bar P:)
+= foo | ?bar
+> if 1==2 (␤foo␤) else (␤bar␤)
++ K:if A:1 P:== A:2 P:( C:foo P:) K:else P:( C:bar P:)
+= ?foo | bar
+> if 1==1 (␤foo␤)␤else (␤bar␤)
++ K:if A:1 P:== A:1 P:( C:foo P:) C:else A:( C:bar P:)
+= foo | else | bar
+> if 1==1 (␤foo␤) else␤bar
++ K:if A:1 P:== A:1 P:( C:foo P:) K:else C:bar
+= ?foo | bar
+> for %i in (a b) do (␤foo %i␤bar %i␤)
++ K:for E:%i K:in P:( A:a A:b P:) K:do P:( C:foo E:%i C:bar E:%i P:)
+= foo | bar
+> for %i in (a␤b) do foo %i
++ K:for E:%i K:in P:( A:a A:b P:) K:do C:foo E:%i
+= foo
+> for %i in (a b)␤do foo
++ K:for E:%i K:in P:( A:a A:b P:) C:do A:foo
+= do
+> for %i in (a b) do␤foo
++ K:for E:%i K:in P:( A:a A:b P:) K:do C:foo
+= foo
+> for %i in (␤a␤b␤) do (␤foo %i␤)
++ K:for E:%i K:in P:( A:a A:b P:) K:do P:( C:foo E:%i P:)
+= foo
+> for %i␤in (a) do foo
++ K:for E:%i C:in A:(a) A:do A:foo
+= in
+> foo a^␤b
++ C:foo A:a^␤b
+= foo
+> foo a ^␤b
++ C:foo A:a A:^␤b
+= foo
+> foo a^␤ b
++ C:foo A:a^␤ b
+= foo
+> foo ^␤& bar
++ C:foo A:^␤& A:bar
+= foo
+> foo a^␤
+- C:foo A:a^␤
+= foo
+> foo ^␤^␤b
++ C:foo A:^␤^ C:b
+= foo | b
+> foo &^␤bar
++ C:foo P:& C:^␤bar
+= foo | ^␤bar=>bar
+> foo & ^␤bar
++ C:foo P:& C:^␤bar
+= foo | ^␤bar=>bar
+> fo^␤o a
++ C:fo^␤o A:a
+= fo^␤o=>foo
+> foo "a^␤b
++ C:foo S:"a^ C:b
+= foo | b
+> foo "a␤bar
++ C:foo S:"a C:bar
+= foo | bar
+> (foo "a␤bar)
++ P:( C:foo S:"a C:bar P:)
+= foo | bar
+> (␤␤foo␤␤)
++ P:( C:foo P:)
+= foo
+> ␤foo␤
++ C:foo
+= foo
+> foo &&␤bar
++ C:foo P:&& C:bar
+= ?foo | bar
+> foo |␤bar
++ C:foo P:| C:bar
+= ?foo | bar
+> foo ||␤bar
++ C:foo P:|| C:bar
+= ?foo | bar
+> foo &␤bar
++ C:foo P:& C:bar
+= foo | bar
+> (foo &&␤bar)
++ P:( C:foo P:&& C:bar)
+= ?foo | bar)
+> (foo |␤bar)
++ P:( C:foo P:| C:bar)
+= ?foo | bar)
+> (foo &␤bar)
++ P:( C:foo P:& C:bar)
+= ?foo | bar)
+> (␤foo &␤bar␤)
++ P:( C:foo P:& C:bar P:)
+= ?foo | bar
+> (foo␤&& bar)
++ P:( C:foo P:&& C:bar P:)
+= ?foo | ?bar
+> (foo␤& bar)
++ P:( C:foo P:& C:bar P:)
+= ?foo | ?bar
+> (foo␤| bar)
++ P:( C:foo P:| C:bar P:)
+= ?foo | ?bar
+> (␤if 1==1 (␤foo␤) else (␤bar␤)␤)
++ P:( K:if A:1 P:== A:1 P:( C:foo P:) K:else P:( C:bar P:) P:)
+= foo | ?bar
+> (␤if 1==1 (foo)␤else bar␤)
++ P:( K:if A:1 P:== A:1 P:( C:foo P:) C:else A:bar P:)
+= foo | else
+> (␤rem a␤foo␤)
++ P:( #:rem a C:foo P:)
+= foo
+> (␤:: a␤foo␤)
++ P:( #::: a C:foo P:)
+= foo
+> (␤foo␤:: a␤)
++ P:( C:foo #::: a P:)
+= ?foo
+> (␤:a␤:b␤foo␤)
++ P:( #::a #::b C:foo P:)
+= foo
+> (␤rem a )␤foo␤)
++ P:( #:rem a ) C:foo P:)
+= foo
+> (␤foo a^␤b␤)
++ P:( C:foo A:a^␤b P:)
+= foo
+> rem a^␤foo
++ #:rem a^␤foo
+=
+> rem ^␤foo
++ #:rem ^␤foo
+=
+> :: a^␤foo
++ #::: a^␤foo
+=
+> if 1==1^␤ foo
++ K:if A:1 P:== A:1^␤ foo
+=
+> if 1==1␤foo
++ K:if A:1 P:== A:1 C:foo
+= foo
+> if 1==1 (foo␤) else bar
++ K:if A:1 P:== A:1 P:( C:foo P:) K:else C:bar
+= foo | ?bar
+> if 1==1 (foo) else (␤bar)
++ K:if A:1 P:== A:1 P:( C:foo P:) K:else P:( C:bar P:)
+= foo | ?bar
+> if exist a.txt (␤type a.txt␤) else (␤echo none␤)
++ K:if K:exist A:a.txt P:( C:type A:a.txt P:) K:else P:( C:echo A:none P:)
+= type | ?echo
+> @echo off␤foo
++ P:@ C:echo A:off C:foo
+= echo | foo
+> set A=1␤foo %A%
++ C:set A:A=1 C:foo E:%A%
+= set | foo
+> (set A=1␤foo %A%)
++ P:( C:set A:A=1 C:foo E:%A% P:)
+= set | foo
+> foo a␤␤␤bar b
++ C:foo A:a C:bar A:b
+= foo | bar
+> (foo) ^␤& bar
++ P:( C:foo P:) P:& C:bar
+= foo | bar
+> (foo␤bar
+- P:( C:foo C:bar
+= foo | bar
+> (foo␤(bar␤)
+- P:( C:foo P:( C:bar P:)
+= foo | bar
+> ((␤foo␤)␤)
++ P:( P:( C:foo P:) P:)
+= foo
+> (foo)␤)
++ P:( C:foo P:) P:)
+= foo
+> (␤@foo␤)
++ P:( P:@ C:foo P:)
+= foo
+> (foo ^␤)
+- P:( C:foo A:^␤)
+= foo
+> (foo ^␤)␤)
++ P:( C:foo A:^␤) P:)
+= foo
+> (echo a␤echo b) | foo
++ P:( C:echo A:a C:echo A:b P:) P:| C:foo
+= echo | echo | foo
+> (␤foo␤) | bar
++ P:( C:foo P:) P:| C:bar
+= foo | bar
+> (␤foo␤) > out.txt
++ P:( C:foo P:) R:> A:out.txt
+= foo
+> ( )␤foo
++ P:( P:) C:foo
+= foo
+> (␤)
++ P:( P:)
+=
+> (␤␤)
++ P:( P:)
+=
+> if 1==1 (␤)
++ K:if A:1 P:== A:1 P:( P:)
+=
+> for %i in (a) do (␤)
++ K:for E:%i K:in P:( A:a P:) K:do P:( P:)
+=
+> if 1==1 (foo) else (␤)
++ K:if A:1 P:== A:1 P:( C:foo P:) K:else P:( P:)
+= ?foo
+> foo␤& bar
++ C:foo P:& C:bar
+= foo | ?bar
+> foo␤)
++ C:foo P:)
+= foo
+> (foo &)
+! P:( C:foo P:& P:)
+= foo
+> (foo & )
+! P:( C:foo P:& P:)
+= foo
+> (foo && )
+! P:( C:foo P:&& P:)
+= foo
+> rem&&foo
++ #:rem&&foo
+=
+> (rem) & foo
+- P:( #:rem) & foo
+=
+> if 1==2 (foo)else (bar)
++ K:if A:1 P:== A:2 P:( C:foo P:) K:else P:( C:bar P:)
+= ?foo | bar
+> if 1==1(foo)
++ K:if A:1 P:== A:1(foo)
+=
+> foo ^"a&bar
++ C:foo A:^"a P:& C:bar
+= foo | bar
+> for /f "usebackq delims=" %i in (`foo "a b"`) do bar
++ K:for O:/f S:"usebackq delims=" E:%i K:in P:( P:` C:foo S:"a b" P:` P:) K:do C:bar
+= foo | ?bar
+> for /f %i in ('foo "a & b"') do baz %i
++ K:for O:/f E:%i K:in P:( P:' C:foo S:"a & b" P:' P:) K:do C:baz E:%i
+= foo | ?baz
+> for /f %i in ('for /f %j in ^('foo a'^) do bar') do baz %i
++ K:for O:/f E:%i K:in P:( P:' K:for O:/f E:%j K:in P:( P:' C:foo A:a P:' P:) K:do C:bar P:' P:) K:do C:baz E:%i
+= foo | ?bar | ?baz
+> for /f %i in ('foo ^& for /f %j in ^(a.txt^) do bar %j') do baz %i
++ K:for O:/f E:%i K:in P:( P:' C:foo P:& K:for O:/f E:%j K:in P:( A:a.txt^ P:) K:do C:bar E:%j P:' P:) K:do C:baz E:%i
+= foo | bar | baz
+> for /f %i in ('foo (a^)') do baz %i
++ K:for O:/f E:%i K:in P:( P:' C:foo A:(a^) P:' P:) K:do C:baz E:%i
+= foo | ?baz
+> for /f %i in ('foo') do (bar & baz)
++ K:for O:/f E:%i K:in P:( P:' C:foo P:' P:) K:do P:( C:bar P:& C:baz P:)
+= foo | ?bar | ?baz
+> for %i in (a) do @(foo & bar)
++ K:for E:%i K:in P:( A:a P:) K:do P:@ P:( C:foo P:& C:bar P:)
+= foo | bar
+> for %i in (a) do (foo) & bar
++ K:for E:%i K:in P:( A:a P:) K:do P:( C:foo P:) P:& C:bar
+= foo | bar
+> if "a" == "b" (foo) else bar
++ K:if S:"a" P:== S:"b" P:( C:foo P:) K:else C:bar
+= ?foo | bar
+> foo>nul 2>&1
++ C:foo R:> A:nul R:2>&1
+= foo
+> 2>&1 foo
++ R:2>&1 C:foo
+= foo
+> foo 2>&1 a
++ C:foo R:2>&1 A:a
+= foo
+> foo 2>&1>out.txt
++ C:foo R:2>&1 R:> A:out.txt
+= foo
+> foo >"out.txt"a
++ C:foo R:> S:"out.txt" A:a
+= foo
+> foo >out^ put.txt a
++ C:foo R:> A:out^ put.txt A:a
+= foo
+> call foo & bar
++ C:call C:foo P:& C:bar
+= call | foo | bar
+> call foo a^^b
++ C:call C:foo A:a^^b
+= call | foo
+> @if 1==1 foo
++ P:@ K:if A:1 P:== A:1 C:foo
+= foo
+> if not exist missing.txt (foo)
++ K:if K:not K:exist A:missing.txt P:( C:foo P:)
+= foo
+> foo ^^& bar
++ C:foo A:^^ P:& C:bar
+= foo | bar
+> "my tool"a
++ S:"my tool" C:a
+= "my tool"a=>my toola
+> foo ^(a)
++ C:foo A:^(a)
+= foo
+> (echo a^)b)
++ P:( C:echo A:a^)b P:)
+= echo
+> (echo a)b
+! P:( C:echo A:a P:) A:b
+= echo
+> (foo)2>nul & bar
++ P:( C:foo P:) R:2> A:nul P:& C:bar
+= foo | bar
+> (foo) >nul 2>&1
++ P:( C:foo P:) R:> A:nul R:2>&1
+= foo
+> if 1==2 (foo) else @bar
++ K:if A:1 P:== A:2 P:( C:foo P:) K:else P:@ C:bar
+= ?foo | bar
+> if exist a.txt (foo) else if exist b.txt (bar) else (baz)
++ K:if K:exist A:a.txt P:( C:foo P:) K:else K:if K:exist A:b.txt P:( C:bar P:) K:else P:( C:baz P:)
+= foo | ?bar | ?baz
+> if exist b.txt (foo) else if exist c.txt (bar) else (baz)
++ K:if K:exist A:b.txt P:( C:foo P:) K:else K:if K:exist A:c.txt P:( C:bar P:) K:else P:( C:baz P:)
+= ?foo | ?bar | baz
+> for %~i in (a) do foo
++ K:for A:%~i A:in A:(a) A:do A:foo
+=
+> for %i in (a) do foo %i%
++ K:for E:%i K:in P:( A:a P:) K:do C:foo E:%i A:%
+= foo
+> for %i in (a) do foo %%i
++ K:for E:%i K:in P:( A:a P:) K:do C:foo A:% E:%i
+= foo
+> for %i in (a) do foo %i%X%
++ K:for E:%i K:in P:( A:a P:) K:do C:foo E:%i E:%X%
+= foo
+> for %n in (a.txt) do foo %~nn
++ K:for E:%n K:in P:( A:a.txt P:) K:do C:foo E:%~nn
+= foo
+> for %i in (a) do foo %j
++ K:for E:%i K:in P:( A:a P:) K:do C:foo A:%j
+= foo
+> for %i in (a b
+- K:for E:%i K:in P:( A:a A:b
+=
+> for %i in (a b)do foo
++ K:for E:%i K:in P:( A:a A:b P:) K:do C:foo
+= foo
+> for %i in (a "b c" 'd') do foo %i
++ K:for E:%i K:in P:( A:a S:"b c" A:'d' P:) K:do C:foo E:%i
+= foo
+> for %i in (a>b) do foo
+! K:for E:%i K:in P:( A:a P:> A:b P:) K:do C:foo
+= foo
+> for %i in (a^)b) do foo %i
++ K:for E:%i K:in P:( A:a^)b P:) K:do C:foo E:%i
+= foo
+> for %i IN (a) DO (foo) else bar
+! K:for E:%i K:IN P:( A:a P:) K:DO P:( C:foo P:) A:else A:bar
+= foo
+> for /f tokens=1 %i in (a.txt) do foo %i
+! K:for O:/f A:tokens=1 E:%i K:in P:( A:a.txt P:) K:do C:foo E:%i
+= foo
+> for /r . %i in (*.txt) do foo
++ K:for O:/r A:. E:%i K:in P:( A:*.txt P:) K:do C:foo
+= foo
+> for /r %X% %i in (*.txt) do foo
+! K:for O:/r E:%X% E:%i K:in P:( A:*.txt P:) K:do C:foo
+= foo
+> for /d /r %i in (*) do foo
++ K:for O:/d O:/r E:%i K:in P:( A:* P:) K:do C:foo
+= foo
+> foo & rem
++ C:foo P:& #:rem
+= foo
+> foo | rem a
++ C:foo P:| #:rem a
+= foo
+> foo & (rem a
+- C:foo P:& P:( #:rem a
+= foo
+> foo & (bar) & baz
++ C:foo P:& P:( C:bar P:) P:& C:baz
+= foo | bar | baz
+> (foo) | (bar)
++ P:( C:foo P:) P:| P:( C:bar P:)
+= foo | bar
+> (foo & (bar) baz)
+! P:( C:foo P:& P:( C:bar P:) A:baz P:)
+= foo | bar
+> (foo) &&
+! P:( C:foo P:) P:&&
+= foo
+> (foo) |
+! P:( C:foo P:) P:|
+= foo
+> foo & (
+- C:foo P:& P:(
+= foo
+> foo | (
+- C:foo P:| P:(
+= foo
+> foo | (bar
+- C:foo P:| P:( C:bar
+= foo | bar
+> foo && (bar
+- C:foo P:&& P:( C:bar
+= foo | bar
+> (foo) else bar
+! P:( C:foo P:) A:else A:bar
+= foo
+> if 1==1 ((foo)) else bar
++ K:if A:1 P:== A:1 P:( P:( C:foo P:) P:) K:else C:bar
+= foo | ?bar
+> if 1==2 ((foo) & bar) else baz
++ K:if A:1 P:== A:2 P:( P:( C:foo P:) P:& C:bar P:) K:else C:baz
+= ?foo | ?bar | baz
+> if 1==1 (if 1==2 (foo) else bar) else baz
++ K:if A:1 P:== A:1 P:( K:if A:1 P:== A:2 P:( C:foo P:) K:else C:bar P:) K:else C:baz
+= ?foo | bar | ?baz
+> if 1==1 foo & if 1==2 bar
++ K:if A:1 P:== A:1 C:foo P:& K:if A:1 P:== A:2 C:bar
+= foo | ?bar
+> if "%X%" neq "" (foo) else (bar)
++ K:if S:" E:%X% S:" P:neq S:"" P:( C:foo P:) K:else P:( C:bar P:)
+= foo | ?bar
+> if a==b (foo) else ( bar )
++ K:if A:a P:== A:b P:( C:foo P:) K:else P:( C:bar P:)
+= ?foo | bar
+> if not defined A (set A=1) else foo
++ K:if K:not K:defined A:A P:( C:set A:A=1 P:) K:else C:foo
+= set | ?foo
+> if %X% equ val foo
++ K:if E:%X% P:equ A:val C:foo
+= foo
+> if a==a>out.txt foo
++ K:if A:a P:== A:a R:> A:out.txt C:foo
+= foo
+> if exist a.txt&foo
+! K:if K:exist A:a.txt P:& C:foo
+= foo
+> if exist "a.txt" foo
++ K:if K:exist S:"a.txt" C:foo
+= foo
+> if exist a.txt (foo
+- K:if K:exist A:a.txt P:( C:foo
+= foo
+> if errorlevel 1 (foo) else (bar)
++ K:if K:errorlevel A:1 P:( C:foo P:) K:else P:( C:bar P:)
+= ?foo | bar
+> if errorlevel foo
++ K:if K:errorlevel A:foo
+=
+> if NOT DEFINED A foo
++ K:if K:NOT K:DEFINED A:A C:foo
+= foo
+> if a==a do foo
++ K:if A:a P:== A:a C:do A:foo
+= do
+> if a==a in (a) do foo
++ K:if A:a P:== A:a C:in A:(a) A:do A:foo
+= in
+> in (a)
++ C:in A:(a)
+= in
+> ) else (
++ P:) #: else (
+=
+> (foo))
+! P:( C:foo P:) A:)
+= foo
+> (foo)) & bar
+! P:( C:foo P:) A:) P:& C:bar
+= foo | bar
+> foo & ) bar
++ C:foo P:& P:) #: bar
+= foo
+> @rem a & foo
++ P:@ #:rem a & foo
+=
+> @@
++ P:@ P:@
+=
+> @ & foo
+! P:@ P:& C:foo
+= foo
+> @(foo & bar)
++ P:@ P:( C:foo P:& C:bar P:)
+= foo | bar
+> ,;foo
++ C:foo
+= foo
+> foo=
++ C:foo A:=
+= foo
+> echo,
++ C:echo A:,
+= echo
+> echo a,b;c=d
++ C:echo A:a,b;c=d
+= echo
+> echo "a & b" & foo
++ C:echo S:"a & b" P:& C:foo
+= echo | foo
+> echo a^"b & foo
++ C:echo A:a^"b P:& C:foo
+= echo | foo
+> echo %X:"=% & foo
++ C:echo E:%X:"=% P:& C:foo
+= echo | foo
+> echo %UNDEF% & foo
++ C:echo E:%UNDEF% P:& C:foo
+= echo | foo
+> echo "%UNDEF" & foo
++ C:echo S:"%UNDEF" P:& C:foo
+= echo | foo
+> echo %X %X%
++ C:echo A:%X E:%X%
+= echo
+> echo %X:~-2%
++ C:echo E:%X:~-2%
+= echo
+> %X:~0,0%foo a
++ E:%X:~0,0% C:foo A:a
+= %X:~0,0%foo=>
+> "%CMDVAR%" a
++ S:" E:%CMDVAR% S:" A:a
+= "%CMDVAR%"=>
+> f%UNDEF:~0,1%oo
++ C:f E:%UNDEF:~0,1% C:oo
+= f%UNDEF:~0,1%oo=>
+> cd /d "%CD%" && foo
++ C:cd O:/d S:" E:%CD% S:" P:&& C:foo
+= cd | foo
+> cd..\.. & foo
++ C:cd A:..\.. P:& C:foo
+= cd | foo
+> cd.&foo
++ C:cd A:. P:& C:foo
+= cd | foo
+> cd%UNDEF%
++ C:cd E:%UNDEF%
+= cd%UNDEF%=>
+> dir&foo
++ C:dir P:& C:foo
+= dir | foo
+> dir=a.txt
++ C:dir A:=a.txt
+= dir
+> dir]a
++ C:dir A:]a
+= dir
+> dir(a
++ C:dir A:(a
+= dir
+> dir-a
++ C:dir-a
+= dir-a
+> dir'a
++ C:dir'a
+= dir'a
+> dir~a
++ C:dir~a
+= dir~a
+> dir@a
++ C:dir@a
+= dir@a
+> dir$a
++ C:dir$a
+= dir$a
+> dir`a
++ C:dir`a
+= dir`a
+> (set A=1)
++ P:( C:set A:A=1 P:)
+= set
+> set A=1&foo
++ C:set A:A=1 P:& C:foo
+= set | foo
+> set A="1 & 2" & foo
++ C:set A:A= S:"1 & 2" P:& C:foo
+= set | foo
+> set A=^& & foo
++ C:set A:A=^& P:& C:foo
+= set | foo
+> set /p "A=x"<a.txt
++ C:set O:/p S:"A=x" R:< A:a.txt
+= set
+> type a.txt | findstr a | foo
++ C:type A:a.txt P:| C:findstr A:a P:| C:foo
+= type | findstr | foo
+> type a.txt | (foo & bar)
++ C:type A:a.txt P:| P:( C:foo P:& C:bar P:)
+= type | foo | bar
+> type nul>new.txt && foo
++ C:type A:nul R:> A:new.txt P:&& C:foo
+= type | foo
+> copy nul b.txt
++ C:copy A:nul A:b.txt
+= copy
+> title foo & bar
++ C:title A:foo P:& C:bar
+= title | bar
+> mklink /d a sub
++ C:mklink O:/d A:a A:sub
+= mklink
+> goto
++ C:goto
+= goto
+> pushd "my dir" && (foo & popd)
++ C:pushd S:"my dir" P:&& P:( C:foo P:& C:popd P:)
+= pushd | foo | popd
+> exit 0
++ C:exit A:0
+= exit
+> exit /b
++ C:exit O:/b
+= exit
+> cmd /c exit 1 || foo
++ C:cmd O:/c A:exit A:1 P:|| C:foo
+= cmd | ?foo
+> cmd
++ C:cmd
+= cmd
+> start
++ C:start
+= start
+> start "a" /b foo a
++ C:start S:"a" O:/b A:foo A:a
+= start
+> .\foo&bar
++ C:.\foo P:& C:bar
+= .\foo | bar
+> .\"my tool"
++ C:.\ S:"my tool"
+= .\"my tool"=>.\my tool
+> \foo
++ C:\foo
+= \foo
+> "%CD%\foo" & bar
++ S:" E:%CD% S:\foo" P:& C:bar
+= "%CD%\foo"=> | bar
+> foo "" a
++ C:foo S:"" A:a
+= foo
+> foo "a""b" c
++ C:foo S:"a" S:"b" A:c
+= foo
+> foo a\"b & bar
++ C:foo A:a\ S:"b & bar
+= foo
+> foo a`b & bar
++ C:foo A:a`b P:& C:bar
+= foo | bar
+> foo a!b!
++ C:foo A:a!b!
+= foo
+> foo a>b.txt c>d.txt e
++ C:foo A:a R:> A:b.txt A:c R:> A:d.txt A:e
+= foo
+> foo 0<a.txt
++ C:foo R:0< A:a.txt
+= foo
+> foo a 2>b.txt c
++ C:foo A:a R:2> A:b.txt A:c
+= foo
+> foo <a.txt >b.txt | bar
++ C:foo R:< A:a.txt R:> A:b.txt P:| C:bar
+= foo | bar
+> foo <<a.txt
+! C:foo R:< R:< A:a.txt
+= foo
+> foo >>>a.txt
+! C:foo R:>> R:> A:a.txt
+= foo
+> foo >nul|bar
++ C:foo R:> A:nul P:| C:bar
+= foo | bar
+> foo^
+- C:foo^
+= foo^=>foo
+> a
++ C:a
+= a
+> foo -a --b=c /d:e /f
++ C:foo O:-a O:--b=c O:/d:e O:/f
+= foo
+> foo C:\x\y
++ C:foo A:C:\x\y
+= foo
+> foo \\srv\share
++ C:foo A:\\srv\share
+= foo
+> foo a@b.c
++ C:foo A:a@b.c
+= foo
+> foo $a$
++ C:foo A:$a$
+= foo
+> foo a;b;c
++ C:foo A:a;b;c
+= foo
+> foo a|bar|baz
++ C:foo A:a P:| C:bar P:| C:baz
+= foo | bar | baz
+> FOO & BAR
++ C:FOO P:& C:BAR
+= FOO | BAR
+> foo.exe&bar
++ C:foo.exe P:& C:bar
+= foo.exe | bar
+> git log --format=%h
++ C:git A:log O:--format=%h
+= git
+> git log --pretty=format:"%h - %an, %ar : %s"
++ C:git A:log O:--pretty=format: S:"%h - %an, %ar : %s"
+= git
+> git commit -m "100% sure"
++ C:git A:commit O:-m S:"100% sure"
+= git
+> git show HEAD^
+- C:git A:show A:HEAD^
+= git
+> git show "HEAD^"
++ C:git A:show S:"HEAD^"
+= git
+> git show HEAD~1
++ C:git A:show A:HEAD~1
+= git
+> npm run a -- --b
++ C:npm A:run A:a O:-- O:--b
+= npm
+> date & foo
++ C:date P:& C:foo
+= date | foo
+> verify on & foo
++ C:verify A:on P:& C:foo
+= verify | foo
+> color & foo
++ C:color P:& C:foo
+= color | foo
+> assoc & foo
++ C:assoc P:& C:foo
+= assoc | foo
+> md x & foo
++ C:md A:x P:& C:foo
+= md | foo
+> rd /s /q sub
++ C:rd O:/s O:/q A:sub
+= rd
+> ren "a.txt" "b c.txt"
++ C:ren S:"a.txt" S:"b c.txt"
+= ren
+> erase *.txt
++ C:erase A:*.txt
+= erase
+> foo ^␤ a
++ C:foo A:^␤ a
+= foo
+> foo "a" ^␤b
++ C:foo S:"a" A:^␤b
+= foo
+> foo a ^␤ | bar
++ C:foo A:a A:^␤ P:| C:bar
+= foo | bar
+> foo a | ^␤bar
++ C:foo A:a P:| C:^␤bar
+= foo | ^␤bar=>bar
+> foo ^␤^␤^␤a
++ C:foo A:^␤^ C:^␤a
+= foo | ^␤a=>a
+> if 1==1 ^␤foo
++ K:if A:1 P:== A:1 C:^␤foo
+= ^␤foo=>foo
+> if 1==1 (^␤foo)
++ K:if A:1 P:== A:1 P:( C:^␤foo P:)
+= ^␤foo=>foo
+> if 1==1 (foo) ^␤else bar
++ K:if A:1 P:== A:1 P:( C:foo P:) K:else C:bar
+= foo | ?bar
+> if 1==2 (foo) ^␤else bar
++ K:if A:1 P:== A:2 P:( C:foo P:) K:else C:bar
+= ?foo | bar
+> for %i in (a) do ^␤foo %i
++ K:for E:%i K:in P:( A:a P:) K:do C:^␤foo E:%i
+= ^␤foo=>foo
+> for %i in (a) ^␤do foo %i
++ K:for E:%i K:in P:( A:a P:) K:^␤do C:foo E:%i
+= foo
+> for %i ^␤in (a) do foo
++ K:for E:%i K:^␤in P:( A:a P:) K:do C:foo
+= foo
+> for %i in (a ^␤b) do foo %i
++ K:for E:%i K:in P:( A:a A:^␤b P:) K:do C:foo E:%i
+= foo
+> (foo␤bar) & baz
++ P:( C:foo C:bar P:) P:& C:baz
+= foo | bar | baz
+> (foo) & (␤bar␤)
++ P:( C:foo P:) P:& P:( C:bar P:)
+= foo | bar
+> (foo␤) & (␤bar␤) & baz
++ P:( C:foo P:) P:& P:( C:bar P:) P:& C:baz
+= foo | bar | baz
+> (foo &&␤
++ P:( C:foo P:&&
+= ?foo
+> (foo |␤
++ P:( C:foo P:|
+= ?foo
+> (foo) bar (␤baz␤)
++ P:( C:foo P:) A:bar A:( C:baz P:)
+= ?foo | baz
+> (foo) bar␤baz
++ P:( C:foo P:) A:bar C:baz
+= ?foo | baz
+> if 1==1 (␤foo␤) else if 1==2 (␤bar␤) else (␤baz␤)
++ K:if A:1 P:== A:1 P:( C:foo P:) K:else K:if A:1 P:== A:2 P:( C:bar P:) K:else P:( C:baz P:)
+= foo | ?bar | ?baz
+> if 1==2 (␤foo␤) else if 1==1 (␤bar␤) else (␤baz␤)
++ K:if A:1 P:== A:2 P:( C:foo P:) K:else K:if A:1 P:== A:1 P:( C:bar P:) K:else P:( C:baz P:)
+= ?foo | bar | ?baz
+> if 1==1 (␤␤foo␤␤bar␤)
++ K:if A:1 P:== A:1 P:( C:foo C:bar P:)
+= foo | bar
+> (␤rem a (␤foo␤)
++ P:( #:rem a ( C:foo P:)
+= foo
+> (␤foo & rem a␤bar␤)
++ P:( C:foo P:& #:rem a C:bar P:)
+= foo | bar
+> (␤echo a (b)␤foo␤)
++ P:( C:echo A:a A:(b P:) C:foo P:)
+= echo | foo
+> (␤echo a ^(b^)␤foo␤)
++ P:( C:echo A:a A:^(b^) C:foo P:)
+= echo | foo
+> (␤foo "a)"␤)
++ P:( C:foo S:"a)" P:)
+= foo
+> (␤foo "a␤)
++ P:( C:foo S:"a P:)
+= foo
+> (foo "a)␤)
++ P:( C:foo S:"a) P:)
+= foo
+> (␤if exist a.txt foo␤bar␤)
++ P:( K:if K:exist A:a.txt C:foo C:bar P:)
+= foo | bar
+> (␤for %i in (a) do foo %i␤bar␤)
++ P:( K:for E:%i K:in P:( A:a P:) K:do C:foo E:%i C:bar P:)
+= foo | bar
+> (␤foo > out.txt␤)
++ P:( C:foo R:> A:out.txt P:)
+= foo
+> (␤> out.txt foo␤)
++ P:( R:> A:out.txt C:foo P:)
+= foo
+> (␤set /a A=1␤if %A%==1 foo␤)
++ P:( C:set O:/a A:A=1 K:if E:%A% P:== A:1 C:foo P:)
+= set | ?foo
+> (␤@foo␤@bar␤)
++ P:( P:@ C:foo P:@ C:bar P:)
+= foo | bar
+> (␤foo | bar␤baz␤)
++ P:( C:foo P:| C:bar C:baz P:)
+= foo | bar | baz
+> (␤(foo)␤(bar)␤)
++ P:( P:( C:foo P:) P:( C:bar P:) P:)
+= foo | bar
+> (␤(foo␤bar)␤)
++ P:( P:( C:foo C:bar P:) P:)
+= foo | bar
+> (␤foo)␤)
++ P:( C:foo P:) P:)
+= foo
+> foo (␤bar␤)
++ C:foo A:( C:bar P:)
+= foo | bar
+> foo "a␤b"
++ C:foo S:"a C:b S:"
+= foo | b"=>b
+> foo 'a␤b'
++ C:foo A:'a C:b'
+= foo | b'
+> echo a␤echo b␤foo
++ C:echo A:a C:echo A:b C:foo
+= echo | echo | foo
+> cd sub␤foo␤cd ..
++ C:cd A:sub C:foo C:cd A:..
+= cd | foo | cd
+> ␤␤foo
++ C:foo
+= foo
+> foo␤
++ C:foo
+= foo
+> foo␤␤
++ C:foo
+= foo
+> rem a (␤foo
++ #:rem a ( C:foo
+= foo
+> rem ^␤a␤foo
++ #:rem ^␤a C:foo
+= foo
+> :: (␤foo
++ #::: ( C:foo
+= foo
+> :a␤foo␤:b␤bar
++ #::a C:foo #::b C:bar
+= foo | bar
+> rem a ^␤foo
++ #:rem a ^ C:foo
+= foo
+> rem ^a^␤foo
++ #:rem ^a^␤foo
+=
+> rem␤foo
++ #:rem C:foo
+= foo
+> rem a^
+- #:rem a^
+=
+> rem ^a
++ #:rem ^a
+=
+> rem a^b^
+- #:rem a^b^
+=
+> rem a b^
++ #:rem a b^
+=
+> ::^
+- #:::^
+=
+> ::a b^
+- #:::a b^
+=
+> :a^
+- #::a^
+=
+> if exist a.txt ^␤  foo a ^␤  b
++ K:if K:exist A:a.txt C:^␤ A:foo A:a A:^␤ A:b
+= ^␤ =>
+> (foo ^
+- P:( C:foo A:^
+= foo
+> (foo a^
+- P:( C:foo A:a^
+= foo
+> "foo" ^
+- S:"foo" A:^
+= "foo"=>foo
+> "foo ^
++ S:"foo ^
+= "foo ^=>foo ^
+> foo "a" ^
+- C:foo S:"a" A:^
+= foo
+> foo & bar ^
+- C:foo P:& C:bar A:^
+= foo | bar
+> foo > ^
+- C:foo R:> A:^
+= foo
+> foo > out.txt ^
+- C:foo R:> A:out.txt A:^
+= foo
+> for %i in (a^
+- K:for E:%i K:in P:( A:a^
+=
+> for %i in (a) do foo ^
+- K:for E:%i K:in P:( A:a P:) K:do C:foo A:^
+= foo
+> for %i in (a) ^
+- K:for E:%i K:in P:( A:a P:)
+=
+> if 1==1 ^
+- K:if A:1 P:== A:1
+=
+> (foo) ^
+- P:( C:foo P:)
+= foo
+> (foo) bar ^
+! P:( C:foo P:) A:bar A:^
+= foo
+> foo && ^
+- C:foo P:&&
+= foo
+> ^^
++ C:^^
+= ^^=>^
+> ^^^
+- C:^^^
+= ^^^=>^
+> foo^^
++ C:foo^^
+= foo^^=>foo^
+> &&
++ P:&&
+=
+> >
++ R:>
+=

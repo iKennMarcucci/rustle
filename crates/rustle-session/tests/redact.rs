@@ -81,6 +81,212 @@ fn values_of_secret_looking_keys_are_hidden() {
 }
 
 #[test]
+fn secrets_given_as_the_next_word_are_hidden() {
+    let cases = [
+        (
+            "mysql --password hunter2 -u root",
+            "mysql --password ******* -u root",
+        ),
+        (
+            "tool --password 'p a s s' next",
+            "tool --password '*******' next",
+        ),
+        (
+            "gh auth login --with-token abc",
+            "gh auth login --with-token ***",
+        ),
+        ("curl --api-key k1 x", "curl --api-key ** x"),
+        ("az login --client-secret s1", "az login --client-secret **"),
+        ("  --password hunter2 \\", "  --password ******* \\"),
+        (
+            "Connect-It -Password hunter2",
+            "Connect-It -Password *******",
+        ),
+        (
+            "Connect-It -Token \"ab cd\" -Force",
+            "Connect-It -Token \"*****\" -Force",
+        ),
+        (
+            "Connect-It -AccessToken abc; ls",
+            "Connect-It -AccessToken ***; ls",
+        ),
+        ("Connect-It -Password:abc", "Connect-It -Password:***"),
+        ("$env:TOKEN = 'abc'", "$env:TOKEN = '***'"),
+        ("set DB_PASSWORD=abc & run", "set DB_PASSWORD=*** & run"),
+        ("set \"API_TOKEN=abc\"", "set \"API_TOKEN=***\""),
+        ("  -x --password abc  \\", "  -x --password ***  \\"),
+        (
+            "-Password (ConvertTo-SecureString 'abc' -AsPlainText -Force)",
+            "-Password (ConvertTo-SecureString '***' -AsPlainText -Force)",
+        ),
+        (
+            "ConvertTo-SecureString -String \"abc\" -AsPlainText",
+            "ConvertTo-SecureString -String \"***\" -AsPlainText",
+        ),
+        (
+            "cmd /c \"mysql --password abc\"",
+            "cmd /c \"mysql --password ***\"",
+        ),
+        ("--password ñandú end", "--password ***** end"),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(hidden(input), expected, "{input}");
+    }
+}
+
+#[test]
+fn the_text_of_a_secure_string_is_hidden_in_any_order() {
+    let cases = [
+        (
+            "ConvertTo-SecureString -AsPlainText -Force -String hunter2",
+            "ConvertTo-SecureString -AsPlainText -Force -String *******",
+        ),
+        (
+            "ConvertTo-SecureString -AsPlainText hunter2 -Force",
+            "ConvertTo-SecureString -AsPlainText ******* -Force",
+        ),
+        (
+            "ConvertTo-SecureString -AsPlainText -Force 'hunter 2'",
+            "ConvertTo-SecureString -AsPlainText -Force '********'",
+        ),
+        (
+            "ConvertTo-SecureString -Key $k -String hunter2",
+            "ConvertTo-SecureString -Key $k -String *******",
+        ),
+        (
+            "ConvertTo-SecureString -Key (1..16 | % { $_ }) hunter2",
+            "ConvertTo-SecureString -Key (1..16 | % { $_ }) *******",
+        ),
+        (
+            "ConvertTo-SecureString -k 1, 2, 3 hunter2",
+            "ConvertTo-SecureString -k 1, 2, 3 *******",
+        ),
+        (
+            "ConvertTo-SecureString -SecureKey:$k hunter2",
+            "ConvertTo-SecureString -SecureKey:$k *******",
+        ),
+        (
+            "ConvertTo-SecureString -String:hunter2 -AsPlainText",
+            "ConvertTo-SecureString -String:******* -AsPlainText",
+        ),
+        (
+            "$p = convertto-securestring -a -f -str: \"hunter2\"; ls",
+            "$p = convertto-securestring -a -f -str: \"*******\"; ls",
+        ),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(hidden(input), expected, "{input}");
+    }
+    for line in [
+        "$x | ConvertTo-SecureString -AsPlainText -Force; Get-Content a.txt",
+        "($x | ConvertTo-SecureString -AsPlainText -Force) | Out-File key.txt",
+        "ConvertTo-SecureString -AsPlainText -Force $plain",
+        "ConvertTo-SecureString -AsPlainText -Force -String (Read-Host)",
+        "ConvertTo-SecureString -Key",
+    ] {
+        assert_eq!(hidden(line), line);
+    }
+}
+
+#[test]
+fn a_value_is_hidden_to_the_end_of_its_word() {
+    let cases = [
+        ("mysql --password '$ecret' x", "mysql --password '******' x"),
+        ("mysql --password \\$ecret x", "mysql --password ******* x"),
+        (
+            "Connect -Password 'it''s me' x",
+            "Connect -Password '********' x",
+        ),
+        (
+            "mysql --password 'it'\\''s me' x",
+            "mysql --password '**********' x",
+        ),
+        (
+            "mysql --password \"a\\\"b c\" x",
+            "mysql --password \"******\" x",
+        ),
+        (
+            "Connect -Token \"a`\"b c\" x",
+            "Connect -Token \"******\" x",
+        ),
+        (
+            "mysql --password hunter,2 shop",
+            "mysql --password ******** shop",
+        ),
+        (
+            "mysql --password hunter)2 shop",
+            "mysql --password ******** shop",
+        ),
+        (
+            "mysql --password ab'c d'e shop",
+            "mysql --password ******** shop",
+        ),
+        ("(mysql --password abc)", "(mysql --password ***)"),
+        ("mysql --password abc&&ls", "mysql --password ***&&ls"),
+        (
+            "bash -c 'mysql --password \"a b\"'",
+            "bash -c 'mysql --password \"***\"'",
+        ),
+        (
+            "bash -c \"mysql --password \\\"a b\\\"\"",
+            "bash -c \"mysql --password \\\"***\\\"\"",
+        ),
+        ("  --password hunter2  shop", "  --password *******  shop"),
+        ("  --password 'it''s", "  --password '*****"),
+        (
+            "echo \"don't\"; mysql --password 'a b' x",
+            "echo \"don't\"; mysql --password '***' x",
+        ),
+        (
+            "mysql --password=hunter,2 shop",
+            "mysql --password=******** shop",
+        ),
+        (
+            "Connect -Password:ab)c; $(run --token=abc)",
+            "Connect -Password:****; $(run --token=***)",
+        ),
+        ("[\"--password=abc\", \"x\"]", "[\"--password=***\", \"x\"]"),
+        ("DB_PASSWORD='$ecret' run", "DB_PASSWORD='******' run"),
+        (
+            "{\"password\": \"a\\\"b\", \"n\": 1}",
+            "{\"password\": \"****\", \"n\": 1}",
+        ),
+        ("PASSWORD='it''s' run", "PASSWORD='*****' run"),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(hidden(input), expected, "{input}");
+    }
+}
+
+#[test]
+fn options_without_a_secret_beside_them_stay_readable() {
+    for line in [
+        "docker login --password-stdin registry.io",
+        "psql --no-password shop",
+        "gh auth status --show-token --hostname x",
+        "tool --password $PASS",
+        "tool --password \"$PASS\"",
+        "tool --password %PASS%",
+        "tool -Password (Read-Host -AsSecureString)",
+        "tool --password < secret.txt",
+        "tool --password",
+        "llm --max-tokens 100",
+        "docker build --secret id=aws,src=x .",
+        "  -p, --password string        Password",
+        "      --token string   Bearer token for the API",
+        "      --password <password>",
+        "  --password PASSWORD  Password of the database",
+        "  --client-secret API_SECRET   Secret of the application",
+        "tool --password ^",
+        "tool --password `",
+        "one-password unlock",
+        "Get-Content -Path token.txt",
+    ] {
+        assert_eq!(hidden(line), line);
+    }
+}
+
+#[test]
 fn private_key_bodies_and_user_literals_are_hidden() {
     let key =
         "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\nBBBB\n-----END OPENSSH PRIVATE KEY-----\nok";

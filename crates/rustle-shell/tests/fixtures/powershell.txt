@@ -1,0 +1,2645 @@
+> git status
++ C:git A:status
+= git
+> git commit -m "fix $x" --amend
++ C:git A:commit O:-m S:"fix E:$x S:" O:--amend
+= git
+> git log --pretty=format:'%h %s' -n 5
++ C:git A:log O:--pretty=format:'%h %s' O:-n A:5
+= git
+> git checkout -- src/main.rs
++ C:git A:checkout P:-- A:src/main.rs
+= git
+> Get-ChildItem -Path C:\Users -Recurse -Filter *.rs
++ C:Get-ChildItem O:-Path A:C:\Users O:-Recurse O:-Filter A:*.rs
+= Get-ChildItem
+> get-childitem C:\Windows\System32 | select-object -First 5
++ C:get-childitem A:C:\Windows\System32 P:| C:select-object O:-First A:5
+= get-childitem | select-object
+> ls -la
++ C:ls O:-la
+= ls
+> cd C:\
++ C:cd A:C:\
+= cd
+> cd 'C:\Program Files'
++ C:cd S:'C:\Program Files'
+= cd
+> cd "C:\Program Files\Git"
++ C:cd S:"C:\Program Files\Git"
+= cd
+> .\build.ps1 -Release
++ C:.\build.ps1 O:-Release
+= .\build.ps1
+> .\run
++ C:.\run
+= .\run
+> ..\tools\x.exe --help
++ C:..\tools\x.exe O:--help
+= ..\tools\x.exe
+> C:\Windows\System32\ssh.exe prod
++ C:C:\Windows\System32\ssh.exe A:prod
+= C:\Windows\System32\ssh.exe
+> \\server\share\tool.exe a
++ C:\\server\share\tool.exe A:a
+= \\server\share\tool.exe
+> ./script.ps1; ls
++ C:./script.ps1 P:; C:ls
+= ./script.ps1 | ls
+> 7z a out.7z src
++ C:7z A:a A:out.7z A:src
+= 7z
+> & 'C:\Program Files\Git\bin\git.exe' status
++ P:& S:'C:\Program Files\Git\bin\git.exe' A:status
+= 'C:\Program Files\Git\bin\git.exe'=>C:\Program Files\Git\bin\git.exe
+> & "C:\Program Files\Git\bin\git.exe" status
++ P:& S:"C:\Program Files\Git\bin\git.exe" A:status
+= "C:\Program Files\Git\bin\git.exe"=>C:\Program Files\Git\bin\git.exe
+> & $exe --version
++ P:& E:$exe O:--version
+= $exe=>
+> & git status
++ P:& C:git A:status
+= git
+> & { git status; ls }
++ P:& P:{ C:git A:status P:; C:ls P:}
+= { git status; ls }=> | git | ls
+> &git status
++ P:& C:git A:status
+= git
+> . $PROFILE
++ P:. E:$PROFILE
+= $PROFILE=>
+> .\a.ps1 | .\b.ps1
++ C:.\a.ps1 P:| C:.\b.ps1
+= .\a.ps1 | .\b.ps1
+> 'C:\Program Files\Git\bin\git.exe' status
+! S:'C:\Program Files\Git\bin\git.exe' C:status
+= status
+> 'it''s here'
++ S:'it''s here'
+=
+> "say ""hi"" now"
++ S:"say ""hi"" now"
+=
+> "tick `"quoted`" end"
++ S:"tick `"quoted`" end"
+=
+> "a $x b ${y} c $($z.Length) d"
++ S:"a E:$x S: b E:${y} S: c E:$( E:$z P:. A:Length E:) S: d"
+=
+> "$env:USERPROFILE\Documents"
++ S:" E:$env:USERPROFILE S:\Documents"
+=
+> "$x.Name and $($x.Name)"
++ S:" E:$x S:.Name and E:$( E:$x P:. A:Name E:) S:"
+=
+> "cost: $5 and 50% $ alone"
++ S:"cost: E:$5 S: and 50% $ alone"
+=
+> "nested $(git log -n 1 "--format=%h") end"
++ S:"nested E:$( C:git A:log O:-n A:1 S:"--format=%h" E:) S: end"
+= git
+> "${env:ProgramFiles(x86)}\x"
++ S:" E:${env:ProgramFiles(x86)} S:\x"
+=
+> echo 'single' "double" plain
++ C:echo S:'single' S:"double" A:plain
+= echo
+> echo a"b"c
++ C:echo A:a"b"c
+= echo
+> echo pre'mid'post
++ C:echo A:pre'mid'post
+= echo
+> echo $x$y
++ C:echo E:$x E:$y
+= echo
+> echo $env:PATH\bin
++ C:echo E:$env:PATH A:\bin
+= echo
+> echo $x.Name
++ C:echo E:$x P:. A:Name
+= echo
+> echo $x.Method(1)
++ C:echo E:$x P:. A:Method P:( A:1 P:)
+= echo
+> echo $(date)x
++ C:echo E:$( C:date E:) A:x
+= echo | date
+> echo (1+2)
++ C:echo P:( A:1 P:+ A:2 P:)
+= echo
+> echo 5
++ C:echo A:5
+= echo
+> echo 1kb 0x1F 1.5
++ C:echo A:1kb A:0x1F A:1.5
+= echo
+> echo a,b,c
++ C:echo A:a P:, A:b P:, A:c
+= echo
+> echo a b;echo c
++ C:echo A:a A:b P:; C:echo A:c
+= echo | echo
+> echo a #b
++ C:echo A:a #:#b
+= echo
+> echo a{b}c
++ C:echo A:a P:{ C:b P:} A:c
+= echo | b
+> echo a@b.com
++ C:echo A:a@b.com
+= echo
+> echo %PATH%
++ C:echo A:%PATH%
+= echo
+> echo a=b
++ C:echo A:a=b
+= echo
+> echo --name=value
++ C:echo O:--name=value
+= echo
+> echo --path='C:\my files'
++ C:echo O:--path='C:\my files'
+= echo
+> echo --path="C:\$x files"
++ C:echo O:--path="C:\ E:$x O: files"
+= echo
+> echo -Name:value
++ C:echo O:-Name: A:value
+= echo
+> echo -Name: value
++ C:echo O:-Name: A:value
+= echo
+> echo -a:$x
++ C:echo O:-a: E:$x
+= echo
+> echo [a]
++ C:echo A:[a]
+= echo
+> echo *.txt a?b
++ C:echo A:*.txt A:a?b
+= echo
+> echo ^x
++ C:echo A:^x
+= echo
+> echo a` b
++ C:echo A:a` b
+= echo
+> echo "a`tb"
++ C:echo S:"a`tb"
+= echo
+> echo C:/x/y
++ C:echo A:C:/x/y
+= echo
+> echo https://x.test/a?b=c&d=e
++ C:echo A:https://x.test/a?b=c P:& C:d=e
+= echo | d=e
+* 7
+> echo "https://x.test/a?b=c&d=e"
++ C:echo S:"https://x.test/a?b=c&d=e"
+= echo
+> echo --% a | b & c %PATH%
++ C:echo O:--% A:a P:| C:b P:& C:c A:%PATH%
+= echo | b | c
+* 7
+> git --% log --format=%h
++ C:git O:--% A:log --format=%h
+= git
+> $x
++ E:$x
+=
+> $x = git rev-parse HEAD
++ E:$x P:= C:git A:rev-parse A:HEAD
+= git
+> $x = Get-Date -Format yyyy
++ E:$x P:= C:Get-Date O:-Format A:yyyy
+= Get-Date
+> $x += 2
++ E:$x P:+= A:2
+=
+> $x.Name
++ E:$x P:. A:Name
+=
+> $x.Items[0].Name
++ E:$x P:. A:Items P:[ A:0 P:] P:. A:Name
+=
+> $x[1..3]
++ E:$x P:[ A:1 P:.. A:3 P:]
+=
+> $x.Trim().Length
++ E:$x P:. A:Trim P:( P:) P:. A:Length
+=
+> $x | Out-File a.txt
++ E:$x P:| C:Out-File A:a.txt
+= Out-File
+> $x -and $y -or -not $z
++ E:$x P:-and E:$y P:-or P:-not E:$z
+=
+> $x -match '^a.*b$'
++ E:$x P:-match S:'^a.*b$'
+=
+> $x -replace 'a','b'
++ E:$x P:-replace S:'a' P:, S:'b'
+=
+> $x -join ','
++ E:$x P:-join S:','
+=
+> -split 'a b'
++ P:-split S:'a b'
+=
+> $x -is [string]
++ E:$x P:-is P:[ A:string P:]
+=
+> $x -f 1,2
++ E:$x P:-f A:1 P:, A:2
+=
+> "{0:N2}" -f 3.14159
++ S:"{0:N2}" P:-f A:3.14159
+=
+> $env:PATH
++ E:$env:PATH
+=
+> $env:PATH = "$env:PATH;C:\bin"
++ E:$env:PATH P:= S:" E:$env:PATH S:;C:\bin"
+=
+> $env:TOKEN='abc'; npm publish
++ E:$env:TOKEN P:= S:'abc' P:; C:npm A:publish
+= npm
+> $global:x = 1
++ E:$global:x P:= A:1
+=
+> $script:cache.Clear()
++ E:$script:cache P:. A:Clear P:( P:)
+=
+> $a, $b = 1, 2
++ E:$a P:, E:$b P:= A:1 P:, A:2
+=
+> $?
++ E:$?
+=
+> $_
++ E:$_
+=
+> !$x
++ P:! E:$x
+=
+> -not $x
++ P:-not E:$x
+=
+> 1
++ A:1
+=
+> 1 + 2
++ A:1 P:+ A:2
+=
+> 2 * 3 + 4
++ A:2 P:* A:3 P:+ A:4
+=
+> 1..10
++ A:1 P:.. A:10
+=
+> 1..10 | foreach { $_ * 2 }
++ A:1 P:.. A:10 P:| C:foreach P:{ E:$_ P:* A:2 P:}
+= foreach
+> 1..10 | % { $_ }
++ A:1 P:.. A:10 P:| C:% P:{ E:$_ P:}
+= %
+> 0xFF
++ A:0xFF
+=
+> +5
++ A:+5
+=
+> ,1
++ P:, A:1
+=
+> [int]
++ P:[ A:int P:]
+=
+> [int]'5' + 1
++ P:[ A:int P:] S:'5' P:+ A:1
+=
+> [Math]::PI
++ P:[ A:Math P:] P::: A:PI
+=
+> [Math]::Pow(2, 3)
++ P:[ A:Math P:] P::: A:Pow P:( A:2 P:, A:3 P:)
+=
+> [System.IO.File]::ReadAllText('a.txt')
++ P:[ A:System.IO.File P:] P::: A:ReadAllText P:( S:'a.txt' P:)
+=
+> [IO.Path]::Combine('a', 'b')
++ P:[ A:IO.Path P:] P::: A:Combine P:( S:'a' P:, S:'b' P:)
+=
+> [System.Collections.Generic.List[string]]::new()
++ P:[ A:System.Collections.Generic.List P:[ A:string P:] P:] P::: A:new P:( P:)
+=
+> [int[]]$list = 1,2
++ P:[ A:int P:[ P:] P:] E:$list P:= A:1 P:, A:2
+=
+> [datetime]::Now.AddDays(-1).ToString('yyyy')
++ P:[ A:datetime P:] P::: A:Now P:. A:AddDays P:( A:-1 P:) P:. A:ToString P:( S:'yyyy' P:)
+=
+> [pscustomobject]@{ a = 1 }
++ P:[ A:pscustomobject P:] P:@{ A:a P:= A:1 P:}
+=
+> [Environment]::GetEnvironmentVariable('PATH', 'User')
++ P:[ A:Environment P:] P::: A:GetEnvironmentVariable P:( S:'PATH' P:, S:'User' P:)
+=
+> @()
++ P:@( P:)
+=
+> @{ a = 1; b = 'two' }
++ P:@{ A:a P:= A:1 P:; A:b P:= S:'two' P:}
+=
+> @{ a = Get-Date; 'b c' = $x }
++ P:@{ A:a P:= C:Get-Date P:; S:'b c' P:= E:$x P:}
+= Get-Date
+> @{a=1}.a
++ P:@{ A:a P:= A:1 P:} P:. A:a
+=
+> @{ Name = 'x'; Expression = { $_.Length } }
++ P:@{ A:Name P:= S:'x' P:; A:Expression P:= P:{ E:$_ P:. A:Length P:} P:}
+=
+> Get-ChildItem | Sort-Object Length -Descending | Select-Object -First 3
++ C:Get-ChildItem P:| C:Sort-Object A:Length O:-Descending P:| C:Select-Object O:-First A:3
+= Get-ChildItem | Sort-Object | Select-Object
+> Get-Process | Where-Object { $_.CPU -gt 10 } | Format-Table Name, CPU
++ C:Get-Process P:| C:Where-Object P:{ E:$_ P:. A:CPU P:-gt A:10 P:} P:| C:Format-Table A:Name P:, A:CPU
+= Get-Process | Where-Object | Format-Table
+> gps | ? CPU -gt 10
++ C:gps P:| C:? A:CPU O:-gt A:10
+= gps | ?
+> gci -r | sls 'TODO' | group Path
++ C:gci O:-r P:| C:sls S:'TODO' P:| C:group A:Path
+= gci | sls | group
+> ls | % { git add $_ }
++ C:ls P:| C:% P:{ C:git A:add E:$_ P:}
+= ls | % | git
+> Get-ChildItem @params
++ C:Get-ChildItem E:@params
+= Get-ChildItem
+> Invoke-Command -ComputerName srv -ScriptBlock { hostname }
++ C:Invoke-Command O:-ComputerName A:srv O:-ScriptBlock P:{ C:hostname P:}
+= Invoke-Command | hostname
+> Start-Process notepad -ArgumentList 'a.txt' -Verb RunAs
++ C:Start-Process A:notepad O:-ArgumentList S:'a.txt' O:-Verb A:RunAs
+= Start-Process
+> ForEach-Object -Process { $_ } -InputObject 1
++ C:ForEach-Object O:-Process P:{ E:$_ P:} O:-InputObject A:1
+= ForEach-Object
+> Get-Content a.txt -Raw > b.txt
++ C:Get-Content A:a.txt O:-Raw R:> A:b.txt
+= Get-Content
+> git log >> log.txt
++ C:git A:log R:>> A:log.txt
+= git
+> git push 2>&1 | tee out.txt
++ C:git A:push R:2>&1 P:| C:tee A:out.txt
+= git | tee
+> git push 2>$null
++ C:git A:push R:2> E:$null
+= git
+> git push *> all.txt
++ C:git A:push R:*> A:all.txt
+= git
+> git push 2> err.txt > out.txt
++ C:git A:push R:2> A:err.txt R:> A:out.txt
+= git
+> cmd > "my file.txt"
++ C:cmd R:> S:"my file.txt"
+= cmd
+> if ($x) { ls }
++ K:if P:( E:$x P:) P:{ C:ls P:}
+= ls
+> if ($x -eq 1) { ls } else { pwd }
++ K:if P:( E:$x P:-eq A:1 P:) P:{ C:ls P:} K:else P:{ C:pwd P:}
+= ls | pwd
+> if ($a) { ls } elseif ($b) { pwd } else { git status }
++ K:if P:( E:$a P:) P:{ C:ls P:} K:elseif P:( E:$b P:) P:{ C:pwd P:} K:else P:{ C:git A:status P:}
+= ls | pwd | git
+> IF ($x) { ls } ELSE { pwd }
++ K:IF P:( E:$x P:) P:{ C:ls P:} K:ELSE P:{ C:pwd P:}
+= ls | pwd
+> if(Test-Path a){rm a}
++ K:if P:( C:Test-Path A:a P:) P:{ C:rm A:a P:}
+= Test-Path | rm
+> if (git diff --quiet) { 'clean' }
++ K:if P:( C:git A:diff O:--quiet P:) P:{ S:'clean' P:}
+= git
+> foreach ($f in Get-ChildItem) { $f.Name }
++ K:foreach P:( E:$f K:in C:Get-ChildItem P:) P:{ E:$f P:. A:Name P:}
+= Get-ChildItem
+> foreach ($i in 1..3) { echo $i }
++ K:foreach P:( E:$i K:in A:1 P:.. A:3 P:) P:{ C:echo E:$i P:}
+= echo
+> foreach($i in $list){$i}
++ K:foreach P:( E:$i K:in E:$list P:) P:{ E:$i P:}
+=
+> for ($i = 0; $i -lt 3; $i++) { echo $i }
++ K:for P:( E:$i P:= A:0 P:; E:$i P:-lt A:3 P:; E:$i P:++ P:) P:{ C:echo E:$i P:}
+= echo
+> for (;;) { break }
++ K:for P:( P:; P:; P:) P:{ K:break P:}
+=
+> while ($true) { sleep 1 }
++ K:while P:( E:$true P:) P:{ C:sleep A:1 P:}
+= sleep
+> while (!(Test-Path x)) { sleep 1 }
++ K:while P:( P:! P:( C:Test-Path A:x P:) P:) P:{ C:sleep A:1 P:}
+= Test-Path | sleep
+> do { sleep 1 } while ($x)
++ K:do P:{ C:sleep A:1 P:} K:while P:( E:$x P:)
+= sleep
+> do { ls } until ($done)
++ K:do P:{ C:ls P:} K:until P:( E:$done P:)
+= ls
+> switch ($x) { 1 { 'one' } default { 'other' } }
++ K:switch P:( E:$x P:) P:{ A:1 P:{ S:'one' P:} K:default P:{ S:'other' P:} P:}
+=
+* 7
+> switch -Regex ($x) { '^a' { ls } }
++ K:switch O:-Regex P:( E:$x P:) P:{ S:'^a' P:{ C:ls P:} P:}
+= ls
+> switch ($x) { a { ls } b { pwd } { $_ -gt 1 } { git status } }
++ K:switch P:( E:$x P:) P:{ A:a P:{ C:ls P:} A:b P:{ C:pwd P:} P:{ E:$_ P:-gt A:1 P:} P:{ C:git A:status P:} P:}
+= ls | pwd | git
+> try { git push } catch { echo failed }
++ K:try P:{ C:git A:push P:} K:catch P:{ C:echo A:failed P:}
+= git | echo
+> try { ls } catch [System.IO.IOException] { pwd } finally { cd .. }
++ K:try P:{ C:ls P:} K:catch P:[ A:System.IO.IOException P:] P:{ C:pwd P:} K:finally P:{ C:cd A:.. P:}
+= ls | pwd | cd
+> throw 'bad'
++ K:throw S:'bad'
+=
+> return
++ K:return
+=
+> exit
++ K:exit
+=
+> break
++ K:break
+=
+> trap { continue } ls
++ K:trap P:{ K:continue P:} C:ls
+= ls
+> function hello { echo hi }
++ K:function F:hello P:{ C:echo A:hi P:}
+= echo
+> function Get-Thing($a, $b = 2) { $a + $b }
++ K:function F:Get-Thing P:( E:$a P:, E:$b P:= A:2 P:) P:{ E:$a P:+ E:$b P:}
+=
+> function f { param($x, [int]$y = 3) $x * $y }
++ K:function F:f P:{ K:param P:( E:$x P:, P:[ A:int P:] E:$y P:= A:3 P:) E:$x P:* E:$y P:}
+=
+> function global:gs { git status @args }
++ K:function F:global:gs P:{ C:git A:status E:@args P:}
+= git
+> filter up { $_.ToUpper() }
++ K:filter F:up P:{ E:$_ P:. A:ToUpper P:( P:) P:}
+=
+> function f { [CmdletBinding()] param([Parameter(Mandatory)][string]$Name) process { $Name } }
++ K:function F:f P:{ P:[ A:CmdletBinding P:( P:) P:] K:param P:( P:[ A:Parameter P:( A:Mandatory P:) P:] P:[ A:string P:] E:$Name P:) K:process P:{ E:$Name P:} P:}
+=
+> class Point { [int]$X; [int]$Y; Point([int]$x) { $this.X = $x } }
++ K:class A:Point P:{ P:[ A:int P:] E:$X P:; P:[ A:int P:] E:$Y P:; A:Point P:( P:[ A:int P:] E:$x P:) P:{ E:$this P:. A:X P:= E:$x P:} P:}
+=
+> enum Color { Red; Green = 5 }
++ K:enum A:Color P:{ A:Red P:; A:Green P:= A:5 P:}
+=
+> using namespace System.IO
++ K:using K:namespace A:System.IO
+=
+> using module .\m.psm1
++ K:using K:module A:.\m.psm1
+=
+> { ls }
++ P:{ C:ls P:}
+= ls
+> { param($x) $x }
++ P:{ K:param P:( E:$x P:) E:$x P:}
+=
+> $sb = { param($n) Get-Item $n }
++ E:$sb P:= P:{ K:param P:( E:$n P:) C:Get-Item E:$n P:}
+= Get-Item
+> { begin { ls } process { pwd } end { cd } }
++ P:{ K:begin P:{ C:ls P:} K:process P:{ C:pwd P:} K:end P:{ C:cd P:} P:}
+= ls | pwd | cd
+> .{ ls }
++ P:. P:{ C:ls P:}
+= { ls }=> | ls
+> # only a comment
++ #:# only a comment
+=
+> ls # trailing
++ C:ls #:# trailing
+= ls
+> ls <# in #> -la
++ C:ls #:<# in #> O:-la
+= ls
+> ls -la <# end #>
++ C:ls O:-la #:<# end #>
+= ls
+> #Requires -Version 5
++ #:#Requires -Version 5
+=
+> elseif
++ C:elseif
+= elseif
+> until
++ C:until
+= until
+> end { ls }
++ K:end P:{ C:ls P:}
+= ls
+> process
+- K:process
+=
+> begin
+- K:begin
+=
+> data
+- K:data
+=
+> param($x) ls
++ K:param P:( E:$x P:) C:ls
+= ls
+> Get-Item (Join-Path $x 'a') -Force
++ C:Get-Item P:( C:Join-Path E:$x S:'a' P:) O:-Force
+= Get-Item | Join-Path
+> Write-Host "a" -ForegroundColor Red
++ C:Write-Host S:"a" O:-ForegroundColor A:Red
+= Write-Host
+> Write-Output ($x | Measure-Object).Count
++ C:Write-Output P:( E:$x P:| C:Measure-Object P:) P:. A:Count
+= Write-Output | Measure-Object
+> (Get-Item a).Length
++ P:( C:Get-Item A:a P:) P:. A:Length
+= Get-Item
+> (Get-Date).AddDays(1) | Out-Null
++ P:( C:Get-Date P:) P:. A:AddDays P:( A:1 P:) P:| C:Out-Null
+= Get-Date | Out-Null
+> ((1))
++ P:( P:( A:1 P:) P:)
+=
+> $x = if ($a) { 1 } else { 2 }
++ E:$x P:= K:if P:( E:$a P:) P:{ A:1 P:} K:else P:{ A:2 P:}
+=
+> $x = foreach ($i in 1..3) { $i }
++ E:$x P:= K:foreach P:( E:$i K:in A:1 P:.. A:3 P:) P:{ E:$i P:}
+=
+> $x = $(git log)
++ E:$x P:= E:$( C:git A:log E:)
+= git
+> $x = @(git branch)
++ E:$x P:= P:@( C:git A:branch P:)
+= git
+> $x = @{ a = git log }
++ E:$x P:= P:@{ A:a P:= C:git A:log P:}
+= git
+> $x.'odd name'
++ E:$x P:. S:'odd name'
+=
+> $x.$y
++ E:$x P:. E:$y
+=
+> [void](ls)
++ P:[ A:void P:] P:( C:ls P:)
+= ls
+> [ValidateNotNull()][string]$x = 'a'
++ P:[ A:ValidateNotNull P:( P:) P:] P:[ A:string P:] E:$x P:= S:'a'
+=
+> docker run -it --rm -v "${PWD}:/work" img
++ C:docker A:run O:-it O:--rm O:-v S:" E:${PWD} S::/work" A:img
+= docker
+> docker ps --format '{{ json . }}'
++ C:docker A:ps O:--format S:'{{ json . }}'
+= docker
+> kubectl get pods -o jsonpath='{.items[*].metadata.name}'
++ C:kubectl A:get A:pods O:-o A:jsonpath='{.items[*].metadata.name}'
+= kubectl
+> npm run build -- --watch
++ C:npm A:run A:build P:-- O:--watch
+= npm
+> cargo test -p rustle-shell -- --nocapture
++ C:cargo A:test O:-p A:rustle-shell P:-- O:--nocapture
+= cargo
+> curl.exe -s https://x.test | ConvertFrom-Json
++ C:curl.exe O:-s A:https://x.test P:| C:ConvertFrom-Json
+= curl.exe | ConvertFrom-Json
+> ssh user@host 'ls -la'
++ C:ssh A:user@host S:'ls -la'
+= ssh
+> ssh user@host "echo `$HOME"
++ C:ssh A:user@host S:"echo `$HOME"
+= ssh
+> pwd;ls;date
++ C:pwd P:; C:ls P:; C:date
+= pwd | ls | date
+> ;ls
++ P:; C:ls
+= ls
+> npm install; if ($?) { npm test }
++ C:npm A:install P:; K:if P:( E:$? P:) P:{ C:npm A:test P:}
+= npm | npm
+> git show stash@{0}
++ C:git A:show A:stash@ P:{ A:0 P:}
+= git
+> git show HEAD^
++ C:git A:show A:HEAD^
+= git
+> echo a..b
++ C:echo A:a..b
+= echo
+> echo .5
++ C:echo A:.5
+= echo
+> echo 1.2.3
++ C:echo A:1.2.3
+= echo
+> echo 'a' b
++ C:echo S:'a' A:b
+= echo
+> echo $
++ C:echo A:$
+= echo
+> echo a$
++ C:echo A:a$
+= echo
+> echo $()
++ C:echo E:$( E:)
+= echo
+> echo --
++ C:echo P:--
+= echo
+> echo -"a"
++ C:echo O:-"a"
+= echo
+> echo -a-b
++ C:echo O:-a-b
+= echo
+> echo -_x
++ C:echo O:-_x
+= echo
+> echo a,
+- C:echo A:a P:,
+= echo
+> echo a+b
++ C:echo A:a+b
+= echo
+> echo =
++ C:echo A:=
+= echo
+> echo a > b c
++ C:echo A:a R:> A:b A:c
+= echo
+> echo a2>b
++ C:echo A:a2>b
+= echo
+> echo 1 3> x
++ C:echo A:1 R:3> A:x
+= echo
+> echo é ñ 日本
++ C:echo A:é A:ñ A:日本
+= echo
+> echo “smart” ‘quotes’
++ C:echo S:“smart” S:‘quotes’
+= echo
+> Get-ChildItem –Path x
++ C:Get-ChildItem O:–Path A:x
+= Get-ChildItem
+> sort < in.txt
+! C:sort R:< A:in.txt
+= sort
+> foo -bar { baz } -qux
++ C:foo O:-bar P:{ C:baz P:} O:-qux
+= foo | baz
+> foo { bar { baz } }
++ C:foo P:{ C:bar P:{ C:baz P:} P:}
+= foo | bar | baz
+> foo (bar (baz))
++ C:foo P:( C:bar P:( C:baz P:) P:)
+= foo | bar | baz
+> foo (bar | baz) | qux
++ C:foo P:( C:bar P:| C:baz P:) P:| C:qux
+= foo | bar | baz | qux
+> foo $(bar) "$(baz)"
++ C:foo E:$( C:bar E:) S:" E:$( C:baz E:) S:"
+= foo | bar | baz
+> foo @{ a = bar }
++ C:foo P:@{ A:a P:= C:bar P:}
+= foo | bar
+> foo ${x}
++ C:foo E:${x}
+= foo
+> foo $x-y
++ C:foo E:$x A:-y
+= foo
+> foo $x\y
++ C:foo E:$x A:\y
+= foo
+> foo $x+1
++ C:foo E:$x A:+1
+= foo
+> foo $env:X
++ C:foo E:$env:X
+= foo
+> foo @args
++ C:foo E:@args
+= foo
+> foo.exe a
++ C:foo.exe A:a
+= foo.exe
+> foo-bar a
++ C:foo-bar A:a
+= foo-bar
+> foo+bar a
++ C:foo+bar A:a
+= foo+bar
+> foo=bar a
++ C:foo=bar A:a
+= foo=bar
+> foo%bar a
++ C:foo%bar A:a
+= foo%bar
+> foo@bar a
++ C:foo@bar A:a
+= foo@bar
+> foo'x' a
++ C:foo'x' A:a
+= foo'x'=>foox
+> %
++ C:%
+= %
+> % { $_ }
++ C:% P:{ E:$_ P:}
+= %
+> @
+! C:@
+= @
+> ^x
++ C:^x
+= ^x
+> *
++ C:*
+= *
+> /usr/bin/ls
++ C:/usr/bin/ls
+= /usr/bin/ls
+> \
++ C:\
+= \
+> ..
++ C:..
+= ..
+> .
+! P:.
+=
+> -
+- P:-
+=
+> --
+- P:--
+=
+> -x
++ C:-x
+= -x
+> =
++ C:=
+= =
+> +
+- P:+
+=
+> !
+- P:!
+=
+> ,
+- P:,
+=
+> :x
++ C::x
+= :x
+> :outer foreach ($i in 1..3) { continue outer }
++ A::outer K:foreach P:( E:$i K:in A:1 P:.. A:3 P:) P:{ K:continue A:outer P:}
+=
+> ]
++ C:]
+= ]
+> }
+! P:}
+=
+> ls }
+! C:ls P:}
+= ls
+> ( ls
+- P:( C:ls
+= ls
+> (
+- P:(
+=
+> {
+- P:{
+=
+> $(
+- E:$(
+=
+> @(
+- P:@(
+=
+> @{
+- P:@{
+=
+> @{ a =
+- P:@{ A:a P:=
+=
+> @{ a = 1
+- P:@{ A:a P:= A:1
+=
+> @{ a = 1;
+- P:@{ A:a P:= A:1 P:;
+=
+> @{ a }
+! P:@{ A:a P:}
+=
+> [int
+! P:[ A:int
+=
+> [int]::
+- P:[ A:int P:] P:::
+=
+> [int]$
+! P:[ A:int P:] C:$
+= $
+> [Math]::Pow(
+- P:[ A:Math P:] P::: A:Pow P:(
+=
+> [Math]::Pow(1,
+- P:[ A:Math P:] P::: A:Pow P:( A:1 P:,
+=
+> $x[
+- E:$x P:[
+=
+> $x[0
+- E:$x P:[ A:0
+=
+> $x.
+- E:$x P:.
+=
+> $x.Foo(
+- E:$x P:. A:Foo P:(
+=
+> $x =
+- E:$x P:=
+=
+> $x +
+- E:$x P:+
+=
+> $x -eq
+- E:$x P:-eq
+=
+> $x,
+- E:$x P:,
+=
+> $x -and
+- E:$x P:-and
+=
+> $x |
+- E:$x P:|
+=
+> ls |
+- C:ls P:|
+= ls
+> ls | # comment
+- C:ls P:| #:# comment
+= ls
+> ls ||
+- C:ls P:||
+= ls
+* 7
+> ls &&
+- C:ls P:&&
+= ls
+* 7
+> ls && pwd
++ C:ls P:&& C:pwd
+= ls | pwd
+* 7
+> ls && pwd || git status
++ C:ls P:&& C:pwd P:|| C:git A:status
+= ls | pwd | git
+* 7
+> ls | | sort
+! C:ls P:| P:| C:sort
+= ls | sort
+> && ls
+! P:&& C:ls
+= ls
+> 'open
+- S:'open
+=
+> "open
+- S:"open
+=
+> "open $x
+- S:"open E:$x
+=
+> "open $(
+- S:"open E:$(
+=
+> "open $(ls
+- S:"open E:$( C:ls
+= ls
+> "open $(ls)
+- S:"open E:$( C:ls E:)
+= ls
+> "open ${
+- S:"open E:${
+=
+> "open ${x
+- S:"open E:${x
+=
+> 'a' + 'b
+- S:'a' P:+ S:'b
+=
+> echo 'open
+- C:echo S:'open
+= echo
+> echo "open
+- C:echo S:"open
+= echo
+> echo a"b
+- C:echo A:a"b
+= echo
+> echo a'b
+- C:echo A:a'b
+= echo
+> echo ${
+- C:echo E:${
+= echo
+> echo $(
+- C:echo E:$(
+= echo
+> echo $(ls
+- C:echo E:$( C:ls
+= echo | ls
+> echo (
+- C:echo P:(
+= echo
+> echo (ls
+- C:echo P:( C:ls
+= echo | ls
+> echo {
+- C:echo P:{
+= echo
+> echo { ls
+- C:echo P:{ C:ls
+= echo | ls
+> echo @(
+- C:echo P:@(
+= echo
+> echo @{
+- C:echo P:@{
+= echo
+> echo `
+- C:echo
+= echo
+> echo a `
+- C:echo A:a
+= echo
+> ls `
+- C:ls
+= ls
+> `
+- 
+=
+> <# open
+- #:<# open
+=
+> ls <# open
+- C:ls #:<# open
+= ls
+> @'
+- S:@'
+=
+> @"
+- S:@"
+=
+> @'a
+! S:@'a
+=
+> echo @'
+- C:echo S:@'
+= echo
+> echo @"
+- C:echo S:@"
+= echo
+> if
+- K:if
+=
+> if (
+- K:if P:(
+=
+> if ($x
+- K:if P:( E:$x
+=
+> if ($x)
+- K:if P:( E:$x P:)
+=
+> if ($x) {
+- K:if P:( E:$x P:) P:{
+=
+> if ($x) { ls
+- K:if P:( E:$x P:) P:{ C:ls
+= ls
+> if ($x) { ls } else
+- K:if P:( E:$x P:) P:{ C:ls P:} K:else
+= ls
+> if ($x) { ls } else {
+- K:if P:( E:$x P:) P:{ C:ls P:} K:else P:{
+= ls
+> if ($x) { ls } elseif
+- K:if P:( E:$x P:) P:{ C:ls P:} K:elseif
+= ls
+> if ($x) { ls } elseif ($y)
+- K:if P:( E:$x P:) P:{ C:ls P:} K:elseif P:( E:$y P:)
+= ls
+> if $x
+! K:if E:$x
+=
+> if ($x) ls
+! K:if P:( E:$x P:) C:ls
+= ls
+> foreach
+- K:foreach
+=
+> foreach (
+- K:foreach P:(
+=
+> foreach ($x
+- K:foreach P:( E:$x
+=
+> foreach ($x in
+- K:foreach P:( E:$x K:in
+=
+> foreach ($x in $y
+- K:foreach P:( E:$x K:in E:$y
+=
+> foreach ($x in $y)
+- K:foreach P:( E:$x K:in E:$y P:)
+=
+> foreach ($x in $y) {
+- K:foreach P:( E:$x K:in E:$y P:) P:{
+=
+> foreach { ls }
+! K:foreach P:{ C:ls P:}
+= ls
+> foreach-object { ls }
++ C:foreach-object P:{ C:ls P:}
+= foreach-object | ls
+> ls | foreach { $_ }
++ C:ls P:| C:foreach P:{ E:$_ P:}
+= ls | foreach
+> for
+- K:for
+=
+> for (
+- K:for P:(
+=
+> for ($i = 0;
+- K:for P:( E:$i P:= A:0 P:;
+=
+> for ($i = 0; $i -lt 3
+- K:for P:( E:$i P:= A:0 P:; E:$i P:-lt A:3
+=
+> for ($i = 0; $i -lt 3; $i++
+- K:for P:( E:$i P:= A:0 P:; E:$i P:-lt A:3 P:; E:$i P:++
+=
+> for (;;)
+- K:for P:( P:; P:; P:)
+=
+> for (;;) {
+- K:for P:( P:; P:; P:) P:{
+=
+> while
+- K:while
+=
+> while (
+- K:while P:(
+=
+> while ($x)
+- K:while P:( E:$x P:)
+=
+> while ($x) {
+- K:while P:( E:$x P:) P:{
+=
+> do
+- K:do
+=
+> do {
+- K:do P:{
+=
+> do { ls }
+- K:do P:{ C:ls P:}
+= ls
+> do { ls } while
+- K:do P:{ C:ls P:} K:while
+= ls
+> do { ls } while (
+- K:do P:{ C:ls P:} K:while P:(
+= ls
+> do { ls } while ($x)
++ K:do P:{ C:ls P:} K:while P:( E:$x P:)
+= ls
+> switch
+- K:switch
+=
+> switch (
+- K:switch P:(
+=
+> switch ($x)
+- K:switch P:( E:$x P:)
+=
+> switch ($x) {
+- K:switch P:( E:$x P:) P:{
+=
+> switch ($x) { 1
+- K:switch P:( E:$x P:) P:{ A:1
+=
+> switch ($x) { 1 {
+- K:switch P:( E:$x P:) P:{ A:1 P:{
+=
+> switch ($x) { }
+! K:switch P:( E:$x P:) P:{ P:}
+=
+> try
+- K:try
+=
+> try {
+- K:try P:{
+=
+> try { ls }
+- K:try P:{ C:ls P:}
+= ls
+> try { ls } catch
+- K:try P:{ C:ls P:} K:catch
+= ls
+> try { ls } catch {
+- K:try P:{ C:ls P:} K:catch P:{
+= ls
+> try { ls } finally
+- K:try P:{ C:ls P:} K:finally
+= ls
+> trap
+- K:trap
+=
+> trap {
+- K:trap P:{
+=
+> function
+- K:function
+=
+> function f
+- K:function F:f
+=
+> function f(
+- K:function F:f P:(
+=
+> function f()
+- K:function F:f P:( P:)
+=
+> function f {
+- K:function F:f P:{
+=
+> function f() { ls
+- K:function F:f P:( P:) P:{ C:ls
+= ls
+> filter f
+- K:filter F:f
+=
+> class
+- K:class
+=
+> class A
+- K:class A:A
+=
+> class A {
+- K:class A:A P:{
+=
+> enum E
+- K:enum A:E
+=
+> enum E {
+- K:enum A:E P:{
+=
+> using
+- K:using
+=
+> using namespace
+- K:using K:namespace
+=
+> return (
+- K:return P:(
+=
+> exit (
+- K:exit P:(
+=
+> [int]$x =
+- P:[ A:int P:] E:$x P:=
+=
+> [Parameter()]
+- P:[ A:Parameter P:( P:) P:]
+=
+> [Parameter(
+- P:[ A:Parameter P:(
+=
+> ls -Path
++ C:ls O:-Path
+= ls
+> ls >
+! C:ls R:>
+= ls
+> ls 2>&1
++ C:ls R:2>&1
+= ls
+> &
+! P:&
+=
+> & (
+- P:& P:(
+= (=>
+> -not
+- P:-not
+=
+> ++
+- P:++
+=
+> 1 +
+- A:1 P:+
+=
+> 1 -
+- A:1 P:-
+=
+> 1,
+- A:1 P:,
+=
+> 1..
+- A:1 P:..
+=
+> 1 -eq
+- A:1 P:-eq
+=
+> 5 + 5 )
+! A:5 P:+ A:5 P:)
+=
+> 'a' 'b'
+! S:'a' S:'b'
+=
+> $x foo
+! E:$x C:foo
+= foo
+> (ls) foo
+! P:( C:ls P:) C:foo
+= ls | foo
+> "a" foo
+! S:"a" C:foo
+= foo
+> { ls } foo
+! P:{ C:ls P:} C:foo
+= ls | foo
+> ls { a } b
++ C:ls P:{ C:a P:} A:b
+= ls | a
+> git add . && git commit -m "x" && git push
++ C:git A:add A:. P:&& C:git A:commit O:-m S:"x" P:&& C:git A:push
+= git | git | git
+* 7
+> $x ? 1 : 2
++ E:$x P:? A:1 P:: A:2
+=
+* 7
+> $a ?? 'default'
++ E:$a P:?? S:'default'
+=
+* 7
+> $a ??= 'default'
++ E:$a P:??= S:'default'
+=
+* 7
+> $x?.Name
++ E:$x? P:. A:Name
+=
+> ${x}?.Name
++ E:${x} P:?. A:Name
+=
+* 7
+> 1 -lt 2 ? 'y' : 'n'
++ A:1 P:-lt A:2 P:? S:'y' P:: S:'n'
+=
+* 7
+> $x -ceq 'A'
++ E:$x P:-ceq S:'A'
+=
+> $x -notlike '*a'
++ E:$x P:-notlike S:'*a'
+=
+> $x -band 1
++ E:$x P:-band A:1
+=
+> $x -xor $y
++ E:$x P:-xor E:$y
+=
+> $x -= 1
++ E:$x P:-= A:1
+=
+> $x /= 2
++ E:$x P:/= A:2
+=
+> $x-1
++ E:$x P:- A:1
+=
+> $x -1
++ E:$x P:- A:1
+=
+> $x*$y
++ E:$x P:* E:$y
+=
+> $x.Count-1
++ E:$x P:. A:Count P:- A:1
+=
+> $x{0}
+! E:$x P:{ A:0 P:}
+=
+> $x::y
++ E:$x P::: A:y
+=
+> $x.y().z
++ E:$x P:. A:y P:( P:) P:. A:z
+=
+> $x.ForEach({ $_ })
++ E:$x P:. A:ForEach P:( P:{ E:$_ P:} P:)
+=
+> $x.ForEach{ $_ }
++ E:$x P:. A:ForEach P:{ E:$_ P:}
+=
+> $x.Where({ $_ -gt 1 }, 'First')
++ E:$x P:. A:Where P:( P:{ E:$_ P:-gt A:1 P:} P:, S:'First' P:)
+=
+> $x.a[0].b(1,2).c
++ E:$x P:. A:a P:[ A:0 P:] P:. A:b P:( A:1 P:, A:2 P:) P:. A:c
+=
+> $x . y
+! E:$x P:. C:y
+= y
+> $x [0]
+! E:$x C:[0]
+= [0]
+> "$($x[0]) $($x.y)"
++ S:" E:$( E:$x P:[ A:0 P:] E:) S: E:$( E:$x P:. A:y E:) S:"
+=
+> "$env:X:$env:Y"
++ S:" E:$env:X: E:$env:Y S:"
+=
+> "`$x `` `n"
++ S:"`$x `` `n"
+=
+> "$(if ($a) { 'b' } else { "c" })"
++ S:" E:$( K:if P:( E:$a P:) P:{ S:'b' P:} K:else P:{ S:"c" P:} E:) S:"
+=
+> "$(@{a=1}.a)"
++ S:" E:$( P:@{ A:a P:= A:1 P:} P:. A:a E:) S:"
+=
+> 'a"b'
++ S:'a"b'
+=
+> 'a␤b'
++ S:'a␤b'
+=
+> @'␤hello 'x' $y␤'@
++ S:@'␤hello 'x' $y␤'@
+=
+> @"␤hello "x" $y $(ls -la)␤"@
++ S:@"␤hello "x" E:$y S: E:$( C:ls O:-la E:) S:␤"@
+= ls
+> @'␤hello
+- S:@'␤hello
+=
+> @"␤hello $x␤ "@
+- S:@"␤hello E:$x S:␤ "@
+=
+> @'␤a␤'@ | Out-File x.txt
++ S:@'␤a␤'@ P:| C:Out-File A:x.txt
+= Out-File
+> $x = @'␤a␤'@␤ls
++ E:$x P:= S:@'␤a␤'@ C:ls
+= ls
+> echo @'␤a b␤'@ -Raw
++ C:echo S:@'␤a b␤'@ O:-Raw
+= echo
+> git commit `␤  -m 'x' `␤  --amend
++ C:git A:commit O:-m S:'x' O:--amend
+= git
+> git commit `␤
++ C:git A:commit
+= git
+> ls |␤ sort
++ C:ls P:| C:sort
+= ls | sort
+> ls␤| sort
++ C:ls P:| C:sort
+= ls | sort
+* 7
+> ls␤sort
++ C:ls C:sort
+= ls | sort
+> ls &&␤ pwd
++ C:ls P:&& C:pwd
+= ls | pwd
+* 7
+> ls␤&& pwd
+! C:ls P:&& C:pwd
+= ls | pwd
+> if ($x) {␤  ls␤}␤else {␤  pwd␤}
++ K:if P:( E:$x P:) P:{ C:ls P:} K:else P:{ C:pwd P:}
+= ls | pwd
+> if ($x)␤{␤  ls␤}
++ K:if P:( E:$x P:) P:{ C:ls P:}
+= ls
+> if ($x) {␤  ls␤
+- K:if P:( E:$x P:) P:{ C:ls
+= ls
+> function f␤{␤  ls␤}
++ K:function F:f P:{ C:ls P:}
+= ls
+> function f {␤  param(␤    $a,␤    $b␤  )␤  $a␤}
++ K:function F:f P:{ K:param P:( E:$a P:, E:$b P:) E:$a P:}
+=
+> try {␤ ls␤}␤catch {␤ pwd␤}␤finally {␤ cd ..␤}
++ K:try P:{ C:ls P:} K:catch P:{ C:pwd P:} K:finally P:{ C:cd A:.. P:}
+= ls | pwd | cd
+> try { ls }␤
+! K:try P:{ C:ls P:}
+= ls
+> do {␤ ls␤}␤while ($x)
++ K:do P:{ C:ls P:} K:while P:( E:$x P:)
+= ls
+> $x = @{␤  a = 1␤  b = 2␤}␤$x.a
++ E:$x P:= P:@{ A:a P:= A:1 A:b P:= A:2 P:} E:$x P:. A:a
+=
+> $x = @(␤  1␤  2␤)
++ E:$x P:= P:@( A:1 A:2 P:)
+=
+> $x = 1,␤2
++ E:$x P:= A:1 P:, A:2
+=
+> $x =␤1
++ E:$x P:= A:1
+=
+> $x -eq␤1
++ E:$x P:-eq A:1
+=
+> $x␤-eq 1
++ E:$x C:-eq A:1
+= -eq
+> foo (␤ bar␤)
++ C:foo P:( C:bar P:)
+= foo | bar
+> foo a,␤b
++ C:foo A:a P:, A:b
+= foo
+> foo -x␤-y
++ C:foo O:-x C:-y
+= foo | -y
+> $x.␤Name
++ E:$x P:. A:Name
+=
+> $x␤.Name
++ E:$x C:.Name
+= .Name
+> $x.Foo(␤1,␤2␤)
++ E:$x P:. A:Foo P:( A:1 P:, A:2 P:)
+=
+> ls # comment |␤sort
++ C:ls #:# comment | C:sort
+= ls | sort
+> <# a␤b #> ls
++ #:<# a␤b #> C:ls
+= ls
+> switch ($x) {␤  'a' { ls }␤  default { pwd }␤}
++ K:switch P:( E:$x P:) P:{ S:'a' P:{ C:ls P:} K:default P:{ C:pwd P:} P:}
+= ls | pwd
+* 7
+> $x = if ($a) {␤ 1␤}␤else {␤ 2␤}
++ E:$x P:= K:if P:( E:$a P:) P:{ A:1 P:} K:else P:{ A:2 P:}
+=
+> foreach ($i in␤ 1..3) { $i }
++ K:foreach P:( E:$i K:in A:1 P:.. A:3 P:) P:{ E:$i P:}
+=
+> for ($i = 0␤ $i -lt 3␤ $i++) { ls }
++ K:for P:( E:$i P:= A:0 E:$i P:-lt A:3 E:$i P:++ P:) P:{ C:ls P:}
+= ls
+> enum E {␤  A␤  B = 2␤}
++ K:enum A:E P:{ A:A A:B P:= A:2 P:}
+=
+> ls␉-la␉b
++ C:ls O:-la A:b
+= ls
+> {␤ ls␤}
++ P:{ C:ls P:}
+= ls
+> ls |␤␤ sort
++ C:ls P:| C:sort
+= ls | sort
+> [CmdletBinding()]␤param($x)␤ls
++ P:[ A:CmdletBinding P:( P:) P:] K:param P:( E:$x P:) C:ls
+= ls
+> begin { ls }␤process { pwd }
++ K:begin P:{ C:ls P:} K:process P:{ C:pwd P:}
+= ls | pwd
+> $x = "a␤b $y␤c"
++ E:$x P:= S:"a␤b E:$y S:␤c"
+=
+> foo "a␤b" c
++ C:foo S:"a␤b" A:c
+= foo
+> git commit -m @"␤fix: $x␤"@
++ C:git A:commit O:-m S:@"␤fix: E:$x S:␤"@
+= git
+> foo @{␤ a = 1␤ b = bar␤}
++ C:foo P:@{ A:a P:= A:1 A:b P:= C:bar P:}
+= foo | bar
+> $x.Where{␤ $_␤}
++ E:$x P:. A:Where P:{ E:$_ P:}
+=
+> [int]␤$x = 1
++ P:[ A:int P:] E:$x P:= A:1
+=
+> ls `␤␤
++ C:ls
+= ls
+> else␤ls
++ C:else C:ls
+= else | ls
+> if ($a) { ls }␤␤else { pwd }
++ K:if P:( E:$a P:) P:{ C:ls P:} K:else P:{ C:pwd P:}
+= ls | pwd
+> if ($a) { ls }; else { pwd }
++ K:if P:( E:$a P:) P:{ C:ls P:} P:; C:else P:{ C:pwd P:}
+= ls | else | pwd
+> try { ls }; catch { pwd }
+! K:try P:{ C:ls P:} P:; C:catch P:{ C:pwd P:}
+= ls | catch | pwd
+~ K:try P:{ C:ls P:} P:; K:catch P:{ C:pwd P:}
+~= ls | pwd
+> param(␤[string]$a = 'x',␤[switch]$b␤)␤ls $a
++ K:param P:( P:[ A:string P:] E:$a P:= S:'x' P:, P:[ A:switch P:] E:$b P:) C:ls E:$a
+= ls
+> function f([int]$a,␤$b) { ls }
++ K:function F:f P:( P:[ A:int P:] E:$a P:, E:$b P:) P:{ C:ls P:}
+= ls
+> ls -a <# x␤ y #> b
++ C:ls O:-a #:<# x␤ y #> A:b
+= ls
+> 'a' |␤foo
++ S:'a' P:| C:foo
+= foo
+> $h = @{ 'a b' = 1; $k = 2; 3 = 4; if = 5 }
++ E:$h P:= P:@{ S:'a b' P:= A:1 P:; E:$k P:= A:2 P:; A:3 P:= A:4 P:; A:if P:= A:5 P:}
+=
+> @{ a = 1, 2; b = @{ c = foo -x 1 } }
++ P:@{ A:a P:= A:1 P:, A:2 P:; A:b P:= P:@{ A:c P:= C:foo O:-x A:1 P:} P:}
+= foo
+> @{ 'x'␤= 1 }
+! P:@{ S:'x' P:= A:1 P:}
+=
+> foo -a:'b c' -d:$e
++ C:foo O:-a: S:'b c' O:-d: E:$e
+= foo
+> foo -Path C:\x\*.txt,D:\y
++ C:foo O:-Path A:C:\x\*.txt P:, A:D:\y
+= foo
+> foo $x.y.z($a, 'b')[0]
++ C:foo E:$x P:. A:y P:. A:z P:( E:$a P:, S:'b' P:) P:[ A:0 P:]
+= foo
+> foo $x..5
++ C:foo E:$x A:..5
+= foo
+> foo $x.
++ C:foo E:$x A:.
+= foo
+> foo $x[
+- C:foo E:$x P:[
+= foo
+> foo $x[$i].y
++ C:foo E:$x P:[ E:$i P:] P:. A:y
+= foo
+> foo $x.y'z'
++ C:foo E:$x P:. A:y S:'z'
+= foo
+> foo $(a).b
++ C:foo E:$( C:a E:) P:. A:b
+= foo | a
+> foo (a).b c
++ C:foo P:( C:a P:) P:. A:b A:c
+= foo | a
+> foo (a)b
++ C:foo P:( C:a P:) A:b
+= foo | a
+> foo @{a=1}.a
++ C:foo P:@{ A:a P:= A:1 P:} P:. A:a
+= foo
+> foo 'a'.Length
++ C:foo S:'a' P:. A:Length
+= foo
+> foo 'a'x
++ C:foo S:'a' A:x
+= foo
+> foo 1.Length
++ C:foo A:1.Length
+= foo
+> foo [int]::MaxValue
++ C:foo A:[int]::MaxValue
+= foo
+> foo [int] x
++ C:foo A:[int] A:x
+= foo
+> foo a ,b
++ C:foo A:a P:, A:b
+= foo
+> foo -x (b),c
++ C:foo O:-x P:( C:b P:) P:, A:c
+= foo | b
+> foo -x $y,$z
++ C:foo O:-x E:$y P:, E:$z
+= foo
+> foo a||bar
++ C:foo A:a P:|| C:bar
+= foo | bar
+* 7
+> foo a&bar
++ C:foo A:a P:& C:bar
+= foo | bar
+* 7
+> foo & bar
++ C:foo P:& C:bar
+= foo | bar
+* 7
+> foo a;bar
++ C:foo A:a P:; C:bar
+= foo | bar
+> foo a}b
+! C:foo A:a P:} C:b
+= foo | b
+> foo a{b
+- C:foo A:a P:{ C:b
+= foo | b
+> foo a(b
+- C:foo A:a P:( C:b
+= foo | b
+> foo a<b
++ C:foo A:a<b
+= foo
+> foo a@(1)
++ C:foo A:a@ P:( A:1 P:)
+= foo
+> foo a$x
++ C:foo A:a E:$x
+= foo
+> foo a$x[0]
++ C:foo A:a E:$x A:[0]
+= foo
+> foo $x'y'
++ C:foo E:$x A:'y'
+= foo
+> -foo
++ C:-foo
+= -foo
+> -5 + 3
++ A:-5 P:+ A:3
+=
+> -(5)
++ P:- P:( A:5 P:)
+=
+> +$x
++ P:+ E:$x
+=
+> --$x
++ P:-- E:$x
+=
+> -split $x -join ','
++ P:-split E:$x P:-join S:','
+=
+> $x -f
+- E:$x P:-f
+=
+> 1 -foo
+! A:1 O:-foo
+=
+> $x -eq 1 -and 2 -gt 1
++ E:$x P:-eq A:1 P:-and A:2 P:-gt A:1
+=
+> $x -EQ 1
++ E:$x P:-EQ A:1
+=
+> $x-eq 1
++ E:$x P:-eq A:1
+=
+> 1-1
++ A:1 P:- A:1
+=
+> 1.5
++ A:1.5
+=
+> 1.e
++ C:1.e
+= 1.e
+> 1e3
++ A:1e3
+=
+> 1.5kb
++ A:1.5kb
+=
+> 1d
++ A:1d
+=
+> 1..$x
++ A:1 P:.. E:$x
+=
+> 1 .. 3
++ A:1 P:.. A:3
+=
+> [a
+! P:[ A:a
+=
+> [a]b
+! P:[ A:a P:] C:b
+= b
+> [a]::b.c()
++ P:[ A:a P:] P::: A:b P:. A:c P:( P:)
+=
+> [a b]
+! P:[ A:a C:b]
+= b]
+> [a[b]]
++ P:[ A:a P:[ A:b P:] P:]
+=
+> [a[]]$x
++ P:[ A:a P:[ P:] P:] E:$x
+=
+> [int]$x = 5
++ P:[ A:int P:] E:$x P:= A:5
+=
+> [int]'5'
++ P:[ A:int P:] S:'5'
+=
+> [int][char]'a'
++ P:[ A:int P:] P:[ A:char P:] S:'a'
+=
+> [int]5.5
++ P:[ A:int P:] A:5.5
+=
+> [a.b.c]::d
++ P:[ A:a.b.c P:] P::: A:d
+=
+> [-1]
+! C:[-1]
+= [-1]
+> $x=1
++ E:$x P:= A:1
+=
+> $x = $y = git log
++ E:$x P:= E:$y P:= C:git A:log
+= git
+> $x = foo | bar
++ E:$x P:= C:foo P:| C:bar
+= foo | bar
+> $x = foo && bar
++ E:$x P:= C:foo P:&& C:bar
+= foo | bar
+* 7
+> $x.y += 5
++ E:$x P:. A:y P:+= A:5
+=
+> $x = -5
++ E:$x P:= A:-5
+=
+> $x = {ls}
++ E:$x P:= P:{ C:ls P:}
+= ls
+> $x = foo + bar
++ E:$x P:= C:foo A:+ A:bar
+= foo
+> $x = @'␤
+- E:$x P:= S:@'␤
+=
+> $env:X = foo
++ E:$env:X P:= C:foo
+= foo
+> [string]$x = foo
++ P:[ A:string P:] E:$x P:= C:foo
+= foo
+> $x = return
++ E:$x P:= K:return
+=
+> $(ls
+- E:$( C:ls
+= ls
+> $( )
++ E:$( E:)
+=
+> ()
+! P:( P:)
+=
+> (1
+- P:( A:1
+=
+> (1,
+- P:( A:1 P:,
+=
+> (1 +
+- P:( A:1 P:+
+=
+> (foo
+- P:( C:foo
+= foo
+> (foo) | bar
++ P:( C:foo P:) P:| C:bar
+= foo | bar
+> (foo; bar)
+! P:( C:foo P:; C:bar P:)
+= foo | bar
+> ($x)
++ P:( E:$x P:)
+=
+> ($x = foo)
++ P:( E:$x P:= C:foo P:)
+= foo
+> (1).foo
++ P:( A:1 P:) P:. A:foo
+=
+> (foo)[0].bar
++ P:( C:foo P:) P:[ A:0 P:] P:. A:bar
+= foo
+> return $x
++ K:return E:$x
+=
+> return foo | bar
++ K:return C:foo P:| C:bar
+= foo | bar
+> throw foo
++ K:throw C:foo
+= foo
+> break foo
++ K:break A:foo
+=
+> continue foo
++ K:continue A:foo
+=
+> return }
+! K:return P:}
+=
+> workflow w { ls }
+! K:workflow F:w P:{ C:ls P:}
+= ls
+* 7
+> sequence { ls }
+! K:sequence P:{ C:ls P:}
+= ls
+> inlinescript { ls }
++ C:inlinescript P:{ C:ls P:}
+= inlinescript | ls
+> define
+! K:define
+=
+> var
+! K:var
+=
+> static
++ C:static
+= static
+> dynamicparam { ls }
++ K:dynamicparam P:{ C:ls P:}
+= ls
+> default
++ C:default
+= default
+> function f { } ls
++ K:function F:f P:{ P:} C:ls
+= ls
+> function f { }; ls
++ K:function F:f P:{ P:} P:; C:ls
+= ls
+> function f { } | ls
+! K:function F:f P:{ P:} P:| C:ls
+= ls
+> if ($x) { ls } pwd
++ K:if P:( E:$x P:) P:{ C:ls P:} C:pwd
+= ls | pwd
+> if ($x) { ls } | pwd
+! K:if P:( E:$x P:) P:{ C:ls P:} P:| C:pwd
+= ls | pwd
+> while (1) { ls } pwd
++ K:while P:( A:1 P:) P:{ C:ls P:} C:pwd
+= ls | pwd
+> foreach ($i in 1) { ls } | pwd
+! K:foreach P:( E:$i K:in A:1 P:) P:{ C:ls P:} P:| C:pwd
+= ls | pwd
+> function if { ls }
++ K:function F:if P:{ C:ls P:}
+= ls
+> function 'a b' { ls }
+! K:function S:'a b' P:{ C:ls P:}
+= ls
+> function a.b { ls }
++ K:function F:a.b P:{ C:ls P:}
+= ls
+> function $x { ls }
+! K:function E:$x P:{ C:ls P:}
+= ls
+> function f:g { ls }
++ K:function F:f:g P:{ C:ls P:}
+= ls
+> function F($a){ls}
++ K:function F:F P:( E:$a P:) P:{ C:ls P:}
+= ls
+> function f ($a) { ls }
++ K:function F:f P:( E:$a P:) P:{ C:ls P:}
+= ls
+> function f() { ls }
++ K:function F:f P:( P:) P:{ C:ls P:}
+= ls
+> function f { ls
+- K:function F:f P:{ C:ls
+= ls
+> switch ($x) { 'a' { ls } }
++ K:switch P:( E:$x P:) P:{ S:'a' P:{ C:ls P:} P:}
+= ls
+> switch (1,2) { 1 { ls }; 2 { pwd } }
++ K:switch P:( A:1 P:, A:2 P:) P:{ A:1 P:{ C:ls P:} P:; A:2 P:{ C:pwd P:} P:}
+= ls | pwd
+> switch -Wildcard -CaseSensitive ($x) { a* { ls } }
++ K:switch O:-Wildcard O:-CaseSensitive P:( E:$x P:) P:{ A:a* P:{ C:ls P:} P:}
+= ls
+> switch -File a.txt { 'a' { ls } }
++ K:switch O:-File A:a.txt P:{ S:'a' P:{ C:ls P:} P:}
+= ls
+> switch $x { 1 { ls } }
+! K:switch E:$x P:{ A:1 P:{ C:ls P:} P:}
+= ls
+> switch ($x) { default { ls } }
++ K:switch P:( E:$x P:) P:{ K:default P:{ C:ls P:} P:}
+= ls
+* 7
+> switch ($x) { {$_ -eq 1} { ls } }
++ K:switch P:( E:$x P:) P:{ P:{ E:$_ P:-eq A:1 P:} P:{ C:ls P:} P:}
+= ls
+> switch ($x) { a* { ls } }
++ K:switch P:( E:$x P:) P:{ A:a* P:{ C:ls P:} P:}
+= ls
+> switch ($x) { (1+1) { ls } }
++ K:switch P:( E:$x P:) P:{ P:( A:1 P:+ A:1 P:) P:{ C:ls P:} P:}
+= ls
+> switch ($x) { $y { ls } }
++ K:switch P:( E:$x P:) P:{ E:$y P:{ C:ls P:} P:}
+= ls
+> switch ($x) { 1 }
+! K:switch P:( E:$x P:) P:{ A:1 P:}
+=
+> switch ($x) { ls }
+! K:switch P:( E:$x P:) P:{ A:ls P:}
+=
+> foreach -parallel ($i in 1..3) { ls }
+! K:foreach O:-parallel P:( E:$i K:in A:1 P:.. A:3 P:) P:{ C:ls P:}
+= ls
+> foreach ($i in ls | sort) { $i }
++ K:foreach P:( E:$i K:in C:ls P:| C:sort P:) P:{ E:$i P:}
+= ls | sort
+> foreach ($i in ls -r) { $i }
++ K:foreach P:( E:$i K:in C:ls O:-r P:) P:{ E:$i P:}
+= ls
+> foreach $i in 1 { ls }
+! K:foreach E:$i C:in A:1 P:{ C:ls P:}
+= in | ls
+> foreach (a in 1) { ls }
+! K:foreach P:( C:a A:in A:1 P:) P:{ C:ls P:}
+= a | ls
+> for ($i = 0; ; ) { ls }
++ K:for P:( E:$i P:= A:0 P:; P:; P:) P:{ C:ls P:}
+= ls
+> for (foo; bar; baz) { ls }
++ K:for P:( C:foo P:; C:bar P:; C:baz P:) P:{ C:ls P:}
+= foo | bar | baz | ls
+> while (foo) { bar }
++ K:while P:( C:foo P:) P:{ C:bar P:}
+= foo | bar
+> while (foo -x) { bar }
++ K:while P:( C:foo O:-x P:) P:{ C:bar P:}
+= foo | bar
+> do { foo } while (bar)
++ K:do P:{ C:foo P:} K:while P:( C:bar P:)
+= foo | bar
+> do { foo } until (bar | baz)
++ K:do P:{ C:foo P:} K:until P:( C:bar P:| C:baz P:)
+= foo | bar | baz
+> do { foo } until bar
+! K:do P:{ C:foo P:} K:until C:bar
+= foo | bar
+> do { foo } bar
+! K:do P:{ C:foo P:} C:bar
+= foo | bar
+> while foo
+! K:while C:foo
+= foo
+> if (foo) { bar } else { baz } qux
++ K:if P:( C:foo P:) P:{ C:bar P:} K:else P:{ C:baz P:} C:qux
+= foo | bar | baz | qux
+> if (foo; bar) { baz }
+! K:if P:( C:foo P:; C:bar P:) P:{ C:baz P:}
+= foo | bar | baz
+> if (foo) { bar } else if (baz) { qux }
+! K:if P:( C:foo P:) P:{ C:bar P:} K:else K:if P:( C:baz P:) P:{ C:qux P:}
+= foo | bar | baz | qux
+> if (foo) { bar } elseif { qux }
+! K:if P:( C:foo P:) P:{ C:bar P:} K:elseif P:{ C:qux P:}
+= foo | bar | qux
+> try foo
+! K:try C:foo
+= foo
+> try { foo } finally { bar }
++ K:try P:{ C:foo P:} K:finally P:{ C:bar P:}
+= foo | bar
+> try { foo } catch { bar } catch { baz }
+! K:try P:{ C:foo P:} K:catch P:{ C:bar P:} K:catch P:{ C:baz P:}
+= foo | bar | baz
+> try { foo } catch [a] { bar }
++ K:try P:{ C:foo P:} K:catch P:[ A:a P:] P:{ C:bar P:}
+= foo | bar
+> try { foo } catch [a], [b] { bar }
++ K:try P:{ C:foo P:} K:catch P:[ A:a P:] P:, P:[ A:b P:] P:{ C:bar P:}
+= foo | bar
+> trap { foo }
++ K:trap P:{ C:foo P:}
+= foo
+> trap [a] { foo }
++ K:trap P:[ A:a P:] P:{ C:foo P:}
+= foo
+> $x | foo
++ E:$x P:| C:foo
+= foo
+> 1 | foo
++ A:1 P:| C:foo
+= foo
+> 'a','b' | foo
++ S:'a' P:, S:'b' P:| C:foo
+= foo
+> foo | $x
+! C:foo P:| E:$x
+= foo
+> foo | (bar)
+! C:foo P:| P:( C:bar P:)
+= foo | bar
+> foo | & $x
++ C:foo P:| P:& E:$x
+= foo | $x=>
+> foo | { bar }
+! C:foo P:| P:{ C:bar P:}
+= foo | bar
+> { foo } | bar
++ P:{ C:foo P:} P:| C:bar
+= foo | bar
+> $x.y | foo
++ E:$x P:. A:y P:| C:foo
+= foo
+> $x >> a
++ E:$x R:>> A:a
+=
+> 'a' > b
++ S:'a' R:> A:b
+=
+> foo > $x
++ C:foo R:> E:$x
+= foo
+> foo > a > b
+! C:foo R:> A:a R:> A:b
+= foo
+> foo 2>&1 >a
++ C:foo R:2>&1 R:> A:a
+= foo
+> foo *>&1
++ C:foo R:*>&1
+= foo
+> foo > a.txt b
++ C:foo R:> A:a.txt A:b
+= foo
+> foo 5> a
++ C:foo R:5> A:a
+= foo
+> foo -x> a
++ C:foo O:-x> A:a
+= foo
+> foo 2>a
++ C:foo R:2> A:a
+= foo
+> foo < a
+! C:foo R:< A:a
+= foo
+> foo ``
++ C:foo A:``
+= foo
+> foo `
+- C:foo
+= foo
+> foo a`
++ C:foo A:a`
+= foo
+> foo "`
+- C:foo S:"`
+= foo
+> foo a`␤b
++ C:foo A:a`␤b
+= foo
+> foo a`#b
++ C:foo A:a`#b
+= foo
+> foo `$x`$y
++ C:foo A:`$x`$y
+= foo
+> foo `u{1f600}
++ C:foo A:`u P:{ C:1f600 P:}
+= foo | 1f600
+~ C:foo A:`u{1f600}
+~= foo
+* 7
+> foo "`u{"
+! C:foo S:"`u{"
+= foo
+* 7
+> foo # a
++ C:foo #:# a
+= foo
+> foo a#
++ C:foo A:a#
+= foo
+> foo -x#y
++ C:foo O:-x#y
+= foo
+> foo $x #y
++ C:foo E:$x #:#y
+= foo
+> foo "a"#b
++ C:foo S:"a" #:#b
+= foo
+> foo |#a
+- C:foo P:| #:#a
+= foo
+> foo # a `␤bar
++ C:foo #:# a ` C:bar
+= foo | bar
+> <# a
+- #:<# a
+=
+> foo a<#b#>c
++ C:foo A:a<#b#>c
+= foo
+> # <# a␤foo
++ #:# <# a C:foo
+= foo
+> foo --% %x% | bar
++ C:foo O:--% A:%x% P:| C:bar
+= foo | bar
+> foo --% a && bar
++ C:foo O:--% A:a P:&& C:bar
+= foo | bar
+* 7
+> foo --% a␤bar
++ C:foo O:--% A:a C:bar
+= foo | bar
+> foo --%a
++ C:foo O:--%a
+= foo
+> foo; bar --% ; baz
++ C:foo P:; C:bar O:--% A:; baz
+= foo | bar
+> foo --% "a b" 'c
++ C:foo O:--% A:"a b" 'c
+= foo
+> foo -and
++ C:foo O:-and
+= foo
+> foo and bar
++ C:foo A:and A:bar
+= foo
+> foo -join x
++ C:foo O:-join A:x
+= foo
+> foo -Verbose:$false
++ C:foo O:-Verbose: E:$false
+= foo
+> foo -?
++ C:foo O:-?
+= foo
+> foo -a_b
++ C:foo O:-a_b
+= foo
+> foo -a\b
++ C:foo O:-a\b
+= foo
+> foo --a-b=c
++ C:foo O:--a-b=c
+= foo
+> foo -a'b'
++ C:foo O:-a'b'
+= foo
+> foo -a$x
++ C:foo O:-a$x
+= foo
+> foo -a{b}
++ C:foo O:-a P:{ C:b P:}
+= foo | b
+> foo -a[0]
++ C:foo O:-a A:[0]
+= foo
+> foo -a:b
++ C:foo O:-a: A:b
+= foo
+> foo -a: 'b'
++ C:foo O:-a: S:'b'
+= foo
+> foo [a.b]::c()
+! C:foo A:[a.b]::c P:( P:)
+= foo
+> foo --a="$b c"
++ C:foo O:--a=" E:$b O: c"
+= foo
+> foo:: a
++ C:foo:: A:a
+= foo::
+> "$foo" a
+! S:" E:$foo S:" C:a
+= a
+> $x::y = 5
++ E:$x P::: A:y P:= A:5
+=
+> $x ??= foo
++ E:$x P:??= C:foo
+= foo
+* 7
+> foo ?? a
++ C:foo A:?? A:a
+= foo
+> { param($a) }
++ P:{ K:param P:( E:$a P:) P:}
+=
+> @{ foo-bar = 1 }
+! P:@{ A:foo P:- A:bar P:= A:1 P:}
+=
+~ P:@{ A:foo O:-bar P:= A:1 P:}
+> "$?"
++ S:" E:$? S:"
+=
+> "$x:"
+! S:" E:$x: S:"
+=
+> "$( "a" )"
++ S:" E:$( S:"a" E:) S:"
+=
+> "$()"
++ S:" E:$( E:) S:"
+=
+> $x:: y
++ E:$x P::: A:y
+=
+> $x -bnot 5
+! E:$x O:-bnot A:5
+=
+~ E:$x P:-bnot A:5
+> [int]::x.y
++ P:[ A:int P:] P::: A:x P:. A:y
+=
+> [int]::'x'
++ P:[ A:int P:] P::: S:'x'
+=
+> [int]::x = 5
++ P:[ A:int P:] P::: A:x P:= A:5
+=
+> [int]+5
++ P:[ A:int P:] A:+5
+=
+~ P:[ A:int P:] P:+ A:5
+> foreach ($x in foo | bar) { baz }
++ K:foreach P:( E:$x K:in C:foo P:| C:bar P:) P:{ C:baz P:}
+= foo | bar | baz
+> foreach ($x in $y; ) { foo }
+! K:foreach P:( E:$x K:in E:$y P:; P:) P:{ C:foo P:}
+= foo
+> foreach ($x.y in $z) { foo }
+! K:foreach P:( E:$x C:.y A:in E:$z P:) P:{ C:foo P:}
+= .y | foo
+> foo | foreach-object { bar }
++ C:foo P:| C:foreach-object P:{ C:bar P:}
+= foo | foreach-object | bar
+> for ($i=0;$i -lt 5;$i++){foo $i}
++ K:for P:( E:$i P:= A:0 P:; E:$i P:-lt A:5 P:; E:$i P:++ P:) P:{ C:foo E:$i P:}
+= foo
+> for ($x; $y; $z; $w) { foo }
+! K:for P:( E:$x P:; E:$y P:; E:$z P:; E:$w P:) P:{ C:foo P:}
+= foo
+> do { foo } while ($x) bar
++ K:do P:{ C:foo P:} K:while P:( E:$x P:) C:bar
+= foo | bar
+> do { foo }
+- K:do P:{ C:foo P:}
+= foo
+> switch ($x) { 'a' { foo; break } default { bar } }
++ K:switch P:( E:$x P:) P:{ S:'a' P:{ C:foo P:; K:break P:} K:default P:{ C:bar P:} P:}
+= foo | bar
+* 7
+> switch ($x) { $y { foo } }
++ K:switch P:( E:$x P:) P:{ E:$y P:{ C:foo P:} P:}
+= foo
+> switch ($x) { a, b { foo } }
+! K:switch P:( E:$x P:) P:{ A:a P:, C:b P:{ C:foo P:} P:}
+= b | foo
+> switch ($x) { a { foo }
+- K:switch P:( E:$x P:) P:{ A:a P:{ C:foo P:}
+= foo
+> switch (foo -a | bar) { a { baz } }
++ K:switch P:( C:foo O:-a P:| C:bar P:) P:{ A:a P:{ C:baz P:} P:}
+= foo | bar | baz
+> switch -file a.txt { a { foo } }
++ K:switch O:-file A:a.txt P:{ A:a P:{ C:foo P:} P:}
+= foo
+> switch -regex
+- K:switch O:-regex
+=
+> switch { foo }
+! K:switch P:{ C:foo P:}
+= foo
+~ K:switch P:{ A:foo P:}
+~= 
+> $x = switch ($y) { a { foo } }
++ E:$x P:= K:switch P:( E:$y P:) P:{ A:a P:{ C:foo P:} P:}
+= foo
+> function a { param($b) foo }
++ K:function F:a P:{ K:param P:( E:$b P:) C:foo P:}
+= foo
+> class A { [int]$x = 5 }
++ K:class A:A P:{ P:[ A:int P:] E:$x P:= A:5 P:}
+=
+> class A { hidden $x }
++ K:class A:A P:{ K:hidden E:$x P:}
+=
+> class A { foo( }
+! K:class A:A P:{ A:foo P:( P:}
+=
+> class A { $x = foo }
+! K:class A:A P:{ E:$x P:= A:foo P:}
+=
+> class A foo
+! K:class A:A C:foo
+= foo
+> class A:B{}
+! K:class C:A:B P:{ P:}
+= A:B
+~ K:class A:A P:: A:B P:{ P:}
+~= 
+> [Flags()] enum A { B }
++ P:[ A:Flags P:( P:) P:] K:enum A:A P:{ A:B P:}
+=
+> enum A { B =
+! K:enum A:A P:{ A:B P:=
+=
+> data { 'a' }
++ K:data P:{ S:'a' P:}
+=
+> using namespace a
++ K:using K:namespace A:a
+=
+> using module @{ ModuleName = 'a' }
+! K:using K:module P:@{ A:ModuleName P:= S:'a' P:}
+=
+> foo; using namespace a
+! C:foo P:; K:using K:namespace A:a
+= foo
+> param($x, $y) foo $x
++ K:param P:( E:$x P:, E:$y P:) C:foo E:$x
+= foo
+> foo; param($x)
++ C:foo P:; C:param P:( E:$x P:)
+= foo | param
+> begin foo
+! K:begin C:foo
+= foo
+~ K:begin A:foo
+~= 
+> configuration a { foo }
++ C:configuration A:a P:{ C:foo P:}
+= configuration | foo
+~ K:configuration A:a P:{ C:foo P:}
+~= foo
+> <# a #
+- #:<# a #
+=
+> foo <<a
+! C:foo R:< A:<a
+= foo
+~ C:foo R:< R:< A:a
+> foo @'a'
+! C:foo S:@'a'
+= foo
+> foo --% a; bar
++ C:foo O:--% A:a; bar
+= foo
+> foo --% a # b
++ C:foo O:--% A:a # b
+= foo
+> foo --% a || bar
++ C:foo O:--% A:a P:|| C:bar
+= foo | bar
+* 7
+> foo "--%" a
++ C:foo S:"--%" A:a
+= foo
+> foo `--% a
++ C:foo A:`--% A:a
+= foo
+> foo `␤a
++ C:foo A:a
+= foo
+> (␤foo␤
+! P:( C:foo
+= foo
+> {␤foo␤bar␤}
++ P:{ C:foo C:bar P:}
+= foo | bar
+> @{␤a␤= 1␤}
+! P:@{ A:a P:= A:1 P:}
+=
+> $x␤+ $y
++ E:$x P:+ E:$y
+=
+> foo $x,␤$y
++ C:foo E:$x P:, E:$y
+= foo
+> -not␤$x
++ P:-not E:$x
+=
+> [int]␤::x
++ P:[ A:int P:] C:::x
+= ::x
+> $x.y␤()
+! E:$x P:. A:y P:( P:)
+=
+> $x ??␤2
++ E:$x P:?? A:2
+=
+* 7
+> if ($x) { foo } # a␤else { bar }
++ K:if P:( E:$x P:) P:{ C:foo P:} #:# a K:else P:{ C:bar P:}
+= foo | bar
+> for␤(␤$i = 0;␤$i;␤$i++␤)␤{ foo }
++ K:for P:( E:$i P:= A:0 P:; E:$i P:; E:$i P:++ P:) P:{ C:foo P:}
+= foo
+> try { foo }␤␤catch␤[a]␤{ bar }
++ K:try P:{ C:foo P:} K:catch P:[ A:a P:] P:{ C:bar P:}
+= foo | bar
+> class A␤{ }
++ K:class A:A P:{ P:}
+=
+> trap␤{ foo }
++ K:trap P:{ C:foo P:}
+= foo
+> &␤foo
+! P:& C:foo
+= foo
+> using namespace a␤using module b␤foo
+! K:using K:namespace A:a K:using K:module A:b C:foo
+= foo
+> @'␤a␤'@ -f 1
++ S:@'␤a␤'@ P:-f A:1
+=
+> foo @"␤a␤"@ b
++ C:foo S:@"␤a␤"@ A:b
+= foo
+> ␤
++ 
+=
+> foo &&␤␤bar
++ C:foo P:&& C:bar
+= foo | bar
+* 7
+> foo # a␤| bar
++ C:foo #:# a P:| C:bar
+= foo | bar
+* 7
+> foo 'a␤b' c
++ C:foo S:'a␤b' A:c
+= foo
+> foo --% a␤b
++ C:foo O:--% A:a C:b
+= foo | b
+> foo (bar `␤  -a) b
++ C:foo P:( C:bar O:-a P:) A:b
+= foo | bar
+> 1..3 | % {␤foo $_␤}
++ A:1 P:.. A:3 P:| C:% P:{ C:foo E:$_ P:}
+= % | foo
+> process␤
+! K:process
+=
+> --␤
+! P:--
+=
+> (␤
+! P:(
+=
+> @{ a =␤
+! P:@{ A:a P:=
+=
+> [Math]::Pow(␤
+! P:[ A:Math P:] P::: A:Pow P:(
+=
+> $x.Foo(␤
+! E:$x P:. A:Foo P:(
+=
+> $x -and␤
+! E:$x P:-and
+=
+> ls &&␤
+! C:ls P:&&
+= ls
+> "open $(␤
+- S:"open E:$(
+=
+> 'a' + 'b␤
+- S:'a' P:+ S:'b␤
+=
+> echo ${␤
+- C:echo E:${␤
+= echo
+> echo {␤
+- C:echo P:{
+= echo
+> echo a `␤
++ C:echo A:a
+= echo
+> @'␤
+- S:@'␤
+=
+> if (␤
+! K:if P:(
+=
+> if ($x) { ls } else␤
+! K:if P:( E:$x P:) P:{ C:ls P:} K:else
+= ls
+> foreach (␤
+! K:foreach P:(
+=
+> foreach ($x in $y) {␤
+- K:foreach P:( E:$x K:in E:$y P:) P:{
+=
+> for ($i = 0; $i -lt 3; $i++␤
+! K:for P:( E:$i P:= A:0 P:; E:$i P:-lt A:3 P:; E:$i P:++
+=
+> while ($x)␤
+! K:while P:( E:$x P:)
+=
+> do { ls } while␤
+! K:do P:{ C:ls P:} K:while
+= ls
+> switch ($x) {␤
+! K:switch P:( E:$x P:) P:{
+=
+> try { ls } catch␤
+! K:try P:{ C:ls P:} K:catch
+= ls
+> function␤
+! K:function
+=
+> function f() { ls␤
+- K:function F:f P:( P:) P:{ C:ls
+= ls
+> enum E␤
+! K:enum A:E
+=
+> exit (␤
+! K:exit P:(
+=
+> -not␤
+! P:-not
+=
+> 1,␤
+! A:1 P:,
+=
+> foo $x[␤
+! C:foo E:$x P:[
+= foo
+> (1␤
+! P:( A:1
+=
+> foo `␤
++ C:foo
+= foo

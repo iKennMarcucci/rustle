@@ -36,6 +36,34 @@ const SECRET_PAIRS: [(&str, &str); 4] = [
     ("secret", "key"),
 ];
 const VALUE_STOPS: &[u8] = b"\"',;&)}";
+const SECRET_OPTIONS: [&str; 6] = [
+    "password",
+    "passwd",
+    "passphrase",
+    "token",
+    "apikey",
+    "clientsecret",
+];
+const NEGATION: &str = "no-";
+const SECURE_STRING: &str = "convertto-securestring";
+const SECURE_STRING_INPUT: &str = "string";
+const SECURE_STRING_KEYS: [&str; 2] = ["key", "securekey"];
+const COMMAND_ENDS: &[char] = &[';', '|', '&', ')', '}'];
+const NOT_A_VALUE: &[char] = &['-', '$', '(', '<', '[', '{', '|', '>', '&', ';'];
+const JOINED_LINES: [&str; 3] = ["\\", "^", "`"];
+const WORD_STOPS: &[u8] = b";&";
+const INNER_QUOTE: &str = "\\\"";
+const TABLE_GAP: &str = "  ";
+const PLACEHOLDERS: [&str; 8] = [
+    "string",
+    "strings",
+    "stringarray",
+    "text",
+    "value",
+    "name",
+    "file",
+    "path",
+];
 const PREFIX_MARK: char = '*';
 const PREFIX_TAIL: &[u8] = b"_-./+=";
 
@@ -108,6 +136,7 @@ impl Redactor {
         bearer_tokens(line, &mut found);
         url_passwords(line, &mut found);
         assignments(line, &mut found);
+        option_values(line, &mut found);
         for literal in &self.literals {
             found.extend(
                 line.match_indices(literal.as_str())
@@ -450,22 +479,264 @@ fn assignments(line: &str, found: &mut Vec<Range<usize>>) {
         if begin == end || !secret_key(&line[begin..end]) {
             continue;
         }
-        let mut value = separator + 1 + run(bytes, separator + 1, |byte| byte == b' ');
-        let quote = bytes
-            .get(value)
-            .copied()
-            .filter(|byte| *byte == b'"' || *byte == b'\'');
-        if quote.is_some() {
-            value += 1;
-        }
-        let length = match quote {
-            Some(quote) => run(bytes, value, |byte| byte != quote),
-            None => run(bytes, value, |byte| {
-                !byte.is_ascii_whitespace() && !VALUE_STOPS.contains(&byte)
-            }),
+        let start = separator + 1 + run(bytes, separator + 1, |byte| byte == b' ');
+        let value = if bytes[begin] == b'-' {
+            word_value(line, start)
+        } else {
+            assigned_value(line, start)
         };
-        if length > 0 && bytes[value] != b'$' {
-            found.push(value..value + length);
+        let literal = line[..value.start].ends_with('\'');
+        if !value.is_empty() && (literal || bytes[value.start] != b'$') {
+            found.push(value);
         }
     }
+}
+
+/// Finds the value given to a key, which text of any kind may surround.
+///
+/// # Arguments
+/// * `line` - The text.
+/// * `start` - Where the value or its quote starts.
+///
+/// # Returns
+/// Its range without quotes.
+fn assigned_value(line: &str, start: usize) -> Range<usize> {
+    let bytes = line.as_bytes();
+    let quote = bytes
+        .get(start)
+        .filter(|byte| matches!(**byte, b'"' | b'\''));
+    if let Some(quote) = quote {
+        let value = start + 1;
+        return value..value + quoted_length(&line[value..], *quote);
+    }
+    let length = run(bytes, start, |byte| {
+        !byte.is_ascii_whitespace() && !VALUE_STOPS.contains(&byte)
+    });
+    start..start + length
+}
+
+/// Tells whether an option takes a secret as its next word, such as `--password` or `-AccessToken`.
+///
+/// # Arguments
+/// * `word` - The word.
+///
+/// # Returns
+/// False for options that only talk about one, such as `--no-password` or `--password-stdin`.
+fn secret_option(word: &str) -> bool {
+    if !word.starts_with('-') {
+        return false;
+    }
+    let name = word.trim_start_matches('-').to_ascii_lowercase();
+    let plain = name.replace(['-', '_'], "");
+    !name.starts_with(NEGATION) && SECRET_OPTIONS.iter().any(|secret| plain.ends_with(secret))
+}
+
+/// Finds secrets given as the word after an option, and the text `ConvertTo-SecureString` turns into one.
+///
+/// # Arguments
+/// * `line` - The text.
+/// * `found` - Receives the ranges.
+fn option_values(line: &str, found: &mut Vec<Range<usize>>) {
+    if !line.contains('-') {
+        return;
+    }
+    let words = words(line);
+    for (index, word) in words.iter().enumerate() {
+        let text = &line[word.clone()];
+        let rest = &words[index + 1..];
+        let cmdlet = text
+            .len()
+            .checked_sub(SECURE_STRING.len())
+            .and_then(|at| text.get(at..))
+            .is_some_and(|end| end.eq_ignore_ascii_case(SECURE_STRING));
+        let value = if cmdlet {
+            secure_text(line, rest)
+        } else if secret_option(text) && !in_help(line, word.start, rest.first()) {
+            rest.first().map(|value| value.start)
+        } else {
+            None
+        };
+        found.extend(value.and_then(|start| given_value(line, start)));
+    }
+}
+
+/// Finds the text given to `ConvertTo-SecureString`, wherever it stands among its parameters.
+///
+/// # Arguments
+/// * `line` - The line.
+/// * `words` - The words after the cmdlet.
+///
+/// # Returns
+/// Where the text starts, or `None` when the command ends first.
+fn secure_text(line: &str, words: &[Range<usize>]) -> Option<usize> {
+    let mut key = false;
+    let mut open = 0;
+    for word in words {
+        let text = &line[word.clone()];
+        if key {
+            open += text.matches('(').count();
+            open = open.saturating_sub(text.matches(')').count());
+            key = open > 0 || text.ends_with(',');
+            continue;
+        }
+        let Some(name) = text.strip_prefix('-') else {
+            return Some(word.start);
+        };
+        let (name, value) = name.split_once(':').unwrap_or((name, ""));
+        let name = name.to_ascii_lowercase();
+        if !name.is_empty() && SECURE_STRING_INPUT.starts_with(&name) {
+            let next = words.iter().find(|next| next.start > word.start);
+            return match value {
+                "" => next.map(|next| next.start),
+                _ => Some(word.end - value.len()),
+            };
+        }
+        if text.contains(COMMAND_ENDS) {
+            return None;
+        }
+        key = value.is_empty() && SECURE_STRING_KEYS.iter().any(|key| key.starts_with(&name));
+    }
+    None
+}
+
+/// Splits a line at its blanks.
+///
+/// # Arguments
+/// * `line` - The text.
+///
+/// # Returns
+/// The range of each word.
+fn words(line: &str) -> Vec<Range<usize>> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (at, character) in line.char_indices().chain([(line.len(), ' ')]) {
+        match (start, character.is_whitespace()) {
+            (None, false) => start = Some(at),
+            (Some(from), true) => {
+                words.push(from..at);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// Tells whether an option stands in the table of a program's help, where its value is only a name.
+///
+/// # Arguments
+/// * `line` - The text.
+/// * `option` - Where the option starts.
+/// * `value` - The word after it.
+///
+/// # Returns
+/// True when only options come before it, the value names a kind of text and a wide gap separates it from a description.
+fn in_help(line: &str, option: usize, value: Option<&Range<usize>>) -> bool {
+    value.is_some_and(|value| {
+        let after = &line[value.end..];
+        let text = &line[value.clone()];
+        let named = PLACEHOLDERS.contains(&text.to_ascii_lowercase().as_str())
+            || (secret_key(text) && !text.contains(|c: char| c.is_ascii_lowercase()));
+        named
+            && line[..option]
+                .split_whitespace()
+                .all(|word| word.starts_with('-'))
+            && after.starts_with(TABLE_GAP)
+            && after.trim_start().starts_with(char::is_alphabetic)
+    })
+}
+
+/// Finds the secret in the word given to an option.
+///
+/// # Arguments
+/// * `line` - The text.
+/// * `start` - Where the word starts.
+///
+/// # Returns
+/// Its range without the quotes around it, or `None` for a variable, an expression or another option.
+fn given_value(line: &str, start: usize) -> Option<Range<usize>> {
+    let value = word_value(line, start);
+    let text = &line[value.clone()];
+    let literal = line[..value.start].ends_with('\'');
+    let variable =
+        !literal && (text.starts_with('$') || (text.starts_with('%') && text.ends_with('%')));
+    let other =
+        value.start == start && (text.starts_with(NOT_A_VALUE) || JOINED_LINES.contains(&text));
+    (!text.is_empty() && !variable && !other).then_some(value)
+}
+
+/// Finds what a word of a command holds inside the quotes around it.
+///
+/// # Arguments
+/// * `line` - The text.
+/// * `start` - Where the word starts.
+///
+/// # Returns
+/// Its range; brackets and commas after a word without quotes are not part of it.
+fn word_value(line: &str, start: usize) -> Range<usize> {
+    let word = &line[start..start + word_length(line, start)];
+    let quote = [INNER_QUOTE, "\"", "'"]
+        .into_iter()
+        .find(|quote| word.starts_with(quote));
+    let (from, text) = match quote {
+        Some(quote) => {
+            let inside = &word[quote.len()..];
+            let text = inside.strip_suffix(quote).unwrap_or(inside);
+            (start + quote.len(), text)
+        }
+        None => (start, word.trim_end_matches([')', '}', ','])),
+    };
+    from..from + text.len()
+}
+
+/// Measures a word the way shells read it, with its quotes and escapes.
+///
+/// # Arguments
+/// * `line` - The text.
+/// * `start` - Where the word starts.
+///
+/// # Returns
+/// Its length in bytes, up to a blank, a command separator or the end of the quotes around the whole command.
+fn word_length(line: &str, start: usize) -> usize {
+    let (before, word) = line.split_at(start);
+    if let Some(inside) = word.strip_prefix(INNER_QUOTE) {
+        let end = inside.find(INNER_QUOTE).map(|at| at + INNER_QUOTE.len());
+        return INNER_QUOTE.len() + end.unwrap_or(inside.len());
+    }
+    let bytes = word.as_bytes();
+    let surrounded = |quote: u8| before.bytes().filter(|byte| *byte == quote).count() % 2 == 1;
+    let mut at = 0;
+    while let Some(byte) = bytes.get(at) {
+        match byte {
+            b'\\' | b'`' => at += 1,
+            b'"' | b'\'' if at > 0 && surrounded(*byte) => break,
+            b'"' | b'\'' => at += 1 + quoted_length(&word[at + 1..], *byte),
+            _ if byte.is_ascii_whitespace() || WORD_STOPS.contains(byte) => break,
+            _ => {}
+        }
+        at += 1;
+    }
+    at.min(bytes.len())
+}
+
+/// Measures quoted text, over doubled quotes and, in double quotes, over escaped ones.
+///
+/// # Arguments
+/// * `text` - The text after the opening quote.
+/// * `quote` - The quote.
+///
+/// # Returns
+/// The length in bytes up to the closing quote, or to the end of the text without one.
+fn quoted_length(text: &str, quote: u8) -> usize {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while let Some(byte) = bytes.get(at) {
+        let next = bytes.get(at + 1);
+        let escape = quote == b'"' && matches!(byte, b'\\' | b'`');
+        if *byte == quote && next != Some(&quote) {
+            return at;
+        }
+        at += if *byte == quote || escape { 2 } else { 1 };
+    }
+    bytes.len()
 }

@@ -1,9 +1,13 @@
 #![forbid(unsafe_code)]
 
 mod catalog;
+mod cmd;
 mod commands;
 mod history;
+mod language;
 mod metadata;
+mod pathext;
+mod powershell;
 mod remote;
 mod submission;
 mod syntax;
@@ -13,12 +17,15 @@ use std::path::Path;
 use rustle_core::shell::NONCE_VARIABLE;
 
 pub use catalog::ShellProfile;
+pub use cmd::CMD_BUILTINS;
 pub use commands::{CommandIndex, PathScanner};
-pub use history::parse_history;
+pub use history::{history_tail, parse_history};
+pub use language::{Language, TypedWord, analyze, typed_words};
 pub use metadata::ShellMetadata;
-pub use remote::runs_remote;
+pub use pathext::PathExt;
+pub use remote::{runs_remote, runs_remote_in};
 pub use submission::{BASH_KEYS_LIMIT, Delivery, deliver, run_file, sanitize};
-pub use syntax::{Analysis, CommandWord, Dialect, RESERVED_WORDS, Span, SpanKind, analyze};
+pub use syntax::{Analysis, CommandWord, Dialect, RESERVED_WORDS, Span, SpanKind};
 
 pub const USER_ZDOTDIR_VARIABLE: &str = "RUSTLE_USER_ZDOTDIR";
 pub const ALIASES_VARIABLE: &str = "RUSTLE_ALIASES";
@@ -47,6 +54,8 @@ pub const INTEGRATION_FILES: [IntegrationFile; 2] = [
 pub enum ShellKind {
     Zsh,
     Bash,
+    PowerShell,
+    Cmd,
     Other,
 }
 
@@ -57,11 +66,13 @@ impl ShellKind {
     /// * `program` - Path of the shell binary.
     ///
     /// # Returns
-    /// Zsh or bash when the file name says so, else `Other`.
+    /// The shell the file name says, in any case and with or without `.exe`, else `Other`.
     pub fn detect(program: &Path) -> Self {
-        match program.file_name().and_then(|name| name.to_str()) {
-            Some("zsh") => Self::Zsh,
-            Some("bash") => Self::Bash,
+        match program_name(&program.to_string_lossy()).as_str() {
+            "zsh" => Self::Zsh,
+            "bash" => Self::Bash,
+            "pwsh" | "powershell" => Self::PowerShell,
+            "cmd" => Self::Cmd,
             _ => Self::Other,
         }
     }
@@ -71,7 +82,7 @@ impl ShellKind {
     /// # Returns
     /// True for zsh and bash.
     pub fn integrated(self) -> bool {
-        self != Self::Other
+        matches!(self, Self::Zsh | Self::Bash)
     }
 }
 
@@ -127,7 +138,9 @@ pub fn launch(request: LaunchRequest<'_>) -> Launch {
                 "-i".to_string(),
             ],
         ),
-        ShellKind::Other => (format!("-{name}"), Vec::new()),
+        ShellKind::PowerShell | ShellKind::Cmd | ShellKind::Other => {
+            (format!("-{name}"), Vec::new())
+        }
     };
     if kind.integrated() {
         env.push((NONCE_VARIABLE.to_string(), request.nonce.to_string()));
@@ -147,6 +160,20 @@ pub fn launch(request: LaunchRequest<'_>) -> Launch {
         env,
         env_remove,
     }
+}
+
+/// Names a program the way shells compare it.
+///
+/// # Arguments
+/// * `path` - Its name or path, with `/` or `\\` between folders.
+///
+/// # Returns
+/// The file name in lower case, without `.exe`.
+fn program_name(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let name = name.to_ascii_lowercase();
+    name.strip_suffix(".exe")
+        .map_or(name.clone(), str::to_string)
 }
 
 /// Converts a path to the text a shell receives.
@@ -189,6 +216,31 @@ mod tests {
             ShellKind::Other
         );
         assert!(!ShellKind::Other.integrated());
+    }
+
+    #[test]
+    fn detects_windows_shells_without_an_integration_yet() {
+        for (program, kind) in [
+            (
+                r"C:\Program Files\PowerShell\7\pwsh.exe",
+                ShellKind::PowerShell,
+            ),
+            (
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.EXE",
+                ShellKind::PowerShell,
+            ),
+            ("/usr/local/bin/pwsh", ShellKind::PowerShell),
+            (r"C:\WINDOWS\system32\cmd.exe", ShellKind::Cmd),
+            ("CMD", ShellKind::Cmd),
+        ] {
+            assert_eq!(ShellKind::detect(Path::new(program)), kind, "{program}");
+            assert!(!kind.integrated());
+        }
+        assert_eq!(
+            ShellKind::detect(Path::new(r"C:\Program Files\Git\bin\bash.exe")),
+            ShellKind::Bash
+        );
+        assert_eq!(ShellKind::detect(Path::new("cmder.exe")), ShellKind::Other);
     }
 
     #[test]
