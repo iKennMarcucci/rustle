@@ -230,6 +230,17 @@ impl Console {
             console.clear();
         }
     }
+
+    /// Says no, because the console host never gives back a part of a line that a program was reading.
+    ///
+    /// # Returns
+    /// Always false.
+    pub(crate) fn hides_input(&self) -> bool {
+        false
+    }
+
+    /// Does nothing, because hidden text never stays behind here.
+    pub(crate) fn drop_unread(&self) {}
 }
 
 impl Drop for Console {

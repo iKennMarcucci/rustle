@@ -3,6 +3,7 @@
 use std::ffi::{CStr, OsString};
 use std::fs::File;
 use std::io;
+use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -143,6 +144,22 @@ impl Console {
 
     /// Does nothing, because no host keeps a screen of its own here.
     pub(crate) fn clear(&self) {}
+
+    /// Tells whether a program reads whole lines without echo.
+    ///
+    /// # Returns
+    /// True while it does; false when the terminal does not say.
+    pub(crate) fn hides_input(&self) -> bool {
+        let mut modes = MaybeUninit::<libc::termios>::uninit();
+        let known = unsafe { libc::tcgetattr(self.0.as_raw_fd(), modes.as_mut_ptr()) } == 0;
+        known
+            && unsafe { modes.assume_init() }.c_lflag & (libc::ICANON | libc::ECHO) == libc::ICANON
+    }
+
+    /// Empties the terminal's input queue.
+    pub(crate) fn drop_unread(&self) {
+        unsafe { libc::tcflush(self.0.as_raw_fd(), libc::TCIFLUSH) };
+    }
 }
 
 impl Child {

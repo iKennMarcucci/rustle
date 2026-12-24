@@ -148,6 +148,32 @@ fn input_is_echoed_and_eof_ends_cat() {
 }
 
 #[test]
+fn half_a_password_can_be_dropped_before_the_terminal_shows_it() {
+    let script = "stty -echo; echo asks; sleep 0.5; stty echo; echo gave up; cat";
+    let session = spawn("/bin/sh", &["-c", script], size(80, 24));
+    assert!(!session.handle.hides_input());
+    session.wait_for("asks");
+    assert!(session.handle.hides_input());
+    session.handle.write(b"hunter2".to_vec());
+    session.wait_for("gave up");
+    assert!(!session.handle.hides_input());
+    session.handle.drop_unread();
+    session.handle.write(b"shown\r\x04".to_vec());
+    assert_eq!(session.exit_code(), 0);
+    session.closed.recv_timeout(TIMEOUT).unwrap();
+    let text = session.text();
+    assert_eq!(text.matches("shown").count(), 2, "{text:?}");
+    assert!(!text.contains("hunter2"), "{text:?}");
+    let raw = spawn(
+        "/bin/sh",
+        &["-c", "stty raw -echo; echo raw; sleep 5"],
+        size(80, 24),
+    );
+    raw.wait_for("raw");
+    assert!(!raw.handle.hides_input());
+}
+
+#[test]
 fn ctrl_c_interrupts_with_default_signal_dispositions() {
     let session = spawn(
         "/bin/sh",
