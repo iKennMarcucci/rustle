@@ -169,6 +169,7 @@ if ($env:RUSTLE_NONCE) {
 
   function Global:__Rustle-Unfinished {
     $Global:__Rustle.Broken = $true
+    __Rustle-Send $Global:__Rustle.Clear
     $problem = (__Rustle-Parse).Problem
     if ($problem) { $Host.UI.WriteErrorLine($problem.Message) }
   }

@@ -168,7 +168,8 @@ fn unfinished_text_fails_at_once_and_the_next_command_is_whole() {
         let blocks = pane.run("if (");
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].info.exit, Some(1));
-        assert!(!blocks[0].lines.is_empty());
+        let shown = texts(&blocks[0]).join(" ");
+        assert!(!shown.contains(">>") && !shown.is_empty(), "{shown}");
         pane.gives("'alive'", &["alive"], 0);
     });
 }
@@ -334,8 +335,6 @@ fn a_python_environment_goes_on_and_off() {
             .unwrap();
         assert!(made.success());
         let mut start = Start::new(edition);
-        let env = [("PSExecutionPolicyPreference", "Bypass")];
-        start.env = &env;
         start.folder.clone_from(&folder);
         let pane = start.open();
         let mut without = 0;
@@ -563,7 +562,8 @@ fn many_programs_run_without_an_error_of_the_console() {
             let blocks = pane.run(text);
             assert_eq!(blocks.len(), 1);
             assert_eq!(blocks[0].info.exit, Some(0), "{}", describe(&blocks[0]));
-            assert!(!blocks[0].lines.is_empty());
+            let shown = texts(&blocks[0]).join(" ");
+            assert!(!shown.contains(">>") && !shown.is_empty(), "{shown}");
         }
         pane.gives("$Error.Count", &["0"], 0);
     });
