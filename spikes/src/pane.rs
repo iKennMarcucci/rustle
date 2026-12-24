@@ -225,13 +225,14 @@ impl Pane {
             }
         }
         while let Some((_, reply)) = self.answers.pop_front_if(|(due, _)| *due <= Instant::now()) {
+            let now = Instant::now();
+            if let Some(settling) = self.settling.as_mut()
+                && settling.answering(now)
+            {
+                self.nudge(now);
+            }
             self.write(reply.as_bytes());
             self.screen.question_answered();
-            if let Some(settling) = self.settling.as_mut()
-                && settling.answered(Instant::now())
-            {
-                self.settling = None;
-            }
         }
         match self.screen.tick(Instant::now()) {
             Some(Action::AskCode) => {
@@ -264,12 +265,7 @@ impl Pane {
     fn settle(&mut self) {
         let now = Instant::now();
         match self.settling.as_mut().map(|settling| settling.step(now)) {
-            Some(Step::Nudge) => {
-                let (columns, rows) = self.size;
-                self.pty.resize((columns, rows + 1));
-                self.pty.resize((columns, rows));
-                self.trace.push((now, Event::Nudged));
-            }
+            Some(Step::Nudge) => self.nudge(now),
             Some(Step::Finished) => self.settling = None,
             Some(Step::Wait) | None => {}
         }
@@ -278,6 +274,17 @@ impl Pane {
             let input = std::mem::take(&mut self.input);
             self.write(&input);
         }
+    }
+
+    /// Adds a row and takes it away, which wakes a program without a change of size.
+    ///
+    /// # Arguments
+    /// * `now` - The current time, for the trace.
+    fn nudge(&mut self, now: Instant) {
+        let (columns, rows) = self.size;
+        self.pty.resize((columns, rows + 1));
+        self.pty.resize((columns, rows));
+        self.trace.push((now, Event::Nudged));
     }
 
     /// Writes bytes to the console host at once and notes how long the pipe took.
