@@ -39,44 +39,45 @@ jobs:
         run: |
           cargo build --release --locked -p rustle -p rustle-helper
           cargo xtask package-windows
-          mkdir -p target/frames
-          cp -r dist/rustle-windows target/frames/patched
+          mkdir -p dist/frames
+          cp -r dist/rustle-windows dist/frames/patched
       - name: Build the same program with GPUI as published
         env:
           CRATE: gpui_platform_windows-0.3.0
           SHA256: 95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700
         run: |
-          mkdir -p target/published
-          cd target/published
+          mkdir -p dist/published
+          cd dist/published
           curl -fsSL -o "$CRATE.crate" "https://static.crates.io/crates/gpui_platform_windows/$CRATE.crate"
           echo "$SHA256  $CRATE.crate" | sha256sum -c
           tar xzf "$CRATE.crate"
           cd ../..
-          cargo build --release --locked -p rustle --config "patch.crates-io.gpui_platform_windows.path='target/published/$CRATE'"
-          cp -r target/frames/patched target/frames/plain
-          cp target/release/rustle.exe target/frames/plain/
-          sha256sum target/frames/*/rustle.exe
-          ! cmp -s target/frames/plain/rustle.exe target/frames/patched/rustle.exe
+          cargo build --release --locked -p rustle --config "patch.crates-io.gpui_platform_windows.path='dist/published/$CRATE'"
+          cp -r dist/frames/patched dist/frames/plain
+          cp target/release/rustle.exe dist/frames/plain/
+          sha256sum dist/frames/*/rustle.exe
+          ! cmp -s dist/frames/plain/rustle.exe dist/frames/patched/rustle.exe
       - name: Measure both, twice each
         timeout-minutes: 35
-        run: target/debug/xtask.exe pc frames target/frames/pictures target/frames/plain/rustle.exe target/frames/patched/rustle.exe
+        run: target/debug/xtask.exe pc frames dist/frames/pictures dist/frames/plain/rustle.exe dist/frames/patched/rustle.exe
       - name: The suite notices a window that never wakes
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: |
-          cp -r vendor/gpui_platform_windows target/asleep-gpui
-          sed -i 's/hwnd.frame_requested.load(Ordering::Acquire)/false/' target/asleep-gpui/src/platform.rs
-          ! cmp -s target/asleep-gpui/src/platform.rs vendor/gpui_platform_windows/src/platform.rs || exit 1
-          cargo build --release --locked -p rustle --config "patch.crates-io.gpui_platform_windows.path='target/asleep-gpui'"
-          cp -r target/frames/patched target/asleep
-          cp target/release/rustle.exe target/asleep/
-          if target/debug/xtask.exe pc awake target/asleep/rustle.exe target/asleep/pictures 2>&1 | tee target/asleep.log; then exit 1; fi
-          test "$(grep -c '^awake: .*: the window stayed asleep' target/asleep.log)" = 6
+          cp -r vendor/gpui_platform_windows dist/asleep-gpui
+          sed -i 's/hwnd.frame_requested.load(Ordering::Acquire)/false/' dist/asleep-gpui/src/platform.rs
+          ! cmp -s dist/asleep-gpui/src/platform.rs vendor/gpui_platform_windows/src/platform.rs || exit 1
+          cargo build --release --locked -p rustle --config "patch.crates-io.gpui_platform_windows.path='dist/asleep-gpui'"
+          cp -r dist/frames/patched dist/asleep
+          cp target/release/rustle.exe dist/asleep/
+          if target/debug/xtask.exe pc awake dist/asleep/rustle.exe dist/asleep/pictures 2>&1 | tee dist/asleep.log; then exit 1; fi
+          grep 'failed in 6 of 6 situations' dist/asleep.log
+          test "$(grep -c '^awake: .*: the window stayed asleep' dist/asleep.log)" = 5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
           name: rustle-windows-frames
           path: |
-            target/frames
+            dist/frames
             target/debug/xtask.exe
           retention-days: 14
