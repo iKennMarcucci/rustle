@@ -12,10 +12,11 @@ use rustle_core::i18n::{Language, Text, text};
 use rustle_core::platform::Platform;
 use rustle_windows::{Folder, known_folder, shells};
 use windows::Win32::UI::Accessibility::UIA_ListItemControlTypeId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_RETURN};
 
 use super::blocks::prompt_count;
-use super::desktop::{Control, Desktop, click, point_at, wait_for};
-use super::hands::{ask_to_close, is_in_front, minimize};
+use super::desktop::{Control, Desktop, click, point_at, strike, wait_for};
+use super::hands::{ask_to_close, is_in_front, is_minimized, minimize, write};
 use super::live::{App, Session, folders, variables};
 use crate::util::{XResult, io_context, run};
 
@@ -23,11 +24,13 @@ const PLACE: &str = "%V";
 const ASKED: &str = "RUSTLE_SUITE_FOLDER";
 const CMD: &str = "cmd";
 const GIT_BASH: &str = "git-bash";
+const GIT_BASH_NAME: &str = "Git Bash";
 const GIT_BASH_TITLE: &str = "64:/";
 const WINDOWS_POWERSHELL: &str = "powershell";
 const REPLY: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(45);
 const MOMENT: Duration = Duration::from_millis(1);
+const SHORTEST_STOP: Duration = Duration::from_secs(1);
 const FIRST_NAME: &str = "año ñ 😀 100% %TEMP% & ^c^";
 const SECOND_NAME: &str = "!b! it's (y) {z} $a; e,f=g";
 const BRACKETS_NAME: &str = "[x] `d`";
@@ -216,7 +219,7 @@ fn in_every_shell(
     Ok(())
 }
 
-/// Opens several folders at the same time, first with Rustle closed and then with it open, and others while it closes.
+/// Opens several folders at the same time with Rustle closed, with it open, while it closes and while it stops a job.
 ///
 /// # Arguments
 /// * `verb` - What Explorer runs.
@@ -232,32 +235,14 @@ fn quickly(verb: &Verb, desktop: &Desktop, folder: &Path, language: Language) ->
         .map(|number| make(&root.join(format!("folder {number}"))))
         .collect::<XResult<_>>()?;
     let (early, late) = folders.split_at(QUICK);
-    let mut copies = early
-        .iter()
-        .map(|folder| verb.open(folder, &root))
-        .collect::<XResult<Vec<Child>>>()?;
-    let ended = wait_for("leaving one copy", ANSWER, || {
-        copies.retain_mut(|copy| !matches!(copy.try_wait(), Ok(Some(code)) if code.success()));
-        (copies.len() == 1).then_some(())
-    });
-    if ended.is_err() {
-        copies.iter_mut().for_each(|copy| {
-            let _ = copy.kill();
-        });
-    }
-    ended?;
-    let first = copies.pop().ok_or("every copy ended")?;
+    let first = last_of(open_all(verb, early, &root)?)?;
     let mut run = Run::of(verb, first, root, desktop, folder, language, CMD)?;
     run.has_sessions(QUICK)?;
     run.session
         .picture(&format!("quick-{}-closed", code_of(language)))?;
     run.are_in(early)?;
     println!("open-folder: {QUICK} folders at once with Rustle closed gave {QUICK} sessions");
-    let copies = late
-        .iter()
-        .map(|folder| verb.open(folder, &run.root))
-        .collect::<XResult<Vec<Child>>>()?;
-    for copy in copies {
+    for copy in open_all(verb, late, &run.root)? {
         ended_well(copy)?;
     }
     run.has_sessions(QUICK * 2)?;
@@ -272,7 +257,20 @@ fn quickly(verb: &Verb, desktop: &Desktop, folder: &Path, language: Language) ->
         run.has_sessions(1)?;
         run.is_in(&format!("closing-{round}"), folder)?;
     }
-    println!("open-folder: {QUICK} folders chosen while Rustle closed opened in a new copy");
+    println!(
+        "open-folder: {QUICK} times, a folder chosen while Rustle closed opened in a new copy"
+    );
+    ask_to_close(run.session.window);
+    let next = last_of(open_all(verb, early, &run.root)?)?;
+    run.follow(next)?;
+    run.has_sessions(QUICK)?;
+    run.are_in(early)?;
+    run.session
+        .picture(&format!("quick-{}-closing", code_of(language)))?;
+    println!("open-folder: {QUICK} folders at once while Rustle closed gave {QUICK} in a new copy");
+    run.while_a_job_stops(late)?;
+    run.session
+        .picture(&format!("quick-{}-stopping", code_of(language)))?;
     run.session.finish(language)?;
     Ok(())
 }
@@ -499,6 +497,61 @@ impl<'a> Run<'a> {
         self.session.follow(next)
     }
 
+    /// Quits while a job that ignores the end of its console still runs, and opens several folders meanwhile.
+    ///
+    /// # Arguments
+    /// * `folders` - The folders.
+    ///
+    /// # Errors
+    /// Returns an error when one is lost or when the window that is ending comes back.
+    fn while_a_job_stops(&mut self, folders: &[PathBuf]) -> XResult<()> {
+        let press = |key| {
+            self.session
+                .press(text(Platform::Windows, self.language, key))
+        };
+        let proof = self.root.join("job.txt");
+        press(Text::TabJobs)?;
+        press(Text::NewJob)?;
+        write("Stubborn")?;
+        press(Text::JobShell)?;
+        self.session.press(GIT_BASH_NAME)?;
+        press(Text::StepPlaceholder)?;
+        write(&format!(
+            "trap '' HUP TERM INT; echo up > '{}'; while :; do sleep 0.2; done",
+            proof.to_string_lossy().replace('\\', "/")
+        ))?;
+        strike(&[VK_CONTROL, VK_RETURN])?;
+        press(Text::RunJob)?;
+        wait_for("starting the job", ANSWER, || proof.exists().then_some(()))?;
+        let window = self.session.window;
+        ask_to_close(window);
+        press(Text::StopAndQuit)?;
+        minimize(window);
+        let copies = open_all(self.verb, folders, &self.root)?;
+        let begun = Instant::now();
+        let mut came_back = false;
+        while window.is_open() && begun.elapsed() < REPLY {
+            came_back |= !is_minimized(window) && window.is_open();
+            thread::sleep(MOMENT);
+        }
+        let took = begun.elapsed();
+        self.follow(last_of(copies)?)?;
+        if came_back {
+            return Err("the window came back while Rustle was ending".to_string());
+        }
+        if took < SHORTEST_STOP {
+            return Err("the job stopped at once, so this proves nothing".to_string());
+        }
+        self.has_sessions(folders.len())?;
+        self.are_in(folders)?;
+        println!(
+            "open-folder: {} folders at once while Rustle stopped a job for {} ms gave as many in a new copy, and the old window stayed minimised",
+            folders.len(),
+            took.as_millis()
+        );
+        Ok(())
+    }
+
     /// Types a line that leaves a file and waits for the file and for the next prompt.
     ///
     /// # Arguments
@@ -512,6 +565,7 @@ impl<'a> Run<'a> {
     /// Returns an error when the file or the prompt does not come.
     fn answer(&self, line: &str, proof: &Path) -> XResult<String> {
         self.settle()?;
+        let _ = fs::remove_file(proof);
         let said = self.session.prove(line, proof, ANSWER)?;
         self.prompts.set(self.prompts.get() + 1);
         self.settle()?;
@@ -604,7 +658,7 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// Opens a folder with brackets in its name, where Windows PowerShell by itself starts in its own folder.
+    /// Opens a folder with brackets in its name, and warns while Windows PowerShell starts in its own folder instead.
     ///
     /// # Arguments
     /// * `program` - The shell's program.
@@ -625,14 +679,15 @@ impl<'a> Run<'a> {
         }
         let place = self.place("brackets")?;
         let own = program.parent().unwrap_or(program);
-        if place != folder && !place.as_os_str().eq_ignore_ascii_case(own) {
-            return Err(format!("{}: {place:?} instead of {folder:?}", self.shell));
+        if place == folder {
+            println!("open-folder: {}: a name with brackets works", self.shell);
+            return Ok(());
         }
-        println!(
-            "open-folder: {}: a name with brackets starts in {}",
-            self.shell,
-            place.display()
-        );
+        let wrong = format!("{}: {place:?} instead of {folder:?}", self.shell);
+        if !place.as_os_str().eq_ignore_ascii_case(own) {
+            return Err(wrong);
+        }
+        println!("::warning title=open-folder::{wrong}");
         Ok(())
     }
 
@@ -671,6 +726,51 @@ impl<'a> Run<'a> {
         );
         Ok(())
     }
+}
+
+/// Starts a copy for each of several folders at the same time.
+///
+/// # Arguments
+/// * `verb` - What Explorer runs.
+/// * `folders` - The folders.
+/// * `root` - The folders of the copy.
+///
+/// # Returns
+/// The processes.
+///
+/// # Errors
+/// Returns an error when one cannot start.
+fn open_all(verb: &Verb, folders: &[PathBuf], root: &Path) -> XResult<Vec<Child>> {
+    folders
+        .iter()
+        .map(|folder| verb.open(folder, root))
+        .collect()
+}
+
+/// Waits until every copy but one has handed its folder over and ended with 0.
+///
+/// # Arguments
+/// * `copies` - The processes.
+///
+/// # Returns
+/// The one that stays.
+///
+/// # Errors
+/// Returns an error when none or more than one stays.
+fn last_of(mut copies: Vec<Child>) -> XResult<Child> {
+    let ended = wait_for("leaving one copy", ANSWER, || {
+        copies.retain_mut(|copy| !matches!(copy.try_wait(), Ok(Some(code)) if code.success()));
+        (copies.len() <= 1).then_some(())
+    });
+    if ended.is_err() {
+        copies.iter_mut().for_each(|copy| {
+            let _ = copy.kill();
+        });
+    }
+    ended?;
+    copies
+        .pop()
+        .ok_or_else(|| "every copy ended, so their folders are lost".to_string())
 }
 
 /// Asks Windows to run a verb of a folder, as its menu in Explorer does.

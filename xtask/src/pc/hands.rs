@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, PostMessageW, SW_MINIMIZE, ShowWindow, WHEEL_DELTA, WM_CLOSE,
+    GetForegroundWindow, IsIconic, PostMessageW, SW_MINIMIZE, ShowWindow, WHEEL_DELTA, WM_CLOSE,
 };
 
 use super::desktop::{Shown, point_at, send};
@@ -51,6 +51,17 @@ pub fn scale(window: Shown) -> u32 {
 pub fn minimize(window: Shown) {
     let _ = unsafe { ShowWindow(window.handle(), SW_MINIMIZE) };
     thread::sleep(SETTLE);
+}
+
+/// Tells whether a window is minimised.
+///
+/// # Arguments
+/// * `window` - The window.
+///
+/// # Returns
+/// False once something has brought it back.
+pub fn is_minimized(window: Shown) -> bool {
+    unsafe { IsIconic(window.handle()) }.as_bool()
 }
 
 /// Asks a window to close, as Alt+F4 does.
