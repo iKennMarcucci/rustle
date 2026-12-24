@@ -197,7 +197,7 @@ __rustle_ready" ;;
     REPLY=
     builtin printf '\0337'
     __rustle_mark U ''
-    while IFS= builtin read -r -s -d '~' -t 1 part; do
+    while IFS= builtin read -r -s -d '~' -t 5 part; do
       case $part in
         *"$end")
           REPLY=$REPLY${part%"$end"}

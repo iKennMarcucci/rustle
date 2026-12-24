@@ -554,13 +554,34 @@ fn vi_mode_a_changed_prompt_and_own_keys_work_as_before() {
 #[test]
 fn a_shell_that_gets_no_answer_goes_on_without_one() {
     everywhere(|start| {
-        let mut rig = Rig::open(start, |_| String::new(), false);
+        let mut rig = Rig::open(start, |_| String::new(), None);
         rig.until("the first prompt", |rig| rig.terminal().editing());
         for number in 1..=2 {
             rig.enter_line("echo hi");
             finished(&mut rig, number);
             assert_eq!(rig.blocks()[number - 1], ran("echo hi", &["hi"]));
         }
+    });
+}
+
+#[test]
+fn nothing_typed_is_lost_when_rustle_answers_late() {
+    everywhere(|start| {
+        let late = Duration::from_millis(1_500);
+        let mut rig = Rig::open(start, |_| String::new(), Some(late));
+        rig.until("the first prompt", |rig| rig.terminal().editing());
+        busy(&mut rig);
+        rig.enter_line("echo one");
+        rig.press("echo two");
+        rig.open_gate();
+        rig.until("the text that is left", |rig| {
+            rig.command.buffer().text() == "echo two"
+        });
+        rig.press("\r");
+        finished(&mut rig, 3);
+        let blocks = titled(&rig);
+        assert_eq!(blocks[1], ran("echo one", &["one"]), "{start:?}");
+        assert_eq!(blocks[2], ran("echo two", &["two"]), "{start:?}");
     });
 }
 

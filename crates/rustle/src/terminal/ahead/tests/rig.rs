@@ -100,10 +100,10 @@ pub fn say(kind: ShellKind, text: &str) -> String {
 
 impl Rig {
     pub fn launch(start: Start, profile: impl Fn(&Path) -> String) -> Self {
-        Self::open(start, profile, true)
+        Self::open(start, profile, Some(Duration::ZERO))
     }
 
-    pub fn open(start: Start, profile: impl Fn(&Path) -> String, answers: bool) -> Self {
+    pub fn open(start: Start, profile: impl Fn(&Path) -> String, answer: Option<Duration>) -> Self {
         if PLATFORM == Platform::Windows {
             super::console_host::bring_console_host();
         }
@@ -181,9 +181,11 @@ impl Rig {
         let callbacks = PtyCallbacks {
             output: Box::new(move |bytes, writer| {
                 let replies = feed.feed(bytes);
-                if answers || replies != UNREAD_END {
-                    writer.write(replies);
+                if replies == UNREAD_END {
+                    let Some(late) = answer else { return };
+                    thread::sleep(late);
                 }
+                writer.write(replies);
             }),
             closed: Box::new(|| {}),
             exited: Box::new(|_| {}),
