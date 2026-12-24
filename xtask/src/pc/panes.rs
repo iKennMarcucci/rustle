@@ -13,7 +13,6 @@ use super::front::{keyboard_is_ours, pointer_is_ours};
 use super::hands::{drag, is_in_front, minimize, scale, wheel, write};
 use super::keyboard::{clipboard, stroke};
 use super::live::{Session, label};
-use super::resize::after_resize;
 use crate::util::{XResult, io_context};
 
 const LIMIT: Duration = Duration::from_secs(30);
@@ -93,7 +92,7 @@ fn size(session: &Session<'_>) -> XResult<()> {
             in_bash(session, name)
         );
         let proof = session.app.root().join(name);
-        let said = session.prove(&after_resize(&line), &proof, LIMIT)?;
+        let said = session.prove(&line, &proof, LIMIT)?;
         let pane = session
             .app
             .trace("frames.txt")
