@@ -6,7 +6,7 @@ use super::runner::step_script;
 
 const COMMAND_VARIABLE: &str = "RUSTLE_JOB_COMMAND";
 const ALIASES_VARIABLE: &str = "RUSTLE_JOB_ALIASES";
-const POWERSHELL_SCRIPT: &str = "$RustleStep = $env:RUSTLE_JOB_COMMAND; $env:RUSTLE_JOB_COMMAND = $null; $RustleOk = $false; $Error.Clear(); Invoke-Expression ($RustleStep + [char]10 + [char]10 + '$RustleOk = $?'); if ($RustleOk) { exit 0 }; if ($Error.Count -eq 0 -and $LASTEXITCODE) { exit $LASTEXITCODE }; exit 1";
+const POWERSHELL_SCRIPT: &str = "$RustleStep = $env:RUSTLE_JOB_COMMAND; $env:RUSTLE_JOB_COMMAND = $null; $RustleOk = $null; $LASTEXITCODE = 0; $Error.Clear(); Invoke-Expression ($RustleStep + [char]10 + [char]10 + '$RustleOk = $?'); if ($RustleOk) { exit 0 }; if ($Error.Count -eq 0) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; if ($null -eq $RustleOk) { exit 0 } }; exit 1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepCommand {
