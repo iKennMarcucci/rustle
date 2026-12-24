@@ -229,8 +229,58 @@ fn check_cmdlets_with(program: &str, part: usize, names: &[&str]) {
         ));
         expected.push("written".to_string());
     }
+    let source = folder.with_extension("source");
+    let place = source.display();
+    fs::write(&source, "copied").unwrap();
+    for (line, item) in offered(&format!("Copy-Item '{place}' ")) {
+        if item.kind == Kind::Folder {
+            script.push_str(&format!("{line}\n"));
+        }
+    }
+    for (line, item) in offered("New-Item -ItemType File -Path ") {
+        if item.kind == Kind::Folder {
+            script.push_str(&format!("$null = {line}made.txt\n"));
+        }
+    }
+    assert_eq!(printed_by(program, &folder, &script), expected);
+    for name in names {
+        let inside = folder.join(format!("{name}.d"));
+        assert!(inside.join(source.file_name().unwrap()).exists(), "{name}");
+        assert!(inside.join("made.txt").exists(), "{name}");
+    }
+    fs::remove_file(&source).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+fn check_started(program: &str) {
+    let folder = folder(&format!("started-{program}"));
+    let names: Vec<&str> = NAMES.into_iter().chain(LIKE_OPTIONS).collect();
+    let findstr = Path::new(&std::env::var("SystemRoot").unwrap()).join(r"System32\findstr.exe");
+    for name in &names {
+        fs::copy(&findstr, folder.join(name.replace(".txt", ".exe"))).unwrap();
+    }
+    fs::write(folder.join("found.txt"), "found\r\n").unwrap();
+    let mut script = String::new();
+    let mut expected = Vec::new();
+    for (line, item) in offered(ShellKind::PowerShell, &folder, "Start-Process ") {
+        if item.label.ends_with(".exe") {
+            script.push_str(&format!("{line}/n,x*.,found.txt -NoNewWindow -Wait\n"));
+            expected.push("1:found".to_string());
+        }
+    }
+    assert_eq!(expected.len(), names.len());
     assert_eq!(printed_by(program, &folder, &script), expected);
     fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn start_process_of_powershell_7_runs_what_is_offered() {
+    check_started("pwsh");
+}
+
+#[test]
+fn start_process_of_windows_powershell_runs_what_is_offered() {
+    check_started("powershell");
 }
 
 #[test]

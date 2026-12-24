@@ -324,6 +324,12 @@ fn cmdlets_get_brackets_that_are_no_wildcards() {
         ("git status > [1", "git status > '`[1`].txt' "),
         ("git status > [i", "git status > ``[id``]\\"),
         ("cd pl", "cd plain.txt "),
+        ("copy-item [1", "copy-item '`[1`].txt' "),
+        ("copy-item a.txt [i", "copy-item a.txt [id]\\"),
+        ("Move-Item -Force [i", "Move-Item -Force ``[id``]\\"),
+        ("Move-Item -Destination [i", "Move-Item -Destination [id]\\"),
+        ("New-Item [id]\\p", "New-Item [id]\\page.tsx "),
+        ("Start-Process [1", "Start-Process [1].txt "),
     ] {
         assert_eq!(powershell(typed), [done], "{typed}");
     }

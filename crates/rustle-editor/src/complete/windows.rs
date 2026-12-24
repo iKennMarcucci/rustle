@@ -11,7 +11,9 @@ const POWERSHELL_SINGLE: &str = "'\u{2018}\u{2019}\u{201a}\u{201b}";
 const POWERSHELL_DOUBLE: &str = "\"`$\u{201c}\u{201d}\u{201e}";
 const CMD_SPECIAL: &str = "&|<>()^,;=+\"";
 const HOME: [&str; 2] = ["~/", "~\\"];
-const LITERAL_PATHS: [&str; 2] = ["-LiteralPath", "-lp"];
+const LITERAL_PATHS: [&str; 3] = ["-Destination", "-LiteralPath", "-lp"];
+const LITERAL_COMMANDS: [&str; 2] = ["New-Item", "Start-Process"];
+const WITH_DESTINATION: [&str; 2] = ["Copy-Item", "Move-Item"];
 const HOME_VARIABLE: &str = "HOME";
 const ENVIRONMENT: &str = "env:";
 const ENDINGS: [&str; 5] = [".exe", ".com", ".cmd", ".bat", ".ps1"];
@@ -422,21 +424,26 @@ pub fn means_something_else(name: &str) -> bool {
         .any(|known| known.eq_ignore_ascii_case(name))
 }
 
-/// Tells whether the command being typed reads brackets in a path as wildcards, as PowerShell's own cmdlets do.
+/// Tells whether the command being typed reads brackets in a path as wildcards, as most of PowerShell's own cmdlets do.
 ///
 /// # Arguments
 /// * `words` - The finished words of the command.
 /// * `commands` - The names the shell can run.
 ///
 /// # Returns
-/// True for a cmdlet and an alias of one, except after `-LiteralPath`.
+/// True for a cmdlet and an alias of one, except where it takes the path as it is: after `-LiteralPath`, where something goes to, and for what `New-Item` and `Start-Process` get.
 pub fn reads_wildcards(words: &[Word], commands: &Commands) -> bool {
-    let literal = words.last().is_some_and(|word| {
-        LITERAL_PATHS
-            .iter()
-            .any(|name| word.text.eq_ignore_ascii_case(name))
-    });
-    !literal && matches!(command(words, commands), Some((_, Kind::Builtin)))
+    let Some((name, Kind::Builtin)) = command(words, commands) else {
+        return false;
+    };
+    let among = |known: &[&str], name: &str| known.iter().any(|it| it.eq_ignore_ascii_case(name));
+    let mut given = words.iter().filter(|word| !word.redirect).skip(1);
+    let is_destination =
+        among(&WITH_DESTINATION, name) && given.any(|word| !word.text.starts_with('-'));
+    let after_literal = words
+        .last()
+        .is_some_and(|word| among(&LITERAL_PATHS, &word.text));
+    !(is_destination || after_literal || among(&LITERAL_COMMANDS, name))
 }
 
 /// Protects the brackets of a path from a cmdlet that reads them as wildcards.
