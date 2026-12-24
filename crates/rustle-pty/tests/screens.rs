@@ -15,6 +15,8 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -369,19 +371,38 @@ fn in_panes(count: u64, work: impl Fn(u64, &mut Screens) + Sync) {
 
 #[test]
 fn both_screens_stay_equal_through_changes_of_size() {
+    let changes = AtomicUsize::new(0);
+    let differences = Mutex::new(Vec::new());
     in_panes(PANES, |pane, screens| {
         for round in 0..rounds() {
             for (index, kind) in EXACT.into_iter().enumerate() {
                 let seed = 1 + (round * PANES + pane) * EXACT.len() as u64 + index as u64;
                 let (start, events) = case(screens, seed, kind, false);
-                for event in &events {
-                    if let Event::Views { host, own, .. } = event {
-                        assert_eq!(own, host, "{seed} {kind} {start:?}\n{}", written(&events));
-                    }
+                let sizes = events
+                    .iter()
+                    .filter(|event| matches!(event, Event::Size(..)));
+                changes.fetch_add(sizes.count(), Ordering::Relaxed);
+                let different = events.iter().find_map(|event| match event {
+                    Event::Views { host, own, .. } if own != host => Some((host, own)),
+                    _ => None,
+                });
+                if let Some((host, own)) = different {
+                    differences.lock().unwrap().push(format!(
+                        "{seed} {kind} {start:?}\n{host:?}\n{own:?}\n{}",
+                        written(&events)
+                    ));
                 }
             }
         }
     });
+    let cases = rounds() * PANES * EXACT.len() as u64;
+    let differences = differences.into_inner().unwrap();
+    println!(
+        "{cases} cases with {} changes of size, {} differ",
+        changes.into_inner(),
+        differences.len()
+    );
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
 #[test]
