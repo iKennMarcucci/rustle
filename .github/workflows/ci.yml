@@ -95,7 +95,7 @@ jobs:
   windows-package:
     name: Windows zip, size gate and live run
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 85
     defaults:
       run:
         shell: bash
@@ -123,7 +123,7 @@ jobs:
           if (-not $icon) { throw 'the program has no icon' }
       - name: Use the unpacked zip with the keyboard and the mouse
         if: ${{ !cancelled() }}
-        timeout-minutes: 30
+        timeout-minutes: 75
         run: |
           mkdir -p target/live/program
           powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/live/program"
@@ -142,6 +142,8 @@ jobs:
           suite start "$program"
           suite memory "$program"
           suite idle "$program"
+          suite ssh "$program" target/live/pictures en
+          suite ssh "$program" target/live/pictures es
           suite guard compare target/live/places.txt
           suite as-user "$program" target/live/pictures/as-user
           suite broken "$program" target/live/pictures/broken

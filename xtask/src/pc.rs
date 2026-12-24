@@ -15,6 +15,7 @@ mod rounds;
 mod runner;
 mod sessions;
 mod shells;
+mod ssh;
 mod typing;
 
 use std::path::Path;
@@ -44,7 +45,8 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
 these change the PC or delete everything of a copy, so they only run on a CI runner:
   quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
   as-user <rustle.exe> <folder>    does what shells does with the user's own profile and history
-  broken <rustle.exe> <folder>     takes Git Bash away and puts a dead server on the search path";
+  broken <rustle.exe> <folder>     takes Git Bash away and puts a dead server on the search path
+  ssh <rustle.exe> <folder> <language>  adds hosts and logs in with a password, a passphrase and a jump host";
 
 /// Runs one of the suites of the Windows test PC.
 ///
@@ -75,6 +77,9 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["panes", program, folder] => panes::check(Path::new(program), Path::new(folder)),
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),
         ["keyboard", program] => typing::check(Path::new(program)),
+        ["ssh", program, folder, language] => {
+            ssh::check(Path::new(program), Path::new(folder), language)
+        }
         _ => Err(USAGE.to_string()),
     }
 }

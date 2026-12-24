@@ -1,3 +1,6 @@
+use rustle_core::path_style::is_separator;
+use rustle_core::platform::Platform;
+
 use crate::command::Effective;
 use crate::ids::HostUid;
 use crate::model::{Auth, Host, SecretKind};
@@ -39,6 +42,7 @@ pub enum Wanted {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expected {
+    pub platform: Platform,
     pub host: HostUid,
     pub user: String,
     pub hostname: String,
@@ -149,6 +153,7 @@ pub fn classify(kind: PromptKind, text: &str) -> Prompt {
 /// Builds what the decisions expect from one host of the chain.
 ///
 /// # Arguments
+/// * `platform` - Whose paths they are.
 /// * `host` - The saved host.
 /// * `effective` - What `ssh -G` resolved for it, empty when that failed.
 /// * `home` - The home folder, for `~/` identities.
@@ -159,6 +164,7 @@ pub fn classify(kind: PromptKind, text: &str) -> Prompt {
 /// # Returns
 /// The principal ssh will name in its prompt and the secret it may ask for.
 pub fn expected_for(
+    platform: Platform,
     host: &Host,
     effective: &Effective,
     home: &str,
@@ -176,10 +182,11 @@ pub fn expected_for(
         .map_or_else(|| host.address.clone(), str::to_string);
     let wanted = match host.auth {
         Auth::Agent => Wanted::Nothing,
-        Auth::Key => Wanted::Passphrase(host.identity_path(home)),
+        Auth::Key => Wanted::Passphrase(host.identity_path(platform, home)),
         Auth::Password => Wanted::Password,
     };
     Expected {
+        platform,
         host: host.uid,
         user,
         hostname,
@@ -211,13 +218,22 @@ fn password_principal(text: &str) -> Option<(String, String)> {
 /// Tells whether a key path in a prompt names an expected key file.
 ///
 /// # Arguments
+/// * `platform` - Whose paths they are; Windows reads both slashes and ignores case.
 /// * `expected` - The full path of the expected key.
 /// * `shown` - The path ssh printed, cut at 100 bytes.
 ///
 /// # Returns
 /// True when they are equal, or when the shown path is cut and the expected one starts with it.
-fn same_key(expected: &str, shown: &str) -> bool {
-    expected == shown || (shown.len() == PROMPT_PATH_LIMIT && expected.starts_with(shown))
+fn same_key(platform: Platform, expected: &str, shown: &str) -> bool {
+    let folded = |path: &str| match platform {
+        Platform::MacOs => path.to_string(),
+        Platform::Windows => path
+            .replace(|character| is_separator(platform, character), "\\")
+            .to_lowercase(),
+    };
+    let whole = folded(expected);
+    let cut = folded(shown);
+    whole == cut || (shown.len() == PROMPT_PATH_LIMIT && whole.starts_with(&cut))
 }
 
 impl Connection {
@@ -280,7 +296,7 @@ impl Connection {
             }
             Prompt::Passphrase { key } => {
                 let index = self.expected.iter().position(|entry| {
-                    matches!(&entry.wanted, Wanted::Passphrase(path) if same_key(path, key))
+                    matches!(&entry.wanted, Wanted::Passphrase(path) if same_key(entry.platform, path, key))
                 });
                 self.secret_action(index, SecretKind::Passphrase, now_ms)
             }
@@ -441,6 +457,7 @@ mod tests {
 
     fn password(byte: u8, stored: bool) -> Expected {
         Expected {
+            platform: Platform::MacOs,
             host: uid(byte),
             user: "ana".into(),
             hostname: format!("h{byte}.example"),
@@ -452,6 +469,7 @@ mod tests {
 
     fn passphrase(byte: u8, path: &str, stored: bool) -> Expected {
         Expected {
+            platform: Platform::MacOs,
             host: uid(byte),
             user: "ana".into(),
             hostname: format!("h{byte}.example"),
@@ -495,7 +513,15 @@ mod tests {
             port: Some(22),
             host_key_alias: None,
         };
-        let entry = expected_for(&host, &resolved, "/Users/ana", "ana", false, false);
+        let entry = expected_for(
+            Platform::MacOs,
+            &host,
+            &resolved,
+            "/Users/ana",
+            "ana",
+            false,
+            false,
+        );
         assert_eq!(entry.user, "deploy");
         assert_eq!(entry.hostname, "10.0.0.4");
         assert_eq!(entry.wanted, Wanted::Nothing);
@@ -504,14 +530,31 @@ mod tests {
             ..resolved.clone()
         };
         assert_eq!(
-            expected_for(&host, &aliased, "/Users/ana", "ana", true, false).hostname,
+            expected_for(
+                Platform::MacOs,
+                &host,
+                &aliased,
+                "/Users/ana",
+                "ana",
+                true,
+                false
+            )
+            .hostname,
             "web-alias"
         );
         host.auth = Auth::Key;
         host.identity = "~/.ssh/id_web".into();
         host.user = "root".into();
         let empty = Effective::default();
-        let entry = expected_for(&host, &empty, "/Users/ana", "ana", true, true);
+        let entry = expected_for(
+            Platform::MacOs,
+            &host,
+            &empty,
+            "/Users/ana",
+            "ana",
+            true,
+            true,
+        );
         assert_eq!(entry.user, "root");
         assert_eq!(entry.hostname, "web.example");
         assert_eq!(
@@ -521,7 +564,15 @@ mod tests {
         assert!(entry.stored && entry.suspect);
         host.auth = Auth::Password;
         host.user.clear();
-        let entry = expected_for(&host, &empty, "/Users/ana", "ana", false, false);
+        let entry = expected_for(
+            Platform::MacOs,
+            &host,
+            &empty,
+            "/Users/ana",
+            "ana",
+            false,
+            false,
+        );
         assert_eq!(entry.user, "ana");
         assert_eq!(entry.wanted, Wanted::Password);
     }
@@ -689,7 +740,43 @@ mod tests {
             &format!("Enter passphrase for key '{shown}': "),
         );
         assert_eq!(connection.decide(&prompt, 0), Action::Release(uid(1)));
-        assert!(!same_key(&long, &long[..99]));
+        assert!(!same_key(Platform::MacOs, &long, &long[..99]));
+    }
+
+    #[test]
+    fn a_key_is_the_same_file_in_every_way_windows_writes_its_path() {
+        let key = "C:\\Users\\Ana\\.ssh\\id_web";
+        for shown in [
+            key,
+            "C:\\Users\\Ana/.ssh/id_web",
+            "c:/users/ana/.SSH/id_web",
+        ] {
+            assert!(same_key(Platform::Windows, key, shown), "{shown}");
+            assert_eq!(same_key(Platform::MacOs, key, shown), shown == key);
+        }
+        assert!(!same_key(
+            Platform::Windows,
+            key,
+            "C:\\Users\\Ana\\.ssh\\id"
+        ));
+        let mut host = Host::new(uid(1), "Web", "web.example", 0);
+        host.auth = Auth::Key;
+        host.identity = "~/.ssh/id_web".into();
+        let entry = expected_for(
+            Platform::Windows,
+            &host,
+            &Effective::default(),
+            "C:\\Users\\Ana",
+            "ana",
+            true,
+            false,
+        );
+        let mut connection = Connection::new(vec![entry]);
+        let prompt = classify(
+            PromptKind::Answer,
+            &format!("Enter passphrase for key '{key}': "),
+        );
+        assert_eq!(connection.decide(&prompt, 0), Action::Release(uid(1)));
     }
 
     #[test]

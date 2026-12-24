@@ -385,6 +385,7 @@ pub enum Text {
     ChooseFile,
     ChooseKeyPrompt,
     AgentHint,
+    AgentOff,
     SecretSavedPlaceholder,
     SecretOptionalPlaceholder,
     SecretKeychainHint,
@@ -405,6 +406,7 @@ pub enum Text {
     ConnectionFailed,
     ConnectionEnded,
     SshNotStarted,
+    SshMissing,
     Reconnect,
     HostsSection,
     HostDeleted,
@@ -1116,6 +1118,9 @@ fn english(key: Text) -> &'static str {
         Text::ChooseFile => "Choose…",
         Text::ChooseKeyPrompt => "Choose",
         Text::AgentHint => "Uses your SSH agent, your default keys and ~/.ssh/config",
+        Text::AgentOff => {
+            "The SSH agent of Windows is off, so ssh uses your default keys and ~/.ssh/config. Keys in Pageant are not used"
+        }
         Text::SecretSavedPlaceholder => "Saved in your Keychain — leave empty to keep it",
         Text::SecretOptionalPlaceholder => "Optional — ssh asks for it when you connect",
         Text::SecretKeychainHint => "Stored only in your macOS Keychain",
@@ -1136,6 +1141,9 @@ fn english(key: Text) -> &'static str {
         Text::ConnectionFailed => "Connection failed",
         Text::ConnectionEnded => "Ended",
         Text::SshNotStarted => "ssh could not start",
+        Text::SshMissing => {
+            "The SSH client of Windows is not installed. Add it in Settings → System → Optional features → OpenSSH Client"
+        }
         Text::Reconnect => "Reconnect",
         Text::HostsSection => "Hosts",
         Text::HostDeleted => "This host was deleted",
@@ -1738,6 +1746,9 @@ fn spanish(key: Text) -> &'static str {
         Text::ChooseFile => "Elegir…",
         Text::ChooseKeyPrompt => "Elegir",
         Text::AgentHint => "Usa tu agente SSH, tus llaves por defecto y ~/.ssh/config",
+        Text::AgentOff => {
+            "El agente SSH de Windows está apagado, así que ssh usa tus llaves por defecto y ~/.ssh/config. No se usan las llaves de Pageant"
+        }
         Text::SecretSavedPlaceholder => "Guardado en tu Llavero — déjalo vacío para conservarlo",
         Text::SecretOptionalPlaceholder => "Opcional — ssh lo pide al conectar",
         Text::SecretKeychainHint => "Se guarda solo en el Llavero de macOS",
@@ -1758,6 +1769,9 @@ fn spanish(key: Text) -> &'static str {
         Text::ConnectionFailed => "La conexión falló",
         Text::ConnectionEnded => "Terminó",
         Text::SshNotStarted => "ssh no pudo iniciar",
+        Text::SshMissing => {
+            "El cliente SSH de Windows no está instalado. Agrégalo en Configuración → Sistema → Características opcionales → Cliente OpenSSH"
+        }
         Text::Reconnect => "Reconectar",
         Text::HostsSection => "Hosts",
         Text::HostDeleted => "Este host fue borrado",

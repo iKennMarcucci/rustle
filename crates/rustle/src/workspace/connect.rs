@@ -167,12 +167,15 @@ impl Workspace {
                     .and_then(|uid| HostCenter::host(cx, &uid))
                     .and_then(|host| host.secret_kind())
                     == Some(*kind);
+                let name = cx.tr(secret_name(*kind));
                 (
-                    Some(masked_input(true, "", cx)),
+                    Some(masked_input(true, name, "", cx)),
                     save_by_default(*note, matches),
                 )
             }
-            Action::AskOther(_) => (Some(masked_input(true, "", cx)), false),
+            Action::AskOther(prompt) => {
+                (Some(masked_input(true, prompt.trim_end(), "", cx)), false)
+            }
             Action::ConfirmHostKey(_) | Action::Confirm(_) => (None, false),
             Action::Release(_) | Action::Show(_) | Action::Refuse => {
                 dialog.answer(DialogAnswer::Cancel);
@@ -370,7 +373,8 @@ impl Workspace {
             return;
         };
         let typed = old.read(cx).text().to_string();
-        let input = masked_input(!reveal, &typed, cx);
+        let name = self.links.dialogs[index].dialog.prompt.trim_end();
+        let input = masked_input(!reveal, name, &typed, cx);
         old.update(cx, |old, cx| old.set_text("", cx));
         input.focus_handle(cx).focus(window, cx);
         self.links.dialogs[index].input = Some(input);
@@ -542,18 +546,33 @@ impl Workspace {
 ///
 /// # Arguments
 /// * `masked` - True to hide what is typed.
+/// * `name` - What screen readers call it.
 /// * `value` - The starting text.
 /// * `cx` - The view's context.
 ///
 /// # Returns
 /// The field.
-fn masked_input(masked: bool, value: &str, cx: &mut Context<Workspace>) -> Entity<TextInput> {
+fn masked_input(
+    masked: bool,
+    name: &str,
+    value: &str,
+    cx: &mut Context<Workspace>,
+) -> Entity<TextInput> {
+    let name = name.to_string();
     cx.new(|cx| {
         let input = TextInput::new("", cx).mono();
         let mut input = if masked { input.masked() } else { input };
         input.set_text(value, cx);
+        input.set_name(name, cx);
         input
     })
+}
+
+fn secret_name(kind: SecretKind) -> Text {
+    match kind {
+        SecretKind::Passphrase => Text::Passphrase,
+        SecretKind::Password => Text::AuthPassword,
+    }
 }
 
 #[cfg(test)]

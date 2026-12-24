@@ -1,7 +1,12 @@
 use std::path::{Path, PathBuf};
 
+use rustle_core::path_style::is_absolute;
+use rustle_core::platform::Platform;
+
 use crate::ids::HostUid;
-use crate::model::{Auth, Host, MAX_NAME_CHARS, Problem, address_problem, identity_problem};
+use crate::model::{
+    Auth, Host, MAX_NAME_CHARS, Problem, address_problem, identity_problem, under_home,
+};
 
 pub const MAX_FILE_BYTES: usize = 1024 * 1024;
 pub const MAX_FILES: usize = 64;
@@ -26,6 +31,15 @@ pub trait ConfigFs {
     /// # Returns
     /// Its text, or why it could not be read.
     fn read(&self, path: &Path, limit: usize) -> ConfigRead;
+
+    /// Names the accounts that keep ssh from trusting a config file.
+    ///
+    /// # Arguments
+    /// * `path` - The file.
+    ///
+    /// # Returns
+    /// Whoever else may change it, empty when ssh accepts it.
+    fn writers(&self, path: &Path) -> Vec<String>;
 
     /// Lists the files of a folder.
     ///
@@ -56,6 +70,7 @@ pub enum ReadProblemKind {
     TooManyFiles,
     TooManyHosts,
     TooDeep,
+    Exposed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +102,7 @@ enum Scope {
 }
 
 struct Reader<'a> {
+    platform: Platform,
     fs: &'a dyn ConfigFs,
     home: &'a Path,
     scopes: Vec<Scope>,
@@ -109,19 +125,18 @@ impl ConfigHost {
     /// Creates an editable Rustle host from the entry, keeping the alias as its address.
     ///
     /// # Arguments
+    /// * `platform` - Whose paths the file holds.
     /// * `uid` - The new host's id.
     /// * `now_ms` - Creation time, Unix milliseconds.
     ///
     /// # Returns
     /// The host: a key host with the entry's first identity file when it is a plain path, else an agent host.
-    pub fn to_host(&self, uid: HostUid, now_ms: i64) -> Host {
+    pub fn to_host(&self, platform: Platform, uid: HostUid, now_ms: i64) -> Host {
         let name: String = self.alias.chars().take(MAX_NAME_CHARS).collect();
         let mut host = Host::new(uid, &name, &self.alias, now_ms);
-        if let Some(identity) = self
-            .identity
-            .as_ref()
-            .filter(|identity| identity_problem(identity).is_none() && !identity.contains('%'))
-        {
+        if let Some(identity) = self.identity.as_ref().filter(|identity| {
+            identity_problem(platform, identity).is_none() && !identity.contains('%')
+        }) {
             host.auth = Auth::Key;
             host.identity = identity.clone();
         }
@@ -132,14 +147,16 @@ impl ConfigHost {
 /// Reads the hosts a user's ssh config file names, following its `Include`s.
 ///
 /// # Arguments
+/// * `platform` - Whose paths the files hold.
 /// * `root` - The config file, usually `~/.ssh/config`.
 /// * `home` - The home folder, for `~` and for includes relative to `~/.ssh`.
 /// * `fs` - The file reader.
 ///
 /// # Returns
 /// Every listed alias with the settings ssh would use for it, and what could not be read.
-pub fn read_config(root: &Path, home: &Path, fs: &dyn ConfigFs) -> ConfigHosts {
+pub fn read_config(platform: Platform, root: &Path, home: &Path, fs: &dyn ConfigFs) -> ConfigHosts {
     let mut reader = Reader {
+        platform,
         fs,
         home,
         scopes: vec![Scope::All],
@@ -194,6 +211,10 @@ impl Reader<'_> {
                 return true;
             }
         };
+        let writers = self.fs.writers(path);
+        if !writers.is_empty() {
+            self.problem(path, ReadProblemKind::Exposed(writers.join(", ")));
+        }
         let mut current = scope;
         for (index, raw) in text.lines().enumerate() {
             let Some((keyword, args)) = split_line(raw) else {
@@ -276,9 +297,9 @@ impl Reader<'_> {
     /// # Returns
     /// The files, sorted.
     fn expand_include(&self, arg: &str) -> Vec<PathBuf> {
-        let path = if let Some(rest) = arg.strip_prefix("~/") {
+        let path = if let Some(rest) = under_home(self.platform, arg) {
             self.home.join(rest)
-        } else if arg.starts_with('/') {
+        } else if is_absolute(self.platform, arg) {
             PathBuf::from(arg)
         } else {
             self.home.join(".ssh").join(arg)
@@ -536,6 +557,7 @@ mod tests {
     #[derive(Default)]
     struct FakeFs {
         files: BTreeMap<PathBuf, ConfigRead>,
+        writers: BTreeMap<PathBuf, Vec<String>>,
     }
 
     impl FakeFs {
@@ -549,6 +571,12 @@ mod tests {
             self.files.insert(PathBuf::from(path), read);
             self
         }
+
+        fn shared(mut self, path: &str, writers: &[&str]) -> Self {
+            let writers = writers.iter().map(|name| name.to_string()).collect();
+            self.writers.insert(PathBuf::from(path), writers);
+            self
+        }
     }
 
     impl ConfigFs for FakeFs {
@@ -558,6 +586,10 @@ mod tests {
                 Some(read) => read.clone(),
                 None => ConfigRead::Missing,
             }
+        }
+
+        fn writers(&self, path: &Path) -> Vec<String> {
+            self.writers.get(path).cloned().unwrap_or_default()
         }
 
         fn list(&self, dir: &Path) -> Vec<PathBuf> {
@@ -572,7 +604,7 @@ mod tests {
     const ROOT: &str = "/home/ana/.ssh/config";
 
     fn read(fs: &FakeFs) -> ConfigHosts {
-        read_config(Path::new(ROOT), Path::new("/home/ana"), fs)
+        read_config(Platform::MacOs, Path::new(ROOT), Path::new("/home/ana"), fs)
     }
 
     fn aliases(hosts: &ConfigHosts) -> Vec<&str> {
@@ -651,6 +683,33 @@ mod tests {
             PathBuf::from("/home/ana/.ssh/config.d/a.conf")
         );
         assert!(hosts.problems.is_empty());
+    }
+
+    #[test]
+    fn every_file_that_others_can_change_is_reported_once_and_still_listed() {
+        let fs = FakeFs::default()
+            .with(
+                ROOT,
+                "Include /work /private /missing\nInclude /work\nHost root\n",
+            )
+            .with("/work", "Host work\nInclude /deeper\n")
+            .with("/deeper", "Host deeper\n")
+            .with("/private", "Host private\n")
+            .shared("/work", &["Users", "Ana"])
+            .shared("/deeper", &["Users"])
+            .shared("/missing", &["Users"]);
+        let hosts = read(&fs);
+        assert_eq!(aliases(&hosts), vec!["work", "deeper", "private", "root"]);
+        let exposed = |file: &str, accounts: &str| ReadProblem {
+            file: PathBuf::from(file),
+            kind: ReadProblemKind::Exposed(accounts.into()),
+        };
+        assert_eq!(
+            hosts.problems,
+            [exposed("/work", "Users, Ana"), exposed("/deeper", "Users")]
+        );
+        let root = read(&FakeFs::default().with(ROOT, "").shared(ROOT, &["Users"]));
+        assert_eq!(root.problems, [exposed(ROOT, "Users")]);
     }
 
     #[test]
@@ -767,7 +826,7 @@ mod tests {
             line: 1,
         };
         let uid = HostUid::from_bytes([3; 16]);
-        let host = entry.to_host(uid, 42);
+        let host = entry.to_host(Platform::MacOs, uid, 42);
         assert_eq!(host.name, "web");
         assert_eq!(host.address, "web");
         assert_eq!(host.user, "");
@@ -781,12 +840,12 @@ mod tests {
             identity: Some("~/.ssh/id_%h".into()),
             ..entry.clone()
         };
-        assert_eq!(tokens.to_host(uid, 0).auth, Auth::Agent);
+        assert_eq!(tokens.to_host(Platform::MacOs, uid, 0).auth, Auth::Agent);
         let relative = ConfigHost {
             identity: Some("id_rsa".into()),
             ..entry.clone()
         };
-        assert_eq!(relative.to_host(uid, 0).auth, Auth::Agent);
+        assert_eq!(relative.to_host(Platform::MacOs, uid, 0).auth, Auth::Agent);
         assert_eq!(entry.problem(), None);
         let bad = ConfigHost {
             alias: "-x".into(),

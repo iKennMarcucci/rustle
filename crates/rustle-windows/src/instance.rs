@@ -200,7 +200,7 @@ fn pipe_name(state: &Path) -> String {
 ///
 /// # Errors
 /// Returns the last Windows error for a failed call.
-fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
+pub fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }

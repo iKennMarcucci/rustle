@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use rustle_core::platform::Platform;
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{MemorySecrets, Secret, SecretError, SecretId};
 use rustle_core::secret_worker::SecretWorker;
@@ -139,6 +140,7 @@ fn secret(text: &str) -> Secret {
 
 fn passphrase(stored: bool) -> Expected {
     Expected {
+        platform: Platform::MacOs,
         host: uid(1),
         user: "ana".into(),
         hostname: "web.example".into(),

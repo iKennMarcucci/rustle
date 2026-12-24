@@ -1,5 +1,8 @@
 use std::cmp::Ordering;
 
+use rustle_core::path_style::{is_absolute, is_separator, separator};
+use rustle_core::platform::Platform;
+
 use crate::ids::HostUid;
 
 pub const MAX_NAME_CHARS: usize = 80;
@@ -158,19 +161,23 @@ impl Host {
     /// Expands a leading `~/` in the identity file against a home folder.
     ///
     /// # Arguments
+    /// * `platform` - Whose paths they are.
     /// * `home` - The home folder.
     ///
     /// # Returns
     /// The absolute path of the key file.
-    pub fn identity_path(&self, home: &str) -> String {
-        expand_home(&self.identity, home)
+    pub fn identity_path(&self, platform: Platform, home: &str) -> String {
+        expand_home(platform, &self.identity, home)
     }
 
     /// Lists the problems of the host's own fields, its jump host aside.
     ///
+    /// # Arguments
+    /// * `platform` - Whose paths the identity file follows.
+    ///
     /// # Returns
     /// Every problem, in the order of the form's fields.
-    pub fn field_problems(&self) -> Vec<Problem> {
+    pub fn field_problems(&self, platform: Platform) -> Vec<Problem> {
         let mut problems = Vec::new();
         problems.extend(name_problem(&self.name));
         problems.extend(address_problem(&self.address));
@@ -179,7 +186,7 @@ impl Host {
             problems.push(Problem::PortInvalid);
         }
         if self.auth == Auth::Key {
-            problems.extend(identity_problem(&self.identity));
+            problems.extend(identity_problem(platform, &self.identity));
         }
         problems
     }
@@ -187,12 +194,13 @@ impl Host {
     /// Lists what keeps the host from being saved.
     ///
     /// # Arguments
+    /// * `platform` - Whose paths the identity file follows.
     /// * `all` - Every saved host, to follow the jump host.
     ///
     /// # Returns
     /// Every problem, in the order of the form's fields.
-    pub fn problems(&self, all: &[Host]) -> Vec<Problem> {
-        let mut problems = self.field_problems();
+    pub fn problems(&self, platform: Platform, all: &[Host]) -> Vec<Problem> {
+        let mut problems = self.field_problems(platform);
         if let Err(problem) = chain(self, all) {
             problems.push(problem);
         }
@@ -366,18 +374,19 @@ pub fn parse_port(text: &str) -> Result<Option<u16>, Problem> {
 /// Checks the path of a key file.
 ///
 /// # Arguments
+/// * `platform` - Whose path it is.
 /// * `identity` - The path.
 ///
 /// # Returns
 /// The problem, if any.
-pub fn identity_problem(identity: &str) -> Option<Problem> {
+pub fn identity_problem(platform: Platform, identity: &str) -> Option<Problem> {
     if identity.is_empty() {
         Some(Problem::IdentityEmpty)
     } else if identity.contains(LINE_BREAKS) {
         Some(Problem::IdentityMultiline)
     } else if identity.len() > MAX_IDENTITY_BYTES {
         Some(Problem::IdentityTooLong)
-    } else if !(identity.starts_with('/') || identity.starts_with("~/")) {
+    } else if !is_absolute(platform, identity) && under_home(platform, identity).is_none() {
         Some(Problem::IdentityRelative)
     } else if identity.contains("${") {
         Some(Problem::IdentityVariable)
@@ -386,19 +395,37 @@ pub fn identity_problem(identity: &str) -> Option<Problem> {
     }
 }
 
-/// Expands a leading `~/` against a home folder.
+/// Expands a leading `~/`, or `~\` on Windows, against a home folder.
 ///
 /// # Arguments
+/// * `platform` - Whose path it is.
 /// * `path` - The path.
 /// * `home` - The home folder.
 ///
 /// # Returns
 /// The path with the home folder in place of `~`, or the path unchanged.
-pub fn expand_home(path: &str, home: &str) -> String {
-    match path.strip_prefix("~/") {
-        Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
+pub fn expand_home(platform: Platform, path: &str, home: &str) -> String {
+    match under_home(platform, path) {
+        Some(rest) => format!(
+            "{}{}{rest}",
+            home.trim_end_matches(|character| is_separator(platform, character)),
+            separator(platform)
+        ),
         None => path.to_string(),
     }
+}
+
+/// Reads a path that starts at the home folder.
+///
+/// # Arguments
+/// * `platform` - Whose path it is.
+/// * `path` - The path.
+///
+/// # Returns
+/// What follows `~/`, or `None` for any other path.
+pub fn under_home(platform: Platform, path: &str) -> Option<&str> {
+    path.strip_prefix('~')?
+        .strip_prefix(|character| is_separator(platform, character))
 }
 
 #[cfg(test)]
@@ -429,7 +456,7 @@ mod tests {
         host.port = Some(0);
         host.auth = Auth::Key;
         assert_eq!(
-            host.field_problems(),
+            host.field_problems(Platform::MacOs),
             vec![
                 Problem::NameEmpty,
                 Problem::AddressEmpty,
@@ -439,7 +466,7 @@ mod tests {
             ]
         );
         let fields: Vec<Field> = host
-            .field_problems()
+            .field_problems(Platform::MacOs)
             .into_iter()
             .map(Problem::field)
             .collect();
@@ -524,27 +551,71 @@ mod tests {
 
     #[test]
     fn identity_files_are_absolute_or_under_home_and_only_checked_for_keys() {
-        assert_eq!(identity_problem("~/.ssh/id_ed25519"), None);
-        assert_eq!(identity_problem("/Volumes/Key/id"), None);
-        assert_eq!(identity_problem(".ssh/id"), Some(Problem::IdentityRelative));
-        assert_eq!(identity_problem("~id"), Some(Problem::IdentityRelative));
-        assert_eq!(identity_problem("/a\n"), Some(Problem::IdentityMultiline));
+        assert_eq!(identity_problem(Platform::MacOs, "~/.ssh/id_ed25519"), None);
+        assert_eq!(identity_problem(Platform::MacOs, "/Volumes/Key/id"), None);
         assert_eq!(
-            identity_problem("/keys/${HOST}"),
+            identity_problem(Platform::MacOs, ".ssh/id"),
+            Some(Problem::IdentityRelative)
+        );
+        assert_eq!(
+            identity_problem(Platform::MacOs, "~id"),
+            Some(Problem::IdentityRelative)
+        );
+        assert_eq!(
+            identity_problem(Platform::MacOs, "/a\n"),
+            Some(Problem::IdentityMultiline)
+        );
+        assert_eq!(
+            identity_problem(Platform::MacOs, "/keys/${HOST}"),
             Some(Problem::IdentityVariable)
         );
         assert_eq!(
-            identity_problem(&format!("/{}", "k".repeat(1024))),
+            identity_problem(Platform::MacOs, &format!("/{}", "k".repeat(1024))),
             Some(Problem::IdentityTooLong)
         );
         let mut agent = host(1, None);
         agent.identity = "relative".into();
-        assert!(agent.field_problems().is_empty());
+        assert!(agent.field_problems(Platform::MacOs).is_empty());
         assert_eq!(
-            expand_home("~/.ssh/id", "/Users/ana/"),
+            expand_home(Platform::MacOs, "~/.ssh/id", "/Users/ana/"),
             "/Users/ana/.ssh/id"
         );
-        assert_eq!(expand_home("/k/~/id", "/Users/ana"), "/k/~/id");
+        assert_eq!(
+            expand_home(Platform::MacOs, "/k/~/id", "/Users/ana"),
+            "/k/~/id"
+        );
+    }
+
+    #[test]
+    fn windows_identity_files_name_a_drive_a_server_or_the_home_folder() {
+        let problem = |path| identity_problem(Platform::Windows, path);
+        for good in [
+            "C:\\keys\\id",
+            "c:/keys/id",
+            "\\\\server\\share\\id",
+            "~\\.ssh\\id",
+            "~/.ssh/id",
+        ] {
+            assert_eq!(problem(good), None, "{good}");
+        }
+        for bad in ["/keys/id", "\\keys\\id", "C:id", ".ssh\\id", "~id"] {
+            assert_eq!(problem(bad), Some(Problem::IdentityRelative), "{bad}");
+        }
+        assert_eq!(
+            identity_problem(Platform::MacOs, "~\\.ssh\\id"),
+            Some(Problem::IdentityRelative)
+        );
+        let home = "C:\\Users\\Ñandú";
+        for path in ["~\\.ssh\\id", "~/.ssh\\id"] {
+            assert_eq!(
+                expand_home(Platform::Windows, path, home),
+                "C:\\Users\\Ñandú\\.ssh\\id"
+            );
+        }
+        assert_eq!(
+            expand_home(Platform::Windows, "D:\\~\\id", home),
+            "D:\\~\\id"
+        );
     }
 
     #[test]
@@ -589,7 +660,7 @@ mod tests {
             Some(Problem::JumpTooDeep)
         );
         assert_eq!(
-            host(9, Some(5)).problems(&deep).last(),
+            host(9, Some(5)).problems(Platform::MacOs, &deep).last(),
             Some(&Problem::JumpTooDeep)
         );
     }
