@@ -1,7 +1,7 @@
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Point, SharedString, Styled, Window, div, prelude::*,
-    px,
+    AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, FontWeight, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, SharedString, Styled, Window, div,
+    prelude::*, px,
 };
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
@@ -205,7 +205,7 @@ fn failure_banner(
     title: SharedString,
     detail: String,
     busy: bool,
-    on_retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme().clone();
@@ -906,9 +906,9 @@ impl Workspace {
                     .child(
                         IconButton::new(("job-more", index), Icon::More, cx.tr(Text::JobOptions))
                             .size(ButtonSize::Small)
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.open_job_menu(uid, window.mouse_position(), cx);
+                                this.open_job_menu(uid, event.position(), cx);
                             })),
                     ),
             );
@@ -1029,8 +1029,8 @@ impl Workspace {
                     .child(
                         IconButton::new("job-detail-more", Icon::More, cx.tr(Text::JobOptions))
                             .size(ButtonSize::Small)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_job_menu(remove, window.mouse_position(), cx)
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                this.open_job_menu(remove, event.position(), cx)
                             })),
                     ),
             )

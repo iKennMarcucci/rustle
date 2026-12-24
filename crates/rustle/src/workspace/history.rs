@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, AppContext, Context, Div, ElementId, Entity, FocusHandle, Focusable,
-    FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    Stateful, Styled, Subscription, Task, Window, actions, div, prelude::*, px, relative,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    Focusable, FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Point, Stateful, Styled, Subscription, Task, Window, actions, div, prelude::*, px,
+    relative,
 };
 use rustle_core::format;
 use rustle_core::i18n::Text;
@@ -1173,9 +1174,9 @@ impl Workspace {
     fn more_button(&self, id: ElementId, row: RowRef, cx: &Context<Self>) -> IconButton {
         IconButton::new(id, Icon::More, cx.tr(Text::SessionOptions))
             .size(ButtonSize::Small)
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_row_menu(row, window.mouse_position(), cx);
+                this.open_row_menu(row, event.position(), cx);
             }))
     }
 
