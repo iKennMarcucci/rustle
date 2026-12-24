@@ -7,6 +7,9 @@ mod probe;
 
 #[path = "support/console_host.rs"]
 mod console_host;
+#[path = "support/random.rs"]
+#[allow(dead_code)]
+mod random;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -17,6 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use console_host::bring_console_host;
+use random::rounds;
 use rustle_core::color::Rgba;
 use rustle_pty::{
     Capture, ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, can_pause, capture,
@@ -60,6 +64,13 @@ impl Session {
     fn wait_for(&self, needle: &str) -> String {
         wait_until(|| self.text().contains(needle), || self.text());
         self.text()
+    }
+
+    fn wait_for_count(&self, needle: &str, count: usize) {
+        wait_until(
+            || self.text().matches(needle).count() >= count,
+            || self.text(),
+        );
     }
 
     fn wait_screen(&self, needle: &str) {
@@ -731,7 +742,7 @@ fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
     let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
     let session = start_answering(bash, SLOW_ANSWER);
     session.wait_screen("$");
-    for change in 1..=CHANGES {
+    for change in 1..=CHANGES * u16::try_from(rounds()).unwrap() {
         let widths: &[u16] = match change % 3 {
             0 => &[120, 100],
             1 => &[120],
@@ -746,6 +757,34 @@ fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
     }
     session.handle.write(b"exit 5\r".to_vec());
     assert_eq!(session.exit_code(), 5);
+}
+
+#[test]
+fn a_native_program_in_front_of_git_bash_gets_a_paste_and_ctrl_c_after_a_change_of_size() {
+    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
+    let session = start_answering(bash, SLOW_ANSWER);
+    session.wait_screen("$");
+    let pasted = "pasted text ".repeat(40);
+    for (round, width) in [90, 120, 60, 100].into_iter().enumerate() {
+        let read = "cmd //v:on //c 'set /p A=as^k: & echo =!A!='";
+        session.handle.write(format!("{read}\r").into_bytes());
+        session.wait_for_count("ask: ", round + 1);
+        session.resize(width, 30);
+        let asked = Instant::now();
+        session.handle.write(format!("{pasted}\r").into_bytes());
+        session.wait_for_count(&format!("={pasted}="), round + 1);
+        println!("a paste took {} ms", asked.elapsed().as_millis());
+        session.handle.write(b"ping -t 127.0.0.1\r".to_vec());
+        session.wait_for_count("TTL=", round + 1);
+        session.resize(width + 7, 30);
+        let asked = Instant::now();
+        session.handle.write(b"\x03".to_vec());
+        wait_until(
+            || session.screen().trim_end().ends_with('$'),
+            || session.screen(),
+        );
+        println!("Ctrl+C took {} ms", asked.elapsed().as_millis());
+    }
 }
 
 fn captured(argv: &[&str], timeout: Duration, limit: usize) -> (Option<Vec<u8>>, Duration) {

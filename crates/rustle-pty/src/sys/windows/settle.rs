@@ -4,7 +4,7 @@ const PAUSE: Duration = Duration::from_millis(60);
 const LONGEST_PAUSE: Duration = Duration::from_millis(400);
 const PAUSE_PER_DELAY: u32 = 3;
 const NUDGE_AGAIN: Duration = Duration::from_millis(250);
-const NOBODY_ASKS: Duration = Duration::from_secs(1);
+const NOBODY_ASKS: Duration = Duration::from_millis(500);
 const LONGEST: Duration = Duration::from_secs(3);
 const CLEAN_NUDGES: u32 = 2;
 
@@ -139,15 +139,13 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_never_asks_is_nudged_and_gets_its_input_after_a_second() {
+    fn a_program_that_never_asks_is_nudged_and_gets_its_input_after_half_a_second() {
         let start = Instant::now();
         let mut settling = Settling::new(start);
-        for nudge in 1..4 {
-            assert_eq!(settling.due(), start + nudge * NUDGE_AGAIN);
-            assert_eq!(settling.step(start + nudge * NUDGE_AGAIN), Step::Nudge);
-        }
-        assert_eq!(settling.step(start + 999 * MILLISECOND), Step::Wait);
-        assert_eq!(settling.step(start + NOBODY_ASKS), Step::Finished);
+        assert_eq!(settling.due(), start + NUDGE_AGAIN);
+        assert_eq!(settling.step(start + NUDGE_AGAIN), Step::Nudge);
+        assert_eq!(settling.step(start + 499 * MILLISECOND), Step::Wait);
+        assert_eq!(settling.step(start + 500 * MILLISECOND), Step::Finished);
     }
 
     #[test]
@@ -206,11 +204,10 @@ mod tests {
         let start = Instant::now();
         let mut settling = nudged(start);
         let first = start + PAUSE;
-        for nudge in 1..4 {
-            assert_eq!(settling.due(), first + nudge * NUDGE_AGAIN);
-            assert_eq!(settling.step(first + nudge * NUDGE_AGAIN), Step::Nudge);
-        }
-        assert_eq!(settling.step(first + NOBODY_ASKS), Step::Finished);
+        assert_eq!(settling.due(), first + NUDGE_AGAIN);
+        assert_eq!(settling.step(first + NUDGE_AGAIN), Step::Nudge);
+        assert_eq!(settling.step(first + 499 * MILLISECOND), Step::Wait);
+        assert_eq!(settling.step(first + 500 * MILLISECOND), Step::Finished);
     }
 
     #[test]

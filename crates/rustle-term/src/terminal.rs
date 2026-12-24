@@ -23,6 +23,7 @@ use crate::links::{LinkFinder, LinkKind};
 use crate::markers::{MarkerScanner, Piece, Stop, Watch};
 use crate::owner::{self, ScreenOwner};
 use crate::palette::{ColorResolver, Palette, to_rgb};
+use crate::reflow::Reflow;
 use crate::snapshot::{
     self, CursorShape, CursorSnapshot, LinkMarks, Row, Snapshot, line_to_viewport, viewport_to_line,
 };
@@ -142,6 +143,8 @@ pub struct Terminal {
     markers: Vec<ShellMarker>,
     unread: Option<Instant>,
     engine: Option<BlockEngine>,
+    reflow: Reflow,
+    told: Option<String>,
     replies: Vec<u8>,
     notices: Vec<TerminalEvent>,
     size: GridSize,
@@ -178,6 +181,8 @@ impl Terminal {
             markers: Vec::new(),
             unread: None,
             engine: None,
+            reflow: Reflow::default(),
+            told: None,
             replies: Vec::new(),
             notices: Vec::new(),
             size,
@@ -215,6 +220,45 @@ impl Terminal {
     /// * `bytes` - Bytes read from the PTY.
     /// * `arrived` - The earliest moment they can have been written.
     pub fn feed_since(&mut self, bytes: &[u8], arrived: Instant) {
+        let mut rest = self.without_repeated_place(bytes);
+        while let Some((at, redraw)) = self.reflow.redraw_in(rest) {
+            self.parse(&rest[..at], arrived);
+            let end = at + redraw.length();
+            if self.reflow.follow(&mut self.term, &redraw) {
+                self.parse(&rest[at..end], arrived);
+            }
+            rest = &rest[end..];
+        }
+        self.parse(rest, arrived);
+        self.reflow.parsed(&self.term);
+    }
+
+    /// Leaves out the place a host repeats after an answer: in a block it is known, or of an older size.
+    ///
+    /// # Arguments
+    /// * `bytes` - The first output after the answer.
+    ///
+    /// # Returns
+    /// The output to parse; all of it in a plain pane and at cmd's prompt, where the host's place counts.
+    fn without_repeated_place<'a>(&mut self, bytes: &'a [u8]) -> &'a [u8] {
+        let known = self.owner == ScreenOwner::Host
+            && self
+                .engine
+                .as_ref()
+                .is_some_and(|engine| !engine.holds_keys());
+        self.told
+            .take()
+            .filter(|_| known)
+            .and_then(|place| bytes.strip_prefix(place.as_bytes()))
+            .unwrap_or(bytes)
+    }
+
+    /// Parses program output and handles the markers in it.
+    ///
+    /// # Arguments
+    /// * `bytes` - Bytes read from the PTY.
+    /// * `arrived` - The earliest moment they can have been written.
+    fn parse(&mut self, bytes: &[u8], arrived: Instant) {
         self.expire_sync();
         let Self {
             carry,
@@ -834,7 +878,10 @@ impl Terminal {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::PtyWrite(text) if late && text.ends_with('R') => {}
-                Event::PtyWrite(text) => self.replies.extend_from_slice(text.as_bytes()),
+                Event::PtyWrite(text) => {
+                    self.replies.extend_from_slice(text.as_bytes());
+                    self.told = text.strip_suffix('R').map(|place| format!("{place}H"));
+                }
                 Event::ColorRequest(index, format) => {
                     let resolver = ColorResolver {
                         palette: &self.palette,
@@ -914,7 +961,10 @@ impl Terminal {
         if size != self.size {
             self.size = size;
             match self.engine.as_mut() {
-                Some(engine) => engine.resize(size, &mut self.term),
+                Some(engine) => engine.resize(size, &mut self.term, &mut self.reflow),
+                None if self.owner == ScreenOwner::Host => {
+                    self.reflow.resize(&mut self.term, size, false, &mut []);
+                }
                 None => self.term.resize(size),
             }
             self.dirty = true;

@@ -1,0 +1,976 @@
+case 100287 burst 46 10
+out a resize \u{1b}[31mhistory console terminal resize resiz\u{1b}[m\r\nterminal console text folder \u{304b}\u{306a} resize of\u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebod>\u{1b}]7778;2029\u{7}\u{1b}[6n\u{1b}]7778;2030\u{7}
+view 29 3 1 a resize history console terminal resize resiz\nterminal console text folder \u{304b}\u{306a} resize of\nC:\\Users\\somebody\\a long folder\\Users\\somebody\n\\a long folder\\Users\\somebod>
+size 34 10
+size 34 19
+size 23 23
+size 23 33
+size 23 37
+out \u{1b}]7778;2031\u{7}\u{1b}[6n\u{1b}]7778;2032\u{7}
+view 6 7 1 a resize history consol\ne terminal resize resiz\nterminal console text f\nolder \u{304b}\u{306a} resize of\nC:\\Users\\somebody\\a lon\ng folder\\Users\\somebody\n\\a long folder\\Users\\so\nmebod>
+out \u{1b}[8;7Hx\u{1b}[8;8H\u{1b}]7778;2033\u{7}\u{1b}[6n\u{1b}]7778;2034\u{7}
+view 7 7 1 a resize history consol\ne terminal resize resiz\nterminal console text f\nolder \u{304b}\u{306a} resize of\nC:\\Users\\somebody\\a lon\ng folder\\Users\\somebody\n\\a long folder\\Users\\so\nmebod>x
+size 71 34
+size 71 28
+out \u{1b}[4;5H\u{1b}[J\u{1b}[4;5Hx  \u{1b}[4;6H\u{1b}[4;5H\u{1b}[J\u{1b}[4;5Hx\u{1b}[4;6H
+size 53 28
+out \u{1b}[4;23H\u{1b}[J\u{1b}[4;23Hx\u{1b}[4;24H
+size 37 28
+out \u{1b}[7;2H\u{1b}[J\u{1b}[7;2Hx\u{1b}[K\u{1b}[7;3H\u{1b}]7778;2035\u{7}\u{1b}[6n\u{1b}]7778;2036\u{7}
+view 2 6 1 a resize history console terminal res\nize resiz\nterminal console text folder \u{304b}\u{306a} res\nize of\nC:\\Users\\somebody\\a long folder\\Users\n\\somebody\\a long folder\\Users\\somebod\n>x
+out \u{1b}[7;3Hx\u{1b}[7;4H\u{1b}]7778;2037\u{7}\u{1b}[6n\u{1b}]7778;2038\u{7}
+view 3 6 1 a resize history console terminal res\nize resiz\nterminal console text folder \u{304b}\u{306a} res\nize of\nC:\\Users\\somebody\\a long folder\\Users\n\\somebody\\a long folder\\Users\\somebod\n>xx
+size 37 26
+out \u{1b}[7;2H\u{1b}[J\u{1b}[7;2Hxx\u{1b}[7;4H
+size 37 41
+out \u{1b}[7;2H\u{1b}[J\u{1b}[7;2Hxx\u{1b}[7;4H
+size 37 45
+out \u{1b}[7;2H\u{1b}[J\u{1b}[7;2Hxx\u{1b}[7;4H
+size 37 72
+out \u{1b}[7;2H\u{1b}[J\u{1b}[7;2Hxx\u{1b}[7;4H\u{1b}]7778;2039\u{7}\u{1b}[6n\u{1b}]7778;2040\u{7}
+view 3 6 1 a resize history console terminal res\nize resiz\nterminal console text folder \u{304b}\u{306a} res\nize of\nC:\\Users\\somebody\\a long folder\\Users\n\\somebody\\a long folder\\Users\\somebod\n>xx
+out \u{1b}[7;4Hx\u{1b}[7;5H\u{1b}]7778;2041\u{7}\u{1b}[6n\u{1b}]7778;2042\u{7}
+view 4 6 1 a resize history console terminal res\nize resiz\nterminal console text folder \u{304b}\u{306a} res\nize of\nC:\\Users\\somebody\\a long folder\\Users\n\\somebody\\a long folder\\Users\\somebod\n>xxx
+out \u{1b}[7;5Htyped text typed \u{1b}[7;22H\u{1b}]7778;2043\u{7}\u{1b}[6n\u{1b}]7778;2044\u{7}
+view 21 6 1 a resize history console terminal res\nize resiz\nterminal console text folder \u{304b}\u{306a} res\nize of\nC:\\Users\\somebody\\a long folder\\Users\n\\somebody\\a long folder\\Users\\somebod\n>xxxtyped text typed
+size 28 72
+out \u{1b}[7;20H\u{1b}[J\u{1b}[7;20Hxxxtyped text typed \u{1b}[8;12H
+size 26 9
+out \u{1b}[7;24H\u{1b}[J\u{1b}[7;24Hxxxtyped text typed \u{1b}[8;18H
+size 37 9
+out \u{1b}[7;2H\u{1b}[J\u{1b}[7;2Hxxxtyped text typed                 \u{1b}[7;22H
+size 37 10
+out \u{1b}[7;2H\u{1b}[J\u{1b}[7;2Hxxxtyped text typed \u{1b}[7;22H\u{1b}]7778;2045\u{7}\u{1b}[6n\u{1b}]7778;2046\u{7}
+view 21 6 1 a resize history console terminal res\nize resiz\nterminal console text folder \u{304b}\u{306a} res\nize of\nC:\\Users\\somebody\\a long folder\\Users\n\\somebody\\a long folder\\Users\\somebod\n>xxxtyped text typed
+out \u{1b}[7;22Hx\u{1b}[7;23H\u{1b}]7778;2047\u{7}\u{1b}[6n\u{1b}]7778;2048\u{7}
+view 22 6 1 a resize history console terminal res\nize resiz\nterminal console text folder \u{304b}\u{306a} res\nize of\nC:\\Users\\somebody\\a long folder\\Users\n\\somebody\\a long folder\\Users\\somebod\n>xxxtyped text typed x
+out \u{1b}[7;23H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;2049\u{7}\u{1b}[6n\u{1b}]7778;2050\u{7}
+view 0 7 1 a resize history console terminal res\nize resiz\nterminal console text folder \u{304b}\u{306a} res\nize of\nC:\\Users\\somebody\\a long folder\\Users\n\\somebody\\a long folder\\Users\\somebod\n>xxxtyped text typed x
+case 100296 read 78 29
+out line termi\r\nC:\\Users\\som>\u{1b}]7778;2164\u{7}\u{1b}[6n\u{1b}]7778;2165\u{7}
+view 13 1 1 line termi\nC:\\Users\\som>
+size 30 29
+out \u{1b}]7778;2166\u{7}\u{1b}[6n\u{1b}]7778;2167\u{7}
+view 13 1 1 line termi\nC:\\Users\\som>
+out \u{1b}[2;14Hx\u{1b}[2;15H\u{1b}]7778;2168\u{7}\u{1b}[6n\u{1b}]7778;2169\u{7}
+view 14 1 1 line termi\nC:\\Users\\som>x
+out \u{1b}[2;15Htyped text typed text typed text typed text\u{1b}[3;28H\u{1b}]7778;2170\u{7}\u{1b}[6n\u{1b}]7778;2171\u{7}
+view 27 2 1 line termi\nC:\\Users\\som>xtyped text typed\n text typed text typed text
+size 15 8
+out \u{1b}[2;14H\u{1b}[J\u{1b}[2;14Hxtyped text typed text typed text typed text\u{1b}[5;13H\u{1b}]7778;2172\u{7}\u{1b}[6n\u{1b}]7778;2173\u{7}
+view 12 4 1 line termi\nC:\\Users\\som>xt\nyped text typed\n text typed tex\nt typed text
+out \u{1b}[5;13Hx\u{1b}[5;14H\u{1b}]7778;2174\u{7}\u{1b}[6n\u{1b}]7778;2175\u{7}
+view 13 4 1 line termi\nC:\\Users\\som>xt\nyped text typed\n text typed tex\nt typed textx
+out \u{1b}[5;14Hty \r\u{1b}[6;1H\u{1b}]7778;2176\u{7}\u{1b}[6n\u{1b}]7778;2177\u{7}
+view 0 5 1 line termi\nC:\\Users\\som>xt\nyped text typed\n text typed tex\nt typed textxty
+size 12 8
+out \u{1b}[3;2H\u{1b}[J\u{1b}[3;2Hxtyped text typed text typed text typed textxty      \r\u{1b}[7;1H\u{1b}]7778;2178\u{7}\u{1b}[6n\u{1b}]7778;2179\u{7}
+view 0 6 1 line termi\nC:\\Users\\som\n>xtyped text\n typed text\ntyped text t\nyped textxty
+out \u{1b}[7;1Hx\u{1b}[7;2H\u{1b}]7778;2180\u{7}\u{1b}[6n\u{1b}]7778;2181\u{7}
+view 1 6 1 line termi\nC:\\Users\\som\n>xtyped text\n typed text\ntyped text t\nyped textxty\nx
+out \u{1b}[7;2Htyped text typed te\u{1b}[8;9H\u{1b}]7778;2182\u{7}\u{1b}[6n\u{1b}]7778;2183\u{7}
+view 8 7 1 line termi\nC:\\Users\\som\n>xtyped text\n typed text\ntyped text t\nyped textxty\nxtyped text\ntyped te
+size 12 5
+out \u{1b}[5;1H\u{1b}[J\u{1b}[5;1Htyped text typed text typed textxtyxtyped text typed te \u{1b}[5;8H\u{1b}]7778;2184\u{7}\u{1b}[6n\u{1b}]7778;2185\u{7}
+view 7 4 1 typed text t\nyped text ty\nped textxtyx\ntyped text t\nyped te
+out \u{1b}[5;8Hx\u{1b}[5;9H\u{1b}]7778;2186\u{7}\u{1b}[6n\u{1b}]7778;2187\u{7}
+view 8 4 1 typed text t\nyped text ty\nped textxtyx\ntyped text t\nyped tex
+out \u{1b}[5;9H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;2188\u{7}\u{1b}[6n\u{1b}]7778;2189\u{7}
+view 0 4 1 yped text ty\nped textxtyx\ntyped text t\nyped tex
+case 100386 read 32 8
+out >\u{1b}]7778;1220\u{7}\u{1b}[6n\u{1b}]7778;1221\u{7}
+view 1 0 1 >
+out \u{1b}[1;2Htyped text typed text typed text typed text typed\u{1b}[2;19H\u{1b}]7778;1222\u{7}\u{1b}[6n\u{1b}]7778;1223\u{7}
+view 18 1 1 >typed text typed text typed tex\nt typed text typed
+size 42 8
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Htyped text typed text typed text typed text typed          \u{1b}[2;9H\u{1b}]7778;1224\u{7}\u{1b}[6n\u{1b}]7778;1225\u{7}
+view 8 1 1 >typed text typed text typed text typed te\nxt typed
+out \u{1b}[2;9Hx\u{1b}[2;10H\u{1b}]7778;1226\u{7}\u{1b}[6n\u{1b}]7778;1227\u{7}
+view 9 1 1 >typed text typed text typed text typed te\nxt typedx
+out \u{1b}[2;10Htyped text typed text typed text typed text typed text typed text typed text typ\u{1b}[4;6H\u{1b}]7778;1228\u{7}\u{1b}[6n\u{1b}]7778;1229\u{7}
+view 5 3 1 >typed text typed text typed text typed te\nxt typedxtyped text typed text typed text\ntyped text typed text typed text typed tex\nt typ
+size 40 8
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Htyped text typed text typed text typed text typedxtyped text typed text typed text typed text typed text typed text typed text typ\u{1b}[4;12H\u{1b}]7778;1230\u{7}\u{1b}[6n\u{1b}]7778;1231\u{7}
+view 11 3 1 >typed text typed text typed text typed\ntext typedxtyped text typed text typed t\next typed text typed text typed text typ\ned text typ
+out \u{1b}[4;12Hx\u{1b}[4;13H\u{1b}]7778;1232\u{7}\u{1b}[6n\u{1b}]7778;1233\u{7}
+view 12 3 1 >typed text typed text typed text typed\ntext typedxtyped text typed text typed t\next typed text typed text typed text typ\ned text typx
+size 27 8
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Htyped text typed text typed text typed text typedxtyped text typed text typed text typed text typed text typed text typed text typx\u{1b}[5;25H\u{1b}]7778;1234\u{7}\u{1b}[6n\u{1b}]7778;1235\u{7}
+view 24 4 1 >typed text typed text type\nd text typed text typedxtyp\ned text typed text typed te\nxt typed text typed text ty\nped text typed text typx
+out \u{1b}[5;25Hx\u{1b}[5;26H\u{1b}]7778;1236\u{7}\u{1b}[6n\u{1b}]7778;1237\u{7}
+view 25 4 1 >typed text typed text type\nd text typed text typedxtyp\ned text typed text typed te\nxt typed text typed text ty\nped text typed text typxx
+size 20 8
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Htyped text typed text typed text typed text typedxtyped text typed text typed text typed text typed text typed text typed text typxx\u{1b}[7;14H\u{1b}]7778;1238\u{7}\u{1b}[6n\u{1b}]7778;1239\u{7}
+view 13 6 1 >typed text typed te\nxt typed text typed\ntext typedxtyped tex\nt typed text typed t\next typed text typed\n text typed text typ\ned text typxx
+out \u{1b}[7;14Hx\u{1b}[7;15H\u{1b}]7778;1240\u{7}\u{1b}[6n\u{1b}]7778;1241\u{7}
+view 14 6 1 >typed text typed te\nxt typed text typed\ntext typedxtyped tex\nt typed text typed t\next typed text typed\n text typed text typ\ned text typxxx
+out \u{1b}[7;15H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;1242\u{7}\u{1b}[6n\u{1b}]7778;1243\u{7}
+view 0 7 1 >typed text typed te\nxt typed text typed\ntext typedxtyped tex\nt typed text typed t\next typed text typed\n text typed text typ\ned text typxxx
+case 100400 lines 89 6
+out console console console resize terminal words a folder characters a of history row termin\r\n\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long fold>\u{1b}]7778;1446\u{7}\u{1b}[6n\u{1b}]7778;1447\u{7}
+view 88 2 1 console console console resize terminal words a folder characters a of history row termin\n\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long fold>
+size 47 21
+out \u{1b}]7778;1448\u{7}\u{1b}[6n\u{1b}]7778;1449\u{7}
+view 41 4 1 console console console resize terminal words a\n folder characters a of history row termin\n\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\\na long folder\\Users\\somebody\\a long fold>
+size 81 37
+out \u{1b}]7778;1450\u{7}\u{1b}[6n\u{1b}]7778;1451\u{7}
+view 7 4 1 console console console resize terminal words a folder characters a of history ro\nw termin\n\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a lon\ng fold>
+size 100 37
+out \u{1b}]7778;1452\u{7}\u{1b}[6n\u{1b}]7778;1453\u{7}
+view 88 2 1 console console console resize terminal words a folder characters a of history row termin\n\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long fold>
+case 100414 alternate 24 5
+out terminal ro\r\nc\r\nterminal words words console history lin\r\ntext terminal folder characters line characters text a wor\r\nrow folder folder line \r\nconsole line cha\r\nC:\\Users\\somebody\\a lon>\u{1b}]7778;1626\u{7}\u{1b}[6n\u{1b}]7778;1627\u{7}
+view 23 4 1 racters line characters\ntext a wor\nrow folder folder line\nconsole line cha\nC:\\Users\\somebody\\a lon>
+out \r\n\u{1b}[?1049h\u{1b}[2J\u{1b}[Hfolder history line text words line folder wo\r\nof line of console terminal a row histor\r\nfolder a line history characters text text folde\r\nof row resize \r\nfolder console character\r\n\u{1b}[1;19Hfull\u{1b}]7778;1628\u{7}\u{1b}[6n\u{1b}]7778;1629\u{7}
+view 22 0 1 folder a line histfullch\naracters text text folde\nof row resize\nfolder console character
+size 40 5
+out \u{1b}]7778;1630\u{7}\u{1b}[6n\u{1b}]7778;1631\u{7}
+view 22 0 1 folder a line histfullch\naracters text text folde\nof row resize\nfolder console character
+out of row resize folder of a of folder resize a history row history terminal line t\r\nwords line words characters histo\r\n\u{1b}[1;20Hfull\u{1b}]7778;1632\u{7}\u{1b}[6n\u{1b}]7778;1633\u{7}
+view 23 0 1 folder a line histffullf row resize fold\ner of a of folder resize a history row h\nistory terminal line t\nwords line words characters histo
+size 40 7
+out \u{1b}]7778;1634\u{7}\u{1b}[6n\u{1b}]7778;1635\u{7}
+view 23 0 1 folder a line histffullf row resize fold\ner of a of folder resize a history row h\nistory terminal line t\nwords line words characters histo
+out line line console folder text line history text \r\ncharacters\r\nhistory of console line line history of\r\nterminal resize words terminal of histo\r\nterminal history resi\r\nof line words history text row\r\n\u{1b}[6;7Hfull\u{1b}]7778;1636\u{7}\u{1b}[6n\u{1b}]7778;1637\u{7}
+view 10 5 1  folder text line history text ory row h\ncharactersminal line t\nhistory of console line line history of\nterminal resize words terminal of histo\nterminal history resi\nof linfullrds history text row
+size 40 10
+out \u{1b}]7778;1638\u{7}\u{1b}[6n\u{1b}]7778;1639\u{7}
+view 10 5 1  folder text line history text ory row h\ncharactersminal line t\nhistory of console line line history of\nterminal resize words terminal of histo\nterminal history resi\nof linfullrds history text row
+out \u{1b}[?1049l\u{1b}]7778;1640\u{7}\u{1b}[6n\u{1b}]7778;1641\u{7}
+view 0 4 1 text a wor\nrow folder folder line\nconsole line cha\nC:\\Users\\somebody\\a lon>
+out >\u{1b}]7778;1642\u{7}\u{1b}[6n\u{1b}]7778;1643\u{7}
+view 1 4 1 text a wor\nrow folder folder line\nconsole line cha\nC:\\Users\\somebody\\a lon>\n>
+case 100526 read 27 14
+out \r\nfolder resize te\r\nconsole row characters\r\nC:\\Users\\somebody\\a l>\u{1b}]7778;1110\u{7}\u{1b}[6n\u{1b}]7778;1111\u{7}
+view 22 3 1 \nfolder resize te\nconsole row characters\nC:\\Users\\somebody\\a l>
+out \u{1b}[4;23Htyped text typed text t\u{1b}[5;19H\u{1b}]7778;1112\u{7}\u{1b}[6n\u{1b}]7778;1113\u{7}
+view 18 4 1 \nfolder resize te\nconsole row characters\nC:\\Users\\somebody\\a l>typed\n text typed text t
+size 27 13
+out \u{1b}[4;23H\u{1b}[J\u{1b}[4;23Htyped text typed text t\u{1b}[5;19H\u{1b}]7778;1114\u{7}\u{1b}[6n\u{1b}]7778;1115\u{7}
+view 18 4 1 \nfolder resize te\nconsole row characters\nC:\\Users\\somebody\\a l>typed\n text typed text t
+out \u{1b}[5;19Hx\u{1b}[5;20H\u{1b}]7778;1116\u{7}\u{1b}[6n\u{1b}]7778;1117\u{7}
+view 19 4 1 \nfolder resize te\nconsole row characters\nC:\\Users\\somebody\\a l>typed\n text typed text tx
+out \u{1b}[5;20Htyped text typed text typed text ty \r\u{1b}[7;1H\u{1b}]7778;1118\u{7}\u{1b}[6n\u{1b}]7778;1119\u{7}
+view 0 6 1 \nfolder resize te\nconsole row characters\nC:\\Users\\somebody\\a l>typed\n text typed text txtyped te\nxt typed text typed text ty
+size 20 13
+out \u{1b}[6;3H\u{1b}[J\u{1b}[6;3Htyped text typed text txtyped text typed text typed text ty\u{1b}[9;2H\u{1b}]7778;1120\u{7}\u{1b}[6n\u{1b}]7778;1121\u{7}
+view 1 8 1 \nfolder resize te\nconsole row characte\nrs\nC:\\Users\\somebody\\a\nl>typed text typed t\next txtyped text typ\ned text typed text t\ny
+out \u{1b}[9;2Hx\u{1b}[9;3H\u{1b}]7778;1122\u{7}\u{1b}[6n\u{1b}]7778;1123\u{7}
+view 2 8 1 \nfolder resize te\nconsole row characte\nrs\nC:\\Users\\somebody\\a\nl>typed text typed t\next txtyped text typ\ned text typed text t\nyx
+size 20 12
+out \u{1b}[6;3H\u{1b}[J\u{1b}[6;3Htyped text typed text txtyped text typed text typed text tyx\u{1b}[9;3H\u{1b}]7778;1124\u{7}\u{1b}[6n\u{1b}]7778;1125\u{7}
+view 2 8 1 \nfolder resize te\nconsole row characte\nrs\nC:\\Users\\somebody\\a\nl>typed text typed t\next txtyped text typ\ned text typed text t\nyx
+out \u{1b}[9;3Hx\u{1b}[9;4H\u{1b}]7778;1126\u{7}\u{1b}[6n\u{1b}]7778;1127\u{7}
+view 3 8 1 \nfolder resize te\nconsole row characte\nrs\nC:\\Users\\somebody\\a\nl>typed text typed t\next txtyped text typ\ned text typed text t\nyxx
+out \u{1b}[9;4Htyped text typed text typed text ty\u{1b}[10;19H\u{1b}]7778;1128\u{7}\u{1b}[6n\u{1b}]7778;1129\u{7}
+view 18 9 1 \nfolder resize te\nconsole row characte\nrs\nC:\\Users\\somebody\\a\nl>typed text typed t\next txtyped text typ\ned text typed text t\nyxxtyped text typed\ntext typed text ty
+size 15 12
+out \u{1b}[6;8H\u{1b}[J\u{1b}[6;8Htyped text typed text txtyped text typed text typed text tyxxtyped text typed text typed text ty\u{1b}[12;14H\u{1b}]7778;1130\u{7}\u{1b}[6n\u{1b}]7778;1131\u{7}
+view 13 11 1 folder resize t\ne\nconsole row cha\nracters\nC:\\Users\\somebo\ndy\\a l>typed te\nxt typed text t\nxtyped text typ\ned text typed t\next tyxxtyped t\next typed text\ntyped text ty
+out \u{1b}[12;14Hx\u{1b}[12;15H\u{1b}]7778;1132\u{7}\u{1b}[6n\u{1b}]7778;1133\u{7}
+view 14 11 1 folder resize t\ne\nconsole row cha\nracters\nC:\\Users\\somebo\ndy\\a l>typed te\nxt typed text t\nxtyped text typ\ned text typed t\next tyxxtyped t\next typed text\ntyped text tyx
+out \u{1b}[12;15H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;1134\u{7}\u{1b}[6n\u{1b}]7778;1135\u{7}
+view 0 11 1 e\nconsole row cha\nracters\nC:\\Users\\somebo\ndy\\a l>typed te\nxt typed text t\nxtyped text typ\ned text typed t\next tyxxtyped t\next typed text\ntyped text tyx
+case 100568 saved 24 16
+out \u{1b}7history \twor\u{1b}[m\r\n\u{1b}[m\r\ncharacters \t\u{1b}[44mhistory \u{1b}[44mresize line \u{1b}[31mfolder wo\u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\U>\u{1b}]7778;1786\u{7}\u{1b}[6n\u{1b}]7778;1787\u{7}
+view 10 5 1 history         wor\n\ncharacters      history\nresize line folder wo\nC:\\Users\\somebody\\a long\n folder\\U>
+size 24 8
+out \u{1b}]7778;1788\u{7}\u{1b}[6n\u{1b}]7778;1789\u{7}
+view 10 5 1 history         wor\n\ncharacters      history\nresize line folder wo\nC:\\Users\\somebody\\a long\n folder\\U>
+out \u{1b}8back\u{1b}]7778;1790\u{7}\u{1b}[6n\u{1b}]7778;1791\u{7}
+view 4 0 1 backory         wor\n\ncharacters      history\nresize line folder wo\nC:\\Users\\somebody\\a long\n folder\\U>
+size 32 8
+out \u{1b}]7778;1792\u{7}\u{1b}[6n\u{1b}]7778;1793\u{7}
+view 4 0 1 backory         wor\n\ncharacters      history resize l\nine folder wo\nC:\\Users\\somebody\\a long folder\\\nU>
+out \u{1b}8back\u{1b}]7778;1794\u{7}\u{1b}[6n\u{1b}]7778;1795\u{7}
+view 4 0 1 backory         wor\n\ncharacters      history resize l\nine folder wo\nC:\\Users\\somebody\\a long folder\\\nU>
+size 16 8
+out \u{1b}]7778;1796\u{7}\u{1b}[6n\u{1b}]7778;1797\u{7}
+view 4 7 1 wor\n\ncharacters\nhistory resize l\nine folder wo\nC:\\Users\\somebod\ny\\a long folder\\\nbackory
+out \u{1b}8back\u{1b}]7778;1798\u{7}\u{1b}[6n\u{1b}]7778;1799\u{7}
+view 4 0 1 back\n\ncharacters\nhistory resize l\nine folder wo\nC:\\Users\\somebod\ny\\a long folder\\\nbackory
+size 19 8
+out \u{1b}]7778;1800\u{7}\u{1b}[6n\u{1b}]7778;1801\u{7}
+view 4 0 1 back\n\ncharacters      his\ntory resize line fo\nlder wo\nC:\\Users\\somebody\\a\n long folder\\backor\ny
+out \u{1b}8back\u{1b}]7778;1802\u{7}\u{1b}[6n\u{1b}]7778;1803\u{7}
+view 4 0 1 back\n\ncharacters      his\ntory resize line fo\nlder wo\nC:\\Users\\somebody\\a\n long folder\\backor\ny
+case 100576 read 62 4
+out \u{1b}[m\r\nconsole folder row terminal \u{304b}\u{306a} resize\u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder>\u{1b}]7778;1902\u{7}\u{1b}[6n\u{1b}]7778;1903\u{7}
+view 61 2 1 \nconsole folder row terminal \u{304b}\u{306a} resize\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder>
+size 57 4
+out \u{1b}]7778;1904\u{7}\u{1b}[6n\u{1b}]7778;1905\u{7}
+view 4 3 1 \nconsole folder row terminal \u{304b}\u{306a} resize\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long fol\nder>
+out \u{1b}[4;5Hx\u{1b}[4;6H\u{1b}]7778;1906\u{7}\u{1b}[6n\u{1b}]7778;1907\u{7}
+view 5 3 1 \nconsole folder row terminal \u{304b}\u{306a} resize\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long fol\nder>x
+size 32 4
+out \u{1b}[4;30H\u{1b}[J\u{1b}[4;30Hx\u{1b}[4;31H\u{1b}]7778;1908\u{7}\u{1b}[6n\u{1b}]7778;1909\u{7}
+view 30 3 1 console folder row terminal \u{304b}\u{306a}\n resize\nC:\\Users\\somebody\\a long folder\\\nUsers\\somebody\\a long folder>x
+out \u{1b}[4;31Hx\u{1b}[4;32H\u{1b}]7778;1910\u{7}\u{1b}[6n\u{1b}]7778;1911\u{7}
+view 31 3 1 console folder row terminal \u{304b}\u{306a}\n resize\nC:\\Users\\somebody\\a long folder\\\nUsers\\somebody\\a long folder>xx
+out \u{1b}[4;32Htyped text typed text typed text typed text typed text type\u{1b}[4;27H\u{1b}[4;26H\u{1b}[4;25H\u{1b}[4;24H\u{1b}[4;23H\u{1b}[4;22H\u{1b}[4;21H\u{1b}[4;20H\u{1b}[4;19H\u{1b}[4;18H\u{1b}[4;17H\u{1b}[4;16H\u{1b}[4;15H\u{1b}[4;14H\u{1b}[4;13H\u{1b}[4;12H\u{1b}[4;11H\u{1b}[4;10H\u{1b}[4;9H\u{1b}[4;8H\u{1b}[4;7H\u{1b}[4;6H\u{1b}[4;5H\u{1b}[4;4H\u{1b}[4;3H\u{1b}[4;2H\u{1b}[4;1H\u{1b}[3;32H\u{1b}[3;31H\u{1b}[3;30H\u{1b}[3;29H\u{1b}[3;28H\u{1b}[3;27H\u{1b}[3;26H\u{1b}[3;25H\u{1b}[3;24H\u{1b}[3;23H\u{1b}[3;22H\u{1b}[3;21H\u{1b}[3;20H\u{1b}[3;19H\u{1b}[3;18H\u{1b}[3;17H\u{1b}[3;16H\u{1b}[3;15H\u{1b}]7778;1912\u{7}\u{1b}[6n\u{1b}]7778;1913\u{7}
+view 14 2 1 C:\\Users\\somebody\\a long folder\\\nUsers\\somebody\\a long folder>xxt\nyped text typed text typed text\ntyped text typed text type
+size 29 4
+out \u{1b}[2;4H\u{1b}[J\u{1b}[2;4Hxxtyped text typed text typed text typed text typed text type\u{1b}[K\u{1b}[2;21H\u{1b}]7778;1914\u{7}\u{1b}[6n\u{1b}]7778;1915\u{7}
+view 20 1 1 er\\Users\\somebody\\a long fold\ner>xxtyped text typed text ty\nped text typed text typed tex\nt type
+out \u{1b}[2;21Hxd text typed text typed text typed text type\u{1b}[2;22H\u{1b}]7778;1916\u{7}\u{1b}[6n\u{1b}]7778;1917\u{7}
+view 21 1 1 er\\Users\\somebody\\a long fold\ner>xxtyped text typexd text t\nyped text typed text typed te\nxt type
+out \u{1b}[2;22Htyped texd text typed text typed text typed text type\u{1b}[3;2H\u{1b}[3;1H\u{1b}[2;29H\u{1b}[2;28H\u{1b}[2;27H\u{1b}[2;26H\u{1b}[2;25H\u{1b}]7778;1918\u{7}\u{1b}[6n\u{1b}]7778;1919\u{7}
+view 24 1 1 er\\Users\\somebody\\a long fold\ner>xxtyped text typextyped te\nxd text typed text typed text\n typed text type
+size 23 4
+out \u{1b}[1;10H\u{1b}[J\u{1b}[1;10Hxxtyped text typextyped texd text typed text typed text typed text type\u{1b}[2;8H\u{1b}]7778;1920\u{7}\u{1b}[6n\u{1b}]7778;1921\u{7}
+view 7 1 1 g folder>xxtyped text t\nypextyped texd text typ\ned text typed text type\nd text type
+out \u{1b}[2;8Hxed texd text typed text typed text typed text type\u{1b}[2;9H\u{1b}]7778;1922\u{7}\u{1b}[6n\u{1b}]7778;1923\u{7}
+view 8 1 1 g folder>xxtyped text t\nypextypxed texd text ty\nped text typed text typ\ned text type
+out \u{1b}[4;13H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;1924\u{7}\u{1b}[6n\u{1b}]7778;1925\u{7}
+view 0 3 1 ypextypxed texd text ty\nped text typed text typ\ned text type
+case 100581 read 35 8
+out text row of text a row terminal a console characters folder word\r\nwords folder words characters a terminal console of\r\n\u{d55c}\u{ae00} \u{20ac} resize termina\r\nof history \u{d55c}\u{ae00} \u{d55c}\u{ae00} \r\nhistory folder history \u{1f642} terminal text resize line line \r\n\r\nwords folder row of \u{f1}and\u{fa} text resize row of resize history line text resize text word\r\n\r\nof characters row console \u{f1}and\u{fa} \u{f1}an\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long fold>\u{1b}]7778;1983\u{7}\u{1b}[6n\u{1b}]7778;1984\u{7}
+view 24 7 1 \nwords folder row of \u{f1}and\u{fa} text resi\nze row of resize history line text\nresize text word\n\nof characters row console \u{f1}and\u{fa} \u{f1}an\nC:\\Users\\somebody\\a long folder\\Use\nrs\\somebody\\a long fold>
+out \u{1b}[8;25Htyped text typed text typed text typed text typ\u{1b}[8;2H\u{1b}[8;1H\u{1b}[7;35H\u{1b}[7;34H\u{1b}[7;33H\u{1b}[7;32H\u{1b}[7;31H\u{1b}[7;30H\u{1b}[7;29H\u{1b}[7;28H\u{1b}[7;27H\u{1b}[7;26H\u{1b}[7;25H\u{1b}[7;24H\u{1b}[7;23H\u{1b}]7778;1985\u{7}\u{1b}[6n\u{1b}]7778;1986\u{7}
+view 22 6 1 ze row of resize history line text\nresize text word\n\nof characters row console \u{f1}and\u{fa} \u{f1}an\nC:\\Users\\somebody\\a long folder\\Use\nrs\\somebody\\a long fold>typed text\ntyped text typed text typed text ty\np
+size 22 8
+out \u{1b}[6;16H\u{1b}[J\u{1b}[6;16Htyped text typed text typed text typed text typ\u{1b}[8;5H\u{1b}]7778;1987\u{7}\u{1b}[6n\u{1b}]7778;1988\u{7}
+view 4 7 1 \nof characters row cons\nole \u{f1}and\u{fa} \u{f1}an\nC:\\Users\\somebody\\a lo\nng folder\\Users\\somebo\ndy\\a long fold>typed t\next typed text typed t\next typed text typ
+out \u{1b}[8;5Hxtyped text typ\u{1b}[8;6H\u{1b}]7778;1989\u{7}\u{1b}[6n\u{1b}]7778;1990\u{7}
+view 5 7 1 \nof characters row cons\nole \u{f1}and\u{fa} \u{f1}an\nC:\\Users\\somebody\\a lo\nng folder\\Users\\somebo\ndy\\a long fold>typed t\next typed text typed t\next xtyped text typ
+size 20 8
+out \u{1b}[5;20H\u{1b}[J\u{1b}[5;20Htyped text typed text typed text xtyped text typ\u{1b}[7;14H\u{1b}]7778;1991\u{7}\u{1b}[6n\u{1b}]7778;1992\u{7}
+view 13 6 1 of characters row co\nnsole \u{f1}and\u{fa} \u{f1}an\nC:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a long fold>t\nyped text typed text\n typed text xtyped t\next typ
+out \u{1b}[7;14Hxtyped text typ\u{1b}[7;15H\u{1b}]7778;1993\u{7}\u{1b}[6n\u{1b}]7778;1994\u{7}
+view 14 6 1 of characters row co\nnsole \u{f1}and\u{fa} \u{f1}an\nC:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a long fold>t\nyped text typed text\n typed text xxtyped\ntext typ
+size 20 6
+out \u{1b}[3;20H\u{1b}[J\u{1b}[3;20Htyped text typed text typed text xxtyped text typ\u{1b}[5;15H\u{1b}]7778;1995\u{7}\u{1b}[6n\u{1b}]7778;1996\u{7}
+view 14 4 1 C:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a long fold>t\nyped text typed text\n typed text xxtyped\ntext typ
+out \u{1b}[5;15Hxtyped text typ\u{1b}[5;16H\u{1b}]7778;1997\u{7}\u{1b}[6n\u{1b}]7778;1998\u{7}
+view 15 4 1 C:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a long fold>t\nyped text typed text\n typed text xxxtyped\n text typ
+size 16 6
+out \u{1b}[3;12H\u{1b}[J\u{1b}[3;12Htyped text typed text typed text xxxtyped text typ\u{1b}[5;16H\u{1b}]7778;1999\u{7}\u{1b}[6n\u{1b}]7778;2000\u{7}
+view 15 4 1 y\\a long folder\\\nUsers\\somebody\\a\n long fold>typed\n text typed text\n typed text xxxt\nyped text typ
+out \u{1b}[5;16Hxtyped text typ\u{1b}[6;1H\u{1b}]7778;2001\u{7}\u{1b}[6n\u{1b}]7778;2002\u{7}
+view 0 5 1 y\\a long folder\\\nUsers\\somebody\\a\n long fold>typed\n text typed text\n typed text xxxx\ntyped text typ
+out \u{1b}[6;15H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;2003\u{7}\u{1b}[6n\u{1b}]7778;2004\u{7}
+view 0 5 1 Users\\somebody\\a\n long fold>typed\n text typed text\n typed text xxxx\ntyped text typ
+case 100654 alternate 61 10
+out \u{1b}[m\r\ntext terminal words words history of \u{1b}[31mterminal resize history \u{1b}[m\r\n\tline a characters row characters r\u{1b}[m\r\nrow \u{20ac} words folder \u{304b}\u{306a} words \u{1b}[0ma terminal text history line a \u{f1}and\u{fa} hi\u{1b}[m\r\n\u{1b}[m\r\nline \t\u{1b}[7mhistory \u{1b}[0mresize row history row a \u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\User>\u{1b}]7778;778\u{7}\u{1b}[6n\u{1b}]7778;779\u{7}
+view 37 7 1 \ntext terminal words words history of terminal resize history\n        line a characters row characters r\nrow \u{20ac} words folder \u{304b}\u{306a} words a terminal text history line a\n\u{f1}and\u{fa} hi\n\nline    history resize row history row a\nC:\\Users\\somebody\\a long folder\\User>
+out \r\n\u{1b}[?1049h\u{1b}[2J\u{1b}[H\u{1b}[10;33Hfull\u{1b}]7778;780\u{7}\u{1b}[6n\u{1b}]7778;781\u{7}
+view 36 9 1 \n\n\n\n\n\n\n\n\n                                full
+size 61 15
+out \u{1b}]7778;782\u{7}\u{1b}[6n\u{1b}]7778;783\u{7}
+view 36 9 1 \n\n\n\n\n\n\n\n\n                                full
+out \u{1b}[6;48Hfull\u{1b}]7778;784\u{7}\u{1b}[6n\u{1b}]7778;785\u{7}
+view 51 5 1 \n\n\n\n\n                                               full\n\n\n\n                                full
+size 85 15
+out \u{1b}]7778;786\u{7}\u{1b}[6n\u{1b}]7778;787\u{7}
+view 51 5 1 \n\n\n\n\n                                               full\n\n\n\n                                full
+out \u{1b}[31m\u{304b}\u{306a} \u{d55c}\u{ae00} console characters \u{1b}[0mwords of resize a line characters text folder \u{f1}and\u{fa} \u{1b}[0mhistory line line \u{1b}[7mline words words \u{1f642} characters of folder terminal console \u{1b}[0mline words \u{20ac} console of \u{20ac} \u{f1}and\u{fa} \u{20ac} words resize terminal \u{f1}and\u{fa} te\u{1b}[m\r\nresize console \u{1b}[0m\u{304b}\u{306a} a \u{d55c}\u{ae00} history \u{f1}and\u{fa} \u{1b}[7mterminal \u{1b}[7ma \u{1b}[0m\u{d55c}\u{ae00} \u{1f642} line resize console \u{1b}[44m\u{f1}\u{1b}[m\r\na \tline a resize terminal \u{6f22}\u{5b57} \u{1f642} history \u{f1}and\u{fa} words of of terminal resize \u{1f642}\u{1b}[m\r\n\u{1b}[15;4Hfull\u{1b}]7778;788\u{7}\u{1b}[6n\u{1b}]7778;789\u{7}
+view 7 14 1 \n\n\n\n\n                                               full\u{304b}\u{306a} \u{d55c}\u{ae00} console characters words\n of resize a line characters text folder \u{f1}and\u{fa} history line line line words words \u{fffd}\ncharacters of folder terminal console line words \u{20ac} console of \u{20ac} \u{f1}and\u{fa} \u{20ac} words resize\nterminal \u{f1}and\u{fa} te\nresize console \u{304b}\u{306a} a \u{d55c}\u{ae00} history \u{f1}and\u{fa} terminal a \u{d55c}\u{ae00} \u{fffd} line resize console \u{f1}\na       line a resize terminal \u{6f22}\u{5b57} \u{fffd} history \u{f1}and\u{fa} words of of terminal resize \u{fffd}\n\n\n\n   full
+size 47 15
+out \u{1b}]7778;790\u{7}\u{1b}[6n\u{1b}]7778;791\u{7}
+view 7 14 1 \n\n\n\n\n\n of resize a line characters text folder \u{f1}and\u{fa}\ncharacters of folder terminal console line word\nterminal \u{f1}and\u{fa} te\nresize console \u{304b}\u{306a} a \u{d55c}\u{ae00} history \u{f1}and\u{fa} termin\na       line a resize terminal \u{6f22}\u{5b57} \u{fffd} history\n\n\n\n   full
+out \u{1b}[?1049l\u{1b}]7778;792\u{7}\u{1b}[6n\u{1b}]7778;793\u{7}
+view 0 8 1 \ntext terminal words words history of terminal r\nesize history\n        line a characters row characters r\nrow \u{20ac} words folder \u{304b}\u{306a} words a terminal text h\nistory line a \u{f1}and\u{fa} hi\n\nline    history resize row history row a\nC:\\Users\\somebody\\a long folder\\User>
+out C:\\Users\\somebody\\a long folder\\Users\\somebod>\u{1b}]7778;794\u{7}\u{1b}[6n\u{1b}]7778;795\u{7}
+view 46 8 1 \ntext terminal words words history of terminal r\nesize history\n        line a characters row characters r\nrow \u{20ac} words folder \u{304b}\u{306a} words a terminal text h\nistory line a \u{f1}and\u{fa} hi\n\nline    history resize row history row a\nC:\\Users\\somebody\\a long folder\\Users\\somebod>
+case 100692 prints 79 6
+out \u{1b}[m\r\nof of text folder \u{1b}[0mfolder resize \u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a >\u{1b}]7778;1338\u{7}\u{1b}[6n\u{1b}]7778;1339\u{7}
+view 78 2 1 \nof of text folder folder resize\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a >
+size 23 12
+out \u{1b}]7778;1340\u{7}\u{1b}[6n\u{1b}]7778;1341\u{7}
+view 9 6 1 \nof of text folder folde\nr resize\nC:\\Users\\somebody\\a lon\ng folder\\Users\\somebody\n\\a long folder\\Users\\so\nmebody\\a >
+out  w\u{1b}[m\r\n\u{1b}[m\r\nhistory term\u{1b}[m\r\nC:\\Users\\somebody\\a l>\u{1b}]7778;1342\u{7}\u{1b}[6n\u{1b}]7778;1343\u{7}
+view 22 9 1 \nof of text folder folde\nr resize\nC:\\Users\\somebody\\a lon\ng folder\\Users\\somebody\n\\a long folder\\Users\\so\nmebody\\a  w\n\nhistory term\nC:\\Users\\somebody\\a l>
+size 19 12
+out \u{1b}]7778;1344\u{7}\u{1b}[6n\u{1b}]7778;1345\u{7}
+view 3 11 1 \nof of text folder f\nolder resize\nC:\\Users\\somebody\\a\n long folder\\Users\\\nsomebody\\a long fol\nder\\Users\\somebody\\\na  w\n\nhistory term\nC:\\Users\\somebody\\a\n l>
+out  \u{1b}[0ma history row terminal\u{1b}[m\r\n\u{1b}[0mcharacters \u{1b}[44mcharacters char\u{1b}[m\r\nfolder folder row terminal \u{1b}[0ma text fold\u{1b}[m\r\na a line \u{1b}[31mline conso\u{1b}[m\r\nC:\\Us>\u{1b}]7778;1346\u{7}\u{1b}[6n\u{1b}]7778;1347\u{7}
+view 6 11 1 a  w\n\nhistory term\nC:\\Users\\somebody\\a\n l> a history row t\nerminal\ncharacters characte\nrs char\nfolder folder row t\nerminal a text fold\na a line line conso\nC:\\Us>
+size 83 11
+out \u{1b}]7778;1348\u{7}\u{1b}[6n\u{1b}]7778;1349\u{7}
+view 6 7 1 a  w\n\nhistory term\nC:\\Users\\somebody\\a l> a history row terminal\ncharacters characters char\nfolder folder row terminal a text fold\na a line line conso\nC:\\Us>
+out \r\nterminal characters row characters \u{1b}[0mconsole text words row console a of of terminal of line console words resize \u{1b}[0mresize console row text \u{1b}[0mhistory row resize console row\u{1b}[m\r\nline console words folder text folder line a of folder terminal line \u{1b}[0mrow \u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a lon>\u{1b}]7778;1350\u{7}\u{1b}[6n\u{1b}]7778;1351\u{7}
+view 82 10 1 \nhistory term\nC:\\Users\\somebody\\a l> a history row terminal\ncharacters characters char\nfolder folder row terminal a text fold\na a line line conso\nC:\\Us>\nterminal characters row characters console text words row console a of of terminal\nof line console words resize resize console row text history row resize console row\nline console words folder text folder line a of folder terminal line row\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a lon>
+case 100810 lines 103 4
+out a terminal \u{304b}\u{306a} text words of row \u{20ac} \u{6f22}\u{5b57} folder words history terminal \u{20ac} \u{d55c}\u{ae00} \u{1f642} text folder resize his\r\n\u{d55c}\u{ae00} a a \u{304b}\u{306a} console of line folder a folder line \u{304b}\u{306a} words \u{1f642} \u{1f642} console line characters \u{d55c}\u{ae00} \u{d55c}\u{ae00} r\r\nof terminal history terminal of \u{304b}\u{306a} words text row terminal console console \u{304b}\u{306a} of resi\r\nC:\\Us>\u{1b}]7778;842\u{7}\u{1b}[6n\u{1b}]7778;843\u{7}
+view 6 3 1 a terminal \u{304b}\u{306a} text words of row \u{20ac} \u{6f22}\u{5b57} folder words history terminal \u{20ac} \u{d55c}\u{ae00} \u{fffd} text folder resize his\n\u{d55c}\u{ae00} a a \u{304b}\u{306a} console of line folder a folder line \u{304b}\u{306a} words \u{fffd} \u{fffd} console line characters \u{d55c}\u{ae00} \u{d55c}\u{ae00} r\nof terminal history terminal of \u{304b}\u{306a} words text row terminal console console \u{304b}\u{306a} of resi\nC:\\Us>
+size 103 3
+out \u{1b}]7778;844\u{7}\u{1b}[6n\u{1b}]7778;845\u{7}
+view 6 2 1 \u{d55c}\u{ae00} a a \u{304b}\u{306a} console of line folder a folder line \u{304b}\u{306a} words \u{fffd} \u{fffd} console line characters \u{d55c}\u{ae00} \u{d55c}\u{ae00} r\nof terminal history terminal of \u{304b}\u{306a} words text row terminal console console \u{304b}\u{306a} of resi\nC:\\Us>
+size 55 3
+out \u{1b}]7778;846\u{7}\u{1b}[6n\u{1b}]7778;847\u{7}
+view 6 2 1 of terminal history terminal of \u{304b}\u{306a} words text row ter\nminal console console \u{304b}\u{306a} of resi\nC:\\Us>
+size 51 3
+out \u{1b}]7778;848\u{7}\u{1b}[6n\u{1b}]7778;849\u{7}
+view 6 2 1 of terminal history terminal of \u{304b}\u{306a} words text row\n terminal console console \u{304b}\u{306a} of resi\nC:\\Us>
+size 86 39
+out \u{1b}]7778;850\u{7}\u{1b}[6n\u{1b}]7778;851\u{7}
+view 6 2 1 of terminal history terminal of \u{304b}\u{306a} words text row terminal console console \u{304b}\u{306a} of r\nesi\nC:\\Us>
+size 77 39
+out \u{1b}]7778;852\u{7}\u{1b}[6n\u{1b}]7778;853\u{7}
+view 6 2 1 of terminal history terminal of \u{304b}\u{306a} words text row terminal console console\n\u{304b}\u{306a} of resi\nC:\\Us>
+case 100821 read 41 5
+out \r\nhistory history line history history term\r\n\r\nfolder history row of resize histor\r\nfolder history row terminal history histo\r\nline r\r\ntext text terminal resize line terminal resize text of row termi\r\nof words history of terminal folder folder row history resize folder terminal characters row row a row row\r\nhistory line history words row of row\r\nC:\\Users\\so>\u{1b}]7778;1001\u{7}\u{1b}[6n\u{1b}]7778;1002\u{7}
+view 12 4 1 of words history of terminal folder folde\nr row history resize folder terminal char\nacters row row a row row\nhistory line history words row of row\nC:\\Users\\so>
+out \u{1b}[5;13Htyped text typed text typed text t\u{1b}[5;6H\u{1b}]7778;1003\u{7}\u{1b}[6n\u{1b}]7778;1004\u{7}
+view 5 4 1 r row history resize folder terminal char\nacters row row a row row\nhistory line history words row of row\nC:\\Users\\so>typed text typed text typed t\next t
+size 41 4
+out \u{1b}[3;13H\u{1b}[J\u{1b}[3;13Htyped text typed text typed text t\u{1b}[4;6H\u{1b}]7778;1005\u{7}\u{1b}[6n\u{1b}]7778;1006\u{7}
+view 5 3 1 acters row row a row row\nhistory line history words row of row\nC:\\Users\\so>typed text typed text typed t\next t
+out \u{1b}[4;6Hx\u{1b}[4;7H\u{1b}]7778;1007\u{7}\u{1b}[6n\u{1b}]7778;1008\u{7}
+view 6 3 1 acters row row a row row\nhistory line history words row of row\nC:\\Users\\so>typed text typed text typed t\next tx
+size 41 3
+out \u{1b}[2;13H\u{1b}[J\u{1b}[2;13Htyped text typed text typed text tx\u{1b}[3;7H\u{1b}]7778;1009\u{7}\u{1b}[6n\u{1b}]7778;1010\u{7}
+view 6 2 1 history line history words row of row\nC:\\Users\\so>typed text typed text typed t\next tx
+out \u{1b}[3;7Hx\u{1b}[3;8H\u{1b}]7778;1011\u{7}\u{1b}[6n\u{1b}]7778;1012\u{7}
+view 7 2 1 history line history words row of row\nC:\\Users\\so>typed text typed text typed t\next txx
+size 30 25
+out \u{1b}[3;13H\u{1b}[J\u{1b}[3;13Htyped text typed text typed text txx\u{1b}[4;19H\u{1b}]7778;1013\u{7}\u{1b}[6n\u{1b}]7778;1014\u{7}
+view 18 3 1 history line history words row\n of row\nC:\\Users\\so>typed text typed t\next typed text txx
+out \u{1b}[4;19Hx\u{1b}[4;20H\u{1b}]7778;1015\u{7}\u{1b}[6n\u{1b}]7778;1016\u{7}
+view 19 3 1 history line history words row\n of row\nC:\\Users\\so>typed text typed t\next typed text txxx
+out \u{1b}[4;20H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;1017\u{7}\u{1b}[6n\u{1b}]7778;1018\u{7}
+view 0 4 1 history line history words row\n of row\nC:\\Users\\so>typed text typed t\next typed text txxx
+case 100844 alternate 32 7
+out of r\r\n\t\tconso\r\nof characters words resize a terminal row terminal characters ro\r\nof of \tcharacters charact\r\na \tline of resize resize row a row characters row a text line a row text resize text fo\r\na \tfol\r\n\tresize a words text folder a console a row char\r\n\tconsole of li\r\nhistory \thistory text console words line words terminal r\r\n\tresize text a characters\r\ntext \twords row text characters line of console conso\r\nC:\\Users\\somebody\\a long folde>\u{1b}]7778;1358\u{7}\u{1b}[6n\u{1b}]7778;1359\u{7}
+view 31 6 1         console of li\nhistory         history text con\nsole words line words terminal r\n        resize text a characters\ntext    words row text character\ns line of console conso\nC:\\Users\\somebody\\a long folde>
+out \r\n\u{1b}[?1049h\u{1b}[2J\u{1b}[H\r\n\u{1b}[1;3Hfull\u{1b}]7778;1360\u{7}\u{1b}[6n\u{1b}]7778;1361\u{7}
+view 6 0 1   full
+size 37 7
+out \u{1b}]7778;1362\u{7}\u{1b}[6n\u{1b}]7778;1363\u{7}
+view 6 0 1   full
+out resize a folder characters a row folder resize row text resize of characte\r\n\t\trow of line text text row text text line words terminal ro\r\nconsole console words of a line row of words row \r\nhistor\r\nline row words a console a row resize row resize row folder console of fol\r\n\u{1b}[6;35Hfull\u{1b}]7778;1364\u{7}\u{1b}[6n\u{1b}]7778;1365\u{7}
+view 1 6 1  row text text line words terminal ro\nconsole console words of a line row o\nf words row\nhistor\nline row words a console a row resize\n row resize row folder console of ful\nl
+size 37 10
+out \u{1b}]7778;1366\u{7}\u{1b}[6n\u{1b}]7778;1367\u{7}
+view 1 6 1  row text text line words terminal ro\nconsole console words of a line row o\nf words row\nhistor\nline row words a console a row resize\n row resize row folder console of ful\nl
+out terminal co\r\n\r\n\u{1b}[4;25Hfull\u{1b}]7778;1368\u{7}\u{1b}[6n\u{1b}]7778;1369\u{7}
+view 28 3 1  row text text line words terminal ro\nconsole console words of a line row o\nf words row\nhistor                  full\nline row words a console a row resize\n row resize row folder console of ful\nlterminal co
+size 37 11
+out \u{1b}]7778;1370\u{7}\u{1b}[6n\u{1b}]7778;1371\u{7}
+view 28 3 1  row text text line words terminal ro\nconsole console words of a line row o\nf words row\nhistor                  full\nline row words a console a row resize\n row resize row folder console of ful\nlterminal co
+out \u{1b}[?1049l\u{1b}]7778;1372\u{7}\u{1b}[6n\u{1b}]7778;1373\u{7}
+view 0 6 1 history         history text console\nwords line words terminal r\n        resize text a characters\ntext    words row text characters lin\ne of console conso\nC:\\Users\\somebody\\a long folde>
+out C:\\Users\\somebody\\a long folder\\Use>\u{1b}]7778;1374\u{7}\u{1b}[6n\u{1b}]7778;1375\u{7}
+view 36 6 1 history         history text console\nwords line words terminal r\n        resize text a characters\ntext    words row text characters lin\ne of console conso\nC:\\Users\\somebody\\a long folde>\nC:\\Users\\somebody\\a long folder\\Use>
+case 100910 lines 28 8
+out folder l\r\n\r\n\r\ncharacters text of words row line line folder folder a o\r\n\r\nresize of a folder folder of terminal of resize console \r\nconsole charac\r\ncharacters text terminal resize folder \r\na line text a of a resize line words line characters cha\r\nline line line a history l\r\nline folder text characters terminal history row history history text folder hist\r\nof term\r\nof resize text line ch\r\nresize console characters ch\r\n\r\nC:\\Users\\somebody\\a long fo>\u{1b}]7778;156\u{7}\u{1b}[6n\u{1b}]7778;157\u{7}
+view 27 7 1 line folder text characters\nterminal history row history\n history text folder hist\nof term\nof resize text line ch\nresize console characters ch\n\nC:\\Users\\somebody\\a long fo>
+size 66 4
+out \u{1b}]7778;158\u{7}\u{1b}[6n\u{1b}]7778;159\u{7}
+view 27 3 1 of resize text line ch\nresize console characters ch\n\nC:\\Users\\somebody\\a long fo>
+size 66 5
+out \u{1b}]7778;160\u{7}\u{1b}[6n\u{1b}]7778;161\u{7}
+view 27 3 1 of resize text line ch\nresize console characters ch\n\nC:\\Users\\somebody\\a long fo>
+size 66 3
+out \u{1b}]7778;162\u{7}\u{1b}[6n\u{1b}]7778;163\u{7}
+view 27 2 1 resize console characters ch\n\nC:\\Users\\somebody\\a long fo>
+size 51 3
+out \u{1b}]7778;164\u{7}\u{1b}[6n\u{1b}]7778;165\u{7}
+view 27 2 1 resize console characters ch\n\nC:\\Users\\somebody\\a long fo>
+size 51 6
+out \u{1b}]7778;166\u{7}\u{1b}[6n\u{1b}]7778;167\u{7}
+view 27 2 1 resize console characters ch\n\nC:\\Users\\somebody\\a long fo>
+case 101010 lines 33 9
+out a a line folder words folder text\r\nline row a row line resize row folder of a console characters words fol\r\nconsole row terminal history row \r\nhistory \r\nhistory text of text a words hist\r\n\r\na\r\ncharacters tex\r\nof words co\r\nC:\\Users\\somebody\\a long >\u{1b}]7778;1614\u{7}\u{1b}[6n\u{1b}]7778;1615\u{7}
+view 26 8 1 s fol\nconsole row terminal history row\nhistory\nhistory text of text a words hist\n\na\ncharacters tex\nof words co\nC:\\Users\\somebody\\a long >
+size 59 9
+out \u{1b}]7778;1616\u{7}\u{1b}[6n\u{1b}]7778;1617\u{7}
+view 26 8 1 s fol\nconsole row terminal history row\nhistory\nhistory text of text a words hist\n\na\ncharacters tex\nof words co\nC:\\Users\\somebody\\a long >
+size 59 16
+out \u{1b}]7778;1618\u{7}\u{1b}[6n\u{1b}]7778;1619\u{7}
+view 26 8 1 s fol\nconsole row terminal history row\nhistory\nhistory text of text a words hist\n\na\ncharacters tex\nof words co\nC:\\Users\\somebody\\a long >
+size 44 16
+out \u{1b}]7778;1620\u{7}\u{1b}[6n\u{1b}]7778;1621\u{7}
+view 26 8 1 s fol\nconsole row terminal history row\nhistory\nhistory text of text a words hist\n\na\ncharacters tex\nof words co\nC:\\Users\\somebody\\a long >
+size 44 13
+out \u{1b}]7778;1622\u{7}\u{1b}[6n\u{1b}]7778;1623\u{7}
+view 26 8 1 s fol\nconsole row terminal history row\nhistory\nhistory text of text a words hist\n\na\ncharacters tex\nof words co\nC:\\Users\\somebody\\a long >
+size 22 13
+out \u{1b}]7778;1624\u{7}\u{1b}[6n\u{1b}]7778;1625\u{7}
+view 4 11 1 s fol\nconsole row terminal h\nistory row\nhistory\nhistory text of text a\n words hist\n\na\ncharacters tex\nof words co\nC:\\Users\\somebody\\a lo\nng >
+case 101102 prints 20 6
+out text characters console console characters characters folder\r\na text text folder history console conso\r\ntext resize console \r\nof folder history f\r\nwords of r\r\nline \r\n\r\nof line a history ch\r\ncharacters of h\r\na resize resize word\r\nresize folder folder characters folder c\r\ntext history resize of a text ro\r\nC:\\Users\\someb>\u{1b}]7778;778\u{7}\u{1b}[6n\u{1b}]7778;779\u{7}
+view 15 5 1 a resize resize word\nresize folder folder\n characters folder c\ntext history resize\nof a text ro\nC:\\Users\\someb>
+size 30 6
+out \u{1b}]7778;780\u{7}\u{1b}[6n\u{1b}]7778;781\u{7}
+view 15 5 1 a resize resize word\nresize folder folder character\ns folder c\ntext history resize of a text\nro\nC:\\Users\\someb>
+out \r\n\r\nterminal folder line resize of words history line words of t\r\n\r\nC:\\Users\\s>\u{1b}]7778;782\u{7}\u{1b}[6n\u{1b}]7778;783\u{7}
+view 11 5 1 C:\\Users\\someb>\n\nterminal folder line resize of\n words history line words of t\n\nC:\\Users\\s>
+size 24 19
+out \u{1b}]7778;784\u{7}\u{1b}[6n\u{1b}]7778;785\u{7}
+view 11 6 1 C:\\Users\\someb>\n\nterminal folder line res\nize of words history lin\ne words of t\n\nC:\\Users\\s>
+out  folder a line cons\r\na folder words history words text line terminal console cons\r\nC:\\Users\\somebody\\a lon>\u{1b}]7778;786\u{7}\u{1b}[6n\u{1b}]7778;787\u{7}
+view 23 11 1 C:\\Users\\someb>\n\nterminal folder line res\nize of words history lin\ne words of t\n\nC:\\Users\\s> folder a lin\ne cons\na folder words history w\nords text line terminal\nconsole cons\nC:\\Users\\somebody\\a lon>
+size 12 19
+out \u{1b}]7778;788\u{7}\u{1b}[6n\u{1b}]7778;789\u{7}
+view 11 18 1 C:\\Users\\som\neb>\n\nterminal fol\nder line res\nize of words\n history lin\ne words of t\n\nC:\\Users\\s>\nfolder a lin\ne cons\na folder wor\nds history w\nords text li\nne terminal\nconsole cons\nC:\\Users\\som\nebody\\a lon>
+out \r\nrow console history row ro\r\n\r\nresize characters terminal\r\nl\r\nrow\r\n>\u{1b}]7778;790\u{7}\u{1b}[6n\u{1b}]7778;791\u{7}
+view 1 18 1 folder a lin\ne cons\na folder wor\nds history w\nords text li\nne terminal\nconsole cons\nC:\\Users\\som\nebody\\a lon>\nrow console\nhistory row\nro\n\nresize chara\ncters termin\nal\nl\nrow\n>
+case 200008 saved 20 5
+out \u{1b}7row \r\n\r\ncharacters line row \r\n\u{6f22}\u{5b57} histo\r\nC:\\Users\\somebody\\a long f>\u{1b}]7778;120\u{7}\u{1b}[6n\u{1b}]7778;121\u{7}
+view 7 4 1 \ncharacters line row\n\u{6f22}\u{5b57} histo\nC:\\Users\\somebody\\a\nlong f>
+size 31 5
+out \u{1b}]7778;122\u{7}\u{1b}[6n\u{1b}]7778;123\u{7}
+view 27 3 1 \ncharacters line row\n\u{6f22}\u{5b57} histo\nC:\\Users\\somebody\\a long f>
+out \u{1b}8back\u{1b}]7778;124\u{7}\u{1b}[6n\u{1b}]7778;125\u{7}
+view 4 0 1 back\ncharacters line row\n\u{6f22}\u{5b57} histo\nC:\\Users\\somebody\\a long f>
+size 31 7
+out \u{1b}]7778;126\u{7}\u{1b}[6n\u{1b}]7778;127\u{7}
+view 4 0 1 back\ncharacters line row\n\u{6f22}\u{5b57} histo\nC:\\Users\\somebody\\a long f>
+out \u{1b}8back\u{1b}]7778;128\u{7}\u{1b}[6n\u{1b}]7778;129\u{7}
+view 4 0 1 back\ncharacters line row\n\u{6f22}\u{5b57} histo\nC:\\Users\\somebody\\a long f>
+size 18 7
+out \u{1b}]7778;130\u{7}\u{1b}[6n\u{1b}]7778;131\u{7}
+view 4 0 1 back\ncharacters line ro\nw\n\u{6f22}\u{5b57} histo\nC:\\Users\\somebody\\\na long f>
+out \u{1b}8back\u{1b}]7778;132\u{7}\u{1b}[6n\u{1b}]7778;133\u{7}
+view 4 0 1 back\ncharacters line ro\nw\n\u{6f22}\u{5b57} histo\nC:\\Users\\somebody\\\na long f>
+size 18 4
+out \u{1b}]7778;134\u{7}\u{1b}[6n\u{1b}]7778;135\u{7}
+view 4 0 1 back\ncharacters line ro\nw\n\u{6f22}\u{5b57} histo
+out \u{1b}8back\u{1b}]7778;136\u{7}\u{1b}[6n\u{1b}]7778;137\u{7}
+view 4 0 1 back\ncharacters line ro\nw\n\u{6f22}\u{5b57} histo
+size 23 18
+out \u{1b}]7778;138\u{7}\u{1b}[6n\u{1b}]7778;139\u{7}
+view 4 0 1 back\ncharacters line row\n\u{6f22}\u{5b57} histo
+out \u{1b}8back\u{1b}]7778;140\u{7}\u{1b}[6n\u{1b}]7778;141\u{7}
+view 4 0 1 back\ncharacters line row\n\u{6f22}\u{5b57} histo
+case 200014 alternate 81 5
+out C:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a lo>\u{1b}]7778;208\u{7}\u{1b}[6n\u{1b}]7778;209\u{7}
+view 80 0 1 C:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a lo>
+out \r\n\u{1b}[?1049h\u{1b}[2J\u{1b}[Hterminal of terminal console row \u{1b}[0mrow \u{20ac} \u{304b}\u{306a} row \u{1b}[0mresize \u{d55c}\u{ae00} a \u{d55c}\u{ae00} of line\u{1b}[m\r\n\u{1b}[44mfolder \u{304b}\u{306a} terminal \u{f1}and\u{fa} words console of terminal \u{304b}\u{306a} a \u{1b}[7mwords terminal consol\u{1b}[m\r\na words \u{f1}and\u{fa} history a \u{304b}\u{306a} \u{304b}\u{306a} \u{1b}[44m\u{f1}and\u{fa} of \u{1b}[0mof a res\u{1b}[m\r\n\u{1b}[44mresize a \u{1b}[0mline \u{1b}[0m\u{d55c}\u{ae00} resize a characters \u{1b}[31mterminal terminal words \u{304b}\u{306a} terminal \u{f1}and\u{fa} \u{1b}[7ma te\u{1b}[m\r\nconsole \u{d55c}\u{ae00} terminal \u{6f22}\u{5b57} \u{1b}[0mtext\u{1b}[m\r\n\u{1b}[1;77Hfull\u{1b}]7778;210\u{7}\u{1b}[6n\u{1b}]7778;211\u{7}
+view 80 0 1 a words \u{f1}and\u{fa} history a \u{304b}\u{306a} \u{304b}\u{306a} \u{f1}and\u{fa} of of a res                         full\nresize a line \u{d55c}\u{ae00} resize a characters terminal terminal words \u{304b}\u{306a} terminal \u{f1}and\n\u{fa} a te\nconsole \u{d55c}\u{ae00} terminal \u{6f22}\u{5b57} text
+size 69 5
+out \u{1b}]7778;212\u{7}\u{1b}[6n\u{1b}]7778;213\u{7}
+view 68 0 1 a words \u{f1}and\u{fa} history a \u{304b}\u{306a} \u{304b}\u{306a} \u{f1}and\u{fa} of of a res\nresize a line \u{d55c}\u{ae00} resize a characters terminal terminal words \u{304b}\u{306a} t\n\u{fa} a te\nconsole \u{d55c}\u{ae00} terminal \u{6f22}\u{5b57} text
+out \u{1b}[0mof history console a terminal row folder \u{f1}and\u{fa} \u{1b}[7mcharacters \u{1b}[0mof text \u{1b}[31mch\u{1b}[m\r\nwords resize text folder history \u{1b}[31ma \u{1b}[0mwords \u{1b}[31mcharacters history \u{1b}[44mhistory \u{1b}[44ma history text \u{f1}and\u{fa} \u{f1}and\u{fa} row \u{1f642} terminal \u{1f642} characters row \u{1b}[7m\u{f1}and\u{fa} his\u{1b}[m\r\n\u{1b}[4;55Hfull\u{1b}]7778;214\u{7}\u{1b}[6n\u{1b}]7778;215\u{7}
+view 58 3 1 a words \u{f1}and\u{fa} history a \u{304b}\u{306a} \u{304b}\u{306a} \u{f1}and\u{fa} of of a res                 o\nf history console a terminal row folder \u{f1}and\u{fa} characters of text ch t\nwords resize text folder history a words characters history history a\n history text \u{f1}and\u{fa} \u{f1}and\u{fa} row \u{fffd} terminal \u{fffd} characterfullw \u{f1}and\u{fa} his
+size 63 5
+out \u{1b}]7778;216\u{7}\u{1b}[6n\u{1b}]7778;217\u{7}
+view 58 3 1 a words \u{f1}and\u{fa} history a \u{304b}\u{306a} \u{304b}\u{306a} \u{f1}and\u{fa} of of a res\nf history console a terminal row folder \u{f1}and\u{fa} characters of tex\nwords resize text folder history a words characters history his\n history text \u{f1}and\u{fa} \u{f1}and\u{fa} row \u{fffd} terminal \u{fffd} characterfullw \u{f1}an
+out \u{f1}and\u{fa} \u{d55c}\u{ae00} \u{20ac} console \u{304b}\u{306a} folder \u{d55c}\u{ae00} line console words \u{1b}[0m\u{304b}\u{306a} a row \u{1b}[44mline characters folder \u{1b}[0mtext \u{6f22}\u{5b57} words \u{304b}\u{306a} words history \u{1b}[m\r\nline \u{304b}\u{306a} console \u{1f642} folder words \u{d55c}\u{ae00} row \u{1b}[0mof \u{1b}[44m\u{304b}\u{306a} \u{20ac} row \u{d55c}\u{ae00} folder line line words characters row \u{d55c}\u{ae00} history characters \u{20ac} \u{1b}[m\r\n\u{1b}[4;62Hfull\u{1b}]7778;218\u{7}\u{1b}[6n\u{1b}]7778;219\u{7}
+view 2 4 1  \u{d55c}\u{ae00} \u{20ac} console \u{304b}\u{306a} folder \u{d55c}\u{ae00} line console words \u{304b}\u{306a} a row\nline characters folder text \u{6f22}\u{5b57} words \u{304b}\u{306a} words history\nline \u{304b}\u{306a} console \u{fffd} folder words \u{d55c}\u{ae00} row of \u{304b}\u{306a} \u{20ac} row \u{d55c}\u{ae00} f\nolder line line words characters row \u{d55c}\u{ae00} history characters fu\nll
+size 63 3
+out \u{1b}]7778;220\u{7}\u{1b}[6n\u{1b}]7778;221\u{7}
+view 2 2 1 line \u{304b}\u{306a} console \u{fffd} folder words \u{d55c}\u{ae00} row of \u{304b}\u{306a} \u{20ac} row \u{d55c}\u{ae00} f\nolder line line words characters row \u{d55c}\u{ae00} history characters fu\nll
+out \u{1b}[?1049l\u{1b}]7778;222\u{7}\u{1b}[6n\u{1b}]7778;223\u{7}
+view 0 1 1 C:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Us\ners\\somebody\\a lo>
+out C:\\Users\\somebody\\a lon>\u{1b}]7778;224\u{7}\u{1b}[6n\u{1b}]7778;225\u{7}
+view 24 1 1 C:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Us\nC:\\Users\\somebody\\a lon>
+case 200270 lines 26 10
+out console \u{1b}[0mconsole \u{1b}[m\r\na ro\u{1b}[m\r\nline characters resize history a words line resize t\u{1b}[m\r\no\u{1b}[m\r\nhistory \u{1b}[7mfolder text w\u{1b}[m\r\ntext \u{1b}[44mfolder history history a f\u{1b}[m\r\nhistory of folder text resize row \u{1b}[0mwords history hist\u{1b}[m\r\nconsole of line line \u{1b}[0mfolder folder \u{1b}[7mfolder consol\u{1b}[m\r\nconsole resize \u{1b}[44mconsole folder resize of words of \u{1b}[7mof words termi\u{1b}[m\r\n\u{1b}[0mline line history folder \u{1b}[0mline resize terminal words \u{1b}[m\r\n\u{1b}[0mterminal row a line\u{1b}[m\r\ncharacters words a a line row \u{1b}[7mline words terminal te\u{1b}[m\r\n\u{1b}[0mwords \u{1b}[31mline characters\u{1b}[m\r\na terminal a termina\u{1b}[m\r\nline of resize\u{1b}[m\r\n\u{1b}[44mc\u{1b}[m\r\n\u{1b}[m\r\nfolder resize terminal resiz\u{1b}[m\r\n\u{1b}[0mline \u{1b}[44mtext resize a text wo\u{1b}[m\r\nC:\\Users\\somebo>\u{1b}]7778;1656\u{7}\u{1b}[6n\u{1b}]7778;1657\u{7}
+view 16 9 1 row line words terminal te\nwords line characters\na terminal a termina\nline of resize\nc\n\nfolder resize terminal res\niz\nline text resize a text wo\nC:\\Users\\somebo>
+size 26 13
+out \u{1b}]7778;1658\u{7}\u{1b}[6n\u{1b}]7778;1659\u{7}
+view 16 9 1 row line words terminal te\nwords line characters\na terminal a termina\nline of resize\nc\n\nfolder resize terminal res\niz\nline text resize a text wo\nC:\\Users\\somebo>
+size 16 13
+out \u{1b}]7778;1660\u{7}\u{1b}[6n\u{1b}]7778;1661\u{7}
+view 0 12 1 words line chara\ncters\na terminal a ter\nmina\nline of resize\nc\n\nfolder resize te\nrminal resiz\nline text resize\n a text wo\nC:\\Users\\somebo>
+size 16 12
+out \u{1b}]7778;1662\u{7}\u{1b}[6n\u{1b}]7778;1663\u{7}
+view 0 11 1 cters\na terminal a ter\nmina\nline of resize\nc\n\nfolder resize te\nrminal resiz\nline text resize\n a text wo\nC:\\Users\\somebo>
+size 27 12
+out \u{1b}]7778;1664\u{7}\u{1b}[6n\u{1b}]7778;1665\u{7}
+view 16 8 1 cters\na terminal a termina\nline of resize\nc\n\nfolder resize terminal resi\nz\nline text resize a text wo\nC:\\Users\\somebo>
+size 77 22
+out \u{1b}]7778;1666\u{7}\u{1b}[6n\u{1b}]7778;1667\u{7}
+view 16 7 1 cters\na terminal a termina\nline of resize\nc\n\nfolder resize terminal resiz\nline text resize a text wo\nC:\\Users\\somebo>
+case 200313 busy 57 10
+out \u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long f>\u{1b}]7778;185\u{7}\u{1b}[6n\u{1b}]7778;186\u{7}
+view 56 1 1 \nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long f>
+out line 1 - - - - - - - end\r\nline 2 - - - - - - - - - - - - - - end\r\nline 3 - - - - - - - - - - - - - - - - - - - - - end\r\nline 4 - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 5 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 6 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 7 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 8 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 9 - - - end\r\nline 10 - - - - - - - - - - end\r\nline 11 - - - - - - - - - - - - - - - - - end\r\nline 12 - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 13 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\n
+size 114 10
+out line 14 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 15 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 16 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 17 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 18 - - - - - - end\r\nline 19 - - - - - - - - - - - - - end\r\nline 20 - - - - - - - - - - - - - - - - - - - - end\r\nline 21 - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 22 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\n
+size 87 10
+out line 23 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 24 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 25 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 26 - - end\r\n\u{1b}]7778;counted\u{7}
+size 87 5
+size 79 5
+size 48 5
+size 48 8
+out \u{1b}]7778;187\u{7}\u{1b}[6n\u{1b}]7778;188\u{7}
+view 0 4 1 line 25 - - - - - - - - - - - - - - - - - - - -\n- - - - - - - - - - - - - - - - - - - - - - - -\n- - - - - - - - - - - end\nline 26 - - end
+out \r\n>\u{1b}]7778;189\u{7}\u{1b}[6n\u{1b}]7778;190\u{7}
+view 1 5 1 line 25 - - - - - - - - - - - - - - - - - - - -\n- - - - - - - - - - - - - - - - - - - - - - - -\n- - - - - - - - - - - end\nline 26 - - end\n\n>
+case 200474 alternate 41 8
+out \ta words characters a of row history characters resize resize row words res\r\ntext characters of text a text words co\r\n\r\nline folder resize folder resize a text r\r\n\t\tof line console line a console resize a terminal line text of line\r\n\r\nfolder terminal resize terminal folder t\r\n\t\tfolder a of resize line a\r\nfolder text characters row folder line words console line folder history row folde\r\nterminal a characters words characters terminal console console terminal line\r\n\r\n\twords console text console text resize history terminal of characters word\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebo>\u{1b}]7778;362\u{7}\u{1b}[6n\u{1b}]7778;363\u{7}
+view 33 7 1 rds console line folder history row folde\nterminal a characters words characters te\nrminal console console terminal line\n\n        words console text console text r\nesize history terminal of characters word\nC:\\Users\\somebody\\a long folder\\Users\\som\nebody\\a long folder\\Users\\somebo>
+out \r\n\u{1b}[?1049h\u{1b}[2J\u{1b}[H\u{1b}[5;12Hfull\u{1b}]7778;364\u{7}\u{1b}[6n\u{1b}]7778;365\u{7}
+view 15 4 1 \n\n\n\n           full
+size 41 12
+out \u{1b}]7778;366\u{7}\u{1b}[6n\u{1b}]7778;367\u{7}
+view 15 4 1 \n\n\n\n           full
+out line resize console terminal row a of text terminal row terminal characters of resize words resize\r\n\u{1b}[10;39Hfull\u{1b}]7778;368\u{7}\u{1b}[6n\u{1b}]7778;369\u{7}
+view 1 10 1 \n\n\n\n           fullline resize console termin\nal row a of text terminal row terminal ch\naracters of resize words resize\n\n\n                                      ful\nl
+size 31 12
+out \u{1b}]7778;370\u{7}\u{1b}[6n\u{1b}]7778;371\u{7}
+view 1 10 1 \n\n\n\n           fullline resize cons\nal row a of text terminal row t\naracters of resize words resize\n\n\n\nl
+out history characters termina\r\na text console text of cha\r\nhistory \trow a resize terminal of\r\n\tconsole history line text line of a row resize charact\r\ncharacters console a of terminal of of console console text of console characters li\r\ncharacters \tfolder folder characters history\r\n\tfolder folder folder history folder line words history\r\nresize words terminal h\r\nconsole history resize a characters resize console of words li\r\n\r\n\two\r\n\u{1b}[2;31Hfull\u{1b}]7778;372\u{7}\u{1b}[6n\u{1b}]7778;373\u{7}
+view 3 2 1 l of of console console text of\n console characters li        f\nullracters      folder folder c\nharacters history\n        folder folder folder hi\nstory folder line words history\nresize words terminal h\nconsole history resize a charac\nters resize console of words li\n\n        wo
+size 16 12
+out \u{1b}]7778;374\u{7}\u{1b}[6n\u{1b}]7778;375\u{7}
+view 3 2 1 l of of console\n console charact\nullracters\nharacters histor\n        folder f\nstory folder lin\nresize words ter\nconsole history\nters resize cons\n\n        wo
+out \u{1b}[?1049l\u{1b}]7778;376\u{7}\u{1b}[6n\u{1b}]7778;377\u{7}
+view 0 7 1         words co\nnsole text conso\nle text resize h\nistory terminal\nof characters wo\nrd\nC:\\Users\\somebod\ny\\a long folder\\\nUsers\\somebody\\a\n long folder\\Use\nrs\\somebo>
+out C:\\Users\\somebody\\a long fol>\u{1b}]7778;378\u{7}\u{1b}[6n\u{1b}]7778;379\u{7}
+view 13 8 1         words co\nnsole text conso\nle text resize h\nistory terminal\nof characters wo\nrd\nC:\\Users\\somebod\nC:\\Users\\somebod\ny\\a long fol>y\\a\n long folder\\Use\nrs\\somebo>
+case 200512 prints 37 4
+out line term\r\nhistory console resize console terminal text folder folder line text a text row line resize words characters \r\nfolder\r\nresize co\r\nterminal terminal a row characters termin\r\nhistory text console line folder characters console te\r\ntext of console histo\r\nconsole of words of folder resize console characters text resize line cons\r\nC:\\Users\\somebody\\a long folder\\Users\\someb>\u{1b}]7778;964\u{7}\u{1b}[6n\u{1b}]7778;965\u{7}
+view 7 3 1 console of words of folder resize con\nsole characters text resize line cons\nC:\\Users\\somebody\\a long folder\\Users\n\\someb>
+size 56 4
+out \u{1b}]7778;966\u{7}\u{1b}[6n\u{1b}]7778;967\u{7}
+view 44 2 1 console of words of folder resize console characters tex\nt resize line cons\nC:\\Users\\somebody\\a long folder\\Users\\someb>
+out  \r\na text terminal of resize of characters console a charac\r\n\r\n>\u{1b}]7778;968\u{7}\u{1b}[6n\u{1b}]7778;969\u{7}
+view 1 3 1 C:\\Users\\somebody\\a long folder\\Users\\someb>\na text terminal of resize of characters console a charac\n\n>
+size 56 3
+out \u{1b}]7778;970\u{7}\u{1b}[6n\u{1b}]7778;971\u{7}
+view 1 2 1 a text terminal of resize of characters console a charac\n\n>
+out \r\nof words row resize history history words folder a line \r\ncharacters row terminal history \r\nof history words words console of terminal line resize f\r\na a line line words line console resize of folder history terminal terminal console of terminal resize a a histo\r\nrow line text text characters characters history console\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a lon>\u{1b}]7778;972\u{7}\u{1b}[6n\u{1b}]7778;973\u{7}
+view 53 2 1 y terminal terminal console of terminal resize a a histo\nrow line text text characters characters history console\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a lon>
+size 47 3
+out \u{1b}]7778;974\u{7}\u{1b}[6n\u{1b}]7778;975\u{7}
+view 6 2 1 y console\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\\na lon>
+out \r\nline row terminal folder words line words history words resize terminal terminal characters ch\r\nline words console a terminal text of line t\r\n>\u{1b}]7778;976\u{7}\u{1b}[6n\u{1b}]7778;977\u{7}
+view 1 2 1 ry words resize terminal terminal characters ch\nline words console a terminal text of line t\n>
+size 47 3
+out \u{1b}]7778;978\u{7}\u{1b}[6n\u{1b}]7778;979\u{7}
+view 1 2 1 ry words resize terminal terminal characters ch\nline words console a terminal text of line t\n>
+out \r\na history folder row line resize histo\r\nconsole folder words words resize characters of a folder of folder line resize resize line line folder of of of a characters of folder \r\nhistory terminal words li\r\n\r\nC:\\Users\\somebody\\a long >\u{1b}]7778;980\u{7}\u{1b}[6n\u{1b}]7778;981\u{7}
+view 26 2 1 history terminal words li\n\nC:\\Users\\somebody\\a long >
+case 200597 burst 80 14
+out C:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder>\u{1b}]7778;2213\u{7}\u{1b}[6n\u{1b}]7778;2214\u{7}
+view 10 1 1 C:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a lo\nng folder>
+size 99 14
+size 53 14
+size 97 14
+size 91 24
+out \u{1b}]7778;2215\u{7}\u{1b}[6n\u{1b}]7778;2216\u{7}
+view 90 0 1 C:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder>
+out \u{1b}[1;91Hx \r\u{1b}[2;1H\u{1b}]7778;2217\u{7}\u{1b}[6n\u{1b}]7778;2218\u{7}
+view 0 1 1 C:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder>x
+size 97 24
+out \u{1b}[1;91H\u{1b}[J\u{1b}[1;91Hx\u{1b}[1;92H
+size 97 15
+out \u{1b}[1;91H\u{1b}[J\u{1b}[1;91Hx\u{1b}[1;92H
+size 42 3
+out \u{1b}[3;7H\u{1b}[J\u{1b}[3;7Hx\u{1b}[K\u{1b}[3;8H\u{1b}]7778;2219\u{7}\u{1b}[6n\u{1b}]7778;2220\u{7}
+view 7 2 1 C:\\Users\\somebody\\a long folder\\Users\\some\nbody\\a long folder\\Users\\somebody\\a long f\nolder>x
+out \u{1b}[3;8Hx\u{1b}[3;9H\u{1b}]7778;2221\u{7}\u{1b}[6n\u{1b}]7778;2222\u{7}
+view 8 2 1 C:\\Users\\somebody\\a long folder\\Users\\some\nbody\\a long folder\\Users\\somebody\\a long f\nolder>xx
+out \u{1b}[3;9Htyped text typed text t\u{1b}[3;32H\u{1b}]7778;2223\u{7}\u{1b}[6n\u{1b}]7778;2224\u{7}
+view 31 2 1 C:\\Users\\somebody\\a long folder\\Users\\some\nbody\\a long folder\\Users\\somebody\\a long f\nolder>xxtyped text typed text t
+size 28 3
+out \u{1b}[2;7H\u{1b}[J\u{1b}[2;7Hxxtyped text typed text t\u{1b}[3;4H
+size 16 3
+out \u{1b}[2;3H\u{1b}[J\u{1b}[2;3Hxxtyped text typed text t\u{1b}[3;12H
+size 16 3
+size 16 4
+out \u{1b}[2;3H\u{1b}[J\u{1b}[2;3Hxxtyped text typed text t\u{1b}[3;12H\u{1b}]7778;2225\u{7}\u{1b}[6n\u{1b}]7778;2226\u{7}
+view 11 2 1 ody\\a long folde\nr>xxtyped text t\nyped text t
+out \u{1b}[3;12Hx\u{1b}[3;13H\u{1b}]7778;2227\u{7}\u{1b}[6n\u{1b}]7778;2228\u{7}
+view 12 2 1 ody\\a long folde\nr>xxtyped text t\nyped text tx
+out \u{1b}[3;13H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;2229\u{7}\u{1b}[6n\u{1b}]7778;2230\u{7}
+view 0 3 1 ody\\a long folde\nr>xxtyped text t\nyped text tx
+case 200611 read 40 4
+out console line terminal words row resize words of resize row words of line folder folder history text row words wo\r\nterminal row line characters row resize history history characters row folder a \r\ncharacters words words characters line folder line of words row of words line hi\r\nconsole line folder words c\r\nline of console of line line resize a characters characters a line console histo\r\nC:\\Users\\somebody\\a long folder\\Users\\>\u{1b}]7778;157\u{7}\u{1b}[6n\u{1b}]7778;158\u{7}
+view 39 3 1 console line folder words c\nline of console of line line resize a ch\naracters characters a line console histo\nC:\\Users\\somebody\\a long folder\\Users\\>
+size 36 4
+out \u{1b}]7778;159\u{7}\u{1b}[6n\u{1b}]7778;160\u{7}
+view 3 3 1 a characters characters a line conso\nle histo\nC:\\Users\\somebody\\a long folder\\User\ns\\>
+out \u{1b}[4;4Hx\u{1b}[4;5H\u{1b}]7778;161\u{7}\u{1b}[6n\u{1b}]7778;162\u{7}
+view 4 3 1 a characters characters a line conso\nle histo\nC:\\Users\\somebody\\a long folder\\User\ns\\>x
+out \u{1b}[4;5Htyped text typed text typed text type\u{1b}[4;6H\u{1b}[4;5H\u{1b}[4;4H\u{1b}[4;3H\u{1b}[4;2H\u{1b}[4;1H\u{1b}[3;36H\u{1b}[3;35H\u{1b}[3;34H\u{1b}[3;33H\u{1b}[3;32H\u{1b}[3;31H\u{1b}[3;30H\u{1b}[3;29H\u{1b}[3;28H\u{1b}]7778;163\u{7}\u{1b}[6n\u{1b}]7778;164\u{7}
+view 27 2 1 le histo\nC:\\Users\\somebody\\a long folder\\User\ns\\>xtyped text typed text typed text\n type
+size 36 3
+out \u{1b}[2;4H\u{1b}[J\u{1b}[2;4Hxtyped text typed text typed text type\u{1b}[2;28H\u{1b}]7778;165\u{7}\u{1b}[6n\u{1b}]7778;166\u{7}
+view 27 1 1 C:\\Users\\somebody\\a long folder\\User\ns\\>xtyped text typed text typed text\n type
+out \u{1b}[2;28Hxyped text type\u{1b}[2;29H\u{1b}]7778;167\u{7}\u{1b}[6n\u{1b}]7778;168\u{7}
+view 28 1 1 C:\\Users\\somebody\\a long folder\\User\ns\\>xtyped text typed text txyped tex\nt type
+out \u{1b}[2;1Hxtyped text typed text txtyped text typed text typed text typed text typed text typed text tyyped text type\u{1b}[3;22H\u{1b}]7778;169\u{7}\u{1b}[6n\u{1b}]7778;170\u{7}
+view 21 2 1 xtyped text typed text txtyped text\ntyped text typed text typed text typ\ned text typed text tyyped text type
+size 36 3
+out \u{1b}]7778;171\u{7}\u{1b}[6n\u{1b}]7778;172\u{7}
+view 21 2 1 xtyped text typed text txtyped text\ntyped text typed text typed text typ\ned text typed text tyyped text type
+out \u{1b}[3;22Hxyped text type\u{1b}[3;23H\u{1b}]7778;173\u{7}\u{1b}[6n\u{1b}]7778;174\u{7}
+view 22 2 1 xtyped text typed text txtyped text\ntyped text typed text typed text typ\ned text typed text tyxyped text type
+size 25 3
+out \u{1b}[3;1H\u{1b}[J\u{1b}[3;1Htyped text typed text typed text typed text typed text typed text tyxyped t\u{1b}[3;20H\u{1b}]7778;175\u{7}\u{1b}[6n\u{1b}]7778;176\u{7}
+view 19 2 1 typed text typed text typ\ned text typed text typed\ntext typed text tyxyped t
+out \u{1b}[3;20Hxyped \u{1b}[3;21H\u{1b}]7778;177\u{7}\u{1b}[6n\u{1b}]7778;178\u{7}
+view 20 2 1 typed text typed text typ\ned text typed text typed\ntext typed text tyxxyped
+out \u{1b}[1S\u{1b}[3;1Htext type\u{1b}[3;10H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;179\u{7}\u{1b}[6n\u{1b}]7778;180\u{7}
+view 0 2 1 text typed text tyxxyped\ntext type
+case 200617 burst 37 10
+out terminal \u{1b}[31mrow \u{1b}[7mhistory \u{1b}[31mwords \u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\User>\u{1b}]7778;277\u{7}\u{1b}[6n\u{1b}]7778;278\u{7}
+view 36 1 1 terminal row history words\nC:\\Users\\somebody\\a long folder\\User>
+size 36 10
+size 36 6
+size 18 6
+size 15 24
+size 15 14
+size 29 14
+out \u{1b}]7778;279\u{7}\u{1b}[6n\u{1b}]7778;280\u{7}
+view 7 2 1 terminal row history words\nC:\\Users\\somebody\\a long fold\ner\\User>
+out \u{1b}[3;8Hx\u{1b}[3;9H\u{1b}]7778;281\u{7}\u{1b}[6n\u{1b}]7778;282\u{7}
+view 8 2 1 terminal row history words\nC:\\Users\\somebody\\a long fold\ner\\Userx
+out \u{1b}[3;9Htyped t\u{1b}[3;16H\u{1b}]7778;283\u{7}\u{1b}[6n\u{1b}]7778;284\u{7}
+view 15 2 1 terminal row history words\nC:\\Users\\somebody\\a long fold\ner\\Userxtyped t
+size 29 12
+out \u{1b}[3;8H\u{1b}[J\u{1b}[3;8Hxtyped t\u{1b}[3;16H\u{1b}]7778;285\u{7}\u{1b}[6n\u{1b}]7778;286\u{7}
+view 15 2 1 terminal row history words\nC:\\Users\\somebody\\a long fold\ner\\Userxtyped t
+out \u{1b}[3;16Hx\u{1b}[3;17H\u{1b}]7778;287\u{7}\u{1b}[6n\u{1b}]7778;288\u{7}
+view 16 2 1 terminal row history words\nC:\\Users\\somebody\\a long fold\ner\\Userxtyped tx
+out \u{1b}[3;17H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;289\u{7}\u{1b}[6n\u{1b}]7778;290\u{7}
+view 0 3 1 terminal row history words\nC:\\Users\\somebody\\a long fold\ner\\Userxtyped tx
+case 200652 prints 96 5
+out of of words a words text resize folder a of folder row text history characters a line words a of row history characters characters of row row line a a row console terminal history words line h\r\nof console words words history line line words row words words text folder characters text console history row row row a\r\n\r\nterminal characters of res\r\nterminal history folder line a folder terminal folder characters folder fold\r\n>\u{1b}]7778;804\u{7}\u{1b}[6n\u{1b}]7778;805\u{7}
+view 1 4 1 le history row row row a\n\nterminal characters of res\nterminal history folder line a folder terminal folder characters folder fold\n>
+size 71 5
+out \u{1b}]7778;806\u{7}\u{1b}[6n\u{1b}]7778;807\u{7}
+view 1 4 1 \nterminal characters of res\nterminal history folder line a folder terminal folder characters folder\n fold\n>
+out a console row words text history text resize words folder row words folder folder row history a a a text a \r\nfolder a resize folder row a of resize wor\r\nof text a characters characters a text text text resize row history of characters \r\nfolder folder folder words resize characters row of characters text console row row line words console words a console folder folder words tex\r\n\r\ncharacters text terminal console of of history text a terminal characters characters resize row line words folder a \r\n>\u{1b}]7778;808\u{7}\u{1b}[6n\u{1b}]7778;809\u{7}
+view 1 4 1 sole row row line words console words a console folder folder words tex\n\ncharacters text terminal console of of history text a terminal characte\nrs characters resize row line words folder a\n>
+size 53 5
+out \u{1b}]7778;810\u{7}\u{1b}[6n\u{1b}]7778;811\u{7}
+view 1 4 1 \ncharacters text terminal console of of history text a\n terminal characters characters resize row line words\n folder a\n>
+out  of words words a a history of characters characters a\r\nof t\r\ncharacters terminal co\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long fol>\u{1b}]7778;812\u{7}\u{1b}[6n\u{1b}]7778;813\u{7}
+view 34 4 1  a\nof t\ncharacters terminal co\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long\n folder\\Users\\somebody\\a long fol>
+size 41 5
+out \u{1b}]7778;814\u{7}\u{1b}[6n\u{1b}]7778;815\u{7}
+view 5 4 1 of t\ncharacters terminal co\nC:\\Users\\somebody\\a long folder\\Users\\som\nebody\\a long folder\\Users\\somebody\\a long\n fol>
+out  \r\ncharacters terminal resize of of line text line text line of line of folder of res\r\nresize history res\r\nterminal folder folder terminal resize folder text folder console resize terminal \r\nre\r\nrow folder history words a a console li\r\nC:\\Users\\somebody\\a long folder\\>\u{1b}]7778;816\u{7}\u{1b}[6n\u{1b}]7778;817\u{7}
+view 33 4 1 terminal folder folder terminal resize fo\nlder text folder console resize terminal\nre\nrow folder history words a a console li\nC:\\Users\\somebody\\a long folder\\>
+size 24 11
+out \u{1b}]7778;818\u{7}\u{1b}[6n\u{1b}]7778;819\u{7}
+view 9 8 1 terminal folder folder t\nerminal resize folder te\nxt folder console resize\n terminal\nre\nrow folder history words\n a a console li\nC:\\Users\\somebody\\a long\n folder\\>
+out  C:\\Users\\somebody\\a >\u{1b}]7778;820\u{7}\u{1b}[6n\u{1b}]7778;821\u{7}
+view 7 9 1 terminal folder folder t\nerminal resize folder te\nxt folder console resize\n terminal\nre\nrow folder history words\n a a console li\nC:\\Users\\somebody\\a long\n folder\\> C:\\Users\\someb\nody\\a >
+size 35 18
+out \u{1b}]7778;822\u{7}\u{1b}[6n\u{1b}]7778;823\u{7}
+view 20 7 1 terminal folder folder terminal res\nize folder text folder console resi\nze terminal\nre\nrow folder history words a a consol\ne li\nC:\\Users\\somebody\\a long folder\\> C\n:\\Users\\somebody\\a >
+out \r\nC:\\Us>\u{1b}]7778;824\u{7}\u{1b}[6n\u{1b}]7778;825\u{7}
+view 6 8 1 terminal folder folder terminal res\nize folder text folder console resi\nze terminal\nre\nrow folder history words a a consol\ne li\nC:\\Users\\somebody\\a long folder\\> C\n:\\Users\\somebody\\a >\nC:\\Us>
+case 200691 read 28 8
+out \tline resize t\r\n\tterminal folder text console line row row row re\r\ntext charac\r\nwords o\r\nwords \tfolder folder \r\n\r\nconsole \tof a line console characters text terminal a of of charac\r\nconsole resize folder charac\r\nrow line \trow text row terminal folder words term\r\nwords a\r\ncharacters \tli\r\nterminal a of\r\n\tconsole history terminal characters of resize of r\r\nC:\\Users\\somebody\\a long f>\u{1b}]7778;1329\u{7}\u{1b}[6n\u{1b}]7778;1330\u{7}
+view 27 7 1  terminal folder words term\nwords a\ncharacters      li\nterminal a of\n        console history term\ninal characters of resize of\n r\nC:\\Users\\somebody\\a long f>
+out \u{1b}[8;28Htyped text typed text typed text typed text t\u{1b}[8;17H\u{1b}]7778;1331\u{7}\u{1b}[6n\u{1b}]7778;1332\u{7}
+view 16 7 1 characters      li\nterminal a of\n        console history term\ninal characters of resize of\n r\nC:\\Users\\somebody\\a long f>t\nyped text typed text typed t\next typed text t
+size 31 6
+out \u{1b}[4;28H\u{1b}[J\u{1b}[4;28Htyped text typed text typed text typed text t      \u{1b}[6;11H\u{1b}]7778;1333\u{7}\u{1b}[6n\u{1b}]7778;1334\u{7}
+view 10 5 1 terminal a of\n        console history termina\nl characters of resize of r\nC:\\Users\\somebody\\a long f>type\nd text typed text typed text ty\nped text t
+out \u{1b}[6;11Hx\u{1b}[6;12H\u{1b}]7778;1335\u{7}\u{1b}[6n\u{1b}]7778;1336\u{7}
+view 11 5 1 terminal a of\n        console history termina\nl characters of resize of r\nC:\\Users\\somebody\\a long f>type\nd text typed text typed text ty\nped text tx
+size 17 6
+out \u{1b}[3;11H\u{1b}[J\u{1b}[3;11Htyped text typed text typed text typed text tx\u{1b}[6;6H\u{1b}]7778;1337\u{7}\u{1b}[6n\u{1b}]7778;1338\u{7}
+view 5 5 1 ze of r\nC:\\Users\\somebody\n\\a long f>typed t\next typed text ty\nped text typed te\nxt tx
+out \u{1b}[6;6Hx\u{1b}[6;7H\u{1b}]7778;1339\u{7}\u{1b}[6n\u{1b}]7778;1340\u{7}
+view 6 5 1 ze of r\nC:\\Users\\somebody\n\\a long f>typed t\next typed text ty\nped text typed te\nxt txx
+out \u{1b}[6;7Htyped tex\u{1b}[6;16H\u{1b}[6;15H\u{1b}[6;14H\u{1b}[6;13H\u{1b}]7778;1341\u{7}\u{1b}[6n\u{1b}]7778;1342\u{7}
+view 12 5 1 ze of r\nC:\\Users\\somebody\n\\a long f>typed t\next typed text ty\nped text typed te\nxt txxtyped tex
+size 18 6
+out \u{1b}[3;10H\u{1b}[J\u{1b}[3;10Htyped text typed text typed text typed text txxtyped tex    \u{1b}[6;9H\u{1b}]7778;1343\u{7}\u{1b}[6n\u{1b}]7778;1344\u{7}
+view 8 5 1 ze of r\nC:\\Users\\somebody\\\na long f>typed tex\nt typed text typed\n text typed text t\nxxtyped tex
+out \u{1b}[6;9Hxtex\u{1b}[6;10H\u{1b}]7778;1345\u{7}\u{1b}[6n\u{1b}]7778;1346\u{7}
+view 9 5 1 ze of r\nC:\\Users\\somebody\\\na long f>typed tex\nt typed text typed\n text typed text t\nxxtyped xtex
+out \u{1b}[6;10Htyped text typed textex\u{1b}[6;12H\u{1b}]7778;1347\u{7}\u{1b}[6n\u{1b}]7778;1348\u{7}
+view 11 5 1 C:\\Users\\somebody\\\na long f>typed tex\nt typed text typed\n text typed text t\nxxtyped xtyped tex\nt typed textex
+size 18 3
+out \u{1b}[1;1H\u{1b}[J\u{1b}[1;1Hed text txxtyped xtyped text typed textex         \u{1b}[K\u{1b}[3;3H\u{1b}]7778;1349\u{7}\u{1b}[6n\u{1b}]7778;1350\u{7}
+view 2 2 1 ed text txxtyped x\ntyped text typed t\nextex
+out \u{1b}[3;3Hxtex\u{1b}[3;4H\u{1b}]7778;1351\u{7}\u{1b}[6n\u{1b}]7778;1352\u{7}
+view 3 2 1 ed text txxtyped x\ntyped text typed t\nexxtex
+out \u{1b}[3;7H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;1353\u{7}\u{1b}[6n\u{1b}]7778;1354\u{7}
+view 0 2 1 typed text typed t\nexxtex
+case 200930 lines 91 4
+out \u{1f642} \ttext terminal words \u{304b}\u{306a} \u{304b}\u{306a} words characters row words terminal a \u{6f22}\u{5b57} \u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder>\u{1b}]7778;384\u{7}\u{1b}[6n\u{1b}]7778;385\u{7}
+view 90 1 1 \u{fffd}      text terminal words \u{304b}\u{306a} \u{304b}\u{306a} words characters row words terminal a \u{6f22}\u{5b57}\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder>
+size 68 4
+out \u{1b}]7778;386\u{7}\u{1b}[6n\u{1b}]7778;387\u{7}
+view 22 3 1 \u{fffd}      text terminal words \u{304b}\u{306a} \u{304b}\u{306a} words characters row words ter\nminal a \u{6f22}\u{5b57}\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\s\nomebody\\a long folder>
+size 59 4
+out \u{1b}]7778;388\u{7}\u{1b}[6n\u{1b}]7778;389\u{7}
+view 31 3 1 \u{fffd}      text terminal words \u{304b}\u{306a} \u{304b}\u{306a} words characters row\nwords terminal a \u{6f22}\u{5b57}\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folde\nr\\Users\\somebody\\a long folder>
+size 42 4
+out \u{1b}]7778;390\u{7}\u{1b}[6n\u{1b}]7778;391\u{7}
+view 6 3 1 s characters row words terminal a \u{6f22}\u{5b57}\nC:\\Users\\somebody\\a long folder\\Users\\some\nbody\\a long folder\\Users\\somebody\\a long f\nolder>
+size 42 3
+out \u{1b}]7778;392\u{7}\u{1b}[6n\u{1b}]7778;393\u{7}
+view 6 2 1 C:\\Users\\somebody\\a long folder\\Users\\some\nbody\\a long folder\\Users\\somebody\\a long f\nolder>
+size 24 3
+out \u{1b}]7778;394\u{7}\u{1b}[6n\u{1b}]7778;395\u{7}
+view 18 2 1  folder\\Users\\somebody\\a\n long folder\\Users\\someb\nody\\a long folder>
+case 200981 read 27 4
+out line folder history row fol\r\nline line c\r\n\t\tterminal history text a history \r\nC:\\Users\\somebody\\a long f>\u{1b}]7778;1173\u{7}\u{1b}[6n\u{1b}]7778;1174\u{7}
+view 26 3 1 line line c\n                terminal hi\nstory text a history\nC:\\Users\\somebody\\a long f>
+out \u{1b}[4;27Htyped \u{1b}[4;6H\u{1b}]7778;1175\u{7}\u{1b}[6n\u{1b}]7778;1176\u{7}
+view 5 3 1                 terminal hi\nstory text a history\nC:\\Users\\somebody\\a long ft\nyped
+size 20 4
+out \u{1b}[4;7H\u{1b}[J\u{1b}[4;7Htyped         \u{1b}[4;13H\u{1b}]7778;1177\u{7}\u{1b}[6n\u{1b}]7778;1178\u{7}
+view 12 3 1 inal history text a\nhistory\nC:\\Users\\somebody\\a\nlong ftyped
+out \u{1b}[4;13Hx\u{1b}[4;14H\u{1b}]7778;1179\u{7}\u{1b}[6n\u{1b}]7778;1180\u{7}
+view 13 3 1 inal history text a\nhistory\nC:\\Users\\somebody\\a\nlong ftyped x
+out \u{1b}[4;14Htyped text typed text typed text typed t\u{1b}[4;14H\u{1b}]7778;1181\u{7}\u{1b}[6n\u{1b}]7778;1182\u{7}
+view 13 3 1 C:\\Users\\somebody\\a\nlong ftyped xtyped t\next typed text typed\n text typed t
+size 35 4
+out \u{1b}[1;27H\u{1b}[J\u{1b}[1;27Htyped xtyped text typed text typed text typed t          \u{1b}[3;4H\u{1b}]7778;1183\u{7}\u{1b}[6n\u{1b}]7778;1184\u{7}
+view 3 2 1 C:\\Users\\somebody\\a long ftyped xty\nped text typed text typed text type\nd t
+out \u{1b}[3;4Hx\u{1b}[3;5H\u{1b}]7778;1185\u{7}\u{1b}[6n\u{1b}]7778;1186\u{7}
+view 4 2 1 C:\\Users\\somebody\\a long ftyped xty\nped text typed text typed text type\nd tx
+out \u{1b}[3;5Htyped text typed text typed text typed text typed text\u{1b}[4;24H\u{1b}]7778;1187\u{7}\u{1b}[6n\u{1b}]7778;1188\u{7}
+view 23 3 1 C:\\Users\\somebody\\a long ftyped xty\nped text typed text typed text type\nd txtyped text typed text typed tex\nt typed text typed text
+size 37 4
+out \u{1b}[1;27H\u{1b}[J\u{1b}[1;27Htyped xtyped text typed text typed text typed txtyped text typed text typed text typed text typed text      \u{1b}[4;18H\u{1b}]7778;1189\u{7}\u{1b}[6n\u{1b}]7778;1190\u{7}
+view 17 3 1 C:\\Users\\somebody\\a long ftyped xtype\nd text typed text typed text typed tx\ntyped text typed text typed text type\nd text typed text
+out \u{1b}[4;18Hx\u{1b}[4;19H\u{1b}]7778;1191\u{7}\u{1b}[6n\u{1b}]7778;1192\u{7}
+view 18 3 1 C:\\Users\\somebody\\a long ftyped xtype\nd text typed text typed text typed tx\ntyped text typed text typed text type\nd text typed textx
+out \u{1b}[1;1Htyped xtyped text typed text typed text typed txtyped text typed text typed text typed text typed textxtyped text typed text typed text t\u{1b}[4;27H\u{1b}]7778;1193\u{7}\u{1b}[6n\u{1b}]7778;1194\u{7}
+view 26 3 1 typed xtyped text typed text typed te\nxt typed txtyped text typed text type\nd text typed text typed textxtyped te\nxt typed text typed text t
+size 36 4
+out \u{1b}[1;1H\u{1b}[J\u{1b}[1;1Htyped xtyped text typed text typed text typed txtyped text typed text typed text typed text typed textxtyped text typed text typed text t\u{1b}[4;30H\u{1b}]7778;1195\u{7}\u{1b}[6n\u{1b}]7778;1196\u{7}
+view 29 3 1 typed xtyped text typed text typed t\next typed txtyped text typed text ty\nped text typed text typed textxtyped\n text typed text typed text t
+out \u{1b}[4;30Hx\u{1b}[4;31H\u{1b}]7778;1197\u{7}\u{1b}[6n\u{1b}]7778;1198\u{7}
+view 30 3 1 typed xtyped text typed text typed t\next typed txtyped text typed text ty\nped text typed text typed textxtyped\n text typed text typed text tx
+out \u{1b}[4;31H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;1199\u{7}\u{1b}[6n\u{1b}]7778;1200\u{7}
+view 0 3 1 ext typed txtyped text typed text ty\nped text typed text typed textxtyped\n text typed text typed text tx
+case 201147 burst 29 6
+out >\u{1b}]7778;1383\u{7}\u{1b}[6n\u{1b}]7778;1384\u{7}
+view 1 0 1 >
+size 24 6
+size 24 7
+size 24 10
+out \u{1b}]7778;1385\u{7}\u{1b}[6n\u{1b}]7778;1386\u{7}
+view 1 0 1 >
+out \u{1b}[1;2Hx\u{1b}[1;3H\u{1b}]7778;1387\u{7}\u{1b}[6n\u{1b}]7778;1388\u{7}
+view 2 0 1 >x
+out \u{1b}[1;3Htyped text typed text typed t\u{1b}[2;8H\u{1b}]7778;1389\u{7}\u{1b}[6n\u{1b}]7778;1390\u{7}
+view 7 1 1 >xtyped text typed text\ntyped t
+size 24 19
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Hxtyped text typed text typed t\u{1b}[2;8H
+size 24 10
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Hxtyped text typed text typed t\u{1b}[2;8H\u{1b}]7778;1391\u{7}\u{1b}[6n\u{1b}]7778;1392\u{7}
+view 7 1 1 >xtyped text typed text\ntyped t
+out \u{1b}[2;8Hx\u{1b}[2;9H\u{1b}]7778;1393\u{7}\u{1b}[6n\u{1b}]7778;1394\u{7}
+view 8 1 1 >xtyped text typed text\ntyped tx
+size 49 32
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Hxtyped text typed text typed tx\u{1b}[K\u{1b}[1;33H
+size 49 29
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Hxtyped text typed text typed tx\u{1b}[1;33H
+size 38 29
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Hxtyped text typed text typed tx\u{1b}[1;33H
+size 39 29
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Hxtyped text typed text typed tx\u{1b}[1;33H
+size 29 29
+out \u{1b}[1;2H\u{1b}[J\u{1b}[1;2Hxtyped text typed text typed tx\u{1b}[2;4H\u{1b}]7778;1395\u{7}\u{1b}[6n\u{1b}]7778;1396\u{7}
+view 3 1 1 >xtyped text typed text typed\n tx
+out \u{1b}[2;4Hx\u{1b}[2;5H\u{1b}]7778;1397\u{7}\u{1b}[6n\u{1b}]7778;1398\u{7}
+view 4 1 1 >xtyped text typed text typed\n txx
+out \u{1b}[2;5H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;1399\u{7}\u{1b}[6n\u{1b}]7778;1400\u{7}
+view 0 2 1 >xtyped text typed text typed\n txx
+case 201192 prints 38 4
+out resize console console text words fold\r\n\r\nrow folder console folder words a words history history folder a row of of words text \r\nresize history history characters of l\r\nconsole history console console row line resize terminal row line word\r\n>\u{1b}]7778;2086\u{7}\u{1b}[6n\u{1b}]7778;2087\u{7}
+view 1 3 1 resize history history characters of l\nconsole history console console row li\nne resize terminal row line word\n>
+size 38 7
+out \u{1b}]7778;2088\u{7}\u{1b}[6n\u{1b}]7778;2089\u{7}
+view 1 3 1 resize history history characters of l\nconsole history console console row li\nne resize terminal row line word\n>
+out \r\nterminal words folder terminal row of words a line line characters resize a \r\nconsole folder text console resize console characters text history words row\r\nresize of history of a console line terminal characters line line row row co\r\n\r\n\r\nC:\\Users\\somebody\\a long folder\\User>\u{1b}]7778;2090\u{7}\u{1b}[6n\u{1b}]7778;2091\u{7}
+view 37 6 1 console folder text console resize con\nsole characters text history words row\nresize of history of a console line te\nrminal characters line line row row co\n\n\nC:\\Users\\somebody\\a long folder\\User>
+size 36 7
+out \u{1b}]7778;2092\u{7}\u{1b}[6n\u{1b}]7778;2093\u{7}
+view 1 6 1 resize of history of a console line\nterminal characters line line row ro\nw co\n\n\nC:\\Users\\somebody\\a long folder\\User\n>
+out \r\nconsole words history text of characters folder terminal history words t\r\nC:\\Users\\somebody\\a long folder\\Us>\u{1b}]7778;2094\u{7}\u{1b}[6n\u{1b}]7778;2095\u{7}
+view 35 6 1 \n\nC:\\Users\\somebody\\a long folder\\User\n>\nconsole words history text of charac\nters folder terminal history words t\nC:\\Users\\somebody\\a long folder\\Us>
+size 36 5
+out \u{1b}]7778;2096\u{7}\u{1b}[6n\u{1b}]7778;2097\u{7}
+view 35 4 1 C:\\Users\\somebody\\a long folder\\User\n>\nconsole words history text of charac\nters folder terminal history words t\nC:\\Users\\somebody\\a long folder\\Us>
+out \r\ncharacters line a words folder termi\r\n\r\ntext row console resize words resize resize terminal folder line a row r\r\nC>\u{1b}]7778;2098\u{7}\u{1b}[6n\u{1b}]7778;2099\u{7}
+view 2 4 1 characters line a words folder termi\n\ntext row console resize words resize\n resize terminal folder line a row r\nC>
+size 31 5
+out \u{1b}]7778;2100\u{7}\u{1b}[6n\u{1b}]7778;2101\u{7}
+view 2 4 1 \ntext row console resize words r\nesize resize terminal folder li\nne a row r\nC>
+out C:\\Users\\somebody\\a long folder\\Use>\u{1b}]7778;2102\u{7}\u{1b}[6n\u{1b}]7778;2103\u{7}
+view 7 4 1 text row console resize words r\nesize resize terminal folder li\nne a row r\nC>C:\\Users\\somebody\\a long fold\ner\\Use>
+case 201280 lines 42 23
+out history folder a resize of characters of row history line history characters termina\r\nterminal resize history resize line characters terminal console folder a history ter\r\nhistory history resiz\r\nC:\\Users\\somebody\\a long folder\\Users\\som>\u{1b}]7778;1186\u{7}\u{1b}[6n\u{1b}]7778;1187\u{7}
+view 41 5 1 history folder a resize of characters of r\now history line history characters termina\nterminal resize history resize line charac\nters terminal console folder a history ter\nhistory history resiz\nC:\\Users\\somebody\\a long folder\\Users\\som>
+size 82 23
+out \u{1b}]7778;1188\u{7}\u{1b}[6n\u{1b}]7778;1189\u{7}
+view 41 5 1 history folder a resize of characters of row history line history characters termi\nna\nterminal resize history resize line characters terminal console folder a history t\ner\nhistory history resiz\nC:\\Users\\somebody\\a long folder\\Users\\som>
+size 71 23
+out \u{1b}]7778;1190\u{7}\u{1b}[6n\u{1b}]7778;1191\u{7}
+view 41 5 1 history folder a resize of characters of row history line history chara\ncters termina\nterminal resize history resize line characters terminal console folder\na history ter\nhistory history resiz\nC:\\Users\\somebody\\a long folder\\Users\\som>
+size 71 13
+out \u{1b}]7778;1192\u{7}\u{1b}[6n\u{1b}]7778;1193\u{7}
+view 41 5 1 history folder a resize of characters of row history line history chara\ncters termina\nterminal resize history resize line characters terminal console folder\na history ter\nhistory history resiz\nC:\\Users\\somebody\\a long folder\\Users\\som>
+size 47 14
+out \u{1b}]7778;1194\u{7}\u{1b}[6n\u{1b}]7778;1195\u{7}
+view 41 5 1 history folder a resize of characters of row hi\nstory line history characters termina\nterminal resize history resize line characters\nterminal console folder a history ter\nhistory history resiz\nC:\\Users\\somebody\\a long folder\\Users\\som>
+case 201283 busy 56 31
+out text console of folder console row resize \u{304b}\u{306a} row \u{20ac} row text \u{20ac} row \u{d55c}\u{ae00} history charact\r\n\u{6f22}\u{5b57} terminal of of history re\r\n\u{1f642} terminal characters text \u{f1}and\u{fa} text a row words \u{1f642} \u{f1}and\u{fa} \u{f1}and\u{fa} \u{1f642} text terminal \r\n>\u{1b}]7778;1239\u{7}\u{1b}[6n\u{1b}]7778;1240\u{7}
+view 1 5 1 text console of folder console row resize \u{304b}\u{306a} row \u{20ac} row\n text \u{20ac} row \u{d55c}\u{ae00} history charact\n\u{6f22}\u{5b57} terminal of of history re\n\u{fffd} terminal characters text \u{f1}and\u{fa} text a row words \u{fffd} \u{f1}a\nnd\u{fa} \u{f1}and\u{fa} \u{fffd} text terminal\n>
+out line 1 - - - - - - - end\r\nline 2 - - - - - - - - - - - - - - end\r\nline 3 - - - - - - - - - - - - - - - - - - - - - end\r\nline 4 - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 5 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 6 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 7 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 8 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 9 - - - end\r\nline 10 - - - - - - - - - - end\r\nline 11 - - - - - - - - - - - - - - - - - end\r\nline 12 - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 13 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 14 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 15 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\n
+size 65 6
+out line 16 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 17 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 18 - - - - - - end\r\nline 19 - - - - - - - - - - - - - end\r\nline 20 - - - - - - - - - - - - - - - - - - - - end\r\nline 21 - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 22 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 23 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\nline 24 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - end\r\n\u{1b}]7778;counted\u{7}
+size 64 6
+size 64 7
+size 36 7
+size 23 7
+size 84 36
+out \u{1b}]7778;1241\u{7}\u{1b}[6n\u{1b}]7778;1242\u{7}
+view 0 3 1 d\nline 24 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -\n- - - - - - - - - - end
+out \r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long >\u{1b}]7778;1243\u{7}\u{1b}[6n\u{1b}]7778;1244\u{7}
+view 83 4 1 d\nline 24 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -\n- - - - - - - - - - end\n\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long folder\\Users\\somebody\\a long >
+case 201382 prints 52 19
+out C:\\Users\\somebody\\a long folder\\Users\\somebody\\a l>\u{1b}]7778;480\u{7}\u{1b}[6n\u{1b}]7778;481\u{7}
+view 51 0 1 C:\\Users\\somebody\\a long folder\\Users\\somebody\\a l>
+size 33 19
+out \u{1b}]7778;482\u{7}\u{1b}[6n\u{1b}]7778;483\u{7}
+view 18 1 1 C:\\Users\\somebody\\a long folder\\U\nsers\\somebody\\a l>
+out resize \r\n\r\na row \trow history \r\nC:\\Users\\somebody\\a long folder\\Users\\somebody\\a long fol>\u{1b}]7778;484\u{7}\u{1b}[6n\u{1b}]7778;485\u{7}
+view 25 5 1 C:\\Users\\somebody\\a long folder\\U\nsers\\somebody\\a l>resize\n\na row   row history\nC:\\Users\\somebody\\a long folder\\U\nsers\\somebody\\a long fol>
+size 20 19
+out \u{1b}]7778;486\u{7}\u{1b}[6n\u{1b}]7778;487\u{7}
+view 18 7 1 C:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a l>resize\n\na row   row history\nC:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a long fol>
+out  words text line line a resize lin\r\nfolder line terminal\r\n\tof l\r\na \tt\r\n>\u{1b}]7778;488\u{7}\u{1b}[6n\u{1b}]7778;489\u{7}
+view 1 13 1 C:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a l>resize\n\na row   row history\nC:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a long fol> w\nords text line line\na resize lin\nfolder line terminal\n        of l\na       t\n>
+size 20 12
+out \u{1b}]7778;490\u{7}\u{1b}[6n\u{1b}]7778;491\u{7}
+view 1 11 1 mebody\\a l>resize\n\na row   row history\nC:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a long fol> w\nords text line line\na resize lin\nfolder line terminal\n        of l\na       t\n>
+out \r\ntermin\r\n\r\nC:\\Users\\somebody\\a>\u{1b}]7778;492\u{7}\u{1b}[6n\u{1b}]7778;493\u{7}
+view 19 11 1 C:\\Users\\somebody\\a\nlong folder\\Users\\so\nmebody\\a long fol> w\nords text line line\na resize lin\nfolder line terminal\n        of l\na       t\n>\ntermin\n\nC:\\Users\\somebody\\a>
+size 15 12
+out \u{1b}]7778;494\u{7}\u{1b}[6n\u{1b}]7778;495\u{7}
+view 4 11 1 ords text line\nline a resize l\nin\nfolder line ter\nminal\n        of l\na       t\n>\ntermin\n\nC:\\Users\\somebo\ndy\\a>
+out  \r\n\ttext history resize ch\r\n\r\nC:\\>\u{1b}]7778;496\u{7}\u{1b}[6n\u{1b}]7778;497\u{7}
+view 4 11 1 minal\n        of l\na       t\n>\ntermin\n\nC:\\Users\\somebo\ndy\\a\n        text hi\nstory resize ch\n\nC:\\>
+case 201395 edits 29 4
+out line history of h\r\nwords a resize text text resize resize console of text history terminal a terminal\r\nline row a folder history of line resize of line line a hi\r\nwords history terminal re\r\nC:\\Users\\somebody\\a long>\u{1b}]7778;657\u{7}\u{1b}[6n\u{1b}]7778;658\u{7}
+view 25 3 1 line row a folder history of\nline resize of line line a hi\nwords history terminal re\nC:\\Users\\somebody\\a long>
+size 29 3
+out \u{1b}]7778;659\u{7}\u{1b}[6n\u{1b}]7778;660\u{7}
+view 25 2 1 line resize of line line a hi\nwords history terminal re\nC:\\Users\\somebody\\a long>
+out \u{1b}[1;7H\u{1b}]7778;661\u{7}\u{1b}[6n\u{1b}]7778;662\u{7}
+view 6 0 1 line resize of line line a hi\nwords history terminal re\nC:\\Users\\somebody\\a long>
+size 29 5
+out \u{1b}]7778;663\u{7}\u{1b}[6n\u{1b}]7778;664\u{7}
+view 6 0 1 line resize of line line a hi\nwords history terminal re\nC:\\Users\\somebody\\a long>
+out \u{1b}[5;9H\ntex\u{1b}]7778;665\u{7}\u{1b}[6n\u{1b}]7778;666\u{7}
+view 11 4 1 words history terminal re\nC:\\Users\\somebody\\a long>\n\n\n        tex
+size 29 4
+out \u{1b}]7778;667\u{7}\u{1b}[6n\u{1b}]7778;668\u{7}
+view 11 3 1 C:\\Users\\somebody\\a long>\n\n\n        tex
+out \u{1b}[3;18H\u{1b}[Jresize line\u{1b}]7778;669\u{7}\u{1b}[6n\u{1b}]7778;670\u{7}
+view 28 2 1 C:\\Users\\somebody\\a long>\n\n                 resize line
+size 17 4
+out \u{1b}]7778;671\u{7}\u{1b}[6n\u{1b}]7778;672\u{7}
+view 11 3 1 \\a long>\n\n\nresize line
+out \u{1b}[3;16H\u{1b}[1Kfold\u{1b}]7778;673\u{7}\u{1b}[6n\u{1b}]7778;674\u{7}
+view 2 3 1 \\a long>\n\n               fo\nldsize line
+case 201445 edits 21 8
+out C:\\Users\\somebody\\a>\u{1b}]7778;1391\u{7}\u{1b}[6n\u{1b}]7778;1392\u{7}
+view 20 0 1 C:\\Users\\somebody\\a>
+size 21 4
+out \u{1b}]7778;1393\u{7}\u{1b}[6n\u{1b}]7778;1394\u{7}
+view 20 0 1 C:\\Users\\somebody\\a>
+out \u{1b}[4;8H\u{1b}[1K\u{d55c}\u{ae00} of \u{1b}]7778;1395\u{7}\u{1b}[6n\u{1b}]7778;1396\u{7}
+view 15 3 1 C:\\Users\\somebody\\a>\n\n\n       \u{d55c}\u{ae00} of
+size 21 3
+out \u{1b}]7778;1397\u{7}\u{1b}[6n\u{1b}]7778;1398\u{7}
+view 15 2 1 \n\n       \u{d55c}\u{ae00} of
+out \u{1b}[2;3H\u{1b}[Ktext a folder \u{d55c}\u{1b}]7778;1399\u{7}\u{1b}[6n\u{1b}]7778;1400\u{7}
+view 18 1 1 \n  text a folder \u{d55c}\n       \u{d55c}\u{ae00} of
+size 18 3
+out \u{1b}]7778;1401\u{7}\u{1b}[6n\u{1b}]7778;1402\u{7}
+view 0 1 1   text a folder \u{d55c}\n\n       \u{d55c}\u{ae00} of
+out \u{1b}[1;18H\u{1b}[1Kconsole characters\u{1b}]7778;1403\u{7}\u{1b}[6n\u{1b}]7778;1404\u{7}
+view 17 1 1                  c\nonsole characters\n       \u{d55c}\u{ae00} of
+size 13 3
+out \u{1b}]7778;1405\u{7}\u{1b}[6n\u{1b}]7778;1406\u{7}
+view 9 0 1 haracters\n       \u{d55c}\u{ae00} o\nf
+out \u{1b}[3;2H\u{1b}[Ja \u{6f22}\u{5b57} \u{1b}]7778;1407\u{7}\u{1b}[6n\u{1b}]7778;1408\u{7}
+view 8 2 1 haracters\n       \u{d55c}\u{ae00} o\nfa \u{6f22}\u{5b57}
+case 201572 prints 25 9
+out consol\u{1b}[m\r\n\t\t\u{1b}[31mline text\u{1b}[m\r\nw\u{1b}[m\r\n\t\u{1b}[44mwords history resize folder row \u{1b}[7mconsole wo\u{1b}[m\r\n\u{1b}[m\r\ntext of terminal of ch\u{1b}[m\r\n\u{1b}[31mcharac\u{1b}[m\r\n\u{1b}[m\r\nresize \u{1b}[31mof \tterminal resize console \u{1b}[44mof line \u{1b}[m\r\n>\u{1b}]7778;1056\u{7}\u{1b}[6n\u{1b}]7778;1057\u{7}
+view 1 8 1         words history res\nize folder row console wo\n\ntext of terminal of ch\ncharac\n\nresize of       terminal\nresize console of line\n>
+size 37 9
+out \u{1b}]7778;1058\u{7}\u{1b}[6n\u{1b}]7778;1059\u{7}
+view 1 8 1         words history resize folder r\now console wo\n\ntext of terminal of ch\ncharac\n\nresize of       terminal resize conso\nle of line\n>
+out folder charact\u{1b}[m\r\na charact\u{1b}[m\r\n\u{1b}[44ma folder row console resize of text \u{1b}[0ma\u{1b}[m\r\n\u{1b}[m\r\n\u{1b}[44mcharacters \u{1b}[0mconsole history of folder history row line \u{1b}[0mcharacters \u{1b}[31mtext line\u{1b}[m\r\ntext \u{1b}[7mresize of console resize characters te\u{1b}[m\r\nC:\\Users\\someb>\u{1b}]7778;1060\u{7}\u{1b}[6n\u{1b}]7778;1061\u{7}
+view 15 8 1 >folder charact\na charact\na folder row console resize of text a\n\ncharacters console history of folder\nhistory row line characters text line\ntext resize of console resize charact\ners te\nC:\\Users\\someb>
+size 29 9
+out \u{1b}]7778;1062\u{7}\u{1b}[6n\u{1b}]7778;1063\u{7}
+view 15 8 1 a folder row console resize o\nf text a\n\ncharacters console history of\n folder history row line char\nacters text line\ntext resize of console resize\n characters te\nC:\\Users\\someb>
+out \trow history console \u{1b}[m\r\nfolder console resize of a li\u{1b}[m\r\nC:\\Users\\somebody\\a long fo>\u{1b}]7778;1064\u{7}\u{1b}[6n\u{1b}]7778;1065\u{7}
+view 28 8 1 characters console history of\n folder history row line char\nacters text line\ntext resize of console resize\n characters te\nC:\\Users\\someb> row history c\nonsole\nfolder console resize of a li\nC:\\Users\\somebody\\a long fo>
+size 26 9
+out \u{1b}]7778;1066\u{7}\u{1b}[6n\u{1b}]7778;1067\u{7}
+view 2 8 1 e characters text line\ntext resize of console res\nize characters te\nC:\\Users\\someb> row histor\ny console\nfolder console resize of a\n li\nC:\\Users\\somebody\\a long f\no>
+out  \t\u{1b}[0ma \twords words \u{1b}[31mof \u{1b}[0mof console termi\u{1b}[m\r\n\t\u{1b}[31mconsole \u{1b}[0mconsole terminal characters text resize line \u{1b}[m\r\n\u{1b}[0mof resize of \u{1b}[0mconsole folder \u{1b}[7mchar\u{1b}[m\r\nC:\\Users\\somebody\\a long folde>\u{1b}]7778;1068\u{7}\u{1b}[6n\u{1b}]7778;1069\u{7}
+view 5 8 1 o>      a       words word\ns of of console termi\n        console console te\nrminal characters text res\nize line\nof resize of console folde\nr char\nC:\\Users\\somebody\\a long f\nolde>
+size 26 12
+out \u{1b}]7778;1070\u{7}\u{1b}[6n\u{1b}]7778;1071\u{7}
+view 5 8 1 o>      a       words word\ns of of console termi\n        console console te\nrminal characters text res\nize line\nof resize of console folde\nr char\nC:\\Users\\somebody\\a long f\nolde>
+out row \ttext ch\u{1b}[m\r\n\t\u{1b}[44mterminal a a \u{1b}[0mhisto\u{1b}[m\r\nfolder\u{1b}[m\r\nresize \u{1b}[31mcharacters words \u{1b}[44mresiz\u{1b}[m\r\nwords t\u{1b}[m\r\nC:\\Users\\somebody\\a long>\u{1b}]7778;1072\u{7}\u{1b}[6n\u{1b}]7778;1073\u{7}
+view 25 11 1 rminal characters text res\nize line\nof resize of console folde\nr char\nC:\\Users\\somebody\\a long f\nolde>row        text ch\n        terminal a a histo\nfolder\nresize characters words re\nsiz\nwords t\nC:\\Users\\somebody\\a long>
+case 201654 alternate 34 24
+out history of history \u{1b}[44mtext folder \u{1b}[m\r\ntext line row \u{1b}[31mresize \u{1b}[31mwords resize \u{1b}[m\r\n\u{1b}[m\r\nresize console line history \u{1b}[44ma terminal \u{1b}[31mline console \u{1b}[44mwords characters\u{1b}[m\r\nrow \u{1b}[0mfolder console folder text cha\u{1b}[m\r\nC:\\Users\\somebody\\a long folder\\U>\u{1b}]7778;56\u{7}\u{1b}[6n\u{1b}]7778;57\u{7}
+view 33 6 1 history of history text folder\ntext line row resize words resize\n\nresize console line history a term\ninal line console words characters\nrow folder console folder text cha\nC:\\Users\\somebody\\a long folder\\U>
+out \r\n\u{1b}[?1049h\u{1b}[2J\u{1b}[H\u{1b}[m\r\na terminal folder line \u{1b}[44mcharacters terminal console words folder words hist\u{1b}[m\r\nterminal cha\u{1b}[m\r\n\u{1b}[0mt\u{1b}[m\r\ncharacters console console resize \u{1b}[m\r\n\u{1b}[m\r\nrow a of resize console a of \u{1b}[44mhistory ch\u{1b}[m\r\n\u{1b}[7mwords history \u{1b}[7mterminal text history \u{1b}[7mcharacters words \u{1b}[31mhisto\u{1b}[m\r\nresize \u{1b}[0mterminal \u{1b}[0mterminal character\u{1b}[m\r\n\u{1b}[20;12Hfull\u{1b}]7778;58\u{7}\u{1b}[6n\u{1b}]7778;59\u{7}
+view 15 19 1 \na terminal folder line characters\nterminal console words folder word\ns hist\nterminal cha\nt\ncharacters console console resize\n\nrow a of resize console a of histo\nry ch\nwords history terminal text histor\ny characters words histo\nresize terminal terminal character\n\n\n\n\n\n\n           full
+size 34 12
+out \u{1b}]7778;60\u{7}\u{1b}[6n\u{1b}]7778;61\u{7}
+view 15 11 1 row a of resize console a of histo\nry ch\nwords history terminal text histor\ny characters words histo\nresize terminal terminal character\n\n\n\n\n\n\n           full
+out a characters row resize resize cha\u{1b}[m\r\nresize words terminal hist\u{1b}[m\r\n\u{1b}[44mfolder history console console \u{1b}[m\r\ntext text of of console \u{1b}[31mcharacters\u{1b}[m\r\nof text history text resize words \u{1b}[0mconsole of terminal of a words a w\u{1b}[m\r\n\u{1b}[m\r\n\u{1b}[7mconsole text history \u{1b}[0mtext history \u{1b}[m\r\nhistory terminal \u{1b}[m\r\n\u{1b}[10;24Hfull\u{1b}]7778;62\u{7}\u{1b}[6n\u{1b}]7778;63\u{7}
+view 27 9 1 \n           fulla characters row re\nsize resize cha\nresize words terminal hist\nfolder history console console\ntext text of of console characters\nof text history text resize words\nconsole of terminal of a words a w\n\nconsole text history tefullistory\nhistory terminal
+size 30 12
+out \u{1b}]7778;64\u{7}\u{1b}[6n\u{1b}]7778;65\u{7}
+view 27 9 1 \n           fulla characters ro\nsize resize cha\nresize words terminal hist\nfolder history console console\ntext text of of console charac\nof text history text resize wo\nconsole of terminal of a words\n\nconsole text history tefullist\nhistory terminal
+out row \u{1b}[0mtext of of row words of history consol\u{1b}[m\r\nof terminal console \u{1b}[0mconsole resize folder line text words wo\u{1b}[m\r\nrow line \u{1b}[31mhistory charact\u{1b}[m\r\ntext \u{1b}[m\r\nfolder words history \u{1b}[0mwords \u{1b}[44mcharacters a console consol\u{1b}[m\r\na resize folder folder of \u{1b}[0mcons\u{1b}[m\r\ntext history a characters a resize console of a folder folder \u{1b}[0mo\u{1b}[m\r\ncharacters resize text folder \u{1b}[m\r\n\u{1b}[m\r\n\u{1b}[10;23Hfull\u{1b}]7778;66\u{7}\u{1b}[6n\u{1b}]7778;67\u{7}
+view 26 9 1 size folder line text words wo\nrow line history charact\ntext\nfolder words history words cha\nracters a console consol\na resize folder folder of cons\ntext history a characters a re\nsize console of a folder folde\nr o\ncharacters resize textfullder
+size 30 17
+out \u{1b}]7778;68\u{7}\u{1b}[6n\u{1b}]7778;69\u{7}
+view 26 9 1 size folder line text words wo\nrow line history charact\ntext\nfolder words history words cha\nracters a console consol\na resize folder folder of cons\ntext history a characters a re\nsize console of a folder folde\nr o\ncharacters resize textfullder
+out \u{1b}[?1049l\u{1b}]7778;70\u{7}\u{1b}[6n\u{1b}]7778;71\u{7}
+view 0 7 1 history of history text folder\ntext line row resize words res\nize\n\nresize console line history a\nterminal line console words ch\naracters\nrow folder console folder text\n cha\nC:\\Users\\somebody\\a long folde\nr\\U>
+out C:\\Users\\somebody\\a long folder>\u{1b}]7778;72\u{7}\u{1b}[6n\u{1b}]7778;73\u{7}
+view 2 8 1 history of history text folder\ntext line row resize words res\nize\n\nresize console line history a\nterminal line console words ch\naracters\nC:\\Users\\somebody\\a long folde\nr>ha\nC:\\Users\\somebody\\a long folde\nr\\U>
+case 201677 burst 22 11
+out of of characters characters history terminal\r\nline console folder a of text resize text resize row console \r\n\r\nline characters folder\r\ntext a folder \r\ncha\r\nterminal console chara\r\ntext words text of cha\r\n\r\nrow console terminal c\r\nchara\r\nresize line resize resize resize line words ch\r\na a history\r\nline folder console hi\r\n\r\nC:\\Users\\somebody\\a l>\u{1b}]7778;395\u{7}\u{1b}[6n\u{1b}]7778;396\u{7}
+view 21 10 1 text words text of cha\n\nrow console terminal c\nchara\nresize line resize res\nize resize line words\nch\na a history\nline folder console hi\n\nC:\\Users\\somebody\\a l>
+size 22 12
+size 13 12
+size 43 40
+size 80 40
+out \u{1b}]7778;397\u{7}\u{1b}[6n\u{1b}]7778;398\u{7}
+view 21 6 1 erminal c\nchara\nresize line resize resize resize line words ch\na a history\nline folder console hi\n\nC:\\Users\\somebody\\a l>
+out \u{1b}[7;22Hx\u{1b}[7;23H\u{1b}]7778;399\u{7}\u{1b}[6n\u{1b}]7778;400\u{7}
+view 22 6 1 erminal c\nchara\nresize line resize resize resize line words ch\na a history\nline folder console hi\n\nC:\\Users\\somebody\\a lx
+size 80 28
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hx\u{1b}[7;23H
+size 80 56
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hx\u{1b}[7;23H
+size 80 29
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hx\u{1b}[7;23H
+size 80 43
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hx\u{1b}[7;23H
+size 61 43
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hx\u{1b}[7;23H
+size 64 30
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hx\u{1b}[7;23H\u{1b}]7778;401\u{7}\u{1b}[6n\u{1b}]7778;402\u{7}
+view 22 6 1 erminal c\nchara\nresize line resize resize resize line words ch\na a history\nline folder console hi\n\nC:\\Users\\somebody\\a lx
+out \u{1b}[7;23Hx\u{1b}[7;24H\u{1b}]7778;403\u{7}\u{1b}[6n\u{1b}]7778;404\u{7}
+view 23 6 1 erminal c\nchara\nresize line resize resize resize line words ch\na a history\nline folder console hi\n\nC:\\Users\\somebody\\a lxx
+size 61 30
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hxx\u{1b}[7;24H
+size 61 25
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hxx\u{1b}[7;24H
+size 101 25
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hxx\u{1b}[7;24H
+size 195 25
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hxx\u{1b}[7;24H
+size 119 25
+out \u{1b}[7;22H\u{1b}[J\u{1b}[7;22Hxx\u{1b}[7;24H
+size 45 26
+out \u{1b}[8;22H\u{1b}[J\u{1b}[8;22Hxx\u{1b}[8;24H\u{1b}]7778;405\u{7}\u{1b}[6n\u{1b}]7778;406\u{7}
+view 23 7 1 erminal c\nchara\nresize line resize resize resize line words c\nh\na a history\nline folder console hi\n\nC:\\Users\\somebody\\a lxx
+out \u{1b}[8;24Hx\u{1b}[8;25H\u{1b}]7778;407\u{7}\u{1b}[6n\u{1b}]7778;408\u{7}
+view 24 7 1 erminal c\nchara\nresize line resize resize resize line words c\nh\na a history\nline folder console hi\n\nC:\\Users\\somebody\\a lxxx
+out \u{1b}[8;25H\r\n\u{1b}]7778;line\u{7}\u{1b}]7778;409\u{7}\u{1b}[6n\u{1b}]7778;410\u{7}
+view 0 8 1 erminal c\nchara\nresize line resize resize resize line words c\nh\na a history\nline folder console hi\n\nC:\\Users\\somebody\\a lxxx
