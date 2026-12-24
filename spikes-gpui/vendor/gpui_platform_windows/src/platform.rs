@@ -478,9 +478,9 @@ impl WindowsPlatform {
             .name("VSyncProvider".to_owned())
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
-                let mut frames_wanted = false;
+                let mut idle_vsyncs = IDLE_VSYNCS;
                 loop {
-                    let signal_source = if frames_wanted {
+                    let signal_source = if idle_vsyncs < IDLE_VSYNCS {
                         vsync_provider.wait_for_vsync()
                     } else {
                         frame_waker.wait();
@@ -496,11 +496,13 @@ impl WindowsPlatform {
                     let Some(all_windows) = all_windows.upgrade() else {
                         break;
                     };
-                    frames_wanted = false;
+                    idle_vsyncs = (idle_vsyncs + 1).min(IDLE_VSYNCS);
                     for hwnd in all_windows.read().iter() {
                         let presentable = is_window_presentable(hwnd.as_raw());
                         let requested = hwnd.frame_requested.load(Ordering::Acquire);
-                        frames_wanted |= requested && is_window_shown(hwnd.as_raw());
+                        if requested && is_window_shown(hwnd.as_raw()) {
+                            idle_vsyncs = 0;
+                        }
                         let was_presentable = hwnd.presentable.swap(presentable, Ordering::Relaxed);
                         if was_presentable != presentable {
                             unsafe {
@@ -1350,10 +1352,9 @@ impl WindowsPlatformInner {
         }
     }
 
-    /// Paints the windows invalidated at the last vsync, which Windows leaves for an empty queue.
+    /// Paints the windows that wait too long for an empty queue, when Windows would paint them.
     fn paint_due_windows(&self) {
-        if !self.state.draw_coordinator.may_draw_first() || !self.state.frame_waker.take_paint_due()
-        {
+        if !self.state.draw_coordinator.is_starved() || !self.state.frame_waker.take_paint_due() {
             return;
         }
         let Some(windows) = self.raw_window_handles.upgrade() else {

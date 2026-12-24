@@ -50,9 +50,12 @@ pub(crate) struct DrawCoordinator {
     /// nest GPUI draws. Nested draws are wasted work whose output is
     /// immediately redrawn, so we defer them instead.
     drawing: Cell<bool>,
-    /// When a window last finished drawing, and how long it took.
-    last_draw: Cell<Option<(Instant, Duration)>>,
+    /// When a window last finished drawing.
+    last_draw: Cell<Option<Instant>>,
 }
+
+/// How long other messages may keep a paint waiting, which stays below 100 ms with the draw.
+const LONGEST_PAINT_WAIT: Duration = Duration::from_millis(50);
 
 impl DrawCoordinator {
     pub(crate) fn new() -> Self {
@@ -62,11 +65,11 @@ impl DrawCoordinator {
         }
     }
 
-    /// Whether other messages had as much time since the last draw as it took.
-    pub(crate) fn may_draw_first(&self) -> bool {
+    /// Whether no window has drawn for so long that a paint goes ahead of other messages.
+    pub(crate) fn is_starved(&self) -> bool {
         self.last_draw
             .get()
-            .is_none_or(|(end, took)| end.elapsed() >= took)
+            .is_none_or(|last_draw| last_draw.elapsed() >= LONGEST_PAINT_WAIT)
     }
 
     fn try_begin_draw(&self) -> Option<DrawWindowGuard<'_>> {
@@ -79,24 +82,19 @@ impl DrawCoordinator {
             None
         } else {
             self.drawing.set(true);
-            Some(DrawWindowGuard {
-                coordinator: self,
-                start: Instant::now(),
-            })
+            Some(DrawWindowGuard { coordinator: self })
         }
     }
 }
 
 struct DrawWindowGuard<'a> {
     coordinator: &'a DrawCoordinator,
-    start: Instant,
 }
 
 impl Drop for DrawWindowGuard<'_> {
     fn drop(&mut self) {
         self.coordinator.drawing.set(false);
-        let took = self.start.elapsed();
-        self.coordinator.last_draw.set(Some((Instant::now(), took)));
+        self.coordinator.last_draw.set(Some(Instant::now()));
     }
 }
 
