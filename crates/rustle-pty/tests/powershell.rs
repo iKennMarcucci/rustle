@@ -21,6 +21,7 @@ const NO_READLINE: &str = "Remove-Module PSReadLine";
 const ESCAPE: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 const INTERRUPTED: i32 = -1_073_741_510;
 const SUBMISSIONS: usize = 60;
+const STARTS: usize = 5;
 
 fn both(check: impl Fn(Edition) + Sync) {
     thread::scope(|scope| {
@@ -133,6 +134,34 @@ fn a_submission_runs_once_and_starts_its_block_at_once() {
             );
         }
     });
+}
+
+#[test]
+fn the_integration_adds_little_to_the_first_prompt() {
+    for edition in Edition::BOTH {
+        let mut plain = Start::new(edition);
+        plain.scripts = Some(std::env::temp_dir().join("rustle-no-scripts"));
+        let mut times = [Vec::new(), Vec::new()];
+        for _ in 0..STARTS {
+            let begun = Instant::now();
+            plain.launch().wait("the plain prompt", |terminal| {
+                terminal
+                    .live_lines()
+                    .iter()
+                    .any(|line| line.contains("PS "))
+            });
+            times[0].push(begun.elapsed());
+            let begun = Instant::now();
+            Start::new(edition).open();
+            times[1].push(begun.elapsed());
+        }
+        let [plain, integrated] = times.map(|mut times| {
+            times.sort_unstable();
+            times[STARTS / 2]
+        });
+        println!("{edition:?}: first prompt {integrated:?}, without the integration {plain:?}");
+        assert!(integrated < plain + Duration::from_secs(1));
+    }
 }
 
 #[test]

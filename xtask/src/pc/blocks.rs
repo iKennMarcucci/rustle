@@ -137,6 +137,11 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     let folder = folder.join(format!("blocks-{shell}"));
     let mut session = Session::open(program, shell, &desktop, &folder)?;
     prompt_after(&session, 0, "the first prompt")?;
+    let events = session.app.trace(PROMPTS);
+    let first = |name: &str| events.iter().find(|(_, event)| event == name);
+    if let (Some((window, _)), Some((prompt, _))) = (first("window"), first("prompt")) {
+        println!("blocks: window after {window:.0} ms, first prompt after {prompt:.0} ms");
+    }
     session.picture("01-first-prompt")?;
     let mut steps = Vec::new();
     follow(&session, &mut steps, &CODES)?;
