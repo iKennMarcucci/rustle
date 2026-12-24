@@ -18,11 +18,13 @@ const QUIET_AFTER_ENTER: Duration = Duration::from_millis(250);
 const QUIET_WITHOUT_QUESTION: Duration = Duration::from_secs(1);
 const CODE_WAIT: Duration = Duration::from_millis(500);
 const NEVER_STARTED: i32 = 1;
+const TITLE_JOINT: &str = " - ";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CmdEffects {
     pub clears_blocks: bool,
     pub keeps_code: bool,
+    pub types_ahead: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -48,6 +50,8 @@ pub(super) struct CmdPrompt {
     effects: CmdEffects,
     code: Option<i32>,
     last_text: Instant,
+    title: String,
+    runs_line: bool,
 }
 
 impl CmdPrompt {
@@ -72,6 +76,8 @@ impl CmdPrompt {
             effects: CmdEffects::default(),
             code: None,
             last_text: Instant::now(),
+            title: String::new(),
+            runs_line: false,
         }
     }
 
@@ -208,10 +214,34 @@ impl BlockEngine {
         if let Some(cmd) = self.cmd.as_mut() {
             cmd.effects = effects;
             cmd.silent = false;
-            cmd.entered = false;
+            cmd.entered = effects.types_ahead;
             cmd.candidate = None;
             cmd.owed = None;
         }
+    }
+
+    /// Follows the window title, which is cmd's own and then the command it runs, while it runs one.
+    ///
+    /// # Arguments
+    /// * `title` - The new title.
+    /// * `before_nonce` - For a line of Rustle, the title up to the nonce.
+    pub fn title_heard(&mut self, title: &str, before_nonce: Option<&str>) {
+        let Some(cmd) = self.cmd.as_mut() else {
+            return;
+        };
+        if let Some((own, _)) = before_nonce.and_then(|text| text.rsplit_once(TITLE_JOINT)) {
+            cmd.title = own.to_string();
+        }
+        let command = title.strip_prefix(cmd.title.as_str());
+        cmd.runs_line = command.is_some_and(|command| command.starts_with(TITLE_JOINT));
+    }
+
+    /// Tells whether the window title says that cmd still runs the line it was sent.
+    ///
+    /// # Returns
+    /// False while cmd waits for a line, and when a program chose the title.
+    pub fn runs_line(&self) -> bool {
+        self.cmd.as_ref().is_some_and(|cmd| cmd.runs_line)
     }
 
     /// Tells whether keys and a new size must wait until cmd's prompt is settled.

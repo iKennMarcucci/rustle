@@ -132,6 +132,14 @@ pub enum PaneEvent {
     ForeignConsole,
     LimitedShell,
     LineTooLong,
+    LinesLeft,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Delivered {
+    Sent,
+    NotYet,
+    Refused,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1389,11 +1397,13 @@ impl TerminalPane {
         let Some(text) = self.command.take_queued() else {
             return;
         };
-        if self.deliver_submission(&text, cx) {
-            let keys = self.command.take_held();
-            self.send_input(keys, cx);
-        } else {
-            self.command.queue(text);
+        match self.deliver_submission(&text, cx) {
+            Delivered::Sent => {
+                let keys = self.command.take_held();
+                self.send_input(keys, cx);
+            }
+            Delivered::NotYet => self.command.queue(text),
+            Delivered::Refused => self.give_back(&text, cx),
         }
     }
 
@@ -1636,6 +1646,7 @@ impl TerminalPane {
                 cx.notify();
             }
         }
+        self.leave_waiting(&bytes, cx);
         if !self.view.following() {
             self.view.scroll_to_bottom();
             cx.notify();
@@ -1942,7 +1953,7 @@ impl TerminalPane {
         let text = sanitize(&self.command.take());
         if !self.terminal.lock().editing() || self.learning() {
             self.command.queue(text);
-        } else if !self.deliver_submission(&text, cx) {
+        } else if self.deliver_submission(&text, cx) != Delivered::Sent {
             self.command.restore(&text);
         }
         self.view.clear_selection();
@@ -1957,10 +1968,10 @@ impl TerminalPane {
     /// * `cx` - The pane's context.
     ///
     /// # Returns
-    /// False when the line editor is not ready or a long text could not be saved.
-    fn deliver_submission(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+    /// `NotYet` when the line editor is not ready or a long text could not be saved, `Refused` when the shell can never take it.
+    fn deliver_submission(&mut self, text: &str, cx: &mut Context<Self>) -> Delivered {
         if !self.terminal.lock().editing() {
-            return false;
+            return Delivered::NotYet;
         }
         if self.command.kind() == ShellKind::Cmd {
             return self.deliver_to_cmd(text, cx);
@@ -1970,10 +1981,10 @@ impl TerminalPane {
             Delivery::File(body) => {
                 let own = self.run_file.clone();
                 let Some(path) = own.or_else(|| run_path(&app_dirs().state).ok()) else {
-                    return false;
+                    return Delivered::NotYet;
                 };
                 if write_run_file(&path, &body).is_err() {
-                    return false;
+                    return Delivered::NotYet;
                 }
                 (
                     run_file(&path.to_string_lossy(), self.command.kind()),
@@ -1985,12 +1996,12 @@ impl TerminalPane {
             if let Some(path) = file {
                 fs::remove_file(path).ok();
             }
-            return false;
+            return Delivered::NotYet;
         }
         self.command.submitted();
         self.send_input(bytes, cx);
         trace::frame("submit");
-        true
+        Delivered::Sent
     }
 
     /// Commits text typed or composed through the input method.

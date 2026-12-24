@@ -181,16 +181,17 @@ impl MarkerScanner {
         (read, watcher.text)
     }
 
-    /// Tells whether some text holds the session nonce, as the title cmd makes of a running line does.
+    /// Finds the session nonce in some text, as the title cmd makes of a running line holds it.
     ///
     /// # Arguments
     /// * `text` - The text.
     ///
     /// # Returns
-    /// True only for cmd, whose lines carry it.
-    pub fn betrays(&self, text: &str) -> bool {
-        let nonce = self.matcher.nonce.as_deref();
-        self.matcher.watch == Watch::Cmd && nonce.is_some_and(|nonce| text.contains(nonce))
+    /// What stands before the nonce; `None` without it and for any shell but cmd, whose lines carry it.
+    pub fn before_nonce<'a>(&self, text: &'a str) -> Option<&'a str> {
+        let nonce = self.matcher.nonce.as_deref()?;
+        let (before, _) = text.split_once(nonce)?;
+        (self.matcher.watch == Watch::Cmd).then_some(before)
     }
 
     /// Counts markers ignored for a wrong nonce or a malformed payload.

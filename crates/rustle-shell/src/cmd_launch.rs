@@ -2,6 +2,7 @@ use rustle_core::shell::{CMD_EXIT_CODE_LINE, MARKER_CODE, NONCE_BYTES};
 
 use crate::language::{Language, analyze};
 use crate::submission::sanitize;
+use crate::syntax::{Analysis, SpanKind};
 
 pub const CMD_LINE_LIMIT: usize = 8191;
 pub const CLINK_VARIABLE: &str = "CLINK_NOAUTORUN";
@@ -17,6 +18,9 @@ const START_VARIABLE: &str = "RUSTLE_C";
 const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
 const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
 const CLEAR_COMMAND: &str = "cls";
+const PROMPT_COMMAND: &str = "prompt";
+const ECHO_COMMAND: &str = "echo";
+const OFF: &str = "off";
 const KEEPS_CODE: &[&str] = &[
     "assoc", "break", "cls", "echo", "endlocal", "ftype", "path", "pause", "popd", "rd", "rem",
     "rmdir", "set", "setlocal", "shift", "start", "title",
@@ -28,6 +32,14 @@ pub struct CmdSubmission {
     pub keys: Vec<u8>,
     pub clears_blocks: bool,
     pub keeps_code: bool,
+    pub types_ahead: bool,
+}
+
+struct Command {
+    text: String,
+    run: String,
+    keeps_code: bool,
+    hides_markers: bool,
 }
 
 /// Builds the arguments that make cmd announce itself after the user's `AutoRun` and stay open.
@@ -78,7 +90,7 @@ pub(crate) fn variables(nonce: &str) -> Vec<(String, String)> {
 /// * `macros` - The macros doskey would expand, which it cannot do behind Rustle's prefix.
 ///
 /// # Returns
-/// One submission per command, a `( … )` group being one; `None` when a line is longer than cmd accepts.
+/// One submission per command, a `( … )` group being one, up to a command that hides Rustle's markers, which takes the rest along; `None` when a line is longer than cmd accepts.
 pub fn cmd_submissions(text: &str, macros: &[(String, String)]) -> Option<Vec<CmdSubmission>> {
     let text = sanitize(text).replace('\t', " ");
     let mut commands: Vec<String> = Vec::new();
@@ -95,21 +107,32 @@ pub fn cmd_submissions(text: &str, macros: &[(String, String)]) -> Option<Vec<Cm
         let command = commands.last().map(String::as_str).unwrap_or_default();
         open = !analyze(command, Language::Cmd).complete;
     }
-    commands
+    let commands: Option<Vec<Command>> = commands
         .into_iter()
-        .map(|command| submission(command, macros))
-        .collect()
+        .map(|command| read_command(command, macros))
+        .collect();
+    let mut commands = commands?.into_iter();
+    let mut submissions = Vec::new();
+    while let Some(first) = commands.next() {
+        let ahead = if first.hides_markers {
+            commands.by_ref().collect()
+        } else {
+            Vec::new()
+        };
+        submissions.push(submission(first, &ahead));
+    }
+    Some(submissions)
 }
 
-/// Builds the keys that run one command.
+/// Finds out what one command runs and does.
 ///
 /// # Arguments
 /// * `text` - The command, on several lines only when cmd asks for more after each.
 /// * `macros` - The macros doskey would expand.
 ///
 /// # Returns
-/// The submission, or `None` when a line is too long.
-fn submission(text: String, macros: &[(String, String)]) -> Option<CmdSubmission> {
+/// The command, or `None` when a line is too long.
+fn read_command(text: String, macros: &[(String, String)]) -> Option<Command> {
     let run = expand_first_word(&text, macros);
     let mut room = CMD_LINE_LIMIT - start_length();
     for line in run.split('\n') {
@@ -118,19 +141,76 @@ fn submission(text: String, macros: &[(String, String)]) -> Option<CmdSubmission
         }
         room = CMD_LINE_LIMIT;
     }
-    let commands = analyze(&run, Language::Cmd).commands;
-    let keeps_code = commands.iter().all(|command| {
-        command
-            .name
-            .as_ref()
-            .is_some_and(|name| KEEPS_CODE.contains(&name.to_ascii_lowercase().as_str()))
-    });
-    Some(CmdSubmission {
-        keys: typed(&format!("{START}{run}")),
-        clears_blocks: run.trim().eq_ignore_ascii_case(CLEAR_COMMAND),
-        keeps_code,
+    let analysis = analyze(&run, Language::Cmd);
+    Some(Command {
+        keeps_code: may_keep_code(&analysis),
+        hides_markers: hides_markers(&run, &analysis),
         text,
+        run,
     })
+}
+
+/// Tells whether the exit code after a line may be the one from before it.
+///
+/// # Arguments
+/// * `analysis` - The line.
+///
+/// # Returns
+/// True for commands that never reset the code, and for `if` and `for`, which may run nothing.
+fn may_keep_code(analysis: &Analysis) -> bool {
+    let keeps = |name: &String| KEEPS_CODE.contains(&name.to_ascii_lowercase().as_str());
+    analysis
+        .spans
+        .iter()
+        .any(|span| span.kind == SpanKind::Keyword)
+        || analysis
+            .commands
+            .iter()
+            .all(|command| command.name.as_ref().is_some_and(keeps))
+}
+
+/// Tells whether cmd shows no marked prompt after a line.
+///
+/// # Arguments
+/// * `run` - The line.
+/// * `analysis` - The same line, read.
+///
+/// # Returns
+/// True for `echo off` and for any `prompt`.
+fn hides_markers(run: &str, analysis: &Analysis) -> bool {
+    analysis.commands.iter().any(|command| {
+        let name = command.name.as_deref().unwrap_or_default();
+        let ends = ['&', '|', '<', '>', ')', '\n'];
+        let argument = run[command.range.end..].split(ends).next();
+        name.eq_ignore_ascii_case(PROMPT_COMMAND)
+            || (name.eq_ignore_ascii_case(ECHO_COMMAND)
+                && argument.is_some_and(|argument| argument.trim().eq_ignore_ascii_case(OFF)))
+    })
+}
+
+/// Builds the keys that run one command.
+///
+/// # Arguments
+/// * `first` - The command.
+/// * `ahead` - The ones cmd reads after it without Rustle's help, because no marked prompt will come; a blank keeps doskey from expanding a macro again.
+///
+/// # Returns
+/// The submission.
+fn submission(first: Command, ahead: &[Command]) -> CmdSubmission {
+    let mut text = first.text;
+    let mut line = format!("{START}{}", first.run);
+    for command in ahead {
+        let blank = if command.run == command.text { "" } else { " " };
+        text = format!("{text}\n{}", command.text);
+        line = format!("{line}\n{blank}{}", command.run);
+    }
+    CmdSubmission {
+        keys: typed(&line),
+        clears_blocks: first.run.trim().eq_ignore_ascii_case(CLEAR_COMMAND),
+        keeps_code: first.keeps_code && ahead.iter().all(|command| command.keeps_code),
+        types_ahead: !ahead.is_empty(),
+        text,
+    }
 }
 
 /// Counts the characters the start marker takes from a line once cmd has expanded it.
@@ -301,6 +381,43 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_hides_the_markers_takes_the_rest_along() {
+        assert_eq!(
+            submitted("dir\n@echo off\n\nll a\n(\necho b\n)\nll"),
+            [
+                pair("dir", "%RUSTLE_C%dir\r"),
+                pair(
+                    "@echo off\nll a\n(\necho b\n)\nll",
+                    "%RUSTLE_C%@echo off\r dir /b a\r(\recho b\r)\r dir /b \r"
+                ),
+            ]
+        );
+        for (first, hides) in [
+            ("ECHO  Off ", true),
+            ("cls&echo off&dir", true),
+            ("(echo off)", true),
+            ("if 1==1 echo off>nul", true),
+            ("prompt", true),
+            ("Prompt mine$G", true),
+            ("title a & prompt $G", true),
+            ("echo on", false),
+            ("echo offline", false),
+            ("echo.off", false),
+            ("echo prompt", false),
+            ("quiet.bat", false),
+        ] {
+            let submissions = cmd_submissions(&format!("{first}\ndir"), &[]).unwrap();
+            let ahead: Vec<bool> = submissions.iter().map(|line| line.types_ahead).collect();
+            let wanted: &[bool] = if hides { &[true] } else { &[false, false] };
+            assert_eq!(ahead, wanted, "{first}");
+        }
+        let alone = cmd_submissions("echo off", &[]).unwrap();
+        assert!(!alone[0].types_ahead);
+        let long = "x".repeat(CMD_LINE_LIMIT);
+        assert!(cmd_submissions(&format!("echo off\n{long}"), &[]).is_none());
+    }
+
+    #[test]
     fn keys_hold_no_tab_and_no_escape_of_the_users() {
         assert_eq!(
             submitted("echo\ta\u{1b}[31m"),
@@ -343,6 +460,9 @@ mod tests {
             ("if 1==1 echo a", false, true),
             ("echo a && dir", false, false),
             ("ECHO a", false, true),
+            ("if exist a del a", false, true),
+            ("dir & if 1==2 dir", false, true),
+            ("FOR %i in (none*) do del %i", false, true),
         ] {
             let submission = cmd_submissions(text, &macros()).unwrap().remove(0);
             assert_eq!(submission.clears_blocks, clears, "{text}");

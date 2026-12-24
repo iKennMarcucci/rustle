@@ -237,6 +237,7 @@ impl CmdPane {
             let effects = CmdEffects {
                 clears_blocks: submission.clears_blocks,
                 keeps_code: submission.keeps_code,
+                types_ahead: submission.types_ahead,
             };
             let mut terminal = self.console.terminal.lock();
             self.note("submit", &submission.text);

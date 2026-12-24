@@ -137,6 +137,7 @@ fn take(term: &mut Terminal, step: &Step) {
             let effects = CmdEffects {
                 clears_blocks: step.text == "cls",
                 keeps_code: step.text.starts_with("echo ") || step.text == "cls",
+                types_ahead: false,
             };
             assert!(term.submit_to_cmd(&step.text, effects), "{step:?}");
         }

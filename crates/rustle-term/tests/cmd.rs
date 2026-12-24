@@ -20,6 +20,7 @@ const LONG_FOLDER: &str = "C:\\a folder with a name\\longer than the window";
 const PLAIN: CmdEffects = CmdEffects {
     clears_blocks: false,
     keeps_code: false,
+    types_ahead: false,
 };
 
 type Stored<'a> = (Option<&'a str>, Vec<&'a str>, Option<i32>);
@@ -200,6 +201,27 @@ fn a_whole_line_typed_ahead_has_time_to_start() {
     assert!(!term.settle(later(5_000)));
     term.feed(format!("\r\n{}", prompt("C:\\")).as_bytes());
     assert!(term.settle(later(1_000)));
+}
+
+#[test]
+fn lines_sent_along_with_one_that_hides_the_markers_have_time_to_start() {
+    let ahead = CmdEffects {
+        types_ahead: true,
+        ..PLAIN
+    };
+    let mut term = started(true);
+    start_with(&mut term, "echo off\necho on\ndir", ahead);
+    term.feed(format!("echo on\r\n\r\n{}", prompt("C:\\")).as_bytes());
+    assert!(!term.settle(later(100)));
+    term.feed(format!("dir\r\na.txt\r\n\r\n{}", prompt("C:\\")).as_bytes());
+    assert!(term.settle(later(300)));
+    answer(&mut term, 0);
+    let lines = vec!["echo on", "", "C:\\>dir", "a.txt"];
+    let text = Some("echo off\necho on\ndir");
+    assert_eq!(stored(&term), [(text, lines, Some(0))]);
+    start(&mut term, "echo b");
+    term.feed(format!("b\r\n\r\n{}", prompt("C:\\")).as_bytes());
+    assert!(term.settle(later(60)));
 }
 
 #[test]
@@ -484,6 +506,7 @@ fn cls_removes_the_finished_blocks_and_its_own() {
     let effects = CmdEffects {
         clears_blocks: true,
         keeps_code: true,
+        ..PLAIN
     };
     for exit_codes in [true, false] {
         let mut term = started(exit_codes);
@@ -504,8 +527,8 @@ fn cls_removes_the_finished_blocks_and_its_own() {
 #[test]
 fn an_old_failure_is_not_shown_on_a_command_that_keeps_the_code() {
     let keeps = CmdEffects {
-        clears_blocks: false,
         keeps_code: true,
+        ..PLAIN
     };
     let mut term = started(true);
     let steps = [
@@ -630,6 +653,38 @@ fn a_title_with_the_line_rustle_sent_is_ignored() {
     let mut term = started(true);
     term.feed(format!("\x1b]0;cmd.exe - echo {NONCE}&dir\x07\x1b]0;mine\x07").as_bytes());
     assert_eq!(term.take_events(), [TerminalEvent::Title("mine".into())]);
+}
+
+#[test]
+fn the_title_tells_whether_cmd_still_runs_the_line() {
+    let mut term = started(true);
+    assert!(!term.may_wait_unmarked());
+    start(&mut term, "call echo a");
+    let mut runs = |titles: &[&str]| {
+        for title in titles {
+            term.feed(format!("\x1b]0;{title}\x1b\\").as_bytes());
+        }
+        !term.may_wait_unmarked()
+    };
+    let sent = format!("a - b - echo  ←]7777;{NONCE};C;•");
+    assert!(!runs(&["a - b"]));
+    assert!(runs(&[&sent]));
+    assert!(!runs(&["a - b"]));
+    assert!(runs(&["a - b - set  /p A=Question?"]));
+    assert!(!runs(&["a - b", "a - b - prompt  mine$G", "a - b"]));
+    assert!(!runs(&["a - b - ssh  host", "me@host: ~ - top"]));
+    let after_call = format!("a - b - call  echo a - echo  ←]7777;{NONCE};C;•");
+    assert!(!runs(&[&after_call, "a - b - call  echo a"]));
+    assert!(runs(&["a - b - call  echo a - pause"]));
+    let mut other = terminal(40, 6);
+    other.set_marker_nonce(NONCE);
+    other.start_shell_blocks();
+    other.feed(&encode_marker(NONCE, MarkerKind::Ready, b""));
+    other.feed(&encode_marker(NONCE, MarkerKind::CommandStart, b""));
+    other.feed(format!("\x1b]0;{sent}\x1b\\").as_bytes());
+    assert_eq!(other.phase(), Some(Phase::Running));
+    assert!(!other.may_wait_unmarked());
+    assert_eq!(other.take_events(), [TerminalEvent::Title(sent)]);
 }
 
 #[test]

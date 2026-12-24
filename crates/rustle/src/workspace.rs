@@ -942,6 +942,7 @@ impl Workspace {
                 PaneEvent::LineTooLong => {
                     this.toast(ToastKind::Error, cx.tr(Text::CmdLineTooLong), cx)
                 }
+                PaneEvent::LinesLeft => this.toast(ToastKind::Info, cx.tr(Text::CmdLinesLeft), cx),
                 PaneEvent::StatusChanged => {}
             }
             cx.notify();

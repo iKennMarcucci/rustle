@@ -7,7 +7,7 @@ use rustle_shell::{CMD_BUILTINS, ShellKind, ShellMetadata, ask_exit_code, cmd_su
 use rustle_term::{CmdEffects, Phase};
 
 use super::super::macros::user_macros;
-use super::{INTERRUPT, PaneEvent, PaneStatus, TerminalPane};
+use super::{Delivered, INTERRUPT, PaneEvent, PaneStatus, TerminalPane};
 use crate::platform::session_environment;
 use crate::trace;
 
@@ -16,6 +16,7 @@ const PATH_ENDINGS: &str = "PATHEXT";
 const ESCAPE: char = '\u{1b}';
 const DELETE: char = '\u{7f}';
 const BACKSPACE: char = '\u{8}';
+const ENTER: u8 = b'\r';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeldKey<'a> {
@@ -80,27 +81,26 @@ impl TerminalPane {
     /// * `cx` - The pane's context.
     ///
     /// # Returns
-    /// False when cmd does not wait for a line; a line that is too long goes back to the editor.
-    pub(super) fn deliver_to_cmd(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+    /// `NotYet` when cmd does not wait for a line, `Refused` when one is too long.
+    pub(super) fn deliver_to_cmd(&mut self, text: &str, cx: &mut Context<Self>) -> Delivered {
         let Some(metadata) = self.command.metadata() else {
-            return false;
+            return Delivered::NotYet;
         };
         let Some(lines) = cmd_submissions(text, &metadata.aliases) else {
-            self.command.editor_ready();
-            self.command.restore(text);
             cx.emit(PaneEvent::LineTooLong);
-            return true;
+            return Delivered::Refused;
         };
         let mut lines = lines.into_iter();
         let Some(line) = lines.next() else {
-            return true;
+            return Delivered::Sent;
         };
         let effects = CmdEffects {
             clears_blocks: line.clears_blocks,
             keeps_code: line.keeps_code,
+            types_ahead: line.types_ahead,
         };
         if !self.terminal.lock().submit_to_cmd(&line.text, effects) {
-            return false;
+            return Delivered::NotYet;
         }
         self.command.submitted();
         self.transmit(line.keys);
@@ -109,7 +109,34 @@ impl TerminalPane {
         if !rest.is_empty() {
             self.command.queue(rest.join("\n"));
         }
-        true
+        Delivered::Sent
+    }
+
+    /// Puts a submission cmd can never take back in the editor, and after it what was typed since.
+    ///
+    /// # Arguments
+    /// * `text` - The submission.
+    /// * `cx` - The pane's context.
+    pub(super) fn give_back(&mut self, text: &str, cx: &mut Context<Self>) {
+        let keys = self.command.give_back(text);
+        self.type_held(&String::from_utf8_lossy(&keys), cx);
+        cx.notify();
+    }
+
+    /// Puts the lines that wait back in the editor when the user goes on by hand, so that they never run later somewhere else.
+    ///
+    /// # Arguments
+    /// * `keys` - The bytes about to be sent; only an Enter that does not answer the running line counts.
+    /// * `cx` - The pane's context.
+    pub(super) fn leave_waiting(&mut self, keys: &[u8], cx: &mut Context<Self>) {
+        let enters = self.command.kind() == ShellKind::Cmd && keys.contains(&ENTER);
+        if !enters || !self.terminal.lock().may_wait_unmarked() {
+            return;
+        }
+        if let Some(text) = self.command.take_queued() {
+            self.command.restore(&text);
+            cx.emit(PaneEvent::LinesLeft);
+        }
     }
 
     /// Decides whether cmd waits for a line, asks it for the exit code and wakes up when there is more to decide.

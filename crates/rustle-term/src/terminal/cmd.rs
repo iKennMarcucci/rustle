@@ -3,7 +3,7 @@ use std::time::Instant;
 use rustle_core::shell::{MarkerKind, ShellMarker};
 
 use super::Terminal;
-use crate::blocks::{BlockEngine, CmdEffects, Limits};
+use crate::blocks::{BlockEngine, CmdEffects, Limits, Phase};
 use crate::input::{Key, Modifiers, NamedKey};
 use crate::markers::{MarkerScanner, Watch};
 
@@ -114,17 +114,31 @@ impl Terminal {
         Some(keys.into_bytes())
     }
 
-    /// Tells whether a window title is the line Rustle sent, which cmd shows while a command runs.
+    /// Tells whether cmd may be waiting at a prompt without markers, which leaves the block open.
+    ///
+    /// # Returns
+    /// False while the window title says that cmd runs the line it was sent; true also when a program chose the title.
+    pub fn may_wait_unmarked(&self) -> bool {
+        let unsaid = |engine: &BlockEngine| engine.is_cmd() && !engine.runs_line();
+        self.phase() == Some(Phase::Running) && self.engine.as_ref().is_some_and(unsaid)
+    }
+
+    /// Reads from a window title what cmd is doing.
     ///
     /// # Arguments
     /// * `title` - The title.
     ///
     /// # Returns
-    /// True when it holds the session nonce.
-    pub(super) fn is_own_title(&self, title: &str) -> bool {
-        self.scanner
+    /// True when it is the line Rustle sent, which nobody should see.
+    pub(super) fn follow_title(&mut self, title: &str) -> bool {
+        let before = self
+            .scanner
             .as_ref()
-            .is_some_and(|scanner| scanner.betrays(title))
+            .and_then(|scanner| scanner.before_nonce(title));
+        if let Some(engine) = self.engine.as_mut() {
+            engine.title_heard(title, before);
+        }
+        before.is_some()
     }
 }
 

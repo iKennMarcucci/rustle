@@ -97,6 +97,7 @@ pub enum Text {
     ForeignConsole,
     LimitedShell,
     CmdLineTooLong,
+    CmdLinesLeft,
     NewJob,
     NewHost,
     NewAlias,
@@ -826,6 +827,9 @@ fn english(key: Text) -> &'static str {
         Text::CmdLineTooLong => {
             "Command Prompt takes about 8,000 characters in a line, so nothing was run"
         }
+        Text::CmdLinesLeft => {
+            "The lines that were waiting did not run. They will be in the editor when it comes back"
+        }
         Text::NewJob => "New job",
         Text::NewHost => "New host",
         Text::NewAlias => "New alias",
@@ -1469,6 +1473,9 @@ fn spanish(key: Text) -> &'static str {
         }
         Text::CmdLineTooLong => {
             "Símbolo del sistema admite unos 8000 caracteres por línea, así que no se ejecutó nada"
+        }
+        Text::CmdLinesLeft => {
+            "Las líneas que esperaban no se ejecutaron. Estarán en el editor cuando vuelva"
         }
         Text::NewJob => "Nueva tarea",
         Text::NewHost => "Nuevo host",

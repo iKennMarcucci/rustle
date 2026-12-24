@@ -822,7 +822,7 @@ impl Terminal {
                     });
                     self.replies.extend_from_slice(reply.as_bytes());
                 }
-                Event::Title(title) if self.is_own_title(&title) => {}
+                Event::Title(title) if self.follow_title(&title) => {}
                 Event::Title(title) => self.notices.push(TerminalEvent::Title(title)),
                 Event::ResetTitle => self.notices.push(TerminalEvent::ResetTitle),
                 Event::Bell => self.notices.push(TerminalEvent::Bell),

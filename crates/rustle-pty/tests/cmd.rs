@@ -72,6 +72,9 @@ fn every_shape_gives_the_same_output_with_the_hidden_line_on_and_off() {
     on.gives("cmd /c exit 3", &[], Some(3));
     on.gives("echo %errorlevel%", &["3"], None);
     on.gives("errors.bat", &["failing"], Some(7));
+    on.gives("if 1==2 dir", &[], None);
+    on.gives("for %i in (none*) do del %i", &[], None);
+    on.gives("if 1==1 cmd /c exit 4", &[], Some(4));
     on.gives(
         "nosuchcommand & ver >nul",
         &texts(&on.run_one("nosuchcommand")),
@@ -419,6 +422,8 @@ fn only_commands_that_never_reset_the_code_are_said_to_keep_it() {
         "mklink >nul 2>nul",
         "pause <nul",
         "if 1==1 rem",
+        "if 1==2 dir",
+        "for %i in (none*) do del %i",
         "for %i in (a) do @rem",
         "goto x",
         "call rem",
@@ -474,6 +479,76 @@ fn without_markers_the_pane_is_a_plain_terminal_until_they_return() {
     assert!(pane.press(b"exit\r"));
     pane.finish(before);
     clean(&pane);
+}
+
+#[test]
+fn lines_after_one_that_hides_the_markers_run_with_it_and_never_again() {
+    for exit_codes in [true, false] {
+        let pane = CmdStart {
+            exit_codes,
+            ..CmdStart::default()
+        }
+        .open();
+        let ran = || std::fs::read_to_string(pane.folder.join("ahead.txt")).unwrap_or_default();
+        for (first, back) in [("@echo off", "echo on"), ("prompt mine$G", "%RUSTLE_R%")] {
+            let text = format!("{first}\nset AHEAD=one\necho %AHEAD%>>ahead.txt\ncd sub");
+            let before = pane.count();
+            pane.submit(&text);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while ran() != "one\r\n" {
+                assert!(Instant::now() < deadline, "{first}: {:?}", ran());
+                thread::sleep(Duration::from_millis(20));
+            }
+            thread::sleep(Duration::from_millis(1_500));
+            assert_eq!(pane.count(), before);
+            assert!(pane.press(format!("{back}\r").as_bytes()));
+            let blocks = pane.finish(before);
+            assert_eq!(blocks.len(), 1);
+            assert_eq!(blocks[0].info.command, text);
+            let sub = pane.folder.join("sub").display().to_string();
+            pane.gives("cd", &[&sub], exit_codes.then_some(0));
+            pane.run_one("cd ..");
+            assert_eq!(ran(), "one\r\n");
+            std::fs::remove_file(pane.folder.join("ahead.txt")).unwrap();
+        }
+        let before = pane.count();
+        pane.submit("echo off\necho two\necho on\nping -n 2 127.0.0.1 >nul\necho three");
+        let blocks = pane.finish(before);
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        assert_eq!(last_line(&blocks), Some("three"));
+        clean(&pane);
+    }
+}
+
+#[test]
+fn the_title_tells_an_answer_to_the_line_from_a_prompt_without_markers() {
+    for (text, unmarked) in [
+        ("set /p A=Question?", false),
+        ("if 1==1 set /p A=Question?", false),
+        ("asks.bat", false),
+        ("call asks.bat", false),
+        ("pause", false),
+        ("powershell -NoProfile -Command Read-Host", false),
+        ("own.bat", true),
+        ("call own.bat", true),
+        ("named.bat", true),
+        ("title other&prompt mine$G", true),
+    ] {
+        let pane = CmdStart::default().open();
+        for (name, lines) in [
+            ("own.bat", "@prompt mine$G\r\n"),
+            ("named.bat", "@title other\r\n@prompt mine$G\r\n"),
+        ] {
+            std::fs::write(pane.folder.join(name), lines).unwrap();
+        }
+        assert!(!pane.console.terminal.lock().may_wait_unmarked());
+        pane.submit(text);
+        pane.running();
+        thread::sleep(Duration::from_millis(1_500));
+        let terminal = pane.console.terminal.lock();
+        assert_eq!(terminal.phase(), Some(Phase::Running), "{text}");
+        assert_eq!(terminal.may_wait_unmarked(), unmarked, "{text}");
+    }
 }
 
 #[test]
