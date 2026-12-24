@@ -62,6 +62,8 @@ jobs:
           suite blocks "$program" target/live/pictures pwsh
           suite blocks "$program" target/live/pictures powershell
           suite plain "$program" target/live/pictures
+          mkdir -p target/live/no-host && cp target/live/program/*.exe target/live/no-host/
+          suite no-host target/live/no-host/rustle.exe target/live/pictures
           export MSYS2_ARG_CONV_EXCL="*"
           machine='HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
           reg add "$machine" /v __PSLockdownPolicy /d 4 /f

@@ -39,6 +39,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
   blocks <rustle.exe> <folder> <shell>  uses the pwsh or powershell of this PC through the command editor
   plain <rustle.exe> <folder>      turns blocks off in Settings and types in plain terminals
+  no-host <rustle.exe> <folder>    types in each PowerShell of a copy without its conpty folder
   limited <rustle.exe> <folder>    types in each PowerShell while a policy limits it
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
@@ -74,6 +75,7 @@ pub fn run(args: &[String]) -> XResult<()> {
             blocks::check(Path::new(program), Path::new(folder), shell)
         }
         ["plain", program, folder] => plain::chosen(Path::new(program), Path::new(folder)),
+        ["no-host", program, folder] => plain::without_host(Path::new(program), Path::new(folder)),
         ["limited", program, folder] => plain::limited(Path::new(program), Path::new(folder)),
         ["as-user", program, folder] => runner::as_user(Path::new(program), Path::new(folder)),
         ["broken", program, folder] => runner::broken(Path::new(program), Path::new(folder)),
