@@ -15,6 +15,7 @@ use rustle_alias::{
     Alias, AliasShell, RcShell, ScriptPolicy, StartupText, alias_line, bash_aliases, cmd_aliases,
     expand_alias, loader_line, name_problem_in, policy_question, powershell_aliases,
 };
+use rustle_shell::powershell_string;
 
 const PROGRAMS: [&str; 2] = ["pwsh", "powershell"];
 const POLICY: &str = "PSExecutionPolicyPreference";
@@ -223,6 +224,100 @@ fn every_kind_of_command_works_as_an_alias() {
             ],
             "{program} {output:?}"
         );
+    });
+}
+
+#[test]
+fn what_follows_an_alias_sees_whether_its_command_failed() {
+    let list = aliases(&[
+        ("gt", "cmd /c exit 7"),
+        ("ok", "cmd /c exit 0"),
+        ("nest", "gt"),
+        ("then", "gt; ok"),
+        ("miss", "Get-Item nofile -ErrorAction Ignore"),
+        ("join", "ok && gt && 'inside'"),
+    ]);
+    let every = [
+        ("gt; if ($?) { 'ran' } else { 'stopped' }", "stopped"),
+        ("ok; if ($?) { 'ran' } else { 'stopped' }", "ran"),
+        ("GT; $?", "False"),
+        ("nest; $?", "False"),
+        ("then; $?", "True"),
+        ("miss; $?", "False"),
+        ("$x = gt; $?", "False"),
+        ("gt # why\n$?", "False"),
+        ("if ($true) { gt }; $?", "False"),
+        ("gt | Sort-Object; $?", "False"),
+        ("gt; 'next'; $?", "next|True"),
+    ];
+    let seven = [
+        ("gt && 'ran'", ""),
+        ("gt || 'saved'", "saved"),
+        ("ok && 'ran'", "ran"),
+        ("ok || 'saved'", ""),
+        ("'first' && gt; $?", "first|False"),
+        ("nest && 'ran'", ""),
+        ("then && 'ran'", "ran"),
+        ("join || 'saved'", "saved"),
+        ("gt > $null && 'ran'", ""),
+        ("gt || 'a' || gt && 'b'", "a|b"),
+        ("ok && gt && 'ran' || 'saved'", "saved"),
+        ("$x = ok && gt || 'saved'; $x", "saved"),
+        ("1, 2 | ForEach-Object { gt || $_ }", "1|2"),
+    ];
+    let folder = Folder::new();
+    let file = folder.write("on.ps1", powershell_aliases(&list).as_bytes());
+    both(|program| {
+        let cases: Vec<(&str, &str)> = match program {
+            "pwsh" => every.into_iter().chain(seven).collect(),
+            _ => every.to_vec(),
+        };
+        let asked: Vec<String> = cases
+            .iter()
+            .map(|(line, _)| powershell_string(line))
+            .collect();
+        let script = format!(
+            "{}foreach ($line in {}) {{ \
+               $said = Invoke-Expression (__Rustle-Checked $line); \"$($said -join '|')\" }}; $Error.Count",
+            load(&file),
+            asked.join(", ")
+        );
+        let output = powershell(program, "Restricted", &script);
+        let said = lines(&output);
+        assert_eq!(said.len(), cases.len() + 1, "{program} {output:?}");
+        for ((line, wanted), said) in cases.iter().zip(&said) {
+            assert_eq!(said, wanted, "{program} {line}");
+        }
+        assert_eq!(said.last().unwrap(), "0", "{program}");
+        assert!(output.stderr.is_empty(), "{program} {output:?}");
+    });
+}
+
+#[test]
+fn a_line_changes_only_where_the_failure_of_an_alias_matters() {
+    let list = aliases(&[("gt", "cmd /c exit 7")]);
+    let folder = Folder::new();
+    let file = folder.write("on.ps1", powershell_aliases(&list).as_bytes());
+    let same = [
+        "gt",
+        "gt; 'next'",
+        "git status; $?",
+        "'gt'; $?",
+        "gt '",
+        "cmd /c gt; $?",
+    ];
+    let asked: Vec<String> = same.iter().map(|line| powershell_string(line)).collect();
+    let script = format!(
+        "{}foreach ($line in {}) {{ (__Rustle-Checked $line) -ceq $line }}; \
+         __Rustle-Checked 'gt a; $?'",
+        load(&file),
+        asked.join(", ")
+    );
+    both(|program| {
+        let output = powershell(program, "Restricted", &script);
+        let mut wanted = vec!["True"; same.len()];
+        wanted.push("gt a; __Rustle-Passed -ErrorAction Ignore; $?");
+        assert_eq!(lines(&output), wanted, "{program} {output:?}");
     });
 }
 

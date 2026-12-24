@@ -2,6 +2,7 @@
   param($Aliases)
   Set-StrictMode -Off
   $errors = $Error.Count
+  $Global:__RustleFailed = $false
   function Global:__Rustle-Original([string]$Name) {
     $old = $Global:__RustleAliases[$Name].Old
     if ($old) { return $old.Definition }
@@ -11,6 +12,32 @@
     $tree = [System.Management.Automation.Language.Parser]::ParseInput($Line, [ref]$null, [ref]$null)
     $last = @(@($tree.EndBlock.Statements)[-1].PipelineElements)[-1]
     $Global:__RustleFailed -and $Global:__RustleAliases.ContainsKey("$(@($last.CommandElements)[0].Value)")
+  }
+  function Global:__Rustle-Passed {
+    [CmdletBinding()]
+    param()
+    $failed = $Global:__RustleFailed
+    $Global:__RustleFailed = $false
+    if ($failed) { $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([Exception]::new(), 'RustleAlias', 0, $null)) }
+  }
+  function Global:__Rustle-Checked([string]$Text) {
+    $problems = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$problems)
+    if ($problems) { return $Text }
+    $joins = @{ PipelineChainAst = ' &&' }
+    if ($Text.Contains('$?')) { $joins.NamedBlockAst = $joins.StatementBlockAst = ';' }
+    $places = @{}
+    foreach ($call in $tree.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+      $whole = $call.Parent
+      if (-not $Global:__RustleAliases.ContainsKey("$($call.GetCommandName())") -or $whole.Background) { continue }
+      if ($whole.Parent -is [System.Management.Automation.Language.AssignmentStatementAst]) { $whole = $whole.Parent }
+      $join = $joins[$whole.Parent.GetType().Name]
+      if ($join) { $places[$whole.Extent.EndOffset] = $join }
+    }
+    foreach ($place in $places.Keys | Sort-Object -Descending) {
+      $Text = $Text.Insert($place, "$($places[$place]) __Rustle-Passed -ErrorAction Ignore")
+    }
+    $Text
   }
   foreach ($made in @($Global:__RustleAliases.Values)) {
     if (-not $made) { continue }
@@ -28,16 +55,19 @@
   foreach ($alias in $Aliases) {
     $name, $text = $alias
     $old = Get-Alias -Name $name -Scope Global -ErrorAction Ignore
-    $made = @{ Name = $name; Text = $text; Function = "__Rustle-Alias-$name"; Old = $old }
+    $Global:__RustleAliases[$name] = @{ Name = $name; Text = $text; Function = "__Rustle-Alias-$name"; Old = $old }
+  }
+  foreach ($made in @($Global:__RustleAliases.Values)) {
+    $name, $text = $made.Name, $made.Text
     $body = "Invoke-Expression `$Global:__RustleAliases['$name'].Text"
     try {
       $body = "$([scriptblock]::Create($text))"
       $body = "$([scriptblock]::Create("if (`$MyInvocation.ExpectingInput) { `$input | $text @args`n} else { $text @args`n}"))"
     } catch { }
-    Set-Item -LiteralPath "function:global:$($made.Function)" -Value "$body`n`$Global:__RustleFailed = -not `$?" -Force -ErrorAction Ignore
-    $option = if ("$($old.Options)" -match 'AllScope') { 'AllScope' } else { 'None' }
+    $body = __Rustle-Checked "$body`n`$Global:__RustleFailed = -not `$?"
+    Set-Item -LiteralPath "function:global:$($made.Function)" -Value $body -Force -ErrorAction Ignore
+    $option = if ("$($made.Old.Options)" -match 'AllScope') { 'AllScope' } else { 'None' }
     Set-Alias -Name $name -Value $made.Function -Option $option -Scope Global -Force -ErrorAction Ignore
-    $Global:__RustleAliases[$name] = $made
   }
   while ($Error.Count -gt $errors) { $Error.RemoveAt(0) }
 }

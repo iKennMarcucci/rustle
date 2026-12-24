@@ -6,7 +6,7 @@ use super::runner::step_script;
 
 const COMMAND_VARIABLE: &str = "RUSTLE_JOB_COMMAND";
 const ALIASES_VARIABLE: &str = "RUSTLE_JOB_ALIASES";
-const POWERSHELL_SCRIPT: &str = "$RustleStep = $env:RUSTLE_JOB_COMMAND; $env:RUSTLE_JOB_COMMAND = $null; $RustleAliases = $env:RUSTLE_JOB_ALIASES; $env:RUSTLE_JOB_ALIASES = $null; if ([IO.File]::Exists($RustleAliases)) { try { . ([scriptblock]::Create([IO.File]::ReadAllText($RustleAliases))) } catch { } }; $RustleOk = $null; $LASTEXITCODE = 0; $Error.Clear(); Invoke-Expression ($RustleStep + [char]10 + [char]10 + '$RustleOk = $?'); if ($? -and $null -eq $RustleOk) { exit $LASTEXITCODE }; if ($RustleOk -and -not ($__RustleFailed -and (__Rustle-AliasFailed $RustleStep))) { exit 0 }; if ($Error.Count -eq 0 -and $LASTEXITCODE) { exit $LASTEXITCODE }; exit 1";
+const POWERSHELL_SCRIPT: &str = "$RustleStep = $env:RUSTLE_JOB_COMMAND + [char]10 + [char]10 + '$RustleOk = $?'; $env:RUSTLE_JOB_COMMAND = $null; $RustleAliases = $env:RUSTLE_JOB_ALIASES; $env:RUSTLE_JOB_ALIASES = $null; if ([IO.File]::Exists($RustleAliases)) { try { . ([scriptblock]::Create([IO.File]::ReadAllText($RustleAliases))); $RustleStep = __Rustle-Checked $RustleStep } catch { } }; $RustleOk = $null; $LASTEXITCODE = 0; $Error.Clear(); Invoke-Expression $RustleStep; if ($? -and $null -eq $RustleOk) { exit $LASTEXITCODE }; if ($RustleOk) { exit 0 }; if ($Error.Count -eq 0 -and $LASTEXITCODE) { exit $LASTEXITCODE }; exit 1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepCommand {

@@ -130,6 +130,27 @@ fn an_alias_gives_the_block_the_code_of_its_command() {
 }
 
 #[test]
+fn what_is_typed_after_an_alias_runs_only_when_it_should() {
+    both(|edition| {
+        let list = List::new("chain", edition);
+        list.set(&[("fail", "cmd /c exit"), ("again", "fail 6")]);
+        let pane = list.pane(edition, "Restricted");
+        assert_eq!(pane.run("again")[0].info.exit, Some(6));
+        pane.gives("fail 3; if ($?) { 'ran' }", &[], 3);
+        pane.gives("fail 0; if ($?) { 'ran' }", &["ran"], 0);
+        pane.gives("again; if (-not $?) { 'seen' }", &["seen"], 0);
+        if edition == Edition::Seven {
+            pane.gives("fail 3 && 'ran'", &[], 3);
+            pane.gives("fail 3 || 'saved'", &["saved"], 0);
+            pane.gives("fail 0 && 'ran'", &["ran"], 0);
+            pane.gives("'first' && fail 5", &["first"], 5);
+            pane.gives("again && 'ran'", &[], 6);
+        }
+        pane.gives("$Error.Count", &["0"], 0);
+    });
+}
+
+#[test]
 fn the_names_of_a_pane_leave_out_what_rustle_added() {
     both(|edition| {
         let list = List::new("names", edition);

@@ -336,6 +336,42 @@ fn steps_use_the_aliases_of_their_shell_and_end_with_their_code() {
 }
 
 #[test]
+fn a_step_sees_whether_an_alias_failed_before_it_goes_on() {
+    for shell in [StepShell::PowerShell, StepShell::WindowsPowerShell] {
+        let lab = Lab::new();
+        let list =
+            [Alias::new("fails", "cmd /c exit 3", None).in_shells(&[AliasShell::PowerShell])];
+        fs::write(lab.file("aliases.sh"), powershell_aliases(&list)).unwrap();
+        let mut cases = vec![
+            ("fails; if ($?) { echo end }", "", 3),
+            ("fails; if (-not $?) { echo seen }", "seen", 0),
+        ];
+        if shell == StepShell::PowerShell {
+            cases.extend([
+                ("fails && echo end", "", 3),
+                ("fails || echo saved", "saved", 0),
+                ("echo first && fails", "first", 3),
+            ]);
+        }
+        let steps: Vec<_> = cases
+            .iter()
+            .map(|(command, _, _)| (*command, Policy::Continue))
+            .collect();
+        let mut watch = Watch::start(lab.spec(shell, &steps));
+        watch.outcome();
+        let said: Vec<String> = watch
+            .blocks()
+            .iter()
+            .map(|block| lines(block).join(" "))
+            .collect();
+        let wanted: Vec<&str> = cases.iter().map(|(_, said, _)| *said).collect();
+        assert_eq!(said, wanted, "{shell:?}");
+        let codes: Vec<Option<i32>> = cases.iter().map(|(_, _, code)| Some(*code)).collect();
+        assert_eq!(exits(&watch), codes, "{shell:?}");
+    }
+}
+
+#[test]
 fn exit_codes_follow_each_policy() {
     for shell in StepShell::ALL {
         let lab = Lab::new();

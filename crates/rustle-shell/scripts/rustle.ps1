@@ -245,6 +245,7 @@ if ($env:RUSTLE_NONCE) {
       $state.Code = $Global:LASTEXITCODE
       $state.Last = (Get-History -Count 1).Id
       __Rustle-Send ((__Rustle-Mark 'C' $line) + $state.Clear)
+      if ($Global:__RustleAliases.Count) { $line = __Rustle-Checked $line }
     }
     $line
   }
