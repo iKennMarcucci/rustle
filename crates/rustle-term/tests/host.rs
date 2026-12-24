@@ -290,6 +290,33 @@ fn an_answer_stays_behind_its_question_when_the_window_gets_narrower() {
 }
 
 #[test]
+fn a_place_that_the_host_repeats_for_an_older_size_moves_nothing_in_a_block() {
+    let long = "a line that needs more rows in a narrow window";
+    for sizes in [
+        [(20, 10), (60, 10)],
+        [(60, 10), (12, 10)],
+        [(50, 4), (15, 9)],
+    ] {
+        for last in ["", "50 %", &long[..15]] {
+            let mut term = started(40, 10);
+            term.submit("print");
+            term.feed(format!("{}{long}\r\n{long}\r\n{last}", begin("print")).as_bytes());
+            term.resize(grid(sizes[0].0, sizes[0].1));
+            term.feed(QUESTION.as_bytes());
+            let answer = String::from_utf8(term.take_replies()).unwrap();
+            term.resize(grid(sizes[1].0, sizes[1].1));
+            term.feed(format!("{} more\r\nlast\r\n", answer.replace('R', "H")).as_bytes());
+            term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+            assert_eq!(
+                texts(&term.blocks()[0]),
+                [long, long, &format!("{last} more"), "last"],
+                "{sizes:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_line_cut_by_a_growing_window_is_whole_again_in_its_block() {
     let mut term = started(10, 3);
     term.submit("wide");
@@ -711,6 +738,14 @@ fn random_sizes_lose_repeat_and_mix_no_text_of_a_block() {
             }
             for _ in 0..below(4) {
                 term.resize(grid(2 + below(90), 1 + below(30)));
+            }
+            if below(2) == 0 {
+                term.feed(QUESTION.as_bytes());
+                let answer = String::from_utf8(term.take_replies()).unwrap();
+                if below(2) == 0 {
+                    term.resize(grid(2 + below(90), 1 + below(30)));
+                }
+                term.feed(answer.replace('R', "H").as_bytes());
             }
             if full {
                 term.feed(b"\x1b[?1049l");

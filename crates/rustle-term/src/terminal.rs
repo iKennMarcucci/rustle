@@ -142,6 +142,7 @@ pub struct Terminal {
     markers: Vec<ShellMarker>,
     engine: Option<BlockEngine>,
     reflow: Reflow,
+    told: Option<String>,
     replies: Vec<u8>,
     notices: Vec<TerminalEvent>,
     size: GridSize,
@@ -178,6 +179,7 @@ impl Terminal {
             markers: Vec::new(),
             engine: None,
             reflow: Reflow::default(),
+            told: None,
             replies: Vec::new(),
             notices: Vec::new(),
             size,
@@ -215,7 +217,7 @@ impl Terminal {
     /// * `bytes` - Bytes read from the PTY.
     /// * `arrived` - The earliest moment they can have been written.
     pub fn feed_since(&mut self, bytes: &[u8], arrived: Instant) {
-        let mut rest = bytes;
+        let mut rest = self.without_repeated_place(bytes);
         while let Some((at, redraw)) = self.reflow.redraw_in(rest) {
             self.parse(&rest[..at], arrived);
             let end = at + redraw.length();
@@ -226,6 +228,26 @@ impl Terminal {
         }
         self.parse(rest, arrived);
         self.reflow.parsed(&self.term);
+    }
+
+    /// Leaves out the place a host repeats after an answer: in a block it is known, or of an older size.
+    ///
+    /// # Arguments
+    /// * `bytes` - The first output after the answer.
+    ///
+    /// # Returns
+    /// The output to parse; all of it in a plain pane and at cmd's prompt, where the host's place counts.
+    fn without_repeated_place<'a>(&mut self, bytes: &'a [u8]) -> &'a [u8] {
+        let known = self.owner == ScreenOwner::Host
+            && self
+                .engine
+                .as_ref()
+                .is_some_and(|engine| !engine.holds_keys());
+        self.told
+            .take()
+            .filter(|_| known)
+            .and_then(|place| bytes.strip_prefix(place.as_bytes()))
+            .unwrap_or(bytes)
     }
 
     /// Parses program output and handles the markers in it.
@@ -826,7 +848,10 @@ impl Terminal {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::PtyWrite(text) if late && text.ends_with('R') => {}
-                Event::PtyWrite(text) => self.replies.extend_from_slice(text.as_bytes()),
+                Event::PtyWrite(text) => {
+                    self.replies.extend_from_slice(text.as_bytes());
+                    self.told = text.strip_suffix('R').map(|place| format!("{place}H"));
+                }
                 Event::ColorRequest(index, format) => {
                     let resolver = ColorResolver {
                         palette: &self.palette,
