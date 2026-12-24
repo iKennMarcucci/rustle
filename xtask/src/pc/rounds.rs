@@ -122,9 +122,9 @@ impl Tour<'_> {
             .filter(|control| !stops.iter().any(|stop| stop.id == control.id))
             .map(|control| {
                 let RECT { left, top, .. } = control.area;
-                format!("{} at {left},{top}", control.name)
+                format!("Tab never stops at {} at {left},{top}", control.name)
             });
-        self.unreached.borrow_mut().extend(missed);
+        self.problems.borrow_mut().extend(missed);
         Ok(())
     }
 

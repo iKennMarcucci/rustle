@@ -79,7 +79,7 @@ pub struct Tour<'a> {
     folder: &'a Path,
     language: Language,
     pub names: RefCell<String>,
-    pub unreached: RefCell<Vec<String>>,
+    pub problems: RefCell<Vec<String>>,
 }
 
 impl App {
@@ -175,19 +175,21 @@ fn code(language: Language) -> &'static str {
 /// * `folder` - Where the pictures and the names of the controls go.
 ///
 /// # Errors
-/// Returns the first thing that did not work, after a picture of the screen.
+/// Returns what did not work in each language, after a picture of the screen.
 pub fn take(program: &Path, folder: &Path) -> XResult<()> {
     fs::create_dir_all(folder).map_err(io_context("create the picture folder"))?;
     let desktop = Desktop::connect()?;
+    let mut failures = Vec::new();
     for language in Language::ALL {
         let tour = Tour {
             desktop: &desktop,
             folder,
             language,
             names: RefCell::default(),
-            unreached: RefCell::default(),
+            problems: RefCell::default(),
         };
-        let done = tour.run(program);
+        let mut app = App::start(program, language)?;
+        let done = tour.run(program, &mut app);
         if done.is_err() {
             let screen = RECT {
                 left: 0,
@@ -202,9 +204,14 @@ pub fn take(program: &Path, folder: &Path) -> XResult<()> {
             tour.names.take(),
         )
         .map_err(io_context("write the names"))?;
-        done.map_err(|error| format!("{}: {error}", code(language)))?;
+        let problems = tour.problems.take().into_iter().chain(done.err());
+        failures.extend(problems.map(|problem| format!("{}: {problem}", code(language))));
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
 }
 
 impl Tour<'_> {
@@ -212,11 +219,11 @@ impl Tour<'_> {
     ///
     /// # Arguments
     /// * `program` - The program.
+    /// * `app` - The program already started.
     ///
     /// # Errors
-    /// Returns the first thing that did not work.
-    fn run(&self, program: &Path) -> XResult<()> {
-        let mut app = App::start(program, self.language)?;
+    /// Returns the first thing that stops the walk.
+    fn run(&self, program: &Path, app: &mut App) -> XResult<()> {
         let process = app.child.id();
         let main = wait_for("the main window", START, || Shown::find(process, "Rustle"))?;
         main.place(MAIN_AREA)?;
@@ -255,11 +262,7 @@ impl Tour<'_> {
         })?;
         wait_for("reopening maximised", REPLY, || {
             again.is_maximized().then_some(())
-        })?;
-        match self.unreached.take().join(", ") {
-            missed if missed.is_empty() => Ok(()),
-            missed => Err(format!("Tab never stops at {missed}")),
-        }
+        })
     }
 
     /// Opens the application menu and each of its submenus.
@@ -416,27 +419,29 @@ impl Tour<'_> {
         click()
     }
 
-    /// Keeps a picture of a window and the names of what it shows, which screen readers say.
+    /// Keeps a picture of a window and the names of what it shows, noting those missing or meant for macOS.
     ///
     /// # Arguments
     /// * `name` - The picture's name.
     /// * `window` - The window.
     ///
     /// # Errors
-    /// Returns an error when a name is missing or meant for macOS, or the picture fails.
+    /// Returns an error when the window does not answer or the picture fails.
     pub fn picture(&self, name: &str, window: Shown) -> XResult<()> {
         let mut names = self.names.borrow_mut();
         names.push_str(&format!("== {name}\n"));
+        let mut problems = self.problems.borrow_mut();
         for control in self.desktop.controls(window)? {
+            let RECT { left, top, .. } = control.area;
+            let line = format!("{} {} at {left},{top}", control.kind.0, control.name);
             if MACOS_WORDS.iter().any(|word| control.name.contains(word)) {
-                return Err(format!("{name} says \"{}\"", control.name));
+                problems.push(format!("{name} has a macOS word in {line}"));
             }
             if control.name.is_empty() && NAMED.contains(&control.kind) {
-                return Err(format!("{name} has a nameless {}", control.kind.0));
+                problems.push(format!("{name} has a nameless {line}"));
             }
-            let RECT { left, top, .. } = control.area;
-            let line = format!("{} {} at {left},{top}\n", control.kind.0, control.name);
             names.push_str(&line);
+            names.push('\n');
         }
         self.keep(name, window.area()?)
     }
