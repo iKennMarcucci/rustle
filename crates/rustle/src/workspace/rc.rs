@@ -40,7 +40,7 @@ pub(super) struct RcDialog {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct RcPanel {
     entries: Vec<RcEntry>,
-    policies: Vec<(RcShell, ScriptPolicy)>,
+    policies: Option<Vec<(RcShell, ScriptPolicy)>>,
     dialog: Option<RcDialog>,
 }
 
@@ -71,6 +71,7 @@ impl RcPanel {
     fn blocked(&self, shell: RcShell) -> Option<ScriptPolicy> {
         self.policies
             .iter()
+            .flatten()
             .find(|(asked, policy)| *asked == shell && *policy != ScriptPolicy::Allowed)
             .map(|(_, policy)| *policy)
     }
@@ -404,7 +405,7 @@ impl Workspace {
     /// # Arguments
     /// * `cx` - The view's context.
     pub(super) fn refresh_rc(&mut self, cx: &mut Context<Self>) {
-        if self.aliases.rc().policies.is_empty() {
+        if self.aliases.rc().policies.is_none() {
             self.refresh_policies(cx);
         }
         cx.spawn(async move |this, cx| {
@@ -435,7 +436,7 @@ impl Workspace {
                 .await;
             this.update(cx, |this, cx| {
                 let rc = this.aliases.rc_mut();
-                rc.policies = policies;
+                rc.policies = Some(policies);
                 rc.respect_policies();
                 cx.notify();
             })
@@ -959,10 +960,10 @@ mod tests {
                 entry(WindowsPowerShell, "/d/b.ps1", Some(RcState::Installed)),
                 entry(GitBash, "/h/.bashrc", Some(RcState::Refused(Refusal::Link))),
             ],
-            policies: vec![
+            policies: Some(vec![
                 (PowerShell, ScriptPolicy::Blocked),
                 (WindowsPowerShell, ScriptPolicy::BlockedByOrganization),
-            ],
+            ]),
             dialog: None,
         };
         let switchable = |panel: &RcPanel| -> Vec<bool> {
@@ -986,7 +987,7 @@ mod tests {
         let kept = panel.dialog.as_ref().unwrap().choices.clone();
         assert_eq!(kept, [false, true, false]);
         assert!(rc_changes(&panel.entries, &kept).is_empty());
-        panel.policies = vec![(PowerShell, ScriptPolicy::Allowed)];
+        panel.policies = Some(vec![(PowerShell, ScriptPolicy::Allowed)]);
         assert_eq!(switchable(&panel), [true, true, false]);
         panel.entries.drain(..2);
         assert!(!panel.can_change());

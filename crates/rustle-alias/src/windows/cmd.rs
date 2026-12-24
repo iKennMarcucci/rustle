@@ -2,18 +2,22 @@ use crate::model::Alias;
 use crate::shells::{AliasShell, aliases_of};
 
 const WORD_ENDS: &str = " \t&|<>()/,;=\"^";
+const ARGUMENTS: &str = " $*";
 
-/// Lists the aliases of Command Prompt, which has no way of its own to keep them.
+/// Lists the aliases of Command Prompt as doskey writes its macros.
 ///
 /// # Arguments
 /// * `aliases` - The managed aliases.
 ///
 /// # Returns
-/// Name and command pairs.
+/// Names and bodies, each with `$*` where the arguments go and `$$` for a dollar.
 pub fn cmd_aliases(aliases: &[Alias]) -> Vec<(String, String)> {
     aliases_of(aliases, Some(AliasShell::CommandPrompt))
         .into_iter()
-        .map(|alias| (alias.name, alias.value))
+        .map(|alias| {
+            let body = format!("{}{ARGUMENTS}", alias.value.replace('$', "$$"));
+            (alias.name, body)
+        })
         .collect()
 }
 
@@ -21,7 +25,7 @@ pub fn cmd_aliases(aliases: &[Alias]) -> Vec<(String, String)> {
 ///
 /// # Arguments
 /// * `line` - What was typed for Command Prompt.
-/// * `aliases` - Name and command pairs.
+/// * `aliases` - What `cmd_aliases` lists.
 ///
 /// # Returns
 /// The line to run, or `None` when its first word is not an alias; the new first word is not looked up again.
@@ -35,7 +39,10 @@ pub fn expand_first_word(line: &str, aliases: &[(String, String)]) -> Option<Str
     aliases
         .iter()
         .find(|(name, _)| AliasShell::CommandPrompt.same_name(name, word))
-        .map(|(_, command)| format!("{before}{command}{rest}"))
+        .map(|(_, body)| {
+            let command = body.strip_suffix(ARGUMENTS).unwrap_or(body);
+            format!("{before}{}{rest}", command.replace("$$", "$"))
+        })
 }
 
 #[cfg(test)]
@@ -48,6 +55,7 @@ mod tests {
             ("cd", "cd /d"),
             ("ls", "dir /b"),
             ("dir", "dir /b"),
+            ("cost", "set COST=$5"),
         ]
         .map(|(name, value)| Alias::new(name, value, None).in_shells(&AliasShell::ALL));
         expand_first_word(line, &cmd_aliases(&list))
@@ -65,6 +73,7 @@ mod tests {
             ("cd \"C:\\a b\"", "cd /d \"C:\\a b\""),
             ("dir/w", "dir /b/w"),
             ("dir dir", "dir /b dir"),
+            ("cost", "set COST=$5"),
         ] {
             assert_eq!(expanded(line).as_deref(), Some(wanted), "{line}");
         }
@@ -79,11 +88,12 @@ mod tests {
 
     #[test]
     fn only_aliases_for_command_prompt_are_listed() {
+        let pair = |name: &str, body: &str| (name.to_string(), body.to_string());
         let list = [
             Alias::new("a", "x", None).in_shells(&[AliasShell::PowerShell]),
             Alias::new("if", "x", None).in_shells(&AliasShell::ALL),
-            Alias::new("b", "y", None).in_shells(&AliasShell::ALL),
+            Alias::new("b", "y $5", None).in_shells(&AliasShell::ALL),
         ];
-        assert_eq!(cmd_aliases(&list), [("b".to_string(), "y".to_string())]);
+        assert_eq!(cmd_aliases(&list), [pair("b", "y $$5 $*")]);
     }
 }
