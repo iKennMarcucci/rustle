@@ -455,12 +455,12 @@ impl Pane {
         self.apply_size();
     }
 
-    /// Tells whether a size was asked for and still waits.
+    /// Tells whether a size still waits or the shell is still taking the last one.
     ///
     /// # Returns
-    /// True until the shell gets it.
+    /// True until input goes to the shell at once again.
     pub fn resizing(&self) -> bool {
-        self.later.is_some()
+        self.later.is_some() || self.settling.is_some()
     }
 
     /// Tells whether a new size must wait, because an MSYS2 program may throw away what it has not read when one comes.

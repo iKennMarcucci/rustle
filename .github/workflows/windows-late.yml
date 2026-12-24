@@ -57,13 +57,22 @@ jobs:
         include:
           - name: a stand-in for runtime 3.6.10
             shape: --layer blocks --near -30..30 --steps 1 --after prompt --patience 2 --path HERE\check\rustle-check.exe
-            seconds: 240, 240, 400
+            seconds: 150, 150, 960
           - name: blocks, line and size within 3 ms
             shape: --layer blocks --near -30..30 --steps 1 --after prompt
-            seconds: 200, 200, 960
+            seconds: 120, 120, 1080
           - name: plain, line and size within 3 ms
             shape: --layer plain --near 1..30 --steps 1 --after prompt
-            seconds: 200, 200, 960
+            seconds: 120, 120, 1320
+          - name: blocks, line first, any shape
+            shape: --layer blocks --late
+            seconds: 200, 200, 1500
+          - name: a program that uses select, keys and size within 3 ms
+            shape: --layer selects --near 1..30 --steps 1 --after prompt
+            seconds: 120, 240, 240
+          - name: a program that only reads, keys and size within 3 ms
+            shape: --layer reads --near 1..30 --steps 1 --after prompt
+            seconds: 120, 240, 240
     name: ${{ matrix.name }}
     defaults:
       run:

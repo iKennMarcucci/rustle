@@ -36,12 +36,13 @@ const RECORD_WAIT: Duration = Duration::from_millis(100);
 const BUSY_RECORD_WAIT: Duration = Duration::from_secs(1);
 const MOST_RECORDS: u16 = 600;
 const PRINTED_LINES: u64 = 40;
+const REST: Duration = Duration::from_millis(5);
 const TENTH: Duration = Duration::from_micros(100);
 const CLOCK_TICK: usize = 160;
 const NEAR_GROUP: i64 = 5;
 const DEBUGGER: &str = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe";
 const ANOTHER_ORDER: &str = "every key came, in another order";
-const WRONG_BLOCKS: &str = "the blocks are";
+const WRONG_BLOCKS: &str = "the shell went on, but the blocks are wrong";
 const BASH_PROMPT: &str = "~$ ";
 const BASH_ERROR: &str = "bash: ";
 const REDRAWN: &str = "$ ";
@@ -309,8 +310,8 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
         let Some(problem) = problem else {
             times.push(begun.elapsed());
             starts.extend(pane.started_after());
-            while pane.resizing() {
-                pane.idle(RECORD_WAIT);
+            while options.near.is_some() && pane.resizing() {
+                pane.idle(REST);
             }
             held.append(&mut pane.held);
             continue;
@@ -324,14 +325,13 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
                 report.note("  ", &line);
             }
         }
-        let cause = if problem.starts_with(WRONG_BLOCKS) {
-            "the shell went on, but the blocks are wrong".to_string()
-        } else if failures > options.looks {
-            "nothing came, not looked at".to_string()
+        let what = problem.split_once(':').map_or(&*problem, |(what, _)| what);
+        let look = if problem.starts_with(WRONG_BLOCKS) || failures > options.looks {
+            "not looked at".to_string()
         } else {
             bench.examine(&mut pane, &round, failures)
         };
-        *kinds.entry(cause).or_default() += 1;
+        *kinds.entry(format!("{what}, {look}")).or_default() += 1;
         drop(pane);
         pane = bench.open()?;
     }
@@ -544,7 +544,10 @@ impl<'a> Bench<'a> {
             if shell == Family::Bash && swapped(&printed, keys.trim_end()) {
                 format!("{ANOTHER_ORDER}: {printed:?}")
             } else {
-                format!("{wanted:?} never came, it printed {printed:?}")
+                format!(
+                    "{}: wanted {wanted:?}, got {printed:?}",
+                    lost(&keys, &printed)
+                )
             },
         )
     }
@@ -572,7 +575,7 @@ impl<'a> Bench<'a> {
             Ok(blocks) => {
                 let right = matches!(blocks.as_slice(), [block]
                     if block.command.as_ref() == Some(&text) && block.lines == [format!("r{number}")]);
-                (!right).then(|| format!("{WRONG_BLOCKS} {blocks:?}"))
+                (!right).then(|| format!("{WRONG_BLOCKS}: {blocks:?}"))
             }
         }
     }
@@ -839,6 +842,29 @@ fn change_sizes(pane: &mut Pane, round: &Round) {
             pane.idle(Duration::from_millis(round.step_pause));
         }
         pane.resize(*size);
+    }
+}
+
+/// Tells which part of the typed text is gone.
+///
+/// # Arguments
+/// * `keys` - What was typed.
+/// * `printed` - What came back.
+///
+/// # Returns
+/// The part.
+fn lost(keys: &str, printed: &str) -> &'static str {
+    let (keys, printed) = (keys.trim_end(), printed.trim());
+    if printed.is_empty() {
+        "nothing arrived"
+    } else if printed.contains(keys) {
+        "every key but Enter arrived"
+    } else if keys.starts_with(printed) {
+        "the last keys are gone"
+    } else if keys.ends_with(printed) || keys.get(1..).is_some_and(|keys| printed.contains(keys)) {
+        "the first keys are gone"
+    } else {
+        "some keys are gone"
     }
 }
 
@@ -1131,6 +1157,17 @@ mod tests {
         assert!(swapped(late, "echo r1_"));
         let lost = "me ~$ cho r1_bash: cho: command not foundme ~$ ";
         assert!(!swapped(lost, "echo r1_"));
+    }
+
+    #[test]
+    fn the_part_that_is_gone_is_named() {
+        assert_eq!(lost("k1, all.", ""), "nothing arrived");
+        assert_eq!(lost("k1, all.", "k1, al"), "the last keys are gone");
+        assert_eq!(lost("k1, all.", "1, all."), "the first keys are gone");
+        assert_eq!(lost("k1, all.", "k1 all."), "some keys are gone");
+        let without_e = "cho r1 bash: cho: command not found me ~$ ";
+        assert_eq!(lost("echo r1\r", without_e), "the first keys are gone");
+        assert_eq!(lost("echo r1\r", "echo r1"), "every key but Enter arrived");
     }
 
     #[test]
