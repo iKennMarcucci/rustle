@@ -279,14 +279,16 @@ impl Tour<'_> {
                     .filter(|stop| before.as_ref() != Some(stop))
             })?;
             if stops.first() == Some(&stop) {
-                let idle = NOT_TAB_STOPS.map(|name| text(Platform::Windows, self.language, name));
+                let idle = Language::ALL.map(|language| {
+                    NOT_TAB_STOPS.map(|name| text(Platform::Windows, language, name))
+                });
                 let missed = self
                     .desktop
                     .controls(window)?
                     .into_iter()
                     .filter(|control| control.kind != UIA_MenuItemControlTypeId)
                     .filter(|control| NAMED.contains(&control.kind))
-                    .filter(|control| !idle.contains(&control.name.as_str()))
+                    .filter(|control| !idle.as_flattened().contains(&control.name.as_str()))
                     .filter(|control| !stops.iter().any(|stop| stop.name == control.name))
                     .map(|control| control.name);
                 self.unreached.borrow_mut().extend(missed);
