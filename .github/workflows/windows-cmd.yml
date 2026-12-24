@@ -1,0 +1,33 @@
+name: Windows cmd
+
+on:
+  push:
+    branches: [feature/windows-cmd]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cmd-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  live:
+    name: The real cmd
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - run: cargo test --locked -p rustle-pty --test probe_cmd -- --nocapture
