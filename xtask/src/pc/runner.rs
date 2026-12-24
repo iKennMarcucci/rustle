@@ -18,7 +18,6 @@ use crate::util::{XResult, io_context, run};
 const RUNNER_VARIABLE: &str = "GITHUB_ACTIONS";
 const GIT_BASH: &str = "git-bash";
 const GIT_BASH_NAME: &str = "Git Bash";
-const GIT_BASH_TITLE: &str = "64:/";
 const LIMIT: Duration = Duration::from_secs(45);
 const ANSWER: Duration = Duration::from_secs(3);
 const SEARCH: Duration = Duration::from_secs(150);
@@ -114,8 +113,7 @@ fn without_git_bash(program: &Path, desktop: &Desktop, folder: &Path) -> XResult
     session.pin()?;
     let _away = Away::hide(bash.program.clone())?;
     session.restart(program)?;
-    let stored = session.matching("the Git Bash session", |name| name.contains(GIT_BASH_TITLE))?;
-    session.press(&stored[0].name)?;
+    session.press(GIT_BASH_NAME)?;
     session.named(&format::shell_replaced(Language::En, &stand_in.name))?;
     session.picture("shell-replaced")?;
     let proof = session.app.root().join("after.txt");

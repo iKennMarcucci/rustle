@@ -250,6 +250,7 @@ pub(super) fn places(program: &Path, desktop: &Desktop, folder: &Path) -> XResul
     let mut session = Session::open(program, GIT_BASH, desktop, folder)?;
     let place = session.app.root().join(FOLDER);
     fs::create_dir_all(&place).map_err(io_context("create a folder"))?;
+    let real = |path: &Path| fs::canonicalize(path).map_err(io_context("look at a folder"));
     prompt_after(&session, 0, "the first prompt")?;
     session.enter(&format!("cd '{}'", place.display()))?;
     prompt_after(&session, 1, "changing the folder")?;
@@ -259,7 +260,7 @@ pub(super) fn places(program: &Path, desktop: &Desktop, folder: &Path) -> XResul
         let said = session.prove(&line, &proof, LIMIT)?;
         println!("blocks: {step}: {said}");
         session.picture(&format!("17-{step}"))?;
-        if said == place.to_string_lossy().replace('\\', "/") {
+        if real(Path::new(&said))? == real(&place)? {
             Ok(())
         } else {
             Err(format!("the {step} session is not in {}", place.display()))
