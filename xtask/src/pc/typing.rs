@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use rustle_core::i18n::Language;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_LCONTROL, VK_LEFT, VK_MENU, VK_OEM_3,
-    VK_OEM_4, VK_OEM_7, VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE,
+    VIRTUAL_KEY, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_LCONTROL, VK_LEFT, VK_MENU, VK_OEM_1,
+    VK_OEM_3, VK_OEM_7, VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE,
 };
 
 use super::desktop::{Desktop, Shown, click, point_at, wait_for};
@@ -64,7 +64,7 @@ const LAYOUTS: [Layouts; 3] = [
         id: "0000080a",
         printed: "@#[]{}\\|~ñ¿",
         pressed: &[],
-        composed: &[(&[VK_OEM_4], KEY_A, 'á')],
+        composed: &[(&[VK_OEM_1], KEY_A, 'á')],
     },
 ];
 
