@@ -294,6 +294,24 @@ fn a_file_held_while_the_old_ones_come_back_is_put_back_once_it_is_free() {
 }
 
 #[test]
+fn a_file_nobody_else_may_open_is_told_once_too() {
+    let copy = Copy::new("closed");
+    let before = copy.listing();
+    let held = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(copy.installed.join(HELPER))
+        .unwrap();
+    assert_eq!(copy.swap(FROM), Err(Problem::FilesInUse));
+    assert!(copy.staging.join(JOURNAL).exists());
+    assert_eq!(copy.settle(FROM), Some(Problem::FilesInUse));
+    drop(held);
+    assert_eq!(copy.settle(FROM), None);
+    assert_eq!(copy.listing(), before);
+    assert_eq!(copy.waiting(), Some(version(TO)));
+}
+
+#[test]
 fn a_new_swap_waits_for_the_old_files_of_an_unfinished_one() {
     let copy = Copy::new("unfinished");
     let before = copy.listing();

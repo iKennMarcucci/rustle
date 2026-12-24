@@ -220,6 +220,21 @@ impl Place<'_> {
         self.close()
     }
 
+    /// Reads why the last swap was called off and forgets it.
+    ///
+    /// # Returns
+    /// The reason, or `None` when none was since the last time.
+    fn called_off(&self) -> Option<Problem> {
+        let note = self.staging.join(CALLED_OFF);
+        let told = fs::read_to_string(&note).ok()?;
+        let _ = patiently(|| fs::remove_file(&note));
+        Some(if told == HELD {
+            Problem::FilesInUse
+        } else {
+            Problem::InstallFailed
+        })
+    }
+
     /// Closes the journal: the folder is whole again.
     ///
     /// # Errors
@@ -398,6 +413,7 @@ impl Installer for Install {
 
     fn settle(&self, staging: &Path, installed: &Path) -> Option<Problem> {
         let place = Place { staging, installed };
+        let called_off = place.called_off();
         if let Err(error) = place.repair(&self.running) {
             return Some(problem_of(&error));
         }
@@ -406,14 +422,7 @@ impl Installer for Install {
             place.sweep_consoles(wanted);
         }
         let _ = patiently(|| clear_all(&staging.join(OLD)));
-        let called_off = staging.join(CALLED_OFF);
-        let told = fs::read_to_string(&called_off).ok()?;
-        let _ = patiently(|| fs::remove_file(&called_off));
-        Some(if told == HELD {
-            Problem::FilesInUse
-        } else {
-            Problem::InstallFailed
-        })
+        called_off
     }
 
     fn discard(&self, path: &Path) {
