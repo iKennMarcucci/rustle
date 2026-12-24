@@ -56,6 +56,7 @@ const PROGRAM_FILES: [&str; 11] = [
     "unins000.dat",
     "unins000.exe",
 ];
+const SIGNED_UNINSTALLER_TEXTS: &str = "unins000.msg";
 const STANDARD_PARENTS: [&str; 2] = [
     r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\",
     r"folder ~\.config",
@@ -491,9 +492,11 @@ fn check_files(product: &Product) -> XResult<()> {
         .iter()
         .find_map(|file| file.strip_prefix(r"conpty\")?.strip_suffix(r"\conpty.dll"))
         .unwrap_or_default();
+    let texts = SIGNED_UNINSTALLER_TEXTS.to_string();
     let expected: BTreeSet<String> = PROGRAM_FILES
         .iter()
         .map(|file| file.replace('*', host))
+        .chain(found.contains(&texts).then_some(texts))
         .collect();
     if found.iter().cloned().collect::<BTreeSet<_>>() == expected {
         Ok(())
