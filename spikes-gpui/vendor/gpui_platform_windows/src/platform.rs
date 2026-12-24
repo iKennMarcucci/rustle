@@ -479,11 +479,12 @@ impl WindowsPlatform {
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
                 let mut idle_vsyncs = IDLE_VSYNCS;
+                let mut idle_check = IDLE_CHECK_INTERVAL;
                 loop {
                     let signal_source = if idle_vsyncs < IDLE_VSYNCS {
                         vsync_provider.wait_for_vsync()
                     } else {
-                        frame_waker.wait();
+                        frame_waker.wait(idle_check);
                         FrameRequestSource::LocalSchedule
                     };
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
@@ -497,11 +498,14 @@ impl WindowsPlatform {
                         break;
                     };
                     idle_vsyncs = (idle_vsyncs + 1).min(IDLE_VSYNCS);
+                    idle_check = IDLE_CHECK_INTERVAL;
                     for hwnd in all_windows.read().iter() {
                         let presentable = is_window_presentable(hwnd.as_raw());
                         let requested = hwnd.frame_requested.load(Ordering::Acquire);
-                        if requested && is_window_shown(hwnd.as_raw()) {
+                        if requested && presentable {
                             idle_vsyncs = 0;
+                        } else if requested && is_window_shown(hwnd.as_raw()) {
+                            idle_check = CLOAKED_CHECK_INTERVAL;
                         }
                         let was_presentable = hwnd.presentable.swap(presentable, Ordering::Relaxed);
                         if was_presentable != presentable {

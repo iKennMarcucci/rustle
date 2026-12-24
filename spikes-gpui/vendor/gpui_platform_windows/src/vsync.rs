@@ -24,7 +24,8 @@ static QPC_TICKS_PER_SECOND: LazyLock<u64> = LazyLock::new(|| {
 const VSYNC_INTERVAL_THRESHOLD: Duration = Duration::from_millis(1);
 const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
 
-const IDLE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
+pub(crate) const IDLE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
+pub(crate) const CLOAKED_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const IDLE_VSYNCS: u32 = 3;
 
 #[derive(Default)]
@@ -40,11 +41,11 @@ impl FrameWaker {
         self.changed.notify_all();
     }
 
-    /// Sleeps until the next wake, or until the next idle check.
-    pub(crate) fn wait(&self) {
+    /// Sleeps until the next wake, or for at most `limit`.
+    pub(crate) fn wait(&self, limit: Duration) {
         let mut woken = self.woken.lock();
         if !*woken {
-            self.changed.wait_for(&mut woken, IDLE_CHECK_INTERVAL);
+            self.changed.wait_for(&mut woken, limit);
         }
         *woken = false;
     }
@@ -120,9 +121,9 @@ mod tests {
         let waker = FrameWaker::default();
         waker.wake();
         let start = Instant::now();
-        waker.wait();
+        waker.wait(IDLE_CHECK_INTERVAL);
         assert!(start.elapsed() < IDLE_CHECK_INTERVAL / 2);
-        waker.wait();
+        waker.wait(IDLE_CHECK_INTERVAL);
         assert!(start.elapsed() > IDLE_CHECK_INTERVAL / 2);
     }
 
