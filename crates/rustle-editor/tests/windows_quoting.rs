@@ -178,11 +178,17 @@ fn index(names: &[&str], item: &Item) -> usize {
 }
 
 fn check_cmdlets(program: &str) {
-    let folder = folder(&format!("cmdlets-{program}"));
     let names: Vec<&str> = NAMES.into_iter().chain(LIKE_OPTIONS).collect();
-    fill(&folder, &names);
+    for (part, names) in names.chunks(names.len().div_ceil(2)).enumerate() {
+        check_cmdlets_with(program, part, names);
+    }
+}
+
+fn check_cmdlets_with(program: &str, part: usize, names: &[&str]) {
+    let folder = folder(&format!("cmdlets-{program}-{part}"));
+    fill(&folder, names);
     let offered = |text: &str| offered(ShellKind::PowerShell, &folder, text);
-    let index = |item: &Item| index(&names, item);
+    let index = |item: &Item| index(names, item);
     let mut script = String::new();
     let mut expected = Vec::new();
     for quote in ["", "'", "\""] {
@@ -205,11 +211,10 @@ fn check_cmdlets(program: &str) {
             expected.push(format!("inside {}", index(&item)));
         }
     }
-    let bracketed = names.iter().position(|name| *name == "[1].txt").unwrap();
     for (line, item) in offered("Get-Content -LiteralPath [1") {
         if item.kind == Kind::File {
             script.push_str(&format!("{line}\n"));
-            expected.push(format!("file {bracketed}"));
+            expected.push(format!("file {}", index(&item)));
         }
     }
     for (line, item) in offered("Write-Output written > [1") {
