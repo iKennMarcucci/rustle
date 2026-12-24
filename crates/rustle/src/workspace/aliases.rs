@@ -3,7 +3,7 @@ use std::path::Path;
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
     Focusable, FontWeight, IntoElement, KeyBinding, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, Point, Styled, Subscription, Window, actions, div, prelude::*, px,
+    Pixels, Point, Role, Styled, Subscription, Window, actions, div, prelude::*, px,
 };
 use rustle_alias::{
     Alias, AliasShell, Managed, Problem, SaveError, aliases_of, delete, description_problem,
@@ -1285,6 +1285,9 @@ impl Workspace {
         };
         let theme = cx.theme().clone();
         let banner = div()
+            .id("alias-banner")
+            .role(Role::Alert)
+            .aria_label(cx.tr(title))
             .mx(px(spacing::S12))
             .mb(px(spacing::S8))
             .p(px(spacing::S8))
