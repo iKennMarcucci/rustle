@@ -1,3 +1,5 @@
+use rustle_core::opening::Opening;
+
 use super::*;
 use crate::platform::sole_instance;
 
@@ -7,7 +9,7 @@ fn a_purge_from_the_command_line_refuses_while_rustle_is_open() {
     let state = home.join("state");
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(state.join("index.sqlite"), "sessions").unwrap();
-    let open = sole_instance(&state, || {}).unwrap();
+    let open = sole_instance(&state, &Opening::Nothing, |_, _| {}).unwrap();
     for (language, start) in [
         (Language::En, "Rustle is open"),
         (Language::Es, "Rustle está"),

@@ -16,8 +16,10 @@ mod system {
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::Arc;
+    use std::sync::mpsc::Sender;
 
     use rustle_core::dirs::AppDirs;
+    use rustle_core::opening::Opening;
     use rustle_core::platform::Platform;
     use rustle_jobs::BaseEnvironment;
     use rustle_pty::PtyHandle;
@@ -52,11 +54,16 @@ mod system {
     ///
     /// # Arguments
     /// * `_state` - The state folder.
-    /// * `_show` - Never called.
+    /// * `_opening` - What this copy opens itself.
+    /// * `_later` - Never called.
     ///
     /// # Returns
     /// A place nobody disputes.
-    pub fn sole_instance(_state: &Path, _show: impl Fn() + Send + 'static) -> Option<Instance> {
+    pub fn sole_instance(
+        _state: &Path,
+        _opening: &Opening,
+        _later: impl Fn(Opening, Sender<()>) + Send + 'static,
+    ) -> Option<Instance> {
         Some(Instance)
     }
 
@@ -270,9 +277,11 @@ mod system {
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::Arc;
+    use std::sync::mpsc::Sender;
 
     use rustle_core::format;
     use rustle_core::i18n::{LanguagePreference, Text, text};
+    use rustle_core::opening::Opening;
     use rustle_core::platform::Platform;
     use rustle_core::ports::SystemPreferences;
     use rustle_jobs::{BaseEnvironment, StepShell};
@@ -371,13 +380,18 @@ mod system {
     ///
     /// # Arguments
     /// * `state` - The state folder.
-    /// * `show` - Called on a thread of its own each time a later copy starts.
+    /// * `opening` - What this copy was started to open.
+    /// * `later` - Called on a thread of its own with what each later copy should open; it answers once that is done.
     ///
     /// # Returns
-    /// What to keep while the app runs, or `None` when this copy must end: another one came forward or the user was told why.
-    pub fn sole_instance(state: &Path, show: impl Fn() + Send + 'static) -> Option<Instance> {
+    /// What to keep while the app runs, or `None` when this copy must end: another one did what it asked or the user was told why.
+    pub fn sole_instance(
+        state: &Path,
+        opening: &Opening,
+        later: impl Fn(Opening, Sender<()>) + Send + 'static,
+    ) -> Option<Instance> {
         let language = LanguagePreference::System.resolve(&Preferences.preferred_languages());
-        match rustle_windows::claim(state, show) {
+        match rustle_windows::claim(state, opening, later) {
             Ok(Launch::First(instance)) => return Some(instance),
             Ok(Launch::Activated) => {}
             Ok(Launch::Unreachable) => alert(text(PLATFORM, language, Text::OtherCopyUnreachable)),
