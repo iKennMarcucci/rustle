@@ -162,7 +162,9 @@ pub(super) fn job_summary(language: Language, job: &Job) -> String {
         Mode::Visible => Text::SummaryVisible,
         Mode::Background => Text::SummaryBackground,
     };
-    let shell = job.shell.map(|shell| format!("{} · ", shell.name()));
+    let shell = job
+        .shell
+        .map(|shell| format!("{} · ", shell.name(language)));
     format!(
         "{}{} · {} · {}",
         shell.unwrap_or_default(),

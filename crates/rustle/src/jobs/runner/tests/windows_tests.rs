@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustle_core::i18n::Language;
 use rustle_core::platform::Platform;
 use rustle_jobs::{
     Binding, EnvVar, Job, JobUid, Mode, Outcome, Policy, ResolvedStep, Schedule, State, Step,
@@ -111,7 +112,7 @@ fn program(shell: StepShell) -> PathBuf {
     rustle_windows::shells()
         .into_iter()
         .find(|found| found.id == shell.id())
-        .unwrap_or_else(|| panic!("{} is not installed", shell.name()))
+        .unwrap_or_else(|| panic!("{} is not installed", shell.name(Language::En)))
         .program
 }
 

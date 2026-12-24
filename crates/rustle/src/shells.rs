@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use gpui::{App, Global, Task};
 use rustle_core::format;
+use rustle_core::i18n::Text;
 use rustle_shell::{ShellCatalog, ShellProfile};
 use rustle_ui::icon::Icon;
 use rustle_ui::overlay::{MenuAction, MenuEntry};
@@ -12,6 +13,7 @@ use crate::platform::{missing_shell, shells};
 use crate::settings::SettingsCenter;
 
 const PATIENCE: Duration = Duration::from_millis(50);
+const COMMAND_PROMPT: &str = "cmd";
 
 pub struct Shells {
     found: Option<Vec<ShellProfile>>,
@@ -109,11 +111,14 @@ impl Shells {
 /// * `cx` - Application context.
 ///
 /// # Returns
-/// The shells the last search found, none before the first one ended.
+/// The shells the last search found, named in the display language; none before the first one ended.
 pub fn shell_catalog(cx: &App) -> ShellCatalog {
     let preferred = &SettingsCenter::get(cx).shell.default;
-    let found = cx.global::<Shells>().found.clone();
-    ShellCatalog::new(found.unwrap_or_default(), preferred)
+    let mut found = cx.global::<Shells>().found.clone().unwrap_or_default();
+    for shell in found.iter_mut().filter(|shell| shell.id == COMMAND_PROMPT) {
+        shell.name = cx.tr(Text::CommandPrompt).to_string();
+    }
+    ShellCatalog::new(found, preferred)
 }
 
 /// Lists a shell the user could install, greyed out, and where to get it.

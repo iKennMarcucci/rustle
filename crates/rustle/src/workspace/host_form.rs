@@ -562,7 +562,6 @@ impl Workspace {
             cx,
         );
         let (user, on_user) = host_input(local_user.into(), &base.user, Source::User, cx);
-        user.update(cx, |user, cx| user.set_name(cx.tr(Text::HostUser), cx));
         let (port, on_port) = host_input("22".into(), &port, Source::Port, cx);
         let (identity, on_identity) = host_input(
             cx.tr(Text::IdentityPlaceholder).into(),

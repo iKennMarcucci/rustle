@@ -1391,7 +1391,7 @@ impl Workspace {
                 .filter_map(|shell| StepShell::from_id(&shell.id))
                 .map(|shell| {
                     let view = cx.entity().downgrade();
-                    let action = MenuAction::new(shell.name(), move |_, cx| {
+                    let action = MenuAction::new(shell.name(cx.language()), move |_, cx| {
                         view.update(cx, |this, cx| this.set_job_shell(shell, cx))
                             .ok();
                     });
@@ -1404,10 +1404,11 @@ impl Workspace {
                 view.update(cx, |this, cx| this.show_shell_menu(false, cx))
                     .ok();
             })
+            .label(cx.tr(Text::JobShell))
         });
         let picker = div()
             .child(
-                Picker::new("job-shell", chosen.name())
+                Picker::new("job-shell", chosen.name(cx.language()))
                     .named(cx.tr(Text::JobShell))
                     .invalid(!installed)
                     .on_click(cx.listener(move |this, _, _, cx| this.show_shell_menu(!open, cx))),
