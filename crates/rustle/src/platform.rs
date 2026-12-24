@@ -20,6 +20,7 @@ mod system {
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
 
+    use super::MissingShell;
     use super::login_env::{EnvSource, PRINT_ENV_FLAG, print_env};
 
     pub use rustle_macos::{
@@ -68,6 +69,25 @@ mod system {
     /// The user's login shell.
     pub fn shells() -> Vec<ShellProfile> {
         vec![ShellProfile::login(rustle_pty::user_shell())]
+    }
+
+    /// Tells what the user could install to have one more shell.
+    ///
+    /// # Arguments
+    /// * `_found` - The shells found.
+    ///
+    /// # Returns
+    /// Nothing: macOS offers the login shell alone.
+    pub fn missing_shell(_found: &[ShellProfile]) -> Option<MissingShell> {
+        None
+    }
+
+    /// Returns the variables a new session starts from.
+    ///
+    /// # Returns
+    /// `None`: sessions inherit Rustle's own, and the login shell adds the rest.
+    pub fn session_environment() -> Option<Vec<(String, String)>> {
+        None
     }
 
     /// Returns where jobs and connections take their environment from.
@@ -127,9 +147,13 @@ mod system {
     use rustle_core::i18n::{LanguagePreference, Text, text};
     use rustle_core::platform::Platform;
     use rustle_core::ports::SystemPreferences;
+    use rustle_jobs::BaseEnvironment;
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
+    use rustle_shell::ShellProfile;
     use rustle_windows::{Instance, Launch};
+
+    use super::MissingShell;
 
     pub use rustle_windows::{
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
@@ -140,6 +164,30 @@ mod system {
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
+    const GIT_BASH: MissingShell = MissingShell {
+        id: "git-bash",
+        name: "Git Bash",
+        url: "https://git-scm.com/downloads/win",
+    };
+
+    /// Tells what the user could install to have one more shell.
+    ///
+    /// # Arguments
+    /// * `found` - The shells found.
+    ///
+    /// # Returns
+    /// Git Bash when it is not there.
+    pub fn missing_shell(found: &[ShellProfile]) -> Option<MissingShell> {
+        (!found.iter().any(|shell| shell.id == GIT_BASH.id)).then_some(GIT_BASH)
+    }
+
+    /// Returns the variables a new session starts from.
+    ///
+    /// # Returns
+    /// The user's variables as they are now, or `None` to inherit Rustle's own when Windows does not give them.
+    pub fn session_environment() -> Option<Vec<(String, String)>> {
+        base_environment().read()
+    }
 
     /// Makes this process the only Rustle using a state folder.
     ///
@@ -195,6 +243,13 @@ mod system {
     pub fn runs_when_opened(path: &Path) -> bool {
         command_name(path).is_some()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingShell {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub url: &'static str,
 }
 
 /// Returns where Rustle keeps its files, all under `RUSTLE_DATA_ROOT` when an isolated run sets it.

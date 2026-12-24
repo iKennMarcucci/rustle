@@ -12,7 +12,7 @@ use std::path::Path;
 
 use rustle_core::shell::NONCE_VARIABLE;
 
-pub use catalog::ShellProfile;
+pub use catalog::{ShellCatalog, ShellProfile};
 pub use commands::{CommandIndex, PathScanner};
 pub use history::parse_history;
 pub use metadata::ShellMetadata;

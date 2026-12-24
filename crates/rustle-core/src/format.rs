@@ -884,6 +884,40 @@ pub fn start_failed(language: Language, reason: &str, folder: &Path) -> String {
     }
 }
 
+/// Names the entry that leads to a program's download page.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The program.
+///
+/// # Returns
+/// Text such as `Install Git Bash…`.
+pub fn install(language: Language, name: &str) -> String {
+    match language {
+        Language::En => format!("Install {name}…"),
+        Language::Es => format!("Instalar {name}…"),
+    }
+}
+
+/// Tells that a session reopened with another shell.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `name` - The shell it runs now.
+///
+/// # Returns
+/// The notice.
+pub fn shell_replaced(language: Language, name: &str) -> String {
+    match language {
+        Language::En => {
+            format!("The shell this session used is not installed any more. It opened with {name}.")
+        }
+        Language::Es => {
+            format!("El shell que usaba esta sesión ya no está instalado. Se abrió con {name}.")
+        }
+    }
+}
+
 /// Reports a path the purge removed.
 ///
 /// # Arguments

@@ -33,7 +33,7 @@ use rustle_session::{
     RestoredSession, SessionState, SessionUid, Snapshot, SplitAxis, StoreError, Tracker,
     pane_blocks, without_output,
 };
-use rustle_shell::runs_remote;
+use rustle_shell::{ShellProfile, runs_remote};
 use rustle_term::Block;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, PressKeepsFocus};
 use rustle_ui::icon::Icon;
@@ -57,7 +57,7 @@ use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
 use crate::settings_window;
-use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
+use crate::terminal::{PaneEvent, PaneStatus, TerminalPane, shell_catalog};
 use crate::update::{ToastAction, UpdateCenter};
 
 use aliases::AliasTab;
@@ -169,6 +169,12 @@ struct PaneSlot {
     _subscription: Subscription,
 }
 
+struct PaneStart {
+    shell: ShellProfile,
+    cwd: Option<PathBuf>,
+    record: bool,
+}
+
 struct Session {
     id: SessionId,
     tree: PaneTree,
@@ -218,7 +224,7 @@ impl Session {
                         .cwd()
                         .map(|cwd| cwd.to_string_lossy().into_owned())
                         .unwrap_or_default(),
-                    shell: pane.shell().to_string(),
+                    shell: pane.shell().id.clone(),
                     suggestions: pane.suggestions(),
                 }
             })
@@ -544,18 +550,40 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens a session with a fresh login shell and focuses it.
+    /// Opens a session with the preferred shell and focuses it.
     ///
     /// # Arguments
     /// * `incognito` - True to keep the session out of the store.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     fn new_session(&mut self, incognito: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_session(shell_catalog(cx).preferred(), incognito, window, cx);
+    }
+
+    /// Opens a session with a shell and focuses it.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell.
+    /// * `incognito` - True to keep the session out of the store.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn open_session(
+        &mut self,
+        shell: ShellProfile,
+        incognito: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.ids.next_session();
         let tree = PaneTree::new();
         let key = tree.leaves()[0];
         let uid = if incognito { None } else { recording_uid(cx) };
-        let slot = self.make_pane(id, key, None, uid.is_some(), window, cx);
+        let start = PaneStart {
+            shell,
+            cwd: None,
+            record: uid.is_some(),
+        };
+        let slot = self.make_pane(id, key, start, window, cx);
         self.sessions.push(Session {
             id,
             tree,
@@ -575,7 +603,7 @@ impl Workspace {
         self.activate(id, window, cx);
     }
 
-    /// Opens a stored session again: its layout, its blocks read-only and new shells in each pane's last folder.
+    /// Opens a stored session again: its layout, its blocks read-only and each pane's shell in its last folder.
     ///
     /// # Arguments
     /// * `restored` - The stored session.
@@ -595,6 +623,8 @@ impl Workspace {
             history,
         } = restored;
         let id = self.ids.next_session();
+        let catalog = shell_catalog(cx);
+        let mut stand_in = None;
         let mut slots = Vec::new();
         for (key, blocks) in pane_blocks(&tree, blocks, RESTORED_LINES) {
             let record = panes.iter().find(|pane| pane.key == key);
@@ -602,7 +632,16 @@ impl Workspace {
                 .filter(|pane| !pane.cwd.is_empty())
                 .map(|pane| PathBuf::from(&pane.cwd));
             let suggestions = record.is_none_or(|pane| pane.suggestions);
-            let slot = self.make_pane(id, key, cwd, true, window, cx);
+            let (shell, replaced) = catalog.reopen(record.map_or("", |pane| &pane.shell));
+            if replaced {
+                stand_in = Some(shell.name.clone());
+            }
+            let start = PaneStart {
+                shell,
+                cwd,
+                record: true,
+            };
+            let slot = self.make_pane(id, key, start, window, cx);
             let commands = history.clone();
             slot.view.update(cx, |pane, cx| {
                 pane.restore(blocks, commands);
@@ -613,6 +652,10 @@ impl Workspace {
         let Some(focused) = slots.first().map(|slot| slot.key) else {
             return;
         };
+        if let Some(name) = stand_in {
+            let notice = format::shell_replaced(cx.language(), &name);
+            self.toast(ToastKind::Info, notice, cx);
+        }
         let uid = summary.uid;
         self.sessions.push(Session {
             id,
@@ -759,8 +802,7 @@ impl Workspace {
     /// # Arguments
     /// * `session` - The session that owns the pane.
     /// * `key` - The pane's key in the session tree.
-    /// * `cwd` - The folder its shell starts in.
-    /// * `record` - True when its finished blocks are stored.
+    /// * `start` - Its shell, the folder it starts in and whether it is recorded.
     /// * `window` - The main window.
     /// * `cx` - The view's context.
     ///
@@ -770,8 +812,7 @@ impl Workspace {
         &mut self,
         session: SessionId,
         key: PaneKey,
-        cwd: Option<PathBuf>,
-        record: bool,
+        start: PaneStart,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PaneSlot {
@@ -779,8 +820,8 @@ impl Workspace {
             session,
             key,
             move |window, cx| {
-                let mut pane = TerminalPane::new(cwd, window, cx);
-                pane.set_recording(record);
+                let mut pane = TerminalPane::new(start.shell, start.cwd, window, cx);
+                pane.set_recording(start.record);
                 pane
             },
             window,
@@ -891,7 +932,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Splits the focused pane of the visible session, starting the new shell in the same folder.
+    /// Splits the focused pane of the visible session, starting the same shell in the same folder.
     ///
     /// # Arguments
     /// * `axis` - `Horizontal` puts the new pane on the right, `Vertical` below.
@@ -913,7 +954,11 @@ impl Workspace {
             SplitAxis::Horizontal => f32::from(bounds.size.width) >= MIN_PANE_WIDTH * 2.0,
             SplitAxis::Vertical => f32::from(bounds.size.height) >= MIN_PANE_HEIGHT * 2.0,
         });
-        let cwd = pane.cwd();
+        let start = PaneStart {
+            shell: pane.shell().clone(),
+            cwd: pane.cwd(),
+            record,
+        };
         if !roomy {
             return;
         }
@@ -923,7 +968,7 @@ impl Workspace {
         else {
             return;
         };
-        let slot = self.make_pane(id, key, cwd, record, window, cx);
+        let slot = self.make_pane(id, key, start, window, cx);
         let focus = slot.view.focus_handle(cx);
         if let Some(session) = self.session_mut(id) {
             session.panes.push(slot);

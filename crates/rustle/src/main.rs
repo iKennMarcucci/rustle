@@ -48,11 +48,13 @@ use crate::workspace::Workspace;
 pub const NO_ACTIVATE_VARIABLE: &str = "RUSTLE_NO_ACTIVATE";
 pub const DISPLAY_VARIABLE: &str = "RUSTLE_DISPLAY";
 pub const SSH_CONFIG_VARIABLE: &str = "RUSTLE_SSH_CONFIG";
-pub const HOOK_VARIABLES: [&str; 8] = [
+pub const TEST_SHELL_VARIABLE: &str = "RUSTLE_TEST_SHELL";
+pub const HOOK_VARIABLES: [&str; 9] = [
     NO_ACTIVATE_VARIABLE,
     DISPLAY_VARIABLE,
     KEYCHAIN_VARIABLE,
     SSH_CONFIG_VARIABLE,
+    TEST_SHELL_VARIABLE,
     update::FEED_VARIABLE,
     DATA_ROOT_VARIABLE,
     trace::START_VARIABLE,

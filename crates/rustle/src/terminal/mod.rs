@@ -29,6 +29,7 @@ pub(crate) use blocks::{display_path, format_duration};
 pub(crate) use pane::{LOCALE_VARIABLES, REMOVED_ENV, default_locale, palette};
 pub use pane::{PaneEvent, PaneStatus, TerminalPane};
 pub(crate) use sample::{FontSample, SampleSpan};
+pub use shell::shell_catalog;
 
 const FONT_STEP: f32 = 1.0;
 

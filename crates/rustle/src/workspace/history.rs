@@ -14,6 +14,7 @@ use rustle_core::settings::LimitSettings;
 use rustle_session::{
     DeleteReport, SessionState, SessionSummary, SessionUid, StoreError, Tracker, Usage,
 };
+use rustle_shell::ShellCatalog;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
 use rustle_ui::input::TextInput;
@@ -25,9 +26,11 @@ use super::runs::AfterStop;
 use super::{Session, Workspace, recording_uid};
 use crate::actions::{NewIncognitoSession, NewSession};
 use crate::limits::session_retention;
+use crate::platform::missing_shell;
 use crate::purge;
 use crate::recorder::{Recorder, now_ms};
 use crate::settings::SettingsCenter;
+use crate::terminal::shell_catalog;
 
 const RENAME_CONTEXT: &str = "SessionRename";
 const RELOAD_DELAY: Duration = Duration::from_millis(500);
@@ -63,7 +66,7 @@ pub(super) struct History {
     reload: Option<Task<()>>,
     reload_pending: bool,
     row_menu: Option<(RowRef, Point<Pixels>)>,
-    add_menu: Option<Point<Pixels>>,
+    add_menu: Option<(Point<Pixels>, ShellCatalog)>,
     renaming: Option<Rename>,
     confirm: Option<Confirm>,
     modal_focus: FocusHandle,
@@ -325,7 +328,7 @@ impl Workspace {
     /// * `position` - Where the menu opens, in window coordinates.
     /// * `cx` - The view's context.
     pub(super) fn open_add_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.history.add_menu = Some(position);
+        self.history.add_menu = Some((position, shell_catalog(cx)));
         cx.notify();
     }
 
@@ -775,6 +778,51 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Lists what the add button's menu offers: a session with each shell, and an incognito one.
+    ///
+    /// # Arguments
+    /// * `catalog` - The shells found when the menu opened.
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The entries, with a shell that is not installed and where to get it.
+    fn add_entries(&self, catalog: &ShellCatalog, cx: &mut Context<Self>) -> Vec<MenuEntry> {
+        let mut entries = vec![MenuEntry::Action(
+            MenuAction::new(cx.tr(Text::NewSession), |window, cx| {
+                window.dispatch_action(Box::new(NewSession), cx)
+            })
+            .icon(Icon::Terminal)
+            .shortcut(SettingsCenter::shortcut_label(cx, "session.new")),
+        )];
+        for shell in catalog.others().cloned() {
+            entries.push(MenuEntry::Action(self.menu_action(
+                &shell.name.clone(),
+                Icon::Terminal,
+                cx,
+                move |this, window, cx| this.open_session(shell.clone(), false, window, cx),
+            )));
+        }
+        if let Some(missing) = missing_shell(catalog.shells()) {
+            let install = format::install(cx.language(), missing.name);
+            entries.push(MenuEntry::Action(
+                MenuAction::new(missing.name, |_, _| {})
+                    .icon(Icon::Terminal)
+                    .disabled(true),
+            ));
+            entries.push(MenuEntry::Action(
+                MenuAction::new(install, move |_, cx| cx.open_url(missing.url)).icon(Icon::Jump),
+            ));
+        }
+        entries.push(MenuEntry::Action(
+            MenuAction::new(cx.tr(Text::NewIncognitoSession), |window, cx| {
+                window.dispatch_action(Box::new(NewIncognitoSession), cx)
+            })
+            .icon(Icon::Incognito)
+            .shortcut(SettingsCenter::shortcut_label(cx, "session.new_incognito")),
+        ));
+        entries
+    }
+
     /// Renders the open menus and the confirmation over the window.
     ///
     /// # Arguments
@@ -800,24 +848,9 @@ impl Workspace {
                 .into_any_element(),
             );
         }
-        if let Some(position) = self.history.add_menu {
+        if let Some((position, catalog)) = &self.history.add_menu {
             let entity = cx.entity().downgrade();
-            let entries = vec![
-                MenuEntry::Action(
-                    MenuAction::new(cx.tr(Text::NewSession), |window, cx| {
-                        window.dispatch_action(Box::new(NewSession), cx)
-                    })
-                    .icon(Icon::Terminal)
-                    .shortcut(SettingsCenter::shortcut_label(cx, "session.new")),
-                ),
-                MenuEntry::Action(
-                    MenuAction::new(cx.tr(Text::NewIncognitoSession), |window, cx| {
-                        window.dispatch_action(Box::new(NewIncognitoSession), cx)
-                    })
-                    .icon(Icon::Incognito)
-                    .shortcut(SettingsCenter::shortcut_label(cx, "session.new_incognito")),
-                ),
-            ];
+            let entries = self.add_entries(catalog, cx);
             overlays.push(
                 PopoverMenu::new("session-add-menu", entries, move |_, cx| {
                     entity
@@ -827,7 +860,7 @@ impl Workspace {
                         })
                         .ok();
                 })
-                .at(position)
+                .at(*position)
                 .into_any_element(),
             );
         }
