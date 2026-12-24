@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::mpsc::{self, Sender};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
 use gpui::{App, Window, WindowId};
@@ -12,13 +14,14 @@ use crate::platform::process_started;
 
 pub const START_VARIABLE: &str = "RUSTLE_TRACE_START";
 pub const FRAMES_VARIABLE: &str = "RUSTLE_TRACE_FRAMES";
+const THREAD_NAME: &str = "rustle-trace";
 
 static START: LazyLock<Option<Trace>> = LazyLock::new(|| Trace::from_variable(START_VARIABLE));
 static FRAMES: LazyLock<Option<Trace>> = LazyLock::new(|| Trace::from_variable(FRAMES_VARIABLE));
 static UNSEEN: Mutex<BTreeMap<&'static str, String>> = Mutex::new(BTreeMap::new());
 
 struct Trace {
-    file: Mutex<File>,
+    lines: Sender<String>,
     started: SystemTime,
 }
 
@@ -121,7 +124,7 @@ pub fn keys(cx: &mut App) {
 /// * `event` - The event.
 fn record(trace: Option<&Trace>, event: impl Display) {
     if let Some(trace) = trace {
-        trace.write(event).ok();
+        trace.write(event);
     }
 }
 
@@ -141,7 +144,7 @@ impl Trace {
         Self::open(Path::new(&path), age).ok()
     }
 
-    /// Opens a trace.
+    /// Opens a trace, written by a thread of its own because a busy disk may hold a write back for a second.
     ///
     /// # Arguments
     /// * `path` - The file, which later runs add to.
@@ -154,24 +157,25 @@ impl Trace {
     /// Returns the I/O error.
     fn open(path: &Path, age: Duration) -> io::Result<Self> {
         let started = SystemTime::now() - age;
-        let file = OpenOptions::new().append(true).create(true).open(path)?;
-        Ok(Self {
-            file: Mutex::new(file),
-            started,
-        })
+        let mut file = OpenOptions::new().append(true).create(true).open(path)?;
+        let (lines, inbox) = mpsc::channel::<String>();
+        thread::Builder::new()
+            .name(THREAD_NAME.to_string())
+            .spawn(move || {
+                for line in inbox {
+                    file.write_all(line.as_bytes()).ok();
+                }
+            })?;
+        Ok(Self { lines, started })
     }
 
-    /// Writes an event with the milliseconds since the process was created.
+    /// Notes an event with the milliseconds since the process was created, without waiting for the file.
     ///
     /// # Arguments
     /// * `event` - The event.
-    ///
-    /// # Errors
-    /// Returns the I/O error.
-    fn write(&self, event: impl Display) -> io::Result<()> {
+    fn write(&self, event: impl Display) {
         let elapsed = self.started.elapsed().unwrap_or_default().as_secs_f64() * 1000.0;
-        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        file.write_all(format!("{elapsed:.3} {event}\n").as_bytes())
+        self.lines.send(format!("{elapsed:.3} {event}\n")).ok();
     }
 }
 

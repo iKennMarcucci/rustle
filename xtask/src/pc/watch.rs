@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -43,7 +43,6 @@ const NAME: usize = 256;
 const STACK: usize = 96 * 1024;
 const FRAMES: usize = 90;
 const LOOK: Duration = Duration::from_millis(3);
-const REST: Duration = Duration::from_millis(10);
 const QUIET: Duration = Duration::from_millis(55);
 const LONG: Duration = Duration::from_millis(1_600);
 const BEAT: Duration = Duration::from_millis(5);
@@ -239,11 +238,20 @@ impl Watcher {
         let Ok(file) = File::open(trace) else {
             return "no trace".to_string();
         };
-        let length = || file.metadata().map_or(0, |facts| facts.len());
+        let known = Arc::new(AtomicU64::new(0));
+        let told = Arc::clone(&known);
+        thread::spawn(move || {
+            while Arc::strong_count(&told) > 1 {
+                let length = file.metadata().map_or(0, |facts| facts.len());
+                told.store(length, Ordering::Relaxed);
+                thread::sleep(LOOK);
+            }
+        });
+        let length = || known.load(Ordering::Relaxed);
         let (mut seen, mut since) = (length(), Instant::now());
         let mut armed = false;
         while !ending.load(Ordering::Relaxed) {
-            thread::sleep(REST);
+            thread::sleep(LOOK);
             let now = length();
             if now != seen {
                 (seen, since, armed) = (now, Instant::now(), true);

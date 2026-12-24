@@ -18,7 +18,7 @@ env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
   PROGRAMS_RUN: "51568565953"
-  ROUNDS: "39"
+  ROUNDS: "14"
 
 jobs:
   build:
@@ -38,19 +38,15 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Build or fetch the program
+      - name: Build the repaired program and fetch the one before
         run: |
           mkdir -p stalls/programs
-          if [ -n "$PROGRAMS_RUN" ]; then
-            gh run download "$PROGRAMS_RUN" -n stalls-programs -D fetched
-            cp -r fetched/programs stalls/
-            cargo build --locked -p xtask
-          else
-            cargo build --release --locked -p rustle -p rustle-helper
-            cargo xtask package-windows
-            cp -r dist/rustle-windows stalls/programs/after
-            cp target/release/rustle.pdb stalls/programs/after/
-          fi
+          cargo build --release --locked -p rustle -p rustle-helper
+          cargo xtask package-windows
+          cp -r dist/rustle-windows stalls/programs/repaired
+          cp target/release/rustle.pdb stalls/programs/repaired/
+          gh run download "$PROGRAMS_RUN" -n stalls-programs -D fetched
+          cp -r fetched/programs/after stalls/programs/after
           cp target/debug/xtask.exe stalls/
           sha256sum stalls/programs/*/rustle.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -74,7 +70,7 @@ jobs:
     steps:
       - name: Fetch the programs
         run: gh run download "$GITHUB_RUN_ID" -n stalls-programs -D .
-      - name: Hold a key with output, calm, with a busy disk and with busy processors
+      - name: Hold a key with output and a busy disk
         run: |
           cat > load.py <<'PY'
           import os, sys, threading
@@ -92,19 +88,15 @@ jobs:
               while True:
                   pass
           if kind == "disk":
-              for number in range(4):
+              for number in range(24):
                   threading.Thread(target=disk, args=(number,)).start()
           else:
               spin()
           PY
-          hold() { ./xtask.exe pc stalls "traces/$1" "$2" programs/after/rustle.exe || true; }
-          hold calm 4
+          hold() { ./xtask.exe pc stalls "traces/$1" "$2" programs/after/rustle.exe programs/repaired/rustle.exe || true; }
           python load.py disk & busy=$!
-          hold disk 10
-          kill -9 $busy; sleep 5
-          for each in 1 2 3 4; do python load.py spin & spinning="$spinning $!"; done
-          hold spin 6
-          kill -9 $spinning
+          hold disk "$ROUNDS"
+          kill -9 $busy
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
