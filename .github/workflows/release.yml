@@ -280,7 +280,7 @@ jobs:
 
   sign-windows:
     runs-on: macos-latest
-    needs: package-windows
+    needs: [build, package-windows]
     permissions:
       contents: read
     environment: ${{ (github.event_name == 'push' || inputs.signed) && 'release' || 'release-dry-run' }}

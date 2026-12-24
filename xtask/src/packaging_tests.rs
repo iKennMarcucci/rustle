@@ -115,6 +115,31 @@ fn the_certificate_file_is_the_pinned_one_everywhere() {
 }
 
 #[test]
+fn the_release_key_is_used_only_after_the_checks_of_the_tag() {
+    let workflow =
+        fs::read_to_string(workspace_root().join(".github/workflows/release.yml")).unwrap();
+    let mut signers = Vec::new();
+    for job in workflow.split("\n\n  ") {
+        if !job.contains("secrets.") {
+            continue;
+        }
+        let name = job.split(':').next().unwrap();
+        let needs = job
+            .lines()
+            .find_map(|line| line.strip_prefix("    needs: "))
+            .unwrap();
+        let mut waits_for = needs.split(|letter: char| !letter.is_alphanumeric() && letter != '-');
+        assert!(waits_for.any(|job| job == "build"), "{name}: {needs}");
+        assert!(
+            !job.contains("\n    if: "),
+            "{name} has a condition of its own"
+        );
+        signers.push(name);
+    }
+    assert_eq!(signers, ["sign", "sign-windows"]);
+}
+
+#[test]
 fn windows_is_left_out_of_one_hotfix_and_of_nothing_else() {
     let scratch = Scratch::new("hotfix");
     let answer = |without: &str, version: &str| {
