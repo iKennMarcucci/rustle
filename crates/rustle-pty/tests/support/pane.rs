@@ -215,6 +215,7 @@ impl Pane {
     }
 
     pub fn press(&self, keys: &[u8]) {
+        self.terminal.lock().keys_sent(keys);
         self.handle.write(keys.to_vec());
     }
 

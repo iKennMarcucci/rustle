@@ -81,7 +81,14 @@ fn every_kind_of_failure_gives_its_own_code() {
             ("1/0", 1),
             ("cmd /c exit 5", 5),
             ("Get-Item nofile -ErrorAction SilentlyContinue", 1),
+            ("cmd /c exit 6 2>$null", 6),
             ("cmd /c 'echo x>&2 & exit 6' 2>$null", 6),
+            ("cmd /c 'echo x>&2 & exit 6' 2>&1", 6),
+            ("cmd /c 'echo x>&2 & exit 0' 2>&1", 0),
+            ("cmd /c 'echo x>&2 & exit 0' 2>$null", 0),
+            ("git -C $env:SystemRoot status 2>$null", 128),
+            ("cmd /c 'echo x>&2 & exit 6' 2>$null; Get-Item nofile", 1),
+            ("$LASTEXITCODE", 0),
             ("# nothing but a comment", 0),
         ];
         let wrong: Vec<String> = cases
@@ -192,6 +199,29 @@ fn ctrl_c_ends_a_cmdlet_and_a_program() {
             );
         }
         pane.gives("'alive'", &["alive"], 0);
+        for text in ["if (", "1 +* 2", "Get-Item nofile"] {
+            let before = pane.count();
+            pane.submit("Start-Sleep 30");
+            pane.running();
+            thread::sleep(Duration::from_millis(300));
+            pane.press(b"\x03");
+            pane.finish(before);
+            assert_eq!(exit_of(&pane, text), Some(1), "{text}");
+        }
+    });
+}
+
+#[test]
+fn text_typed_while_a_command_runs_is_not_output() {
+    both(|edition| {
+        let pane = Start::new(edition).open();
+        pane.submit("Start-Sleep 2");
+        pane.running();
+        pane.press(b"typed ahead");
+        pane.wait("the text at the prompt", |terminal| {
+            terminal.editing() && terminal.row_text(0) == "typed ahead"
+        });
+        pane.gives("'next'", &["next"], 0);
     });
 }
 

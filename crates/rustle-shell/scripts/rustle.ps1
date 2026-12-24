@@ -13,6 +13,7 @@ if ($env:RUSTLE_NONCE) {
     Broken  = $false
     Failure = $null
     Code    = $null
+    Last    = $null
     Running = $false
     Ready   = $false
     Busy    = $false
@@ -50,12 +51,18 @@ if ($env:RUSTLE_NONCE) {
 
   function Global:__Rustle-Status([bool]$Ok, $Code) {
     $state = $Global:__Rustle
+    if ($state.Broken) { return '1' }
     if ($Ok -or (__Rustle-Parse).Empty) { return '0' }
-    if ((Get-History -Count 1).ExecutionStatus -eq 'Stopped') { return '-1073741510' }
-    $new = $Error.Count -and -not [object]::ReferenceEquals($Error[0], $state.Failure)
-    $native = $new -and "$($Error[0].FullyQualifiedErrorId)" -match '^(NativeCommandError|ProgramExitedWithNonZeroCode)'
+    $last = Get-History -Count 1
+    if ($last.Id -ne $state.Last -and $last.ExecutionStatus -eq 'Stopped') { return '-1073741510' }
+    $native = $false
+    foreach ($entry in $Error) {
+      if ([object]::ReferenceEquals($entry, $state.Failure)) { break }
+      if ($entry.FullyQualifiedErrorId -notmatch '^(NativeCommand|ProgramExitedWithNonZeroCode)') { return '1' }
+      $native = $true
+    }
     $ran = -not [object]::ReferenceEquals($Code, $state.Code)
-    if ($ran -and ($native -or ($Code -and -not $new))) { "$Code" } else { '1' }
+    if ($ran -and ($Code -or $native)) { "$Code" } else { '1' }
   }
 
   function Global:__Rustle-End([string]$Status) {
@@ -126,7 +133,7 @@ if ($env:RUSTLE_NONCE) {
       $fresh = $state.Running -or $null -eq $state.Names
       if ($state.Running) {
         $ours = "$function:prompt" -match '^__Rustle-Prompt '
-        __Rustle-End $(if ($ours) { __Rustle-Status ($Ok -and -not $state.Broken) $code })
+        __Rustle-End $(if ($ours) { __Rustle-Status $Ok $code })
       }
       __Rustle-Place
       __Rustle-Names
@@ -206,6 +213,7 @@ if ($env:RUSTLE_NONCE) {
       $state.Line = $line
       $state.Failure = $Error[0]
       $state.Code = $Global:LASTEXITCODE
+      $state.Last = (Get-History -Count 1).Id
       __Rustle-Send ((__Rustle-Mark 'C' $line) + $state.Clear)
     }
     $line
