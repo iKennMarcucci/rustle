@@ -347,23 +347,24 @@ impl<'a> Lexer<'a> {
         self.state = State::Argument;
     }
 
-    /// Reads the command that `call` runs.
+    /// Reads the command that `call` runs, which may be another `call`.
     fn called(&mut self) {
-        let before = self.pos;
-        self.skip_gap();
-        if self.pos > before {
-            self.typed = Some(Vec::new());
-        }
-        let names = self
-            .peek()
-            .is_some_and(|next| !"\n:&|<>()".contains(next) && !self.handle_ahead());
-        if names {
-            let word = self.word(Role::Command);
-            let call = word.is("call");
-            self.name(word);
-            if call {
-                self.called();
+        let mut call = true;
+        while call {
+            let before = self.pos;
+            self.skip_gap();
+            if self.pos > before {
+                self.typed = Some(Vec::new());
             }
+            let ends = self
+                .peek()
+                .is_none_or(|next| "\n:&|<>()".contains(next) || self.handle_ahead());
+            if ends {
+                return;
+            }
+            let word = self.word(Role::Command);
+            call = word.is("call");
+            self.name(word);
         }
     }
 

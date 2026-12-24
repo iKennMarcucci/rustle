@@ -177,7 +177,8 @@ fn any_input_gives_ordered_spans_on_character_boundaries() {
 #[test]
 fn deep_and_long_input_ends() {
     for piece in [
-        "(", "{", "$(", "\"$(", "@{a=", "$x=", "[", "$x[", "if(", "&", "^", "-not ", "a,",
+        "(", "{", "$(", "\"$(", "@{a=", "$x=", "[", "$x[", "if(", "&", "^", "-not ", "a,", "call ",
+        "else ", "if a==b ", "return ", "[a(", "!",
     ] {
         let text = piece.repeat(20_000);
         analyze(&text, Language::PowerShell);
