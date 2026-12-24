@@ -50,11 +50,9 @@ pub(crate) struct DrawCoordinator {
     /// nest GPUI draws. Nested draws are wasted work whose output is
     /// immediately redrawn, so we defer them instead.
     drawing: Cell<bool>,
-    /// When a window last finished drawing.
     last_draw: Cell<Option<Instant>>,
 }
 
-/// How long keys may keep a paint waiting, which stays below 100 ms with the draw.
 const LONGEST_PAINT_WAIT: Duration = Duration::from_millis(50);
 
 impl DrawCoordinator {

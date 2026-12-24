@@ -25,7 +25,6 @@ pub(crate) struct DirectManipulationHandler {
     _handler_cookie: u32,
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
-    /// Whether a touchpad interaction is between its begin and its end.
     interacting: Rc<Cell<bool>>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
 }

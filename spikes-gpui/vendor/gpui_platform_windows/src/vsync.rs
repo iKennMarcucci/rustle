@@ -24,13 +24,9 @@ static QPC_TICKS_PER_SECOND: LazyLock<u64> = LazyLock::new(|| {
 const VSYNC_INTERVAL_THRESHOLD: Duration = Duration::from_millis(1);
 const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
 
-/// How often the vsync thread checks the device and the windows while no window wants a frame.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
-
-/// How many vsyncs without a wanted frame put the vsync thread to sleep.
 pub(crate) const IDLE_VSYNCS: u32 = 3;
 
-/// Lets the vsync thread sleep while no window wants a frame.
 #[derive(Default)]
 pub(crate) struct FrameWaker {
     woken: Mutex<bool>,
