@@ -1,0 +1,42 @@
+name: Shell dialects
+
+on:
+  push:
+    branches: [feature/shell-dialects]
+
+concurrency:
+  group: dialects-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CRATES: -p rustle-shell -p rustle-editor -p rustle-session
+
+jobs:
+  shells:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Shell versions
+        run: |
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          powershell -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          cmd //d //c ver
+      - run: cargo clippy $CRATES --all-targets --locked -- -D warnings
+      - run: cargo test $CRATES --locked --test dialects --test windows_names --test windows_shells --test windows_quoting --test windows --test package_scripts --test syntax --test commands --test redact
+      - name: Every other test, where some still compare macOS paths
+        continue-on-error: true
+        run: cargo test $CRATES --locked --no-fail-fast
