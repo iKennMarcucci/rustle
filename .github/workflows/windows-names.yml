@@ -35,7 +35,8 @@ jobs:
         run: cargo test --locked --no-fail-fast -p rustle-editor -p rustle-shell -p rustle-windows -p rustle-pty
       - name: Test the program's own part
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p rustle -- terminal:: --nocapture
+        run: |
+          cargo test --locked --no-fail-fast -p rustle -- terminal:: --nocapture
 
   windows-package:
     runs-on: windows-2025
