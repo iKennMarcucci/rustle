@@ -174,10 +174,6 @@ pub fn wait_for<T>(
 }
 
 impl Shown {
-    pub fn of(handle: usize) -> Self {
-        Self(HWND(handle as _))
-    }
-
     /// Finds a visible window of a process by its title.
     ///
     /// # Arguments
