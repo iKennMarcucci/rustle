@@ -3,7 +3,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use gpui::{App, Window};
 
@@ -17,8 +17,7 @@ static FRAMES: LazyLock<Option<Trace>> = LazyLock::new(|| Trace::from_variable(F
 
 struct Trace {
     file: Mutex<File>,
-    opened: Instant,
-    age: Duration,
+    started: SystemTime,
 }
 
 /// Records a step of the start, such as the first window or a prompt, when `RUSTLE_TRACE_START` names a file.
@@ -101,10 +100,11 @@ impl Trace {
     /// # Errors
     /// Returns the I/O error.
     fn open(path: &Path, age: Duration) -> io::Result<Self> {
+        let started = SystemTime::now() - age;
+        let file = OpenOptions::new().append(true).create(true).open(path)?;
         Ok(Self {
-            file: Mutex::new(OpenOptions::new().append(true).create(true).open(path)?),
-            opened: Instant::now(),
-            age,
+            file: Mutex::new(file),
+            started,
         })
     }
 
@@ -116,7 +116,7 @@ impl Trace {
     /// # Errors
     /// Returns the I/O error.
     fn write(&self, event: impl Display) -> io::Result<()> {
-        let elapsed = (self.age + self.opened.elapsed()).as_secs_f64() * 1000.0;
+        let elapsed = self.started.elapsed().unwrap_or_default().as_secs_f64() * 1000.0;
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         file.write_all(format!("{elapsed:.3} {event}\n").as_bytes())
     }
