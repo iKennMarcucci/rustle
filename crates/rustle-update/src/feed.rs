@@ -259,6 +259,40 @@ mod tests {
     }
 
     #[test]
+    fn windows_files_in_a_release_change_nothing_for_macos() {
+        let digest = format!("\"sha256:{HASH}\"");
+        let windows = |plain: &str| {
+            [".zip", ".zip.p7s", "-setup.exe", "-setup.exe.p7s"]
+                .map(|end| asset(&format!("Rustle-{plain}-windows-x64{end}"), "10", &digest))
+                .join(",")
+        };
+        let mac = |plain: &str| asset(&format!("Rustle-{plain}-arm64.dmg"), "5236631", &digest);
+        let both = entry(
+            "v0.6.0",
+            false,
+            &format!("{},{}", windows("0.6.0"), mac("0.6.0")),
+        );
+        let only_windows = entry("v0.7.0-alpha.1", false, &windows("0.7.0-alpha.1"));
+        let releases = parse(
+            &feed(&[only_windows, both, good("v0.5.0")]),
+            &Origin::github(),
+        )
+        .unwrap();
+        let versions: Vec<&Version> = releases.iter().map(|release| &release.version).collect();
+        assert_eq!(versions, [&version("0.6.0"), &version("0.5.0")]);
+        assert_eq!(releases[0].asset.name, "Rustle-0.6.0-arm64.dmg");
+        assert_eq!(releases[0].asset.size, 5_236_631);
+        let offered = select(
+            &releases,
+            &version("0.5.0"),
+            Channel::Prerelease,
+            None,
+            true,
+        );
+        assert_eq!(offered.unwrap().version, version("0.6.0"));
+    }
+
+    #[test]
     fn entries_rustle_could_not_install_are_left_out() {
         let name = "Rustle-0.5.1-arm64.dmg";
         let digest = format!("\"sha256:{HASH}\"");
