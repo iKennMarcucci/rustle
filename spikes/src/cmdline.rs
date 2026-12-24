@@ -778,7 +778,8 @@ fn killed_vim(report: &mut Report, lab: &Lab<'_>, hidden: bool) -> Result<()> {
     let (mut pane, _) = lab.open("vim")?;
     pane.screen.hidden_line = hidden;
     let programs = std::env::var("ProgramFiles").unwrap_or_default();
-    let text = format!("echo above& \"{programs}\\Git\\usr\\bin\\vim.exe\" -u NONE -N three.txt");
+    let text =
+        format!("echo above& \"{programs}\\Git\\usr\\bin\\vim.exe\" -u NONE -n -N three.txt");
     let mut wrong = Vec::new();
     for _ in 0..5 {
         let before = pane.screen.blocks.len();

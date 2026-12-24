@@ -5,6 +5,7 @@ use crate::screen::{CLEAR, Family, HIDDEN_LINE, RESET};
 
 pub const POWERSHELL_KEY: &[u8] = b"\x1b[24;8~";
 pub const ESCAPE_KEY: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
+const BACKSPACE_KEY: &[u8] = b"\x1b[8;14;8;1;0;1_\x1b[8;14;8;0;0;1_";
 const BASH_SYNC: &[u8] = b"\x1b[5996~";
 const BASH_KILL_LINE: &[u8] = b"\x1b[5998~";
 const BASH_KEYS_LIMIT: usize = 4096;
@@ -224,16 +225,27 @@ pub fn deliver(shell: Family, text: &str, run_file: &Path) -> std::io::Result<Ve
             };
             Ok([BASH_SYNC, BASH_KILL_LINE, body.as_bytes(), b"\r"].concat())
         }
-        Family::Cmd => Ok([ESCAPE_KEY, b"%RUSTLE_C%", text.as_bytes(), b"\r"].concat()),
+        Family::Cmd => Ok(cmd_line(&format!("%RUSTLE_C%{text}"))),
     }
 }
 
 /// Builds the hidden line that asks cmd for the last exit code.
 ///
 /// # Returns
-/// The keys, the Escape first.
+/// The keys.
 pub fn ask_code() -> Vec<u8> {
-    [ESCAPE_KEY, HIDDEN_LINE.as_bytes(), b"\r"].concat()
+    cmd_line(HIDDEN_LINE)
+}
+
+/// Builds the keys that empty cmd's line and enter another, also when a killed program left `^[` mode.
+///
+/// # Arguments
+/// * `line` - The new line.
+///
+/// # Returns
+/// The keys: Escape empties the line, Backspace removes an Escape that was taken as text.
+pub fn cmd_line(line: &str) -> Vec<u8> {
+    [ESCAPE_KEY, BACKSPACE_KEY, line.as_bytes(), b"\r"].concat()
 }
 
 /// Builds a nonce from the clock and the process, enough to tell panes apart in a check.

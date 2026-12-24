@@ -236,7 +236,7 @@ impl Pane {
     pub fn submit(&mut self, text: &str) {
         self.screen.submit(text);
         let keys = match self.screen.shell {
-            Family::Cmd if !self.prefix => [shells::ESCAPE_KEY, text.as_bytes(), b"\r"].concat(),
+            Family::Cmd if !self.prefix => shells::cmd_line(text),
             shell => {
                 let keys = shells::deliver(shell, text, &self.run_file).unwrap_or_default();
                 if shell == Family::PowerShell {
