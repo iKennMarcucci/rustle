@@ -195,7 +195,13 @@ pub fn complete_in(
             words::split(request.text, request.cursor, request.comments)
         }
     }?;
-    let current = line.current;
+    let mut current = line.current;
+    let wildcards = kind == ShellKind::PowerShell
+        && !current.redirect
+        && windows::reads_wildcards(&line.words, sources.commands());
+    if wildcards {
+        current.text = windows::literal_path(&current.text);
+    }
     let mut range = current.range.clone();
     let mut query = current.text.clone();
     let mut generators = Vec::new();
@@ -227,7 +233,7 @@ pub fn complete_in(
             found
         }
     };
-    let mut items = rank(kind, candidates, &query, current.quote);
+    let mut items = rank(kind, candidates, &query, current.quote, wildcards);
     if command && kind == ShellKind::PowerShell {
         for item in &mut items {
             let insert = std::mem::take(&mut item.insert);
@@ -650,7 +656,7 @@ pub fn escape(value: &str, style: Option<Quote>, close: bool) -> String {
 /// * `kind` - The shell family.
 /// * `value` - The value.
 /// * `style` - The quote the word opened with, if any.
-/// * `close` - Whether to close the quote.
+/// * `close` - Whether the word ends here; if not, a quote the user typed stays open.
 ///
 /// # Returns
 /// The shell text.
@@ -694,6 +700,7 @@ type Ranking = (
 /// * `candidates` - Everything the context allows.
 /// * `query` - The typed word.
 /// * `style` - The word's quoting.
+/// * `wildcards` - Whether the command reads brackets in a path as wildcards.
 ///
 /// # Returns
 /// At most [`MAX_ITEMS`] items, best first, without duplicate inserts.
@@ -702,6 +709,7 @@ fn rank(
     candidates: Vec<Candidate>,
     query: &str,
     style: Option<Quote>,
+    wildcards: bool,
 ) -> Vec<Item> {
     let typed = !query.is_empty();
     let mut scored: Vec<(Ranking, Candidate, String)> = candidates
@@ -732,11 +740,20 @@ fn rank(
                 None => (value.clone(), None),
             },
             None => {
-                let close = candidate.suffix != "/";
-                (
-                    format!("{}{}", quote(kind, &name, style, close), candidate.suffix),
-                    None,
-                )
+                let folder = candidate.suffix == "/";
+                let path = matches!(candidate.kind, Kind::File | Kind::Folder);
+                let value = if wildcards && path {
+                    windows::without_wildcards(&name)
+                } else {
+                    name.clone()
+                };
+                let insert = if folder && kind == ShellKind::Cmd {
+                    quote(kind, &format!("{value}/"), style, false)
+                } else {
+                    let word = quote(kind, &value, style, !folder);
+                    format!("{word}{}", candidate.suffix)
+                };
+                (insert, None)
             }
         };
         if !seen.insert(insert.clone()) {

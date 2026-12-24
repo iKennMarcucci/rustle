@@ -3,10 +3,14 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
-use rustle_editor::complete::{Quote, quote};
+use rustle_editor::complete::{
+    CommandEntry, Commands, FileEntry, Item, Kind, Quote, Request, Sources, complete_in, quote,
+};
+use rustle_editor::specs::Spec;
 use rustle_shell::ShellKind;
 
 const NAMES: [&str; 20] = [
@@ -38,32 +42,150 @@ fn folder(name: &str) -> PathBuf {
     folder
 }
 
-fn check_powershell(program: &str) {
-    let folder = folder(&format!("quoting-{program}"));
-    let styles = [None, Some(Quote::Single), Some(Quote::Double)];
-    let mut script =
-        String::from("[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false\n");
-    let mut expected = Vec::new();
-    for name in NAMES {
-        for style in styles {
-            let word = quote(ShellKind::PowerShell, name, style, true);
-            script.push_str(&format!("Write-Output {word} -NoEnumerate\n"));
-            expected.push(name);
-        }
-    }
-    let file = folder.join("script.txt");
-    fs::write(&file, script).unwrap();
+fn printed_by(program: &str, folder: &Path, script: &str) -> Vec<String> {
+    let encoding = "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false";
+    let file = std::env::temp_dir().join(format!(
+        "rustle-{program}-{}-{}.txt",
+        std::process::id(),
+        script.len()
+    ));
+    fs::write(&file, format!("{encoding}\n{script}")).unwrap();
     let load = format!(
         "& ([scriptblock]::Create([IO.File]::ReadAllText('{}')))",
         file.display()
     );
     let output = Command::new(program)
         .args(["-NoProfile", "-NonInteractive", "-Command", &load])
+        .current_dir(folder)
         .output()
         .unwrap();
+    fs::remove_file(&file).unwrap();
+    eprintln!("{}", String::from_utf8_lossy(&output.stderr));
     let printed = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(printed.lines().collect::<Vec<_>>(), expected);
+    printed.lines().map(str::to_string).collect()
+}
+
+fn check_powershell(program: &str) {
+    let mut script = String::new();
+    let mut expected = Vec::new();
+    for name in NAMES {
+        for style in [None, Some(Quote::Single), Some(Quote::Double)] {
+            let word = quote(ShellKind::PowerShell, name, style, true);
+            script.push_str(&format!("Write-Output {word} -NoEnumerate\n"));
+            expected.push(name.to_string());
+        }
+        let word = quote(ShellKind::PowerShell, name, None, false);
+        script.push_str(&format!("Write-Output {word}/x -NoEnumerate\n"));
+        expected.push(format!("{name}/x"));
+    }
+    assert_eq!(
+        printed_by(program, &std::env::temp_dir(), &script),
+        expected
+    );
+}
+
+struct Disk {
+    commands: Commands,
+}
+
+impl Sources for Disk {
+    fn commands(&self) -> &Commands {
+        &self.commands
+    }
+
+    fn spec(&self, _key: &str) -> Option<Arc<Spec>> {
+        None
+    }
+
+    fn files(&self, folder: &Path) -> Vec<FileEntry> {
+        fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|entry| FileEntry {
+                name: entry.file_name().into_string().unwrap(),
+                folder: entry.path().is_dir(),
+            })
+            .collect()
+    }
+}
+
+fn offered(folder: &Path, text: &str) -> Vec<(String, Item)> {
+    let entry = |name: &str, kind, detail: Option<&str>| CommandEntry {
+        name: name.to_string(),
+        kind,
+        detail: detail.map(str::to_string),
+    };
+    let commands = Commands::from_entries(vec![
+        entry("Get-Content", Kind::Builtin, None),
+        entry("Set-Location", Kind::Builtin, None),
+        entry("cd", Kind::Alias, Some("Set-Location")),
+    ]);
+    let request = Request {
+        text,
+        cursor: text.len(),
+        cwd: folder,
+        home: folder,
+        comments: true,
+    };
+    let found = complete_in(ShellKind::PowerShell, &request, &Disk { commands }).unwrap();
+    let before = &text[..found.range.start];
+    found
+        .items
+        .into_iter()
+        .map(|item| (format!("{before}{}", item.insert), item))
+        .collect()
+}
+
+fn check_cmdlets(program: &str) {
+    let folder = folder(&format!("cmdlets-{program}"));
+    let names: Vec<&str> = NAMES
+        .into_iter()
+        .filter(|name| !name.contains('`'))
+        .collect();
+    for (index, name) in names.iter().enumerate() {
+        fs::write(folder.join(name), format!("file {index}")).unwrap();
+        let inside = folder.join(format!("{name}.d"));
+        fs::create_dir_all(&inside).unwrap();
+        fs::write(inside.join("in.txt"), format!("inside {index}")).unwrap();
+    }
+    let index = |item: &Item| {
+        let name = item.label.trim_end_matches(".d/");
+        names.iter().position(|known| *known == name).unwrap()
+    };
+    let mut script = String::new();
+    let mut expected = Vec::new();
+    for quote in ["", "'", "\""] {
+        for (line, item) in offered(&folder, &format!("Get-Content {quote}")) {
+            if item.kind == Kind::Folder {
+                script.push_str(&format!("{line}in.txt{quote}\n"));
+                expected.push(format!("inside {}", index(&item)));
+            } else {
+                script.push_str(&format!("{line}\n"));
+                expected.push(format!("file {}", index(&item)));
+            }
+        }
+    }
+    assert_eq!(expected.len(), names.len() * 6);
+    for (line, item) in offered(&folder, "cd ") {
+        if item.kind == Kind::Folder {
+            script.push_str(&format!(
+                "Push-Location; {line}; Get-Content in.txt; Pop-Location\n"
+            ));
+            expected.push(format!("inside {}", index(&item)));
+        }
+    }
+    assert_eq!(printed_by(program, &folder, &script), expected);
     fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn cmdlets_of_powershell_7_open_what_is_offered() {
+    check_cmdlets("pwsh");
+}
+
+#[test]
+fn cmdlets_of_windows_powershell_open_what_is_offered() {
+    check_cmdlets("powershell");
 }
 
 #[test]
@@ -98,6 +220,14 @@ fn cmd_and_the_programs_it_starts_open_files_by_their_quoted_names() {
             expected.push(format!("<{name}>"));
             expected.push(format!("1:<{name}>"));
         }
+        let inside = folder.join(format!("{name}.d"));
+        fs::create_dir_all(&inside).unwrap();
+        fs::write(inside.join("in.txt"), format!("<in {name}>\r\n")).unwrap();
+        let word = quote(ShellKind::Cmd, &format!("{name}.d/"), None, false);
+        input.push_str(&format!("findstr /n x*. {word}in.txt\r\n"));
+        input.push_str(&format!("cd {word}\r\ntype in.txt\r\ncd ..\r\n"));
+        expected.push(format!("1:<in {name}>"));
+        expected.push(format!("<in {name}>"));
     }
     child
         .stdin
