@@ -394,7 +394,7 @@ pub fn all_gone(processes: &[Process]) -> XResult<()> {
 ///
 /// # Returns
 /// The text; Windows PowerShell writes UTF-16.
-fn readable(bytes: &[u8]) -> String {
+pub fn readable(bytes: &[u8]) -> String {
     match bytes {
         [0xFF, 0xFE, rest @ ..] => {
             let units: Vec<u16> = rest

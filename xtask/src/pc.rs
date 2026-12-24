@@ -1,6 +1,7 @@
 mod desktop;
 mod guard;
 mod hands;
+mod jobs;
 mod keyboard;
 mod live;
 mod measure;
@@ -29,6 +30,9 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   idle <rustle.exe>                measures the processor time of a quiet session
   memory <rustle.exe>              measures the memory of a quiet session
   shells <rustle.exe> <folder>     types a command in every shell and closes them
+  jobs <rustle.exe> <folder>       makes jobs by keyboard and mouse, runs, pauses and stops them
+  job-secret <rustle.exe> <folder> runs a job with a saved secret and looks for traces of it
+  job-clock <rustle.exe> <folder>  waits in Spanish for a scheduled run and opens its history
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
@@ -52,6 +56,9 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["idle", program] => measure::idle(Path::new(program)),
         ["memory", program] => measure::memory(Path::new(program)),
         ["shells", program, folder] => shells::check(Path::new(program), Path::new(folder)),
+        ["jobs", program, folder] => jobs::check(Path::new(program), Path::new(folder)),
+        ["job-secret", program, folder] => jobs::secret(Path::new(program), Path::new(folder)),
+        ["job-clock", program, folder] => jobs::clock(Path::new(program), Path::new(folder)),
         ["no-display", program] => no_display::check(Path::new(program)),
         ["panes", program, folder] => panes::check(Path::new(program), Path::new(folder)),
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),
