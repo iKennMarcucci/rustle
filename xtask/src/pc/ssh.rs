@@ -524,7 +524,7 @@ impl<'a> Visit<'a> {
         self.press(self.say(Text::TrustAndConnect))
     }
 
-    /// Types the answer to a question and waits until the question is gone.
+    /// Types the answer to a question and waits until it is gone or asked again, which changes its size.
     ///
     /// # Arguments
     /// * `secret` - The answer.
@@ -533,11 +533,13 @@ impl<'a> Visit<'a> {
     /// # Errors
     /// Returns an error when the question stays.
     fn answer(&self, secret: &str, question: &str) -> XResult<()> {
+        let asked = self.first(question)?.area;
         write(secret)?;
         strike(&[VK_RETURN])?;
         wait_for("taking an answer", REPLY, || {
             let shown = self.desktop.controls(self.window).ok()?;
-            (!shown.iter().any(|control| control.name == question)).then_some(())
+            let same = |control: &Control| control.name == question && control.area == asked;
+            (!shown.iter().any(same)).then_some(())
         })
     }
 
