@@ -50,14 +50,16 @@ impl Drop for Away {
     }
 }
 
-/// Refuses to go on where a change to the PC would matter to somebody.
+/// Refuses to go on where a change to the PC, or a purge that missed its folder, would matter to somebody.
 ///
 /// # Errors
 /// Returns an error outside a CI runner.
-fn only_on_a_runner() -> XResult<()> {
+pub fn only_on_a_runner() -> XResult<()> {
     match std::env::var_os(RUNNER_VARIABLE) {
         Some(_) => Ok(()),
-        None => Err("this suite changes the PC, so it only runs on a CI runner".to_string()),
+        None => {
+            Err("this suite only runs on a CI runner, where nobody can lose anything".to_string())
+        }
     }
 }
 
