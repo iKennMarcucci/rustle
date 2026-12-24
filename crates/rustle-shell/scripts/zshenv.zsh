@@ -11,7 +11,7 @@ if [[ -o interactive && -n $__rustle_nonce ]]; then
   typeset -gi __rustle_running=0 __rustle_started=0
   typeset -g __rustle_fingerprint= __rustle_aliases_text=
   typeset -ga __rustle_aliases_names=()
-  typeset -g POWERLEVEL9K_INSTANT_PROMPT=off
+  typeset -g POWERLEVEL9K_INSTANT_PROMPT=off PROMPT_EOL_MARK=
 
   __rustle_hex() {
     emulate -L zsh
@@ -152,7 +152,18 @@ if [[ -o interactive && -n $__rustle_nonce ]]; then
     done
   }
 
+  __rustle_unread() {
+    emulate -L zsh
+    setopt no_multibyte
+    local key end=$'\e[23;8~'
+    REPLY=
+    __rustle_mark U ''
+    while [[ $REPLY != *$end ]] && builtin read -t 1 -k key; do REPLY+=$key; done
+    REPLY=${REPLY%$end}
+  }
+
   __rustle_line_init() {
+    local REPLY=
     __rustle_start
     __rustle_hooks
     if [[ -n $PS1$RPS1 ]]; then
@@ -160,7 +171,8 @@ if [[ -o interactive && -n $__rustle_nonce ]]; then
       zle .reset-prompt
       zle -R
     fi
-    __rustle_mark B ''
+    (( __rustle_running )) || __rustle_unread
+    __rustle_mark B "$REPLY"
   }
 
   builtin autoload -Uz add-zsh-hook

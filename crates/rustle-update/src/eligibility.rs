@@ -4,6 +4,7 @@ use rustle_core::i18n::Text;
 
 const BUNDLE_EXTENSION: &str = "app";
 const TRANSLOCATION: &str = "AppTranslocation";
+const STAGING_FOLDER: &str = ".update";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BundleFacts {
@@ -83,14 +84,20 @@ pub fn is_translocated(bundle: &Path) -> bool {
         .any(|part| matches!(part, Component::Normal(name) if name == TRANSLOCATION))
 }
 
-/// Names where an update waits beside the installed bundle.
+/// Names where an update waits, on the same disk as what it replaces.
 ///
 /// # Arguments
-/// * `bundle` - The installed bundle.
+/// * `bundle` - The installed bundle, or the folder Rustle is installed in on Windows.
 ///
 /// # Returns
-/// A hidden sibling, such as `/Applications/.Rustle.app.update`.
+/// A hidden sibling of a bundle, such as `/Applications/.Rustle.app.update`, or `.update` inside any other folder.
 pub fn staging_path(bundle: &Path) -> PathBuf {
+    if bundle
+        .extension()
+        .is_none_or(|extension| extension != BUNDLE_EXTENSION)
+    {
+        return bundle.join(STAGING_FOLDER);
+    }
     let name = bundle
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -154,6 +161,24 @@ mod tests {
                 staging: PathBuf::from("/Applications/.Rustle.app.update"),
             }
         );
+    }
+
+    #[test]
+    fn a_folder_keeps_its_update_inside() {
+        for folder in ["/apps/Rustle", "/apps/Rustle 0.6.1", "/"] {
+            assert_eq!(
+                decide(&facts(folder)),
+                Install::Allowed {
+                    bundle: PathBuf::from(folder),
+                    staging: Path::new(folder).join(".update"),
+                }
+            );
+        }
+        let mut loose = facts("/apps/Rustle");
+        loose.official = false;
+        assert_eq!(decide(&loose), Install::Refused(Reason::NotOfficial));
+        loose.folder_writable = false;
+        assert_eq!(decide(&loose), Install::Refused(Reason::NotWritable));
     }
 
     #[test]

@@ -95,10 +95,46 @@ if ($env:RUSTLE_NONCE) {
     __Rustle-Send (__Rustle-Mark 'P' $place)
   }
 
+  function Global:__Rustle-Typed($Key) {
+    $held = [int]$Key.Modifiers
+    $move = @{
+      UpArrow = '1;{0}A'; DownArrow = '1;{0}B'; RightArrow = '1;{0}C'; LeftArrow = '1;{0}D'
+      Home = '1;{0}H'; End = '1;{0}F'; Delete = '3;{0}~'
+    }["$($Key.Key)"]
+    if ($move) {
+      $number = 1 + ($held -band 4) + 2 * ($held -band 1) + [int](($held -band 2) -ne 0)
+      return [char]27 + '[' + ($move -f $number)
+    }
+    if ($Key.Key -eq 'Backspace') { return [char]$(if ($held -band 5) { 23 } else { 127 }) }
+    $alt = ($held -band 5) -eq 1
+    if ($alt -and $Key.Key -eq 'Enter') { return [char]27 + "`r" }
+    if ([int]$Key.KeyChar -and -not $alt) { return $Key.KeyChar }
+  }
+
+  function Global:__Rustle-Unread {
+    __Rustle-Send (__Rustle-Mark 'U' '')
+    $end = [ConsoleKeyInfo]::new([char]0, 'F11', $true, $true, $true)
+    $text = ''
+    $asked = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+      if ([Console]::KeyAvailable) {
+        $key = [Console]::ReadKey($true)
+        if ($key.Equals($end)) { return $text }
+        $text += __Rustle-Typed $key
+        $asked.Restart()
+      } elseif ($asked.ElapsedMilliseconds -gt 1000) {
+        return $text
+      } else {
+        [System.Threading.Thread]::Sleep(0)
+      }
+    }
+  }
+
   function Global:__Rustle-Ready {
     $state = $Global:__Rustle
+    $unread = if ($state.Ready) { '' } else { __Rustle-Unread }
     $state.Ready = $true
-    __Rustle-Send ((__Rustle-Mark 'B' '') + $state.Clear)
+    __Rustle-Send ((__Rustle-Mark 'B' $unread) + $state.Clear)
   }
 
   function Global:__Rustle-Names {

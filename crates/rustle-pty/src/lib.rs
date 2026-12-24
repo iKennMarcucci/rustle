@@ -174,6 +174,19 @@ impl PtyHandle {
         self.console.clear();
     }
 
+    /// Tells whether a program is reading a line without showing it, as password questions do.
+    ///
+    /// # Returns
+    /// True while typed text stays hidden and could be left unread.
+    pub fn hides_input(&self) -> bool {
+        self.console.hides_input()
+    }
+
+    /// Drops the typed text that no program has read, such as half a password for a question that gave up.
+    pub fn drop_unread(&self) {
+        self.console.drop_unread();
+    }
+
     /// Returns the process id of the spawned program.
     ///
     /// # Returns

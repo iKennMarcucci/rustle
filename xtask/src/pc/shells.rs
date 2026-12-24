@@ -101,9 +101,23 @@ pub fn greet(
     limit: Duration,
 ) -> XResult<&'static str> {
     let proof = session.app.root().join(format!("{name}.txt"));
+    let (line, answer) = greeting(shell, &proof);
+    session.prove(&line, &proof, answer, limit)?;
+    Ok(answer)
+}
+
+/// Writes a command that greets on the screen and in a file.
+///
+/// # Arguments
+/// * `shell` - The shell's id.
+/// * `proof` - The file.
+///
+/// # Returns
+/// The command line, and all that it has to print.
+pub fn greeting(shell: &str, proof: &Path) -> (String, &'static str) {
     let file = proof.display();
     let edition = "\"Hello from PowerShell $($PSVersionTable.PSEdition), ñ €\"";
-    let (line, answer) = match shell {
+    match shell {
         "cmd" => (
             format!(
                 "echo Hello from Command Prompt %CMDEXTVERSION% > \"{file}\" & type \"{file}\""
@@ -125,7 +139,5 @@ pub fn greet(
             format!("{edition} | Tee-Object '{file}'"),
             "Hello from PowerShell Core, ñ €",
         ),
-    };
-    session.prove(&line, &proof, answer, limit)?;
-    Ok(answer)
+    }
 }

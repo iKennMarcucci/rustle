@@ -32,6 +32,7 @@ mod shells;
 mod sight;
 mod ssh;
 mod typing;
+mod update;
 
 use std::path::Path;
 use std::process::Command;
@@ -159,8 +160,9 @@ pub fn run(args: &[String]) -> XResult<()> {
             ssh::check(Path::new(program), Path::new(folder), language)
         }
         ["install", part @ ..] => install::run(part),
+        ["update", part @ ..] => update::run(part),
         ["ordinary-user", folder, suite @ ..] => install::account::run(Path::new(folder), suite),
-        _ => Err(format!("{USAGE}\n{}", install::USAGE)),
+        _ => Err(format!("{USAGE}\n{}\n{}", install::USAGE, update::USAGE)),
     }
 }
 

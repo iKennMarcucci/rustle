@@ -15,14 +15,17 @@ use rustle_shell::{
 };
 use rustle_term::{
     CursorShape, CursorSnapshot, Phase, Row, SelectionSpan, Terminal, TextRun, UnderlineStyle,
+    encode_alternate_scroll,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::platform::{PLATFORM, is_remote};
 
+use super::ahead::{Typed, first_typed, without_wheel};
 use super::completion::AppSources;
 use super::folders::{Ask, CurrentFolder, FileCache};
 use super::generators::Outputs;
+use super::pane::INTERRUPT;
 use super::paths::PathCache;
 
 const READY_GRACE: Duration = Duration::from_millis(150);
@@ -169,6 +172,10 @@ pub struct CommandLine {
     layout: Layout,
     queued: Option<(String, Instant)>,
     held: Vec<u8>,
+    sent: Option<usize>,
+    secret: bool,
+    wheel: bool,
+    on_its_way: Option<Instant>,
     awaiting: bool,
     idle_since: Option<Instant>,
     launching: bool,
@@ -208,6 +215,10 @@ impl CommandLine {
             layout: Layout::default(),
             queued: None,
             held: Vec::new(),
+            sent: None,
+            secret: false,
+            wheel: false,
+            on_its_way: None,
             awaiting: false,
             idle_since: None,
             launching: false,
@@ -242,6 +253,10 @@ impl CommandLine {
         self.generation += 1;
         self.queued = None;
         self.held.clear();
+        self.sent = None;
+        self.secret = false;
+        self.wheel = false;
+        self.on_its_way = None;
         self.awaiting = false;
         self.idle_since = None;
         self.launching = false;
@@ -1057,7 +1072,7 @@ impl CommandLine {
         self.queued.take().map(|(text, _)| text)
     }
 
-    /// Tells whether keys wait behind a held submission, so that the shell gets everything in the order it was typed.
+    /// Tells whether keys wait behind a held submission or for the prompt, so that everything runs in the order it was typed.
     ///
     /// # Arguments
     /// * `terminal` - The locked terminal.
@@ -1065,18 +1080,154 @@ impl CommandLine {
     /// # Returns
     /// False once the wait is long, and for a program that asks something while the shell loads.
     pub fn holds_keys(&self, terminal: &Terminal) -> bool {
-        let recent = |(_, since): &(String, Instant)| {
+        let recent = |since: &Instant| {
             let since = self.started_at.map_or(*since, |start| start.max(*since));
             self.launching || since.elapsed() < self.startup_grace()
         };
-        self.queued.as_ref().is_some_and(recent)
+        let behind = self.queued.as_ref().is_some_and(|(_, since)| recent(since))
             && match terminal.phase() {
                 Some(Phase::Starting) => {
                     !terminal.modes().alt_screen && terminal.cursor_position().column == 0
                 }
                 Some(Phase::Running) => false,
                 Some(Phase::Idle) | None => true,
+            };
+        let at_prompt = terminal.phase() == Some(Phase::Idle)
+            && !terminal.modes().alt_screen
+            && (terminal.editing() || (self.sent.is_some() && self.in_grace()));
+        behind
+            || at_prompt
+            || terminal.holds_keys()
+            || terminal.reads_ahead()
+            || self.on_its_way.as_ref().is_some_and(recent)
+    }
+
+    /// Decides where keys go: to the shell, after those that waited, or behind what it has not taken yet.
+    ///
+    /// # Arguments
+    /// * `keys` - The bytes for the shell.
+    /// * `secret` - True while a program asks for something without showing it.
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// The bytes to send now, or `None` when they wait; an interrupt never does and drops the waiting ones.
+    pub fn route(&mut self, keys: Vec<u8>, secret: bool, terminal: &Terminal) -> Option<Vec<u8>> {
+        let interrupts = keys == [INTERRUPT] && !terminal.reads_ahead();
+        if !interrupts && self.holds_keys(terminal) {
+            self.hold(&keys);
+            return None;
+        }
+        if interrupts && self.kind == ShellKind::Cmd {
+            self.queued = None;
+        }
+        let mut waited = self.release();
+        if interrupts {
+            waited.clear();
+        }
+        waited.extend(keys);
+        if !terminal.editing() {
+            self.sent.get_or_insert(self.held.len());
+        }
+        self.secret = secret;
+        Some(waited)
+    }
+
+    /// Tells whether keys went to the shell or its programs since the last prompt and may come back.
+    ///
+    /// # Returns
+    /// True until the next prompt, when what nobody read is typed into the editor.
+    pub fn sent_keys(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    /// Tells whether the last keys answered a question that hides them, so that no part of them may show up later.
+    ///
+    /// # Returns
+    /// True until other keys or the next prompt.
+    pub fn sent_secret(&self) -> bool {
+        self.secret
+    }
+
+    /// Puts what the shell gave back where it was typed among the keys that wait, unless it is the rest of a password.
+    ///
+    /// # Arguments
+    /// * `unread` - The bytes no program read, where a line break stands for Enter.
+    pub fn take_unread(&mut self, unread: &[u8]) {
+        let secret = std::mem::take(&mut self.secret);
+        let wheel = std::mem::take(&mut self.wheel);
+        let at = self.sent.take().unwrap_or(0).min(self.held.len());
+        if secret {
+            return;
+        }
+        let mut typed = unread.to_vec();
+        for byte in &mut typed {
+            if *byte == b'\n' {
+                *byte = b'\r';
             }
+        }
+        if wheel {
+            typed = without_wheel(&typed);
+        }
+        self.held.splice(at..at, typed);
+    }
+
+    /// Encodes the wheel as arrow keys for a full-screen program that does not follow the mouse.
+    ///
+    /// # Arguments
+    /// * `lines` - Lines to scroll; positive scrolls up.
+    /// * `app_cursor` - Whether the program wants its arrows in application mode.
+    ///
+    /// # Returns
+    /// The bytes for the program, which do not come back as keys when it leaves them unread.
+    pub fn turn_wheel(&mut self, lines: i32, app_cursor: bool) -> Vec<u8> {
+        self.wheel = true;
+        encode_alternate_scroll(lines, app_cursor)
+    }
+
+    /// Takes the next waiting key, or the text up to it, to type it into the editor.
+    ///
+    /// # Returns
+    /// What was typed, or `None` when nothing waits.
+    pub fn next_typed(&mut self) -> Option<Typed> {
+        let (typed, length) = first_typed(&self.held)?;
+        self.held.drain(..length);
+        Some(typed)
+    }
+
+    /// Records that a submission goes to the shell and adds the keys that were typed after it.
+    ///
+    /// # Arguments
+    /// * `keys` - The keys of the submission.
+    ///
+    /// # Returns
+    /// The bytes to send at once; PowerShell's line editor would swallow the others, so there they wait for the command.
+    pub fn submission(&mut self, mut keys: Vec<u8>) -> Vec<u8> {
+        self.submitted();
+        if self.kind == ShellKind::PowerShell {
+            self.on_its_way = Some(Instant::now());
+            return keys;
+        }
+        let waited = self.release();
+        if !waited.is_empty() {
+            self.sent = Some(0);
+        }
+        keys.extend(waited);
+        keys
+    }
+
+    /// Takes the keys that wait, except those behind a submission that goes before them.
+    ///
+    /// # Returns
+    /// The bytes for the shell.
+    pub fn release(&mut self) -> Vec<u8> {
+        match self.queued {
+            Some(_) => {
+                let waiting = self.held.len();
+                let behind = self.sent.map_or(waiting, |first| first.min(waiting));
+                self.held.split_off(behind)
+            }
+            None => self.take_held(),
+        }
     }
 
     /// Keeps keys behind the held submission.
@@ -1095,17 +1246,13 @@ impl CommandLine {
         std::mem::take(&mut self.held)
     }
 
-    /// Puts a held submission that the shell cannot take back in the editor.
+    /// Puts a held submission that the shell can never take back in the editor, where the keys typed after it belong too.
     ///
     /// # Arguments
     /// * `text` - The submission.
-    ///
-    /// # Returns
-    /// The keys typed after it, which belong in the editor too.
-    pub fn give_back(&mut self, text: &str) -> Vec<u8> {
+    pub fn give_back(&mut self, text: &str) {
         self.editor_ready();
         self.restore(text);
-        self.take_held()
     }
 
     /// Gives up the editor for good, for a shell that turned out to be a plain terminal.
@@ -1131,12 +1278,14 @@ impl CommandLine {
     /// Records that a command started.
     pub fn command_started(&mut self) {
         self.awaiting = false;
+        self.on_its_way = None;
         self.idle_since = None;
     }
 
     /// Records that the shell's line editor is ready again.
     pub fn editor_ready(&mut self) {
         self.awaiting = false;
+        self.on_its_way = None;
         self.idle_since = None;
     }
 
@@ -1491,12 +1640,7 @@ mod tests {
 
     use crate::terminal::pane::palette;
 
-    const INITIAL: GridSize = GridSize {
-        columns: 40,
-        rows: 6,
-        cell_width: 8,
-        cell_height: 16,
-    };
+    const NONCE: &str = "0123456789abcdef";
 
     struct Names(&'static [&'static str]);
 
@@ -1679,10 +1823,19 @@ mod tests {
         }
         let mut command = line(ShellKind::Zsh, "cat ");
         let mut arrivals = command.read_folders_aside();
-        let mut next =
-            || futures::executor::block_on(futures::StreamExt::next(&mut arrivals)).unwrap();
+        let mut news = || {
+            let asked = Instant::now();
+            while asked.elapsed() < Duration::from_secs(10) {
+                match arrivals.try_recv() {
+                    Ok(true) => return true,
+                    Ok(false) => {}
+                    Err(_) => std::thread::sleep(Duration::from_millis(1)),
+                }
+            }
+            false
+        };
         command.suggest(&folder, &folder, false);
-        assert!(next());
+        assert!(news());
         assert!(!command.menu_open(), "a bare file list waits for Tab");
         command.waiting = Some(true);
         command.suggest(&folder, &folder, false);
@@ -1707,7 +1860,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         command.files.begin(Ask::Typing);
         command.files.look(&folder);
-        assert!(next());
+        assert!(news());
         assert_eq!(command.folder_arrived(true), Some(true));
         command.suggest(&folder, &folder, true);
         assert_eq!(picked(&command), ("d.txt".to_string(), 1, 4));
@@ -1717,7 +1870,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         command.files.begin(Ask::Typing);
         command.files.look(&folder);
-        assert!(next());
+        assert!(news());
         command.waiting = Some(true);
         assert_eq!(command.folder_arrived(true), Some(true));
         command.suggest(&folder, &folder, true);
@@ -1943,11 +2096,7 @@ mod tests {
 
     #[test]
     fn a_key_between_the_shells_marker_and_the_panes_next_turn_goes_to_the_editor() {
-        let nonce = "0123456789abcdef";
-        let mark = |kind| encode_marker(nonce, kind, b"");
-        let mut terminal = Terminal::new(INITIAL, palette(&Theme::builtin(Appearance::Dark)), 100);
-        terminal.set_marker_nonce(nonce);
-        terminal.start_shell_blocks();
+        let mut terminal = starting_shell();
         let mut command = CommandLine::new(ShellKind::PowerShell);
         for ends in [MarkerKind::Ready, MarkerKind::CommandEnd] {
             terminal.feed(&mark(ends));
@@ -1975,8 +2124,7 @@ mod tests {
         assert!(command.starting());
         let long_ago = Instant::now() - STARTUP_GRACE;
         command.queued = Some(("ls".to_string(), long_ago));
-        let mut terminal = Terminal::new(INITIAL, palette(&Theme::builtin(Appearance::Dark)), 100);
-        terminal.start_shell_blocks();
+        let terminal = starting_shell();
         assert!(command.holds_keys(&terminal));
         command.shell_started();
         assert!(command.starting() && command.holds_keys(&terminal));
@@ -1999,6 +2147,24 @@ mod tests {
         assert!(!command.awaiting() && command.buffer().is_empty());
     }
 
+    fn starting_shell() -> Terminal {
+        let size = GridSize {
+            columns: 40,
+            rows: 6,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let mut terminal = Terminal::new(size, palette(&Theme::builtin(Appearance::Dark)), 100)
+            .with_owner(ScreenOwner::Host);
+        terminal.set_marker_nonce(NONCE);
+        terminal.start_shell_blocks();
+        terminal
+    }
+
+    fn mark(kind: MarkerKind) -> Vec<u8> {
+        encode_marker(NONCE, kind, b"")
+    }
+
     #[test]
     fn a_submission_the_shell_cannot_take_goes_back_with_the_keys_typed_after_it() {
         let mut command = line(ShellKind::Cmd, "echo too long");
@@ -2007,20 +2173,30 @@ mod tests {
         command.hold(b"dir\r");
         let text = command.take_queued().unwrap();
         assert!(command.awaiting() && command.buffer().is_empty());
-        assert_eq!(command.give_back(&text), b"dir\r");
+        command.give_back(&text);
         assert_eq!(command.buffer().text(), "echo too long");
         assert_eq!(command.buffer().cursor(), text.len());
-        assert!(!command.awaiting() && command.take_held().is_empty());
+        assert!(!command.awaiting());
+        assert_eq!(command.take_held(), b"dir\r");
+    }
+
+    #[test]
+    fn an_interrupt_drops_the_lines_that_wait_for_cmd() {
+        let terminal = starting_shell();
+        for (kind, waits) in [(ShellKind::Cmd, false), (ShellKind::Zsh, true)] {
+            let mut command = CommandLine::new(kind);
+            command.queue("dir".to_string());
+            command.hold(b"cls\r");
+            let sent = command.route(vec![INTERRUPT], false, &terminal);
+            assert_eq!(sent.as_deref(), Some(&[INTERRUPT][..]));
+            assert_eq!(command.take_queued().is_some(), waits);
+            assert_eq!(command.take_held().is_empty(), !waits);
+        }
     }
 
     #[test]
     fn keys_wait_behind_a_held_submission_unless_a_program_asks_for_them() {
-        let nonce = "0123456789abcdef";
-        let mark = |kind| encode_marker(nonce, kind, b"");
-        let mut terminal = Terminal::new(INITIAL, palette(&Theme::builtin(Appearance::Dark)), 100)
-            .with_owner(ScreenOwner::Host);
-        terminal.set_marker_nonce(nonce);
-        terminal.start_shell_blocks();
+        let mut terminal = starting_shell();
         let mut command = CommandLine::new(ShellKind::PowerShell);
         assert!(!command.holds_keys(&terminal));
         command.queue("cd C:\\work".to_string());
@@ -2041,6 +2217,57 @@ mod tests {
         assert_eq!(command.take_queued().as_deref(), Some("cd C:\\work"));
         terminal.feed(&mark(MarkerKind::CommandEnd));
         assert!(!command.holds_keys(&terminal));
+    }
+
+    #[test]
+    fn keys_that_went_to_the_shell_come_back_where_they_were_typed() {
+        let mut terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::Zsh);
+        let sent = |command: &mut CommandLine, terminal: &Terminal, keys: &str| {
+            let sent = command.route(keys.into(), false, terminal)?;
+            String::from_utf8(sent).ok()
+        };
+        command.queue("one".to_string());
+        assert_eq!(sent(&mut command, &terminal, "two\r"), None);
+        terminal.feed(b"Loading ");
+        assert_eq!(sent(&mut command, &terminal, "th").as_deref(), Some("th"));
+        terminal.feed(b"\r\n");
+        assert_eq!(sent(&mut command, &terminal, "ree\r"), None);
+        terminal.feed(b"Still ");
+        let released = sent(&mut command, &terminal, "four\r");
+        assert_eq!(released.as_deref(), Some("ree\rfour\r"));
+        terminal.feed(b"\r\n");
+        assert_eq!(sent(&mut command, &terminal, "five\r"), None);
+        assert!(command.sent_keys());
+        command.take_unread(b"three\nfour\n");
+        assert!(!command.sent_keys());
+        assert_eq!(command.take_queued().as_deref(), Some("one"));
+        assert_eq!(command.release(), b"two\rthree\rfour\rfive\r");
+    }
+
+    #[test]
+    fn only_keys_that_were_typed_and_may_be_seen_come_back() {
+        let mut terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::Zsh);
+        assert!(command.route(b"a".to_vec(), true, &terminal).is_some());
+        command.take_unread(b"secret");
+        assert!(command.take_held().is_empty());
+        assert!(command.route(b"a".to_vec(), false, &terminal).is_some());
+        assert_eq!(command.turn_wheel(-1, false), b"\x1b[B");
+        command.take_unread(b"\x1b[Aa\x1b[1;2A\x10\x1bOB");
+        assert_eq!(command.take_held(), b"a\x1b[1;2A\x10");
+        assert!(
+            command
+                .route(b"\x1b[A".to_vec(), false, &terminal)
+                .is_some()
+        );
+        command.take_unread(b"\x1b[A");
+        assert_eq!(command.take_held(), b"\x1b[A");
+        terminal.feed(&mark(MarkerKind::Ready));
+        terminal.feed(&mark(MarkerKind::EditorReady));
+        terminal.feed(b"\x1b[?1049h");
+        assert!(command.route(b"x".to_vec(), false, &terminal).is_some());
+        assert!(!command.sent_keys());
     }
 
     #[test]

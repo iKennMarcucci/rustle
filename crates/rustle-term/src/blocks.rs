@@ -299,7 +299,7 @@ impl BlockEngine {
         match marker.kind {
             MarkerKind::Ready => self.ready(term, parser),
             MarkerKind::State => self.cwd = marker.text(),
-            MarkerKind::EditorReady => self.editor_ready(term, parser),
+            MarkerKind::EditorReady => self.editor_ready(&marker.text(), term, parser),
             MarkerKind::CommandStart if self.cmd.is_some() => self.cmd_started(term, parser),
             MarkerKind::CommandStart => self.command_start(marker.text(), term, parser),
             MarkerKind::LateStart => self.late_start(marker.text(), term, parser),
@@ -312,7 +312,7 @@ impl BlockEngine {
             MarkerKind::PromptStart => self.prompt_started(marker.text(), term),
             MarkerKind::PromptEnd => self.prompt_seen(term),
             MarkerKind::ExitCode => self.code_seen(marker.exit_code(), term, parser),
-            MarkerKind::Metadata | MarkerKind::Refused => {}
+            MarkerKind::Metadata | MarkerKind::Refused | MarkerKind::Unread => {}
         }
     }
 
@@ -572,9 +572,15 @@ impl BlockEngine {
     /// Handles the editor-ready marker: output above the prompt becomes a background block.
     ///
     /// # Arguments
+    /// * `unread` - What was typed before the prompt and comes back, whose echo is no output.
     /// * `term` - The terminal.
     /// * `parser` - The parser.
-    fn editor_ready<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
+    fn editor_ready<T: EventListener>(
+        &mut self,
+        unread: &str,
+        term: &mut Term<T>,
+        parser: &mut Parser,
+    ) {
         if let Some(text) = self.submitted.take()
             && self.phase == Phase::Idle
         {
@@ -603,7 +609,9 @@ impl BlockEngine {
         if self.editing && lines.iter().all(|line| bare_prompt(line.text())) {
             return;
         }
-        self.pending.extend(lines);
+        if !echoes_unread(&lines, unread) {
+            self.pending.extend(lines);
+        }
         self.push_background();
         self.editing = true;
     }
@@ -913,6 +921,27 @@ fn echo_lines<'a>(lines: impl Iterator<Item = &'a FrozenLine>, command: &str) ->
         count += 1;
     }
     count
+}
+
+/// Tells whether lines are the terminal's echo of text that was typed before the prompt.
+///
+/// # Arguments
+/// * `lines` - What stands above the prompt.
+/// * `unread` - The text no program read.
+///
+/// # Returns
+/// True for the start of the text or the end of one of its lines, whatever the whitespace.
+fn echoes_unread(lines: &[FrozenLine], unread: &str) -> bool {
+    let shown: String = lines
+        .iter()
+        .flat_map(|line| line.text().split_whitespace())
+        .collect();
+    let mut typed = String::new();
+    !shown.is_empty()
+        && unread.split(['\r', '\n']).any(|line| {
+            typed.extend(line.split_whitespace());
+            typed.starts_with(&shown) || typed.ends_with(&shown)
+        })
 }
 
 /// Counts the characters that survive the shell's reformatting of a command line.

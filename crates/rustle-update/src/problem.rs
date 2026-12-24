@@ -23,10 +23,11 @@ pub enum Problem {
     NoSpace,
     StageFailed,
     InstallFailed,
+    FilesInUse,
 }
 
 impl Problem {
-    pub const ALL: [Problem; 13] = [
+    pub const ALL: [Problem; 14] = [
         Problem::Offline,
         Problem::RateLimited,
         Problem::FeedUnreadable,
@@ -40,6 +41,7 @@ impl Problem {
         Problem::NoSpace,
         Problem::StageFailed,
         Problem::InstallFailed,
+        Problem::FilesInUse,
     ];
 
     /// Names the text that explains the problem.
@@ -61,6 +63,7 @@ impl Problem {
             Problem::NoSpace => Text::ProblemNoSpace,
             Problem::StageFailed => Text::ProblemStageFailed,
             Problem::InstallFailed => Text::ProblemInstallFailed,
+            Problem::FilesInUse => Text::ProblemFilesInUse,
         }
     }
 }

@@ -99,8 +99,20 @@ pub trait Installer: Send + Sync {
     /// * `installed` - The installed bundle.
     ///
     /// # Errors
-    /// Returns `InstallFailed`; the installed bundle is where it was then.
+    /// Returns `InstallFailed` or `FilesInUse`; the installed bundle is where it was then.
     fn swap(&self, staging: &Path, installed: &Path) -> Result<(), Problem>;
+
+    /// Finishes or undoes a swap that was cut short and removes what earlier ones left; by default nothing can be.
+    ///
+    /// # Arguments
+    /// * `staging` - Where updates wait.
+    /// * `installed` - What is installed.
+    ///
+    /// # Returns
+    /// Why the last swap was called off, once, when the user has not been told yet.
+    fn settle(&self, _staging: &Path, _installed: &Path) -> Option<Problem> {
+        None
+    }
 
     /// Removes a bundle or a leftover folder; a missing path is fine.
     ///

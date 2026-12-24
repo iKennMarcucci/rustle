@@ -2,7 +2,7 @@
 
 mod support;
 
-use rustle_core::shell::{MarkerKind, ShellMarker, encode_marker};
+use rustle_core::shell::{MarkerKind, ShellMarker, UNREAD_END, encode_marker};
 use rustle_term::Terminal;
 use support::terminal;
 
@@ -118,4 +118,29 @@ fn without_a_nonce_markers_are_invisible_and_not_reported() {
     assert!(term.take_markers().is_empty());
     assert_eq!(term.row_text(0), "añb€");
     assert_eq!(term.foreign_markers(), 0);
+}
+
+#[test]
+fn the_question_for_unread_keys_gets_its_answer_and_is_not_reported() {
+    for blocks in [false, true] {
+        let mut term = marked_terminal();
+        if blocks {
+            term.start_shell_blocks();
+        }
+        term.feed(&encode_marker("ffff", MarkerKind::Unread, b""));
+        assert!(term.take_replies().is_empty() && !term.reads_ahead());
+        term.feed(&marker(MarkerKind::Unread, ""));
+        assert_eq!(term.take_replies(), UNREAD_END);
+        assert!(term.reads_ahead());
+        assert!(term.take_markers().is_empty());
+        term.feed(&marker(MarkerKind::EditorReady, "ls\r"));
+        assert!(!term.reads_ahead());
+        assert_eq!(
+            term.take_markers(),
+            vec![expected(MarkerKind::EditorReady, "ls\r")]
+        );
+        assert!(term.take_replies().is_empty());
+        term.feed(&marker(MarkerKind::Unread, "line"));
+        assert_eq!(term.take_replies(), [UNREAD_END, b"\r"].concat());
+    }
 }

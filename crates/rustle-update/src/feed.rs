@@ -1,3 +1,4 @@
+use rustle_core::platform::Platform;
 use serde_json::Value;
 
 use crate::channel::Channel;
@@ -18,12 +19,14 @@ const CUSTOM_SCHEMES: [&str; 4] = [
 ];
 const DIGEST_PREFIX: &str = "sha256:";
 const DIGEST_LENGTH: usize = 64;
+const SIGNATURE_SUFFIX: &str = ".p7s";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
     pub feed_url: String,
     pub download_prefix: String,
     pub page_prefix: String,
+    pub platform: Platform,
 }
 
 impl Origin {
@@ -36,6 +39,7 @@ impl Origin {
             feed_url: GITHUB_FEED.into(),
             download_prefix: GITHUB_DOWNLOADS.into(),
             page_prefix: GITHUB_PAGES.into(),
+            platform: Platform::MacOs,
         }
     }
 
@@ -62,7 +66,19 @@ impl Origin {
             feed_url: feed_url.into(),
             download_prefix: folder.into(),
             page_prefix: folder.into(),
+            platform: Platform::MacOs,
         })
+    }
+
+    /// Looks for the files of another system instead of the ones for macOS.
+    ///
+    /// # Arguments
+    /// * `platform` - The system.
+    ///
+    /// # Returns
+    /// The same origin for that system.
+    pub fn on(self, platform: Platform) -> Self {
+        Self { platform, ..self }
     }
 }
 
@@ -92,6 +108,25 @@ pub fn asset_name(version: &Version) -> String {
     format!("Rustle-{version}-arm64.dmg")
 }
 
+/// Names the files a release needs for a system, the one to download first.
+///
+/// # Arguments
+/// * `platform` - The system.
+/// * `version` - The version.
+///
+/// # Returns
+/// The disk image for macOS; for Windows the archive and the signature that travels beside it.
+fn needed_files(platform: Platform, version: &Version) -> Vec<String> {
+    match platform {
+        Platform::MacOs => vec![asset_name(version)],
+        Platform::Windows => {
+            let archive = format!("Rustle-{version}-windows-x64.zip");
+            let signature = format!("{archive}{SIGNATURE_SUFFIX}");
+            vec![archive, signature]
+        }
+    }
+}
+
 /// Reads the releases a feed announces, leaving out every entry Rustle could not install.
 ///
 /// # Arguments
@@ -119,7 +154,7 @@ pub fn parse(body: &str, origin: &Origin) -> Result<Vec<Release>, Problem> {
 /// * `origin` - Where the feed came from.
 ///
 /// # Returns
-/// The release, or `None` for a draft, a tag that is not exactly a version, or an entry without a usable disk image.
+/// The release, or `None` for a draft, a tag that is not exactly a version, or an entry without usable files for the system.
 fn release(entry: &Value, origin: &Origin) -> Option<Release> {
     if entry.get("draft").and_then(Value::as_bool) != Some(false) {
         return None;
@@ -129,12 +164,16 @@ fn release(entry: &Value, origin: &Origin) -> Option<Release> {
     if tag != format!("v{version}") && tag != version.to_string() {
         return None;
     }
-    let name = asset_name(&version);
-    let listed = entry
-        .get("assets")?
-        .as_array()?
-        .iter()
-        .find(|asset| asset.get("name").and_then(Value::as_str) == Some(name.as_str()))?;
+    let assets = entry.get("assets")?.as_array()?;
+    let mut needed = needed_files(origin.platform, &version)
+        .into_iter()
+        .map(|name| {
+            let listed = |asset: &&Value| asset.get("name").and_then(Value::as_str) == Some(&name);
+            Some((assets.iter().find(listed)?, name.clone()))
+        })
+        .collect::<Option<Vec<_>>>()?
+        .into_iter();
+    let (listed, name) = needed.next()?;
     let size = listed.get("size")?.as_u64()?;
     if size == 0 || size > MAX_ASSET_BYTES {
         return None;
@@ -290,6 +329,40 @@ mod tests {
             true,
         );
         assert_eq!(offered.unwrap().version, version("0.6.0"));
+    }
+
+    #[test]
+    fn windows_takes_signed_archives_and_ignores_the_files_of_macos() {
+        let digest = format!("\"sha256:{HASH}\"");
+        let file = |name: String| asset(&name, "6000000", &digest);
+        let archive = |plain: &str| file(format!("Rustle-{plain}-windows-x64.zip"));
+        let signature = |plain: &str| file(format!("Rustle-{plain}-windows-x64.zip.p7s"));
+        let both = |plain: &str| format!("{},{}", signature(plain), archive(plain));
+        let body = feed(&[
+            good("v0.9.0"),
+            entry("v0.8.0", false, &archive("0.8.0")),
+            entry("v0.7.0", false, &signature("0.7.0")),
+            entry("v0.6.2", true, &both("0.6.2")),
+            entry("v0.6.1", false, &both("0.6.1")),
+        ]);
+        let origin = Origin::github().on(Platform::Windows);
+        let releases = parse(&body, &origin).unwrap();
+        assert_eq!(
+            releases,
+            vec![Release {
+                version: version("0.6.1"),
+                page_url: "https://github.com/iKennMarcucci/rustle/releases/tag/v0.6.1".into(),
+                asset: Asset {
+                    name: "Rustle-0.6.1-windows-x64.zip".into(),
+                    url: "https://github.com/iKennMarcucci/rustle/releases/download/v0.6.1/Rustle-0.6.1-windows-x64.zip".into(),
+                    size: 6_000_000,
+                    sha256: Some(HASH.into()),
+                },
+            }]
+        );
+        let on_macos = parse(&body, &Origin::github()).unwrap();
+        assert_eq!(on_macos.len(), 1);
+        assert_eq!(on_macos[0].version, version("0.9.0"));
     }
 
     #[test]

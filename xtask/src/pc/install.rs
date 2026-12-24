@@ -1,7 +1,7 @@
 pub mod account;
-mod product;
+pub mod product;
 mod script;
-mod snapshot;
+pub mod snapshot;
 mod user_path;
 mod wizard;
 
@@ -42,7 +42,7 @@ const START: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_secs(3);
 const GONE: Duration = Duration::from_secs(12);
 const AREA: [i32; 4] = [40, 40, 900, 560];
-const EVERY_TASK: &str = "desktopicon,path,openin";
+pub const EVERY_TASK: &str = "desktopicon,path,openin";
 const TEST_TASKS: &str = "desktopicon";
 const PROGRAM_FILES: [&str; 11] = [
     r"conpty\*\OpenConsole.exe",
@@ -58,7 +58,7 @@ const PROGRAM_FILES: [&str; 11] = [
     "unins000.exe",
 ];
 const SIGNED_UNINSTALLER_TEXTS: &str = "unins000.msg";
-const STANDARD_PARENTS: [&str; 2] = [
+pub const STANDARD_PARENTS: [&str; 2] = [
     r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\",
     r"folder ~\.config",
 ];

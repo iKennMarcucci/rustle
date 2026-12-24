@@ -21,19 +21,21 @@ mod system {
     use rustle_core::dirs::AppDirs;
     use rustle_core::platform::Platform;
     use rustle_jobs::BaseEnvironment;
+    use rustle_macos::{BundleInstaller, Relaunch};
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
     use rustle_term::ScreenOwner;
+    use rustle_update::Version;
 
     use super::MissingShell;
     use super::login_env::{EnvSource, PRINT_ENV_FLAG, print_env};
 
     pub use rustle_macos::{
-        AskpassEndpoint, BundleInstaller as Install, CodesignVerifier as Verify,
-        CurlDownloader as Download, CurlFeed as Feed, INSTALL_COMMAND, MacBundleProbe as Probe,
-        MacClickPlayer as ClickPlayer, MacKeychain as SecretVault, MacLocalTime as LocalClock,
-        MacSystemPreferences as Preferences, Relaunch, TITLE_INSETS, choose_file,
+        AskpassEndpoint, CodesignVerifier as Verify, CurlDownloader as Download, CurlFeed as Feed,
+        INSTALL_COMMAND, MacBundleProbe as Probe, MacClickPlayer as ClickPlayer,
+        MacKeychain as SecretVault, MacLocalTime as LocalClock,
+        MacSystemPreferences as Preferences, TITLE_INSETS, choose_file,
         command_name as listed_name, create_private_file, create_private_folder, family_installed,
         host_name, monospaced_families, process_started, random_bytes, runs_when_opened,
         system_name,
@@ -158,6 +160,34 @@ mod system {
     /// Names and values.
     pub fn own_environment() -> Vec<(String, String)> {
         std::env::vars().collect()
+    }
+
+    /// Makes what installs an update.
+    ///
+    /// # Arguments
+    /// * `_running` - The version that is running.
+    /// * `background` - Whether the new copy starts with this one's variables, as live tests need.
+    ///
+    /// # Returns
+    /// The installer.
+    pub fn installer(_running: &Version, background: bool) -> BundleInstaller {
+        BundleInstaller::new(if background {
+            Relaunch::Direct
+        } else {
+            Relaunch::Open
+        })
+    }
+
+    /// Lets the app start: on macOS no copy waits for another one to end.
+    ///
+    /// # Arguments
+    /// * `_running` - The version that is running.
+    /// * `_leave` - Never called.
+    ///
+    /// # Returns
+    /// False.
+    pub fn gives_way(_running: &Version, _leave: impl FnOnce()) -> bool {
+        false
     }
 
     /// Returns where jobs and connections take their environment from.
@@ -319,7 +349,10 @@ mod system {
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
     use rustle_term::ScreenOwner;
-    use rustle_windows::{Access, Folder, Instance, Launch, bash_home, distrusted, known_folder};
+    use rustle_update::Version;
+    use rustle_windows::{
+        Access, Folder, Install, Instance, Launch, bash_home, distrusted, known_folder,
+    };
 
     use super::MissingShell;
     use super::shell_env::ShellEnvironment;
@@ -327,13 +360,13 @@ mod system {
 
     pub use rustle_pty::own_environment;
     pub use rustle_windows::{
-        AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
-        Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, agent_is_running,
-        app_dirs as system_dirs, askpass_helper, base_environment, choose_file, command_name,
-        create_private_file, create_private_folder, decode_environment, expect_empty_drives,
-        family_installed, folder_entry, host_name, is_elevated, is_remote, monospaced_families,
-        on_native_crash, process_started, random_bytes, run_as_helper, shell_stamps, shells,
-        ssh_program, system_name,
+        AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, LocalClock, Preferences,
+        Probe, SecretVault, TITLE_INSETS, Verify, agent_is_running, app_dirs as system_dirs,
+        askpass_helper, base_environment, choose_file, command_name, create_private_file,
+        create_private_folder, decode_environment, expect_empty_drives, family_installed,
+        folder_entry, host_name, is_elevated, is_remote, monospaced_families, on_native_crash,
+        process_started, random_bytes, run_as_helper, shell_stamps, shells, ssh_program,
+        system_name,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
@@ -384,6 +417,30 @@ mod system {
             .into_iter()
             .find(|shell| shell.id == GIT_BASH.id)
             .map(|shell| shell.program)
+    }
+
+    /// Makes what installs an update.
+    ///
+    /// # Arguments
+    /// * `running` - The version that is running.
+    /// * `_background` - Whether the new copy starts behind the others, which its variables already say.
+    ///
+    /// # Returns
+    /// The installer.
+    pub fn installer(running: &Version, _background: bool) -> Install {
+        Install::new(running.clone(), own_environment)
+    }
+
+    /// Starts the version an update installed while this copy waited for the older one to end.
+    ///
+    /// # Arguments
+    /// * `running` - The version that is running.
+    /// * `leave` - Stops answering later copies, called before the other one starts.
+    ///
+    /// # Returns
+    /// True when it did and this copy must end.
+    pub fn gives_way(running: &Version, leave: impl FnOnce()) -> bool {
+        installer(running, false).gives_way(leave)
     }
 
     /// Returns the variables a new session starts from.

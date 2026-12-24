@@ -1,14 +1,31 @@
-use std::fs;
+mod curl;
+mod entry;
+mod program;
+mod release;
+mod swap;
+mod verify;
+
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use rustle_update::{
-    Asset, BundleFacts, BundleProbe, Downloader, FeedReply, Installer, Problem, ReleaseFeed,
-    Verifier, Version,
+use rustle_update::{BundleFacts, BundleProbe, staging_path};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, ERROR_USER_MAPPED_FILE,
 };
+use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_WRITE_ATTRIBUTES};
 
-use crate::edition::OFFICIAL_BUILD;
-use crate::signature::{SIGNATURE_SUFFIX, SIGNING_CERTIFICATE, sha1, sha256, signed_by};
+use crate::edition::{OFFICIAL_BUILD, UPDATES_ITSELF};
+use crate::files::HELPER;
+use crate::signature::SIGNATURE_SUFFIX;
+use release::{CONSOLE_FOLDER, PROGRAM, replaced};
+
+pub use curl::{Download, Feed};
+pub use swap::Install;
+pub use verify::Verify;
 
 pub const INSTALL_COMMAND: &str = if OFFICIAL_BUILD {
     concat!(
@@ -19,69 +36,19 @@ pub const INSTALL_COMMAND: &str = if OFFICIAL_BUILD {
 } else {
     "start https://github.com/iKennMarcucci/rustle/releases"
 };
+const PATIENCE: Duration = Duration::from_millis(1500);
+const PAUSE: Duration = Duration::from_millis(50);
+const CHECK: &str = "check";
 
-pub enum Relaunch {
-    Open,
-    Direct,
+pub struct Probe {
+    folder: Option<PathBuf>,
 }
 
-pub struct Feed;
-
-pub struct Download;
-
-pub struct Verify {
-    certificate: &'static [u8],
-}
-
-pub struct Install;
-
-pub struct Probe;
-
-impl Feed {
-    /// Makes a feed that this copy, which does not update itself, never reads.
-    ///
-    /// # Arguments
-    /// * `_url` - The feed's address.
-    /// * `_version` - The running version.
-    /// * `_cache` - Where replies would be kept.
-    ///
-    /// # Returns
-    /// The feed.
-    pub fn new(_url: &str, _version: &str, _cache: &Path) -> Self {
-        Self
-    }
-}
-
-impl ReleaseFeed for Feed {
-    fn fetch(&self, _etag: Option<&str>) -> Result<FeedReply, Problem> {
-        Err(Problem::FeedUnreadable)
-    }
-}
-
-impl Downloader for Download {
-    fn download(&self, _asset: &Asset, _dest: &Path, _cancel: &AtomicBool) -> Result<(), Problem> {
-        Err(Problem::DownloadFailed)
-    }
-
-    fn received(&self, _dest: &Path) -> u64 {
-        0
-    }
-}
-
-impl Verify {
-    /// Prepares the check of downloads against the certificate in this program.
-    ///
-    /// # Arguments
-    /// * `pin` - The SHA-1 of the certificate official builds are signed with.
-    /// * `_folder` - Where macOS opens downloads.
-    ///
-    /// # Returns
-    /// The verifier, or `None` when the pin names another certificate.
-    pub fn new(pin: &str, _folder: &Path) -> Option<Self> {
-        (sha1(SIGNING_CERTIFICATE)? == pin).then_some(Self {
-            certificate: SIGNING_CERTIFICATE,
-        })
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Allows {
+    Nothing,
+    NoSecondNames,
+    Swaps,
 }
 
 /// Names the detached signature that travels beside a file.
@@ -97,63 +64,68 @@ pub fn signature_of(file: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-impl Verifier for Verify {
-    fn image(&self, image: &Path, asset: &Asset) -> Result<(), Problem> {
-        let content = fs::read(image).map_err(|_| Problem::SizeMismatch)?;
-        if u64::try_from(content.len()).ok() != Some(asset.size) {
-            return Err(Problem::SizeMismatch);
-        }
-        if let Some(expected) = &asset.sha256
-            && sha256(&content).as_ref() != Some(expected)
-        {
-            return Err(Problem::ChecksumMismatch);
-        }
-        fs::read(signature_of(image))
-            .is_ok_and(|signature| signed_by(&content, &signature, self.certificate))
-            .then_some(())
-            .ok_or(Problem::BadSignature)
-    }
-
-    fn stage(
-        &self,
-        _image: &Path,
-        _expected: &Version,
-        _running: &Version,
-        _staging: &Path,
-    ) -> Result<(), Problem> {
-        Err(Problem::BadSignature)
-    }
-
-    fn staged(&self, _staging: &Path) -> Option<Version> {
-        None
-    }
-
-    fn sweep(&self) {}
+/// Tells whether an error means that another program holds a file.
+///
+/// # Arguments
+/// * `error` - The error.
+///
+/// # Returns
+/// True for what Windows answers about files that are open, locked or running.
+fn is_held(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::ResourceBusy
+        || matches!(
+            error.raw_os_error().map(i32::cast_unsigned),
+            Some(
+                ERROR_ACCESS_DENIED
+                    | ERROR_SHARING_VIOLATION
+                    | ERROR_LOCK_VIOLATION
+                    | ERROR_USER_MAPPED_FILE
+            )
+        )
 }
 
-impl Install {
-    /// Makes an installer that refuses, because this copy does not update itself.
-    ///
-    /// # Arguments
-    /// * `_relaunch` - How the new copy would start.
-    ///
-    /// # Returns
-    /// The installer.
-    pub fn new(_relaunch: Relaunch) -> Self {
-        Self
+/// Tries something again while another program holds a file it needs.
+///
+/// # Arguments
+/// * `deadline` - When to give up.
+/// * `action` - What to do.
+///
+/// # Errors
+/// Returns the last I/O error.
+fn until<T>(deadline: Instant, action: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    loop {
+        match action() {
+            Err(error) if is_held(&error) && Instant::now() < deadline => thread::sleep(PAUSE),
+            outcome => return outcome,
+        }
     }
 }
 
-impl Installer for Install {
-    fn swap(&self, _staging: &Path, _installed: &Path) -> Result<(), Problem> {
-        Err(Problem::InstallFailed)
-    }
+/// Tries something again for a short while when another program holds a file it needs.
+///
+/// # Arguments
+/// * `action` - What to do.
+///
+/// # Errors
+/// Returns the last I/O error.
+fn patiently<T>(action: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    until(Instant::now() + PATIENCE, action)
+}
 
-    fn discard(&self, _path: &Path) {}
-
-    fn relaunch(&self, _bundle: &Path, _leftover: &Path) -> Result<(), Problem> {
-        Err(Problem::InstallFailed)
+/// Removes a file or a folder but for what is in use, never following a link.
+///
+/// # Arguments
+/// * `path` - What to remove; a missing path is fine.
+fn clear(path: &Path) {
+    let is_folder = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+    if !is_folder {
+        let _ = fs::remove_file(path);
+        return;
     }
+    for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+        clear(&entry.path());
+    }
+    let _ = fs::remove_dir(path);
 }
 
 impl Probe {
@@ -165,103 +137,82 @@ impl Probe {
     /// # Returns
     /// The probe.
     pub fn current(_pin: &str) -> Self {
-        Self
+        let program = std::env::current_exe().ok();
+        Self {
+            folder: program.and_then(|program| program.parent().map(Path::to_path_buf)),
+        }
+    }
+}
+
+/// Tells whether this user may replace a file, even while another program holds it.
+///
+/// # Arguments
+/// * `file` - The file; a missing one is fine.
+///
+/// # Returns
+/// False when its access rights forbid it.
+fn may_replace(file: &Path) -> bool {
+    let opened = OpenOptions::new()
+        .access_mode(DELETE | FILE_WRITE_ATTRIBUTES)
+        .open(file);
+    let refused = opened.err().and_then(|error| error.raw_os_error());
+    refused != Some(ERROR_ACCESS_DENIED.cast_signed())
+}
+
+/// Tries what a swap needs of a folder: to replace its files, new ones, and a second name for one.
+///
+/// # Arguments
+/// * `folder` - The folder.
+///
+/// # Returns
+/// How far it lets a swap go.
+fn try_out(folder: &Path) -> Allows {
+    let staging = staging_path(folder);
+    let first = staging.join(CHECK);
+    let second = first.with_extension("link");
+    clear(&second);
+    let writes = replaced().all(|name| may_replace(&folder.join(name)))
+        && fs::create_dir_all(&staging).is_ok()
+        && fs::write(&first, CHECK).is_ok();
+    let links = fs::hard_link(&first, &second).is_ok();
+    clear(&second);
+    clear(&first);
+    let _ = fs::remove_dir(&staging);
+    match (writes, links) {
+        (false, _) => Allows::Nothing,
+        (true, false) => Allows::NoSecondNames,
+        (true, true) => Allows::Swaps,
+    }
+}
+
+/// Describes a copy for the decision whether it may update itself.
+///
+/// # Arguments
+/// * `folder` - The folder of an installation.
+/// * `allows` - How far it lets a swap go.
+///
+/// # Returns
+/// The facts; a disk without second names counts as one that cannot be written.
+fn facts_of(folder: Option<PathBuf>, allows: Allows) -> BundleFacts {
+    BundleFacts {
+        bundle: folder,
+        read_only_volume: allows == Allows::NoSecondNames,
+        folder_writable: allows != Allows::Nothing,
+        official: UPDATES_ITSELF,
     }
 }
 
 impl BundleProbe for Probe {
     fn facts(&self) -> BundleFacts {
-        BundleFacts {
-            bundle: None,
-            read_only_volume: false,
-            folder_writable: false,
-            official: OFFICIAL_BUILD,
-        }
+        let folder = self.folder.clone().filter(|folder| {
+            [PROGRAM, HELPER, CONSOLE_FOLDER]
+                .iter()
+                .all(|name| folder.join(name).exists())
+        });
+        let allows = folder.as_deref().map_or(Allows::Nothing, try_out);
+        facts_of(folder, allows)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rustle_update::{Install as Decision, Reason, decide};
-
-    const PIN: &str = include_str!("../../../packaging/signing-certificate.sha1").trim_ascii();
-    const TEST_CERTIFICATE: &[u8] = include_bytes!("../tests/signature/certificate.der");
-    const FILE: &[u8] = include_bytes!("../tests/signature/file.txt");
-    const SIGNATURE: &[u8] = include_bytes!("../tests/signature/trusted.p7s");
-
-    #[test]
-    fn a_download_needs_its_size_its_digest_and_its_signature() {
-        let folder = std::env::temp_dir().join(format!("rustle-verify-{}", std::process::id()));
-        fs::create_dir_all(&folder).unwrap();
-        let image = folder.join("Rustle ñ.zip");
-        fs::write(&image, FILE).unwrap();
-        let asset = |size: usize, sha256: Option<String>| Asset {
-            name: String::new(),
-            url: String::new(),
-            size: size as u64,
-            sha256,
-        };
-        let verify = Verify {
-            certificate: TEST_CERTIFICATE,
-        };
-        let right = asset(FILE.len(), sha256(FILE));
-        assert_eq!(verify.image(&image, &right), Err(Problem::BadSignature));
-        fs::write(signature_of(&image), SIGNATURE).unwrap();
-        assert_eq!(verify.image(&image, &right), Ok(()));
-        assert_eq!(verify.image(&image, &asset(FILE.len(), None)), Ok(()));
-        assert_eq!(
-            verify.image(&image, &asset(FILE.len() + 1, None)),
-            Err(Problem::SizeMismatch)
-        );
-        assert_eq!(
-            verify.image(&image, &asset(FILE.len(), sha256(b"other"))),
-            Err(Problem::ChecksumMismatch)
-        );
-        let real = Verify::new(PIN, &folder).unwrap();
-        assert_eq!(real.image(&image, &right), Err(Problem::BadSignature));
-        fs::remove_dir_all(&folder).unwrap();
-    }
-
-    #[test]
-    fn this_copy_says_that_it_does_not_update_itself() {
-        let facts = Probe::current("").facts();
-        assert_eq!(decide(&facts), Decision::Refused(Reason::NotBundled));
-    }
-
-    #[test]
-    fn every_step_of_an_update_is_refused() {
-        let place = Path::new("x");
-        let version = Version::parse("0.6.0").unwrap();
-        assert_eq!(
-            Feed::new("", "", place).fetch(None).err(),
-            Some(Problem::FeedUnreadable)
-        );
-        let asset = Asset {
-            name: String::new(),
-            url: String::new(),
-            size: 0,
-            sha256: None,
-        };
-        assert_eq!(
-            Download.download(&asset, place, &AtomicBool::new(false)),
-            Err(Problem::DownloadFailed)
-        );
-        assert_eq!(Download.received(place), 0);
-        assert!(Verify::new("", place).is_none());
-        let verify = Verify::new(PIN, place).unwrap();
-        assert_eq!(
-            verify.stage(place, &version, &version, place),
-            Err(Problem::BadSignature)
-        );
-        assert_eq!(verify.staged(place), None);
-        let install = Install::new(Relaunch::Open);
-        assert_eq!(install.swap(place, place), Err(Problem::InstallFailed));
-        assert_eq!(install.relaunch(place, place), Err(Problem::InstallFailed));
-    }
-
-    #[test]
-    fn the_install_command_opens_the_releases_page() {
-        assert!(INSTALL_COMMAND.ends_with("https://github.com/iKennMarcucci/rustle/releases"));
-    }
-}
+mod tests;
