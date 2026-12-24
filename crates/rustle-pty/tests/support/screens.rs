@@ -262,7 +262,10 @@ fn row_text(row: &Row) -> String {
     let mut text = String::new();
     let mut next = 0;
     for run in &row.text {
-        text.extend(std::iter::repeat_n(' ', usize::from(run.column - next)));
+        text.extend(std::iter::repeat_n(
+            ' ',
+            usize::from(run.column.saturating_sub(next)),
+        ));
         text.extend(run.text.chars().map(|letter| match u32::from(letter) {
             0x10000.. => char::REPLACEMENT_CHARACTER,
             9 => ' ',

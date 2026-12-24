@@ -218,16 +218,16 @@ impl Reflow {
             });
             *term.grid_mut() = main;
             term.swap_alt();
-            let row = full.cursor.point.line;
+            let place = full.cursor.point;
             full.resize(false, lines, columns);
-            full.cursor.input_needs_wrap = false;
+            full.cursor.input_needs_wrap &= full.cursor.point == place;
             for line in (0..signed(lines)).map(Line) {
                 let last = &mut full[line][Column(columns - 1)];
                 if last.flags.contains(Flags::WIDE_CHAR) {
                     last.clear_wide();
                 }
             }
-            scrolled = row_index(row - full.cursor.point.line);
+            scrolled = row_index(place.line - full.cursor.point.line);
             main = full;
         }
         *term.grid_mut() = main;

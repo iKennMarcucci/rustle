@@ -20,7 +20,10 @@ fn row_text(row: &Row) -> String {
     let mut text = String::new();
     let mut next = 0;
     for run in &row.text {
-        text.extend(std::iter::repeat_n(' ', usize::from(run.column - next)));
+        text.extend(std::iter::repeat_n(
+            ' ',
+            usize::from(run.column.saturating_sub(next)),
+        ));
         text.push_str(&run.text);
         next = run.column + run.cells;
     }
