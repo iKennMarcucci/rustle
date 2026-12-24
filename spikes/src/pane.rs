@@ -469,18 +469,18 @@ impl Pane {
     /// * `asked` - When the size was asked for, which bounds the wait of Git Bash.
     ///
     /// # Returns
-    /// True for a moment after typed keys, and for Git Bash also from a submission until the shell starts it.
+    /// True until typed keys were answered, and for Git Bash also from a submission until the shell starts it.
     fn holds_size(&self, asked: Instant) -> bool {
+        let quiet = self.last_input.max(self.last_output).elapsed() >= QUIET_KEYS;
+        let typing = self.last_input.elapsed() < LONGEST_HOLD;
         let unread = match self.screen.shell {
-            Family::PowerShell => {
-                self.last_input.elapsed() < LONGEST_HOLD
-                    && self.last_input.max(self.last_output).elapsed() < QUIET_KEYS
-            }
+            Family::PowerShell => typing && !quiet,
             Family::Bash => {
                 let on_its_way = self.screen.phase == Phase::Submitted || !self.input.is_empty();
+                let answered = self.last_output > self.last_input;
                 self.repair == Repair::BothWait
                     && asked.elapsed() < LONGEST_START
-                    && (on_its_way || self.last_input.elapsed() < QUIET_KEYS)
+                    && (on_its_way || typing && !(answered && quiet))
             }
             Family::Cmd => false,
         };

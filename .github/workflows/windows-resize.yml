@@ -73,11 +73,14 @@ jobs:
   rounds:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 40
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         check:
+          - --shell bash --layer blocks --near -30..30 --after prompt
+          - --shell bash --layer plain --near -30..30 --after prompt
           - --shell bash --layer program
           - --shell bash --layer program --steps 8 --pause 33 --seed 2
           - --shell bash --layer program --delay 1000
@@ -109,114 +112,73 @@ jobs:
         run: |
           "$(cmd /c ver), $(git version), $([Environment]::ProcessorCount) processors"
           & 'C:\Program Files\Git\usr\bin\uname.exe' -a
-      - name: Without the repair
-        continue-on-error: true
-        run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --repair no --count 500 --seconds 300
-          exit $LASTEXITCODE
       - name: With the repair
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --count 1000 --seconds 720
-          exit $LASTEXITCODE
-      - name: Without the repair, busy
-        if: always()
-        continue-on-error: true
-        run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --repair no --load all --count 1000 --seconds 480
+          ./check/rustle-check.exe resize ${{ matrix.check }} --count 1000 --seconds 600
           exit $LASTEXITCODE
       - name: With the repair, busy
         if: always()
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --load all --count 1000 --seconds 720
+          ./check/rustle-check.exe resize ${{ matrix.check }} --load all --count 1000 --seconds 400
           exit $LASTEXITCODE
 
-  cause:
+  repairs:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
+    env:
+      SHAPE: --near -30..30 --steps 1 --after prompt
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: resize-check
           path: check
-      - name: The runtime's helper thread takes records
-        continue-on-error: true
+      - name: A stand-in for runtime 3.6.10 loses lines without a repair and when only the input waits
         run: |
-          ./check/rustle-check.exe resize --shell bash --layer program --repair no --count 1000 --seconds 480
-          exit $LASTEXITCODE
-      - name: The runtime's helper thread stands still
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer alone --repair no --count 1000 --seconds 480
-          exit $LASTEXITCODE
-      - name: The helper thread takes records, busy
-        if: always()
-        continue-on-error: true
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer program --repair no --load all --count 1000 --seconds 480
-          exit $LASTEXITCODE
-      - name: The helper thread stands still, busy
+          $stand = "$PWD\check\rustle-check.exe"
+          $shape = $env:SHAPE -split ' '
+          foreach ($layer in 'blocks', 'plain') {
+            foreach ($repair in 'no', 'input') {
+              & $stand resize --shell bash --path $stand --layer $layer @shape --looks 1 --patience 3 --count 9999 --seconds 90 --repair $repair
+              if (-not $LASTEXITCODE) { throw 'the stand-in lost nothing' }
+            }
+          }
+          exit 0
+      - name: It loses none when the size waits too, blocks
         if: always()
         run: |
-          ./check/rustle-check.exe resize --shell bash --layer alone --repair no --load all --count 1000 --seconds 480
+          $stand = "$PWD\check\rustle-check.exe"
+          $shape = $env:SHAPE -split ' '
+          & $stand resize --shell bash --path $stand --layer blocks @shape --count 3000 --seconds 1200
           exit $LASTEXITCODE
-
-  dead:
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: resize-check
-          path: check
-      - name: Events between question and answer, submissions
-        continue-on-error: true
+      - name: It loses none when the size waits too, typed keys
+        if: always()
         run: |
-          ./check/rustle-check.exe resize --shell bash --layer blocks --storm --delay 1200 --repair no --stacks --count 500 --seconds 600
+          $stand = "$PWD\check\rustle-check.exe"
+          $shape = $env:SHAPE -split ' '
+          & $stand resize --shell bash --path $stand --layer plain @shape --count 3000 --seconds 1200
           exit $LASTEXITCODE
       - name: The same, busy
+        if: always()
+        run: |
+          $stand = "$PWD\check\rustle-check.exe"
+          $shape = $env:SHAPE -split ' '
+          $lost = 0
+          foreach ($layer in 'blocks', 'plain') {
+            & $stand resize --shell bash --path $stand --layer $layer @shape --load all --count 9999 --seconds 300
+            $lost += $LASTEXITCODE
+          }
+          exit $lost
+      - name: Real Git Bash without a repair on one and two processors and at other priorities
+        if: always()
         continue-on-error: true
         run: |
-          ./check/rustle-check.exe resize --shell bash --layer blocks --storm --delay 1200 --repair no --load all --count 500 --seconds 480
-          exit $LASTEXITCODE
-      - name: The same, keys, the helper thread takes records
-        continue-on-error: true
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer program --storm --delay 1200 --repair no --count 500 --seconds 480
-          exit $LASTEXITCODE
-      - name: The same, keys, the helper thread stands still
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer alone --storm --delay 1200 --repair no --count 500 --seconds 480
-          exit $LASTEXITCODE
-
-  order:
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        load: [0, all]
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: resize-check
-          path: check
-      - name: Typed keys without a new size
-        continue-on-error: true
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer plain --still --load ${{ matrix.load }} --count 2000 --seconds 900
-          exit $LASTEXITCODE
-      - name: A new size right after typed keys
-        run: |
-          ./check/rustle-check.exe resize --shell bash --layer plain --late --load ${{ matrix.load }} --count 2000 --seconds 900
-          exit $LASTEXITCODE
+          $check = "check\rustle-check.exe resize --shell bash --layer blocks $env:SHAPE --repair no --looks 1 --count 9999 --seconds 100"
+          foreach ($way in '/affinity 1', '/affinity 3', '/affinity 1 /low', '/high') {
+            "== start $way"
+            cmd /c "start `"`" /b /wait $way $check"
+          }
+          exit 0

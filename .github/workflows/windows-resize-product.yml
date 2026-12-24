@@ -45,6 +45,7 @@ jobs:
           cargo xtask fetch-conpty
           cargo fmt --all --check
           cargo clippy --locked -p rustle-pty -p rustle --all-targets -- -D warnings
+          cargo build --locked -p rustle-helper
           cargo test --locked -p rustle-pty -p rustle --no-fail-fast
       - name: No line is lost in Git Bash and in the stand-in for an old runtime, idle and busy
         if: ${{ !cancelled() }}

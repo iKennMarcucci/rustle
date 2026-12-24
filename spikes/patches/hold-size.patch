@@ -1,5 +1,5 @@
 diff --git a/crates/rustle-pty/src/lib.rs b/crates/rustle-pty/src/lib.rs
-index 9980cdc..5f40933 100644
+index 9980cdc..399f19c 100644
 --- a/crates/rustle-pty/src/lib.rs
 +++ b/crates/rustle-pty/src/lib.rs
 @@ -152,9 +152,20 @@ impl PtyHandle {
@@ -15,7 +15,7 @@ index 9980cdc..5f40933 100644
 +    /// Tells whether the program may not have read everything yet and would lose it with a new size.
 +    ///
 +    /// # Returns
-+    /// True until a moment after the last write to an MSYS2 program, never for others.
++    /// True until an MSYS2 program answered the last input and went quiet, never for others.
 +    pub fn unread(&self) -> bool {
 +        self.console.unread()
 +    }
@@ -46,7 +46,7 @@ index 57da69b..2eeb990 100644
      ///
      /// # Returns
 diff --git a/crates/rustle-pty/src/sys/windows.rs b/crates/rustle-pty/src/sys/windows.rs
-index ee53a8d..45231be 100644
+index ee53a8d..f548c7d 100644
 --- a/crates/rustle-pty/src/sys/windows.rs
 +++ b/crates/rustle-pty/src/sys/windows.rs
 @@ -33,7 +33,7 @@ use host::PseudoConsole;
@@ -66,7 +66,13 @@ index ee53a8d..45231be 100644
  }
  
  #[derive(Debug, Default)]
-@@ -80,7 +81,7 @@ pub(crate) struct Reader {
+@@ -75,12 +76,13 @@ struct Delivery {
+ pub(crate) struct Reader {
+     pipe: File,
+     delivery: Arc<Delivery>,
++    unread: Option<Arc<Unread>>,
+ }
+ 
  pub(crate) struct Writer {
      pipe: File,
      tree: ProcessTree,
@@ -75,7 +81,7 @@ index ee53a8d..45231be 100644
  }
  
  pub(crate) struct Child {
-@@ -250,6 +251,22 @@ impl Console {
+@@ -250,6 +252,22 @@ impl Console {
          }
      }
  
@@ -89,7 +95,7 @@ index ee53a8d..45231be 100644
 +    /// Tells whether an MSYS2 program may have input left to read, which a new size could make it lose.
 +    ///
 +    /// # Returns
-+    /// True until a moment after the last input was written, never for other programs.
++    /// True until it answered the last input and went quiet, never for other programs.
 +    pub(crate) fn unread(&self) -> bool {
 +        let unread = self.unread.as_ref();
 +        unread.is_some_and(|unread| unread.any(Instant::now()))
@@ -98,7 +104,16 @@ index ee53a8d..45231be 100644
      /// Says no, because the console host never gives back a part of a line that a program was reading.
      ///
      /// # Returns
-@@ -344,7 +361,9 @@ impl Writer {
+@@ -312,6 +330,8 @@ impl Read for Reader {
+         let count = self.pipe.read(buffer);
+         if !matches!(count, Ok(1..)) {
+             self.delivery.finish();
++        } else if let Some(unread) = &self.unread {
++            unread.answered(Instant::now());
+         }
+         count
+     }
+@@ -344,7 +364,9 @@ impl Writer {
                      }
                  }
                  Ok(Piece::Bytes(bytes)) => input.extend(bytes),
@@ -109,7 +124,7 @@ index ee53a8d..45231be 100644
                  Err(RecvTimeoutError::Timeout) => {}
                  Err(RecvTimeoutError::Disconnected) => return self.pipe.write_all(&input),
              }
-@@ -353,9 +372,17 @@ impl Writer {
+@@ -353,9 +375,18 @@ impl Writer {
                  Some(Step::Finished) => settling = None,
                  Some(Step::Wait) | None => {}
              }
@@ -119,15 +134,16 @@ index ee53a8d..45231be 100644
              if settling.is_none() {
                  self.pipe.write_all(&std::mem::take(&mut input))?;
              }
-+            match &self.unread {
-+                Some(unread) if settling.is_some() => unread.kept(now),
-+                Some(unread) => unread.sent(Instant::now()),
-+                None => {}
++            if let Some(unread) = &self.unread {
++                unread.sent(match settling {
++                    Some(_) => now + settle::LONGEST,
++                    None => Instant::now(),
++                });
 +            }
          }
      }
  
-@@ -478,10 +505,12 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
+@@ -478,19 +509,22 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
      let host = console.host();
      let tree = ProcessTree::new(job, &started, Some(console))?;
      let delivery = Arc::new(Delivery::default());
@@ -140,7 +156,9 @@ index ee53a8d..45231be 100644
          },
          reader: Reader {
              pipe: reader,
-@@ -490,7 +519,7 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
+             delivery: Arc::clone(&delivery),
++            unread: unread.clone(),
+         },
          writer: Writer {
              pipe: writer,
              tree: tree.clone(),
@@ -150,10 +168,10 @@ index ee53a8d..45231be 100644
          pid: started.pid,
          child: Child {
 diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
-index 4fca811..d00e6d4 100644
+index 4fca811..2302c50 100644
 --- a/crates/rustle-pty/src/sys/windows/settle.rs
 +++ b/crates/rustle-pty/src/sys/windows/settle.rs
-@@ -1,5 +1,8 @@
+@@ -1,12 +1,17 @@
 +use std::sync::Mutex;
  use std::time::{Duration, Instant};
  
@@ -162,36 +180,47 @@ index 4fca811..d00e6d4 100644
  const PAUSE: Duration = Duration::from_millis(60);
  const LONGEST_PAUSE: Duration = Duration::from_millis(400);
  const PAUSE_PER_DELAY: u32 = 3;
-@@ -7,6 +10,7 @@ const NUDGE_AGAIN: Duration = Duration::from_millis(250);
+ const NUDGE_AGAIN: Duration = Duration::from_millis(250);
  const NOBODY_ASKS: Duration = Duration::from_secs(1);
- const LONGEST: Duration = Duration::from_secs(3);
+-const LONGEST: Duration = Duration::from_secs(3);
++pub const LONGEST: Duration = Duration::from_secs(3);
  const CLEAN_NUDGES: u32 = 2;
-+const READING: Duration = Duration::from_millis(100);
++const QUIET: Duration = Duration::from_millis(100);
++const NOBODY_ANSWERS: Duration = Duration::from_secs(1);
  
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  pub enum Step {
-@@ -104,6 +108,38 @@ impl Settling {
+@@ -104,6 +109,52 @@ impl Settling {
      }
  }
  
 +#[derive(Debug, Default)]
-+pub struct Unread(Mutex<Option<Instant>>);
++pub struct Unread(Mutex<Input>);
++
++#[derive(Debug, Default)]
++struct Input {
++    sent: Option<Instant>,
++    answered: Option<Instant>,
++}
 +
 +impl Unread {
 +    /// Notes that input goes to the console, where the program still has to read it.
 +    ///
 +    /// # Arguments
-+    /// * `now` - The current time.
-+    pub fn sent(&self, now: Instant) {
-+        *locked(&self.0) = Some(now + READING);
++    /// * `at` - When it goes, at the latest.
++    pub fn sent(&self, at: Instant) {
++        *locked(&self.0) = Input {
++            sent: Some(at),
++            answered: None,
++        };
 +    }
 +
-+    /// Notes that input is kept back until a new size settles.
++    /// Notes output, which a program that reads keys gives for each of them.
 +    ///
 +    /// # Arguments
 +    /// * `now` - The current time.
-+    pub fn kept(&self, now: Instant) {
-+        *locked(&self.0) = Some(now + LONGEST);
++    pub fn answered(&self, now: Instant) {
++        locked(&self.0).answered = Some(now);
 +    }
 +
 +    /// Tells whether an MSYS2 program may have input left, which some versions throw away when a new size comes.
@@ -200,30 +229,41 @@ index 4fca811..d00e6d4 100644
 +    /// * `now` - The current time.
 +    ///
 +    /// # Returns
-+    /// True until the program had the time to read.
++    /// True until it answered and went quiet, or said nothing for a second.
 +    pub fn any(&self, now: Instant) -> bool {
-+        locked(&self.0).is_some_and(|until| now < until)
++        let input = locked(&self.0);
++        input.sent.is_some_and(|sent| {
++            let limit = sent + NOBODY_ANSWERS;
++            let answered = input.answered;
++            now < answered.map_or(limit, |last| limit.min(last.max(sent) + QUIET))
++        })
 +    }
 +}
 +
  /// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
  ///
  /// # Arguments
-@@ -250,6 +286,19 @@ mod tests {
+@@ -250,6 +301,25 @@ mod tests {
          assert_eq!(settling.step(start + LONGEST), Step::Finished);
      }
  
 +    #[test]
-+    fn input_counts_as_unread_while_it_waits_and_a_moment_after_it_was_written() {
++    fn input_counts_as_unread_until_the_program_answered_and_went_quiet() {
 +        let start = Instant::now();
++        let at = |milliseconds: u32| start + milliseconds * MILLISECOND;
 +        let unread = Unread::default();
++        unread.answered(start);
 +        assert!(!unread.any(start));
-+        unread.kept(start);
-+        assert!(unread.any(start) && unread.any(start + 2 * READING));
-+        let written = start + 180 * MILLISECOND;
-+        unread.sent(written);
-+        assert!(unread.any(written + 99 * MILLISECOND));
-+        assert!(!unread.any(written + READING));
++        unread.sent(at(3_000));
++        unread.answered(at(20));
++        assert!(unread.any(at(20)) && unread.any(at(2_999)));
++        unread.sent(at(180));
++        assert!(unread.any(at(180)) && unread.any(at(1_179)));
++        assert!(!unread.any(at(1_180)));
++        unread.answered(at(500));
++        assert!(unread.any(at(599)) && !unread.any(at(600)));
++        unread.answered(at(1_100));
++        assert!(unread.any(at(1_179)) && !unread.any(at(1_180)));
 +    }
 +
      #[test]

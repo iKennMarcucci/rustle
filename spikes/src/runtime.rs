@@ -155,11 +155,14 @@ impl Input {
     }
 }
 
-/// Stands in for a Git Bash with runtime 3.6.10: reads lines the way it does and repeats what follows `echo`.
+/// Stands in for a Git Bash with runtime 3.6.10: reads lines the way it does and runs `echo`.
+///
+/// # Arguments
+/// * `blocks` - True to print Rustle's markers, false to show the keys like a plain shell.
 ///
 /// # Errors
 /// Returns the system error.
-pub fn shell() -> Result<()> {
+pub fn shell(blocks: bool) -> Result<()> {
     let nonce = std::env::var("RUSTLE_NONCE").unwrap_or_default();
     let mark = |kind: char, text: &str| {
         let payload = encode_hex(text.as_bytes());
@@ -167,11 +170,15 @@ pub fn shell() -> Result<()> {
     };
     let mut keys = Input::open()?;
     console::prepare(&keys.output, CODE_PAGE, false);
-    let prompt = format!("{}{}{CLEAR}", mark('P', "/"), mark('B', ""));
-    console::write(
-        &keys.output,
-        (mark('R', "bash") + CLEAR + &prompt).as_bytes(),
-    )?;
+    let prompt = if blocks {
+        format!("{}{}{CLEAR}", mark('P', "/"), mark('B', ""))
+    } else {
+        "$ ".to_string()
+    };
+    if blocks {
+        console::write(&keys.output, (mark('R', "bash") + CLEAR).as_bytes())?;
+    }
+    console::write(&keys.output, prompt.as_bytes())?;
     let mut line = Vec::new();
     loop {
         keys.select();
@@ -179,16 +186,51 @@ pub fn shell() -> Result<()> {
             b'~' => line.clear(),
             b'\r' => {
                 let text = String::from_utf8_lossy(&line).into_owned();
-                let said = text.strip_prefix("echo ").unwrap_or_default();
-                let answer = format!(
-                    "{}{CLEAR}{said}\r\n{}{RESET}{CLEAR}{prompt}",
-                    mark('C', &text),
-                    mark('D', "0")
-                );
+                let said = echo(&text).unwrap_or_default();
+                let answer = if blocks {
+                    let (started, ended) = (mark('C', &text), mark('D', "0"));
+                    format!("{started}{CLEAR}{said}\r\n{ended}{RESET}{CLEAR}{prompt}")
+                } else {
+                    format!("\r\n{said}\r\n{prompt}")
+                };
                 console::write(&keys.output, answer.as_bytes())?;
                 line.clear();
             }
-            byte => line.push(byte),
+            byte => {
+                line.push(byte);
+                if !blocks {
+                    console::write(&keys.output, &[byte])?;
+                }
+            }
         }
+    }
+}
+
+/// Runs the only command the stand-in knows.
+///
+/// # Arguments
+/// * `line` - The line, such as `echo r$((1+2))`.
+///
+/// # Returns
+/// What bash would print, or `None` for another command.
+fn echo(line: &str) -> Option<String> {
+    let text = line.strip_prefix("echo ")?;
+    let sum = text.split_once("$((").and_then(|(before, rest)| {
+        let (sum, after) = rest.split_once("))")?;
+        let total: usize = sum.split('+').flat_map(str::parse::<usize>).sum();
+        Some(format!("{before}{total}{after}"))
+    });
+    Some(sum.unwrap_or_else(|| text.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stand_in_adds_like_bash() {
+        assert_eq!(echo("echo r7").as_deref(), Some("r7"));
+        assert_eq!(echo("echo r$((7+10000))_").as_deref(), Some("r10007_"));
+        assert_eq!(echo("cho r7"), None);
     }
 }
