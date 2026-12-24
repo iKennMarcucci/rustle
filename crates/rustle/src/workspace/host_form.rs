@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
-    IntoElement, KeyBinding, ParentElement, Pixels, Point, SharedString, Styled, Subscription,
-    Window, actions, div, prelude::*, px,
+    IntoElement, KeyBinding, ParentElement, Pixels, Point, Role, SharedString, Styled,
+    Subscription, Task, Window, actions, div, prelude::*, px,
 };
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text};
@@ -38,6 +39,7 @@ const FORM_CONTEXT: &str = "HostForm";
 const MAX_TAB_HOPS: usize = 512;
 const AUTHS: [Auth; 3] = [Auth::Agent, Auth::Key, Auth::Password];
 const PORT_WIDTH: f32 = 88.0;
+const KEY_LOOK_DELAY: Duration = Duration::from_millis(300);
 
 actions!(
     hosts,
@@ -66,6 +68,33 @@ enum Source {
 enum KeyTrouble {
     Missing,
     Exposed(String),
+}
+
+#[derive(Default)]
+struct KeyCheck {
+    path: Option<String>,
+    trouble: Option<KeyTrouble>,
+    look: Option<Task<()>>,
+}
+
+impl KeyCheck {
+    /// Forgets what was found when the form names another key.
+    ///
+    /// # Arguments
+    /// * `path` - The full path the form names now, if any.
+    ///
+    /// # Returns
+    /// True when that key was not looked at yet.
+    fn moves_to(&mut self, path: Option<String>) -> bool {
+        let moved = self.path != path;
+        if moved {
+            *self = Self {
+                path,
+                ..Self::default()
+            };
+        }
+        moved
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -273,11 +302,11 @@ fn key_folder(home: &Path) -> PathBuf {
     }
 }
 
-/// Looks at the key file a form names, unless it is on another computer, which may take long to answer.
+/// Looks at the key file a form names, unless its path names a computer, which each letter typed would call.
 ///
 /// # Arguments
 /// * `platform` - Whose path it is.
-/// * `key` - The file's full path.
+/// * `key` - The file's full path. A slow drive makes this wait.
 ///
 /// # Returns
 /// Why ssh would not use it, `None` when it would.
@@ -293,6 +322,53 @@ fn look_at_key(platform: Platform, key: &str) -> Option<KeyTrouble> {
     }
     let readers = key_readers(key);
     (!readers.is_empty()).then(|| KeyTrouble::Exposed(readers.join(", ")))
+}
+
+/// Looks at a key away from the window's thread once its path rests, because a network drive may not answer.
+///
+/// # Arguments
+/// * `key` - The file's full path.
+/// * `cx` - The view's context.
+///
+/// # Returns
+/// The work, which tells the form what it found; dropping it gives up.
+fn look_later(key: String, cx: &Context<Workspace>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(KEY_LOOK_DELAY).await;
+        let found = cx
+            .background_executor()
+            .spawn(async move { look_at_key(PLATFORM, &key) })
+            .await;
+        this.update(cx, |this, cx| {
+            if let Some(form) = this.hosts.form.as_mut() {
+                form.key.trouble = found;
+                cx.notify();
+            }
+        })
+        .ok();
+    })
+}
+
+/// Renders a message of the form that screen readers find by its text.
+///
+/// # Arguments
+/// * `id` - Names the element.
+/// * `message` - The message.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The line.
+fn spoken_line(id: &'static str, message: FieldMessage, cx: &App) -> AnyElement {
+    let (role, text) = match &message {
+        FieldMessage::Error(text) => (Role::Alert, text.clone()),
+        FieldMessage::Hint(text) => (Role::Status, text.clone()),
+    };
+    div()
+        .id(id)
+        .role(role)
+        .aria_label(text)
+        .children(message_line(Some(message), cx))
+        .into_any_element()
 }
 
 fn source_label(source: Source) -> Text {
@@ -337,7 +413,7 @@ pub(super) struct HostForm {
     jump: Option<HostUid>,
     save_output: bool,
     remove_secret: bool,
-    key_trouble: Option<KeyTrouble>,
+    key: KeyCheck,
     agent_off: bool,
     touched: Touched,
     _subscriptions: Vec<Subscription>,
@@ -516,7 +592,7 @@ impl Workspace {
             identity,
             secret,
             remove_secret: false,
-            key_trouble: None,
+            key: KeyCheck::default(),
             agent_off: false,
             touched: Touched::default(),
             _subscriptions: vec![
@@ -585,9 +661,10 @@ impl Workspace {
         };
         let usable =
             draft.auth == Auth::Key && identity_problem(PLATFORM, &draft.identity).is_none();
-        form.key_trouble = usable
-            .then(|| look_at_key(PLATFORM, &draft.identity_path(PLATFORM, &home())))
-            .flatten();
+        let key = usable.then(|| draft.identity_path(PLATFORM, &home()));
+        if form.key.moves_to(key.clone()) {
+            form.key.look = key.map(|key| look_later(key, cx));
+        }
         form.agent_off = draft.auth == Auth::Agent && !agent_is_running();
         let secret = form.secret.clone();
         for (input, invalid) in marks {
@@ -600,6 +677,18 @@ impl Workspace {
             input.set_invalid(secret_bad, cx);
             input.set_placeholder(placeholder, cx);
         });
+    }
+
+    /// Looks again at the key and the agent, which the user may have changed in another program.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    pub(super) fn recheck_host_form(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = self.hosts.form.as_mut() {
+            form.key.look = form.key.path.clone().map(|key| look_later(key, cx));
+        }
+        self.refresh_host_form(cx);
+        cx.notify();
     }
 
     fn set_host_auth(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -841,7 +930,7 @@ impl Workspace {
                 .map(|problem| FieldMessage::Error(problem.message(language).into()))
         };
         let identity_message = message(Field::Identity).or_else(|| {
-            form.key_trouble.as_ref().map(|trouble| match trouble {
+            form.key.trouble.as_ref().map(|trouble| match trouble {
                 KeyTrouble::Missing => FieldMessage::Hint(cx.tr(Text::IdentityMissing).into()),
                 KeyTrouble::Exposed(accounts) => {
                     FieldMessage::Error(format::key_exposed(language, accounts).into())
@@ -878,7 +967,11 @@ impl Workspace {
                 Text::AgentHint
             };
             let text = stored_note.unwrap_or(hint);
-            message_line(Some(FieldMessage::Hint(cx.tr(text).into())), cx)
+            spoken_line(
+                "host-agent-note",
+                FieldMessage::Hint(cx.tr(text).into()),
+                cx,
+            )
         });
         let save_hint = if form.save_output {
             Text::SaveOutputOnHint
@@ -978,21 +1071,27 @@ impl Workspace {
                                     .ok();
                             }),
                     ))
-                    .children(agent_note.flatten())
+                    .children(agent_note)
                     .when(form.auth == Auth::Key, |el| {
                         el.child(
-                            LabeledField::new(
-                                cx.tr(Text::IdentityFile),
-                                PathField::new(
-                                    "host-identity-choose",
-                                    form.identity.clone(),
-                                    cx.tr(Text::ChooseFile),
-                                )
-                                .on_choose(cx.listener(
-                                    |this, _, window, cx| this.choose_identity(window, cx),
-                                )),
-                            )
-                            .message(identity_message),
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::S4))
+                                .child(LabeledField::new(
+                                    cx.tr(Text::IdentityFile),
+                                    PathField::new(
+                                        "host-identity-choose",
+                                        form.identity.clone(),
+                                        cx.tr(Text::ChooseFile),
+                                    )
+                                    .on_choose(cx.listener(
+                                        |this, _, window, cx| this.choose_identity(window, cx),
+                                    )),
+                                ))
+                                .children(identity_message.map(|message| {
+                                    spoken_line("host-identity-message", message, cx)
+                                })),
                         )
                     })
                     .children(secret_field)
@@ -1132,6 +1231,21 @@ mod tests {
             look_at_key(Platform::Windows, r"\\server.invalid\keys\id_web"),
             None
         );
+    }
+
+    #[test]
+    fn a_key_is_looked_at_again_only_when_the_form_names_another() {
+        let mut check = KeyCheck::default();
+        assert!(!check.moves_to(None));
+        assert!(check.moves_to(Some("/keys/a".into())));
+        check.trouble = Some(KeyTrouble::Missing);
+        assert!(!check.moves_to(Some("/keys/a".into())));
+        assert_eq!(check.trouble, Some(KeyTrouble::Missing));
+        assert!(check.moves_to(Some("/keys/ab".into())));
+        assert_eq!(check.trouble, None);
+        check.trouble = Some(KeyTrouble::Exposed("Users".into()));
+        assert!(check.moves_to(None));
+        assert_eq!(check.trouble, None);
     }
 
     #[test]

@@ -410,6 +410,7 @@ impl Workspace {
                     }
                     if this.tab == SidebarTab::Control {
                         HostCenter::reload_config(cx);
+                        this.recheck_host_form(cx);
                     }
                 }
             }),
