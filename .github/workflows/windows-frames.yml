@@ -57,18 +57,9 @@ jobs:
           cp target/release/rustle.exe dist/frames/plain/
           sha256sum dist/frames/*/rustle.exe
           ! cmp -s dist/frames/plain/rustle.exe dist/frames/patched/rustle.exe
-      - name: Build with an exact pause between output updates
-        run: |
-          sed -i 's/\.timer(MIN_FRAME_INTERVAL - elapsed)/.spawn(async move { std::thread::sleep(MIN_FRAME_INTERVAL - elapsed) })/' crates/rustle/src/terminal/pane.rs
-          git diff --stat -- crates
-          cargo build --release --locked -p rustle
-          cp -r dist/frames/patched dist/frames/exact
-          cp target/release/rustle.exe dist/frames/exact/
-          git checkout -- crates
-          ! cmp -s dist/frames/exact/rustle.exe dist/frames/patched/rustle.exe
-      - name: Measure all three, twice each
-        timeout-minutes: 45
-        run: target/debug/xtask.exe pc frames dist/frames/pictures dist/frames/plain/rustle.exe dist/frames/patched/rustle.exe dist/frames/exact/rustle.exe
+      - name: Measure both, twice each
+        timeout-minutes: 35
+        run: target/debug/xtask.exe pc frames dist/frames/pictures dist/frames/plain/rustle.exe dist/frames/patched/rustle.exe
       - name: The suite notices a window that never wakes
         if: ${{ !cancelled() }}
         timeout-minutes: 15
