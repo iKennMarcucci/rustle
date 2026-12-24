@@ -245,6 +245,7 @@ mod tests {
             uid: JobUid::from_bytes([byte; 16]),
             name: format!("job {byte}"),
             description: String::new(),
+            shell: None,
             steps: vec![Step::new("echo {{target}}")],
             variables: Vec::new(),
             env: Vec::new(),

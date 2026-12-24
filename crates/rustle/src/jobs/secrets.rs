@@ -229,6 +229,7 @@ mod tests {
             uid: JobUid::from_bytes([7; 16]),
             name: "Deploy".to_string(),
             description: String::new(),
+            shell: None,
             steps: vec![Step::new("deploy {{target}} {{token}} {{key}}")],
             variables,
             env: Vec::new(),

@@ -8,6 +8,7 @@ use crate::platform::Platform;
 use crate::ports::SecretStore;
 
 pub const MAX_SECRET_BYTES: usize = 4096;
+pub const MAX_CREDENTIAL_BYTES: usize = 2560;
 pub const KEYCHAIN_VARIABLE: &str = "RUSTLE_KEYCHAIN";
 const SERVICE_SSH: &str = "io.github.ikennmarcucci.Rustle.ssh";
 const SERVICE_JOBS: &str = "io.github.ikennmarcucci.Rustle.jobs";
@@ -30,6 +31,7 @@ pub struct Secret(Vec<u8>);
 pub enum SecretProblem {
     Empty,
     TooLong,
+    TooLongForWindows,
     Multiline,
 }
 
@@ -203,6 +205,19 @@ pub fn secret_problem(bytes: &[u8]) -> Option<SecretProblem> {
     }
 }
 
+/// Checks whether the system can keep a value as a secret.
+///
+/// # Arguments
+/// * `platform` - The system.
+/// * `bytes` - The value.
+///
+/// # Returns
+/// The problem, or `None` when it can be saved; Windows keeps shorter secrets than macOS.
+pub fn saved_secret_problem(platform: Platform, bytes: &[u8]) -> Option<SecretProblem> {
+    let too_long = platform == Platform::Windows && bytes.len() > MAX_CREDENTIAL_BYTES;
+    secret_problem(bytes).or(too_long.then_some(SecretProblem::TooLongForWindows))
+}
+
 impl SecretProblem {
     /// Explains the problem to the user.
     ///
@@ -215,6 +230,10 @@ impl SecretProblem {
         let (en, es) = match self {
             SecretProblem::Empty => ("Type the secret", "Escribe el secreto"),
             SecretProblem::TooLong => ("Use at most 4096 bytes", "Usa como máximo 4096 bytes"),
+            SecretProblem::TooLongForWindows => (
+                "Windows keeps secrets of at most 2560 bytes",
+                "Windows guarda secretos de 2560 bytes como máximo",
+            ),
             SecretProblem::Multiline => ("Use a single line", "Usa una sola línea"),
         };
         match language {
@@ -437,6 +456,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_saves_shorter_secrets_and_says_so() {
+        let longest = vec![b'x'; MAX_CREDENTIAL_BYTES];
+        let longer = vec![b'x'; MAX_CREDENTIAL_BYTES + 1];
+        for platform in Platform::ALL {
+            assert_eq!(saved_secret_problem(platform, &longest), None);
+            assert_eq!(
+                saved_secret_problem(platform, b""),
+                Some(SecretProblem::Empty)
+            );
+        }
+        assert_eq!(saved_secret_problem(Platform::MacOs, &longer), None);
+        let problem = saved_secret_problem(Platform::Windows, &longer).unwrap();
+        assert_eq!(problem, SecretProblem::TooLongForWindows);
+        let limit = MAX_CREDENTIAL_BYTES.to_string();
+        assert!(problem.message(Language::En).contains(&limit));
+        assert!(problem.message(Language::Es).contains(&limit));
+    }
+
+    #[test]
     fn secrets_are_one_line_and_never_printed() {
         assert_eq!(secret_problem(b""), Some(SecretProblem::Empty));
         assert_eq!(secret_problem(b"a\nb"), Some(SecretProblem::Multiline));
@@ -496,6 +534,7 @@ mod tests {
             for problem in [
                 SecretProblem::Empty,
                 SecretProblem::TooLong,
+                SecretProblem::TooLongForWindows,
                 SecretProblem::Multiline,
             ] {
                 assert!(!problem.message(language).is_empty());

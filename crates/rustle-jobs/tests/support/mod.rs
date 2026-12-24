@@ -14,6 +14,7 @@ pub fn job(commands: &[&str]) -> Job {
         uid: JobUid::from_bytes([7; 16]),
         name: "Deploy".to_string(),
         description: String::new(),
+        shell: None,
         steps: commands.iter().map(|command| Step::new(command)).collect(),
         variables: Vec::new(),
         env: Vec::new(),

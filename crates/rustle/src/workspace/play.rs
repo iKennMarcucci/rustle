@@ -541,6 +541,7 @@ mod tests {
             uid: rustle_jobs::JobUid::from_bytes([1; 16]),
             name: "Deploy".to_string(),
             description: String::new(),
+            shell: None,
             steps: vec![rustle_jobs::Step::new(
                 "deploy {{target}} {{token}} {{key}}",
             )],

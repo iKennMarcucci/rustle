@@ -1,6 +1,10 @@
 use std::borrow::Cow;
 
+use rustle_core::path_style;
+use rustle_core::platform::Platform;
+
 use crate::model::{Job, Policy, is_name};
+use crate::shell::{StepShell, same_variable, secret_reference};
 
 pub const MAX_VALUE_BYTES: usize = 4096;
 pub const SECRET_PREFIX: &str = "RUSTLE_SECRET_";
@@ -10,12 +14,17 @@ pub const MIN_MASKED_CHARS: usize = 4;
 const OPEN: &str = "{{";
 const CLOSE: &str = "}}";
 const ESCAPE: u8 = b'\\';
+const LITERAL_OPEN: &str = "{{{{";
+const LITERAL_CLOSE: &str = "}}}}";
+const SINGLE_QUOTES: [char; 5] = ['\'', '‘', '’', '‚', '‛'];
+const DOUBLE_QUOTES: [char; 4] = ['"', '“', '”', '„'];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueProblem {
     Empty,
     TooLong,
     Multiline,
+    UnsafeInCmd,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +55,7 @@ pub struct Resolved {
 pub enum ResolveError {
     Value { name: String, problem: ValueProblem },
     CwdRelative(String),
+    CwdNetworkInCmd(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,25 +72,35 @@ enum Quote {
     Dollar,
 }
 
-/// Splits a text into literal text and placeholders, turning `\{{name}}` into the literal `{{name}}`.
+/// Splits a text into literal text and placeholders, turning `\{{name}}`, or `{{{{name}}}}` on Windows, into the literal `{{name}}`.
 ///
 /// # Arguments
 /// * `text` - The text.
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
 ///
 /// # Returns
 /// The pieces in order.
-fn pieces(text: &str) -> Vec<Piece<'_>> {
+fn pieces(text: &str, shell: Option<StepShell>) -> Vec<Piece<'_>> {
     let mut pieces = Vec::new();
     let mut start = 0;
     let mut search = 0;
     while let Some(offset) = text[search..].find(OPEN) {
         let open = search + offset;
+        if let Some(literal) = shell.and_then(|_| literal_at(&text[open..])) {
+            let inner = open + OPEN.len();
+            let end = inner + literal.len();
+            pieces.push(Piece::Text(&text[start..open]));
+            pieces.push(Piece::Text(literal));
+            start = end + CLOSE.len();
+            search = start;
+            continue;
+        }
         let Some(name) = name_at(&text[open + OPEN.len()..]) else {
             search = open + 1;
             continue;
         };
         let end = open + OPEN.len() + name.len() + CLOSE.len();
-        if open > start && text.as_bytes()[open - 1] == ESCAPE {
+        if shell.is_none() && open > start && text.as_bytes()[open - 1] == ESCAPE {
             pieces.push(Piece::Text(&text[start..open - 1]));
             pieces.push(Piece::Text(&text[open..end]));
         } else {
@@ -93,6 +113,21 @@ fn pieces(text: &str) -> Vec<Piece<'_>> {
     pieces.push(Piece::Text(&text[start..]));
     pieces.retain(|piece| *piece != Piece::Text(""));
     pieces
+}
+
+/// Reads `{{{{name}}}}`, which writes a placeholder instead of filling it in where a backslash belongs to paths.
+///
+/// # Arguments
+/// * `text` - The text from its first brace on.
+///
+/// # Returns
+/// The `{{name}}` it stands for, or `None` for anything else.
+fn literal_at(text: &str) -> Option<&str> {
+    let name = name_at(text.strip_prefix(LITERAL_OPEN)?)?;
+    let end = OPEN.len() + OPEN.len() + name.len() + CLOSE.len();
+    text[end - CLOSE.len()..]
+        .starts_with(LITERAL_CLOSE)
+        .then(|| &text[OPEN.len()..end])
 }
 
 /// Reads a placeholder name followed by `}}` at the start of a text.
@@ -115,11 +150,12 @@ fn name_at(rest: &str) -> Option<&str> {
 ///
 /// # Arguments
 /// * `text` - The text.
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
 ///
 /// # Returns
 /// Their names in order, repeats included.
-pub fn placeholders(text: &str) -> Vec<&str> {
-    pieces(text)
+pub fn placeholders(text: &str, shell: Option<StepShell>) -> Vec<&str> {
+    pieces(text, shell)
         .into_iter()
         .filter_map(|piece| match piece {
             Piece::Placeholder(name) => Some(name),
@@ -132,25 +168,88 @@ pub fn placeholders(text: &str) -> Vec<&str> {
 ///
 /// # Arguments
 /// * `text` - The text.
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
 ///
 /// # Returns
 /// True when its first piece is a placeholder.
-pub fn starts_with_placeholder(text: &str) -> bool {
-    matches!(pieces(text).first(), Some(Piece::Placeholder(_)))
+pub fn starts_with_placeholder(text: &str, shell: Option<StepShell>) -> bool {
+    matches!(pieces(text, shell).first(), Some(Piece::Placeholder(_)))
 }
 
-/// Finds the placeholders a shell would see inside single quotes, where `$` does not expand.
+/// Finds the placeholders a shell would see inside single quotes, where a variable does not expand.
 ///
 /// # Arguments
 /// * `command` - The command.
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
+///
+/// # Returns
+/// Their names in order; none for Command Prompt, where single quotes mean nothing.
+pub fn single_quoted_placeholders(command: &str, shell: Option<StepShell>) -> Vec<&str> {
+    match shell {
+        Some(StepShell::CommandPrompt) => Vec::new(),
+        Some(shell) if shell.is_powershell() => quoted_for_powershell(command, shell),
+        _ => quoted_for_bash(command, shell),
+    }
+}
+
+/// Finds the placeholders PowerShell would see inside single quotes.
+///
+/// # Arguments
+/// * `command` - The command.
+/// * `shell` - Which PowerShell.
 ///
 /// # Returns
 /// Their names in order.
-pub fn single_quoted_placeholders(command: &str) -> Vec<&str> {
+fn quoted_for_powershell(command: &str, shell: StepShell) -> Vec<&str> {
     let mut quote = Quote::None;
     let mut escaped = false;
     let mut found = Vec::new();
-    for piece in pieces(command) {
+    for piece in pieces(command, Some(shell)) {
+        match piece {
+            Piece::Placeholder(name) => {
+                if quote == Quote::Single {
+                    found.push(name);
+                }
+                escaped = false;
+            }
+            Piece::Text(text) => {
+                for c in text.chars() {
+                    if escaped {
+                        escaped = false;
+                        continue;
+                    }
+                    quote = match quote {
+                        Quote::Single if SINGLE_QUOTES.contains(&c) => Quote::None,
+                        Quote::Single => quote,
+                        _ if c == '`' => {
+                            escaped = true;
+                            quote
+                        }
+                        Quote::Double if DOUBLE_QUOTES.contains(&c) => Quote::None,
+                        Quote::None if SINGLE_QUOTES.contains(&c) => Quote::Single,
+                        Quote::None if DOUBLE_QUOTES.contains(&c) => Quote::Double,
+                        _ => quote,
+                    };
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Finds the placeholders zsh or bash would see inside single quotes.
+///
+/// # Arguments
+/// * `command` - The command.
+/// * `shell` - Git Bash, or `None` for the login shell of macOS.
+///
+/// # Returns
+/// Their names in order.
+fn quoted_for_bash(command: &str, shell: Option<StepShell>) -> Vec<&str> {
+    let mut quote = Quote::None;
+    let mut escaped = false;
+    let mut found = Vec::new();
+    for piece in pieces(command, shell) {
         match piece {
             Piece::Placeholder(name) => {
                 if matches!(quote, Quote::Single | Quote::Dollar) {
@@ -210,14 +309,19 @@ pub fn value_problem(value: &str) -> Option<ValueProblem> {
 /// # Arguments
 /// * `text` - The command.
 /// * `bindings` - The values.
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
 ///
 /// # Returns
 /// The command the shell runs.
 ///
 /// # Errors
 /// `Missing` with the first placeholder that has no value or an empty one.
-pub fn render_command(text: &str, bindings: &[Binding]) -> Result<String, Missing> {
-    render(text, bindings, true)
+pub fn render_command(
+    text: &str,
+    bindings: &[Binding],
+    shell: Option<StepShell>,
+) -> Result<String, Missing> {
+    render(text, bindings, shell, true)
 }
 
 /// Fills in a text with every value as text, secrets included.
@@ -225,14 +329,19 @@ pub fn render_command(text: &str, bindings: &[Binding]) -> Result<String, Missin
 /// # Arguments
 /// * `text` - An environment value or a folder.
 /// * `bindings` - The values.
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
 ///
 /// # Returns
 /// The text.
 ///
 /// # Errors
 /// `Missing` with the first placeholder that has no value or an empty one.
-pub fn render_value(text: &str, bindings: &[Binding]) -> Result<String, Missing> {
-    render(text, bindings, false)
+pub fn render_value(
+    text: &str,
+    bindings: &[Binding],
+    shell: Option<StepShell>,
+) -> Result<String, Missing> {
+    render(text, bindings, shell, false)
 }
 
 /// Fills in the placeholders of a text.
@@ -240,27 +349,33 @@ pub fn render_value(text: &str, bindings: &[Binding]) -> Result<String, Missing>
 /// # Arguments
 /// * `text` - The text.
 /// * `bindings` - The values.
-/// * `hide_secrets` - Writes secrets as `${RUSTLE_SECRET_name}` instead of their value.
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
+/// * `hide_secrets` - Writes secrets as `${RUSTLE_SECRET_name}`, or the shell's own form of it, instead of their value.
 ///
 /// # Returns
 /// The text.
 ///
 /// # Errors
 /// `Missing` with the first placeholder that has no value or an empty one.
-fn render(text: &str, bindings: &[Binding], hide_secrets: bool) -> Result<String, Missing> {
+fn render(
+    text: &str,
+    bindings: &[Binding],
+    shell: Option<StepShell>,
+    hide_secrets: bool,
+) -> Result<String, Missing> {
     let mut out = String::with_capacity(text.len());
-    for piece in pieces(text) {
+    for piece in pieces(text, shell) {
         match piece {
             Piece::Text(text) => out.push_str(text),
             Piece::Placeholder(name) => {
                 let binding = bindings
                     .iter()
-                    .find(|binding| binding.name == name && !binding.value.is_empty())
+                    .find(|binding| {
+                        same_variable(shell, &binding.name, name) && !binding.value.is_empty()
+                    })
                     .ok_or_else(|| Missing(name.to_string()))?;
                 if binding.secret && hide_secrets {
-                    out.push_str("${");
-                    out.push_str(&secret_env(name));
-                    out.push('}');
+                    out.push_str(&secret_reference(shell, &binding.name));
                 } else {
                     out.push_str(&binding.value);
                 }
@@ -292,12 +407,13 @@ pub fn secret_env(name: &str) -> String {
 /// The commands, the job's environment followed by the secrets, the folder and the secret values.
 ///
 /// # Errors
-/// Every variable whose value is missing or unusable, and a folder that is not absolute.
+/// Every variable whose value is missing or unusable, and a folder that is not absolute or that the shell cannot start in.
 pub fn resolve(
     job: &Job,
     values: &[(String, String)],
     home: &str,
 ) -> Result<Resolved, Vec<ResolveError>> {
+    let shell = job.shell;
     let variables = job.variables();
     let mut errors = Vec::new();
     let mut bindings = Vec::new();
@@ -306,7 +422,13 @@ pub fn resolve(
             .iter()
             .find(|(name, _)| *name == variable.name)
             .map_or("", |(_, value)| value.as_str());
-        match value_problem(value) {
+        let unsafe_value = || {
+            variable
+                .secret
+                .then(|| job.secret_problem(&variable.name, value))
+                .flatten()
+        };
+        match value_problem(value).or_else(unsafe_value) {
             Some(problem) => errors.push(ResolveError::Value {
                 name: variable.name.clone(),
                 problem,
@@ -327,7 +449,7 @@ pub fn resolve(
             .iter()
             .map(|step| {
                 Ok(ResolvedStep {
-                    command: render_command(&step.command, &bindings)?,
+                    command: render_command(&step.command, &bindings, shell)?,
                     policy: step.policy,
                 })
             })
@@ -335,24 +457,24 @@ pub fn resolve(
         let mut env = job
             .env
             .iter()
-            .map(|env| Ok((env.name.clone(), render_value(&env.value, &bindings)?)))
+            .map(|env| {
+                Ok((
+                    env.name.clone(),
+                    render_value(&env.value, &bindings, shell)?,
+                ))
+            })
             .collect::<Result<Vec<_>, Missing>>()?;
-        let in_commands: Vec<&str> = job
-            .steps
-            .iter()
-            .flat_map(|step| placeholders(&step.command))
-            .collect();
         let secrets: Vec<&Binding> = bindings.iter().filter(|binding| binding.secret).collect();
         env.extend(
             secrets
                 .iter()
-                .filter(|binding| in_commands.contains(&binding.name.as_str()))
+                .filter(|binding| job.runs_with(&binding.name))
                 .map(|binding| (secret_env(&binding.name), binding.value.clone())),
         );
         Ok(Resolved {
             steps,
             env,
-            cwd: render_value(&job.cwd, &bindings)?,
+            cwd: render_value(&job.cwd, &bindings, shell)?,
             secrets: secrets
                 .iter()
                 .map(|binding| binding.value.clone())
@@ -365,26 +487,77 @@ pub fn resolve(
             problem: ValueProblem::Empty,
         }]
     })?;
-    resolved.cwd = expand_home(&resolved.cwd, home)
+    resolved.cwd = expand_home(shell, &resolved.cwd, home)
         .ok_or_else(|| vec![ResolveError::CwdRelative(resolved.cwd.clone())])?;
+    if network_folder_in_cmd(shell, &resolved.cwd) {
+        return Err(vec![ResolveError::CwdNetworkInCmd(resolved.cwd)]);
+    }
     Ok(resolved)
 }
 
-/// Expands an empty folder, `~` and `~/…` against the home folder.
+/// Names the system whose paths a job uses.
 ///
 /// # Arguments
+/// * `shell` - The job's shell; only jobs of Windows have one.
+///
+/// # Returns
+/// The system.
+fn system_of(shell: Option<StepShell>) -> Platform {
+    match shell {
+        Some(_) => Platform::Windows,
+        None => Platform::MacOs,
+    }
+}
+
+/// Tells whether a folder can be absolute once its variables are filled in.
+///
+/// # Arguments
+/// * `cwd` - The folder as typed.
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
+///
+/// # Returns
+/// True for an empty folder, one under `~`, a full path or a folder that starts with a placeholder.
+pub(crate) fn may_be_absolute(cwd: &str, shell: Option<StepShell>) -> bool {
+    starts_with_placeholder(cwd, shell) || expand_home(shell, cwd, "").is_some()
+}
+
+/// Tells whether Command Prompt would leave a folder for the Windows one, as it does with network folders.
+///
+/// # Arguments
+/// * `shell` - The job's shell.
+/// * `cwd` - The folder.
+///
+/// # Returns
+/// True for a network folder in a job of Command Prompt.
+pub(crate) fn network_folder_in_cmd(shell: Option<StepShell>, cwd: &str) -> bool {
+    let separates = |c| path_style::is_separator(Platform::Windows, c);
+    shell == Some(StepShell::CommandPrompt)
+        && cwd.chars().take(2).filter(|c| separates(*c)).count() == 2
+}
+
+/// Expands an empty folder, `~` and what follows it against the home folder.
+///
+/// # Arguments
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
 /// * `cwd` - The filled-in folder.
 /// * `home` - The home folder.
 ///
 /// # Returns
 /// The absolute folder, or `None` when it is relative.
-fn expand_home(cwd: &str, home: &str) -> Option<String> {
+fn expand_home(shell: Option<StepShell>, cwd: &str, home: &str) -> Option<String> {
+    let system = system_of(shell);
     if cwd.is_empty() || cwd == "~" {
-        Some(home.to_string())
-    } else if let Some(rest) = cwd.strip_prefix("~/") {
-        Some(format!("{}/{rest}", home.trim_end_matches('/')))
-    } else {
-        cwd.starts_with('/').then(|| cwd.to_string())
+        return Some(home.to_string());
+    }
+    let inside = cwd
+        .strip_prefix('~')
+        .and_then(|rest| rest.strip_prefix(|c| path_style::is_separator(system, c)));
+    match inside {
+        Some(rest) => {
+            let home = home.trim_end_matches(|c| path_style::is_separator(system, c));
+            Some(format!("{home}{}{rest}", path_style::separator(system)))
+        }
+        None => path_style::is_absolute(system, cwd).then(|| cwd.to_string()),
     }
 }
 

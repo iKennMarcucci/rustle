@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 
 use crate::ids::JobUid;
 use crate::schedule::{Schedule, ScheduleError};
+use crate::shell::{StepShell, cmd_reads_into, same_variable};
 use crate::template::{self, ValueProblem};
 
 pub const MAX_NAME_CHARS: usize = 80;
@@ -22,6 +23,7 @@ pub struct Job {
     pub uid: JobUid,
     pub name: String,
     pub description: String,
+    pub shell: Option<StepShell>,
     pub steps: Vec<Step>,
     pub variables: Vec<Variable>,
     pub env: Vec<EnvVar>,
@@ -108,6 +110,7 @@ pub enum Problem {
     CwdTooLong,
     CwdMultiline,
     CwdRelative,
+    CwdNetworkInCmd,
     SecretInCwd,
     Schedule(ScheduleError),
     ScheduleNeedsDefault(usize),
@@ -176,6 +179,7 @@ impl Problem {
             Problem::CwdTooLong
             | Problem::CwdMultiline
             | Problem::CwdRelative
+            | Problem::CwdNetworkInCmd
             | Problem::SecretInCwd => Field::Cwd,
             Problem::Schedule(_) => Field::Schedule,
         }
@@ -194,7 +198,7 @@ impl Job {
                 let mut variable = self
                     .variables
                     .iter()
-                    .find(|variable| variable.name == name)
+                    .find(|variable| same_variable(self.shell, &variable.name, &name))
                     .cloned()
                     .unwrap_or_else(|| Variable::named(&name));
                 if variable.secret {
@@ -225,12 +229,44 @@ impl Job {
             .chain(self.env.iter().map(|env| env.value.as_str()))
             .chain(std::iter::once(self.cwd.as_str()));
         let mut names: Vec<String> = Vec::new();
-        for name in texts.flat_map(template::placeholders) {
-            if !names.iter().any(|known| known == name) {
+        for name in texts.flat_map(|text| template::placeholders(text, self.shell)) {
+            if !names
+                .iter()
+                .any(|known| same_variable(self.shell, known, name))
+            {
                 names.push(name.to_string());
             }
         }
         names
+    }
+
+    /// Tells whether a step's command uses a variable.
+    ///
+    /// # Arguments
+    /// * `name` - The variable.
+    ///
+    /// # Returns
+    /// True when a step has its placeholder.
+    pub fn runs_with(&self, name: &str) -> bool {
+        self.steps
+            .iter()
+            .flat_map(|step| template::placeholders(&step.command, self.shell))
+            .any(|used| same_variable(self.shell, used, name))
+    }
+
+    /// Checks the value of a secret against the shell that reads it.
+    ///
+    /// # Arguments
+    /// * `name` - The secret variable.
+    /// * `value` - Its value.
+    ///
+    /// # Returns
+    /// The problem, or `None` when the job can use it.
+    pub fn secret_problem(&self, name: &str, value: &str) -> Option<ValueProblem> {
+        (self.shell == Some(StepShell::CommandPrompt)
+            && cmd_reads_into(value)
+            && self.runs_with(name))
+        .then_some(ValueProblem::UnsafeInCmd)
     }
 
     /// Lists what keeps the job from being saved.
@@ -242,7 +278,7 @@ impl Job {
         let secret = |name: &str| {
             variables
                 .iter()
-                .any(|variable| variable.secret && variable.name == name)
+                .any(|variable| variable.secret && same_variable(self.shell, &variable.name, name))
         };
         let mut problems = Vec::new();
         problems.extend(self.name_problem());
@@ -310,7 +346,7 @@ impl Job {
             if matches!(step.policy, Policy::Retry(count) if count == 0 || count > MAX_RETRIES) {
                 problems.push(Problem::RetriesOutOfRange(index));
             }
-            if template::single_quoted_placeholders(&step.command)
+            if template::single_quoted_placeholders(&step.command, self.shell)
                 .into_iter()
                 .any(secret)
             {
@@ -334,23 +370,36 @@ impl Job {
                 problems.push(Problem::EnvNameEmpty(index));
             } else if !is_name(&env.name) {
                 problems.push(Problem::EnvNameInvalid(index));
-            } else if RESERVED_ENV.contains(&env.name.as_str())
-                || env.name.starts_with(RESERVED_ENV_PREFIX)
-            {
+            } else if self.reserves(&env.name) {
                 problems.push(Problem::EnvNameReserved(index));
             } else if self.env[..index]
                 .iter()
-                .any(|earlier| earlier.name == env.name)
+                .any(|earlier| same_variable(self.shell, &earlier.name, &env.name))
             {
                 problems.push(Problem::EnvNameDuplicate(index));
             }
             match template::value_problem(&env.value) {
                 Some(ValueProblem::TooLong) => problems.push(Problem::EnvValueTooLong(index)),
                 Some(ValueProblem::Multiline) => problems.push(Problem::EnvValueMultiline(index)),
-                Some(ValueProblem::Empty) | None => {}
+                Some(ValueProblem::Empty | ValueProblem::UnsafeInCmd) | None => {}
             }
         }
         problems
+    }
+
+    /// Tells whether Rustle sets an environment variable itself.
+    ///
+    /// # Arguments
+    /// * `name` - The variable.
+    ///
+    /// # Returns
+    /// True for the names a job may not use.
+    fn reserves(&self, name: &str) -> bool {
+        let prefix = name.get(..RESERVED_ENV_PREFIX.len()).unwrap_or_default();
+        same_variable(self.shell, prefix, RESERVED_ENV_PREFIX)
+            || RESERVED_ENV
+                .iter()
+                .any(|reserved| same_variable(self.shell, reserved, name))
     }
 
     /// Checks the working folder.
@@ -366,10 +415,15 @@ impl Job {
             problems.push(Problem::CwdMultiline);
         } else if self.cwd.len() > MAX_CWD_BYTES {
             problems.push(Problem::CwdTooLong);
-        } else if !cwd_may_be_absolute(&self.cwd) {
+        } else if !template::may_be_absolute(&self.cwd, self.shell) {
             problems.push(Problem::CwdRelative);
+        } else if template::network_folder_in_cmd(self.shell, &self.cwd) {
+            problems.push(Problem::CwdNetworkInCmd);
         }
-        if template::placeholders(&self.cwd).into_iter().any(secret) {
+        if template::placeholders(&self.cwd, self.shell)
+            .into_iter()
+            .any(secret)
+        {
             problems.push(Problem::SecretInCwd);
         }
         problems
@@ -428,25 +482,10 @@ fn variable_problems(variables: &[Variable]) -> Vec<Problem> {
             match template::value_problem(variable.default.as_deref()?) {
                 Some(ValueProblem::TooLong) => Some(Problem::DefaultTooLong(index)),
                 Some(ValueProblem::Multiline) => Some(Problem::DefaultMultiline(index)),
-                Some(ValueProblem::Empty) | None => None,
+                Some(ValueProblem::Empty | ValueProblem::UnsafeInCmd) | None => None,
             }
         })
         .collect()
-}
-
-/// Tells whether a folder can be absolute once its variables are filled in.
-///
-/// # Arguments
-/// * `cwd` - The folder as typed.
-///
-/// # Returns
-/// True for an empty folder, `~`, `~/…`, `/…` or a folder that starts with a placeholder.
-fn cwd_may_be_absolute(cwd: &str) -> bool {
-    cwd.is_empty()
-        || cwd == "~"
-        || cwd.starts_with("~/")
-        || cwd.starts_with('/')
-        || template::starts_with_placeholder(cwd)
 }
 
 /// Checks a variable or environment name: a letter or `_`, then letters, digits or `_`.

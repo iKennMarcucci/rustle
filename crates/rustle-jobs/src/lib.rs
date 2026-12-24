@@ -10,6 +10,7 @@ mod record;
 mod retention;
 mod run;
 mod schedule;
+mod shell;
 mod store;
 mod template;
 
@@ -31,6 +32,7 @@ pub use schedule::{
     Civil, Every, FixedOffset, LocalTime, MAX_MISSED, Schedule, ScheduleError, Timing, Unit,
     civil_utc, describe, missed, next_fire, when,
 };
+pub use shell::StepShell;
 pub use store::JobStore;
 pub use template::{
     Binding, MASK, MAX_VALUE_BYTES, MIN_MASKED_CHARS, Missing, ResolveError, Resolved,

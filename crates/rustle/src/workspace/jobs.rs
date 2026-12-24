@@ -1142,6 +1142,7 @@ mod tests {
             uid: JobUid::from_bytes([name.len() as u8; 16]),
             name: name.to_string(),
             description: description.to_string(),
+            shell: None,
             steps: commands.iter().map(|command| Step::new(command)).collect(),
             variables: Vec::new(),
             env: Vec::new(),

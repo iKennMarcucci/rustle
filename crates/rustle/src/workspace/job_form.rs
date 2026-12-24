@@ -196,6 +196,7 @@ pub(super) fn seed_job(seed: Seed, fresh: JobUid, language: Language) -> (Option
                 uid: fresh,
                 name: String::new(),
                 description: String::new(),
+                shell: None,
                 steps: vec![Step::new("")],
                 variables: Vec::new(),
                 env: Vec::new(),

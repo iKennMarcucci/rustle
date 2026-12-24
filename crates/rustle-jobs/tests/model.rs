@@ -7,7 +7,8 @@ use rustle_core::platform::Platform;
 use rustle_jobs::{
     CronError, CronField, Every, Field, Job, MAX_COMMAND_BYTES, MAX_CWD_BYTES,
     MAX_DESCRIPTION_CHARS, MAX_ENV, MAX_NAME_CHARS, MAX_STEPS, MAX_VALUE_BYTES, Policy, Problem,
-    Schedule, ScheduleError, Step, Unit, ValueProblem, Variable, is_name, list_order,
+    ResolveError, Schedule, ScheduleError, Step, StepShell, Unit, ValueProblem, Variable, is_name,
+    list_order,
 };
 use support::{env, job, secret, with_default};
 
@@ -308,6 +309,79 @@ fn the_list_sorts_by_name_ignoring_case_then_by_creation() {
 }
 
 #[test]
+fn a_job_of_windows_ignores_the_case_of_names_and_follows_its_folders() {
+    let mut job = job(&["tool {{token}} {{Token}} {{x}}", "echo '{{TOKEN}}'"]);
+    job.shell = Some(StepShell::PowerShell);
+    job.variables = vec![Variable {
+        stored: true,
+        ..secret("TOKEN")
+    }];
+    job.env = vec![
+        env("Path", "a"),
+        env("PATH", "b"),
+        env("rustle_x", "c"),
+        env("pwd", "d"),
+    ];
+    job.cwd = r"C:\work".to_string();
+    let names: Vec<(String, bool)> = job
+        .variables()
+        .into_iter()
+        .map(|variable| (variable.name, variable.secret))
+        .collect();
+    assert_eq!(
+        names,
+        [("TOKEN".to_string(), true), ("x".to_string(), false)]
+    );
+    assert_eq!(
+        job.problems(),
+        [
+            Problem::SecretInSingleQuotes(1),
+            Problem::EnvNameDuplicate(1),
+            Problem::EnvNameReserved(2),
+            Problem::EnvNameReserved(3),
+        ]
+    );
+    job.shell = Some(StepShell::CommandPrompt);
+    job.env.clear();
+    job.cwd = r"\\server\share".to_string();
+    assert_eq!(job.problems(), [Problem::CwdNetworkInCmd]);
+    assert_eq!(Problem::CwdNetworkInCmd.field(), Field::Cwd);
+    job.cwd = "/srv".to_string();
+    assert_eq!(job.problems(), [Problem::CwdRelative]);
+    job.shell = None;
+    assert_eq!(job.variables().len(), 4);
+    assert_eq!(job.problems(), [Problem::SecretInSingleQuotes(1)]);
+}
+
+#[test]
+fn a_shell_is_known_by_its_id() {
+    for shell in StepShell::ALL {
+        assert_eq!(StepShell::from_id(shell.id()), Some(shell));
+    }
+    assert_eq!(StepShell::from_id("zsh"), None);
+}
+
+#[test]
+fn a_run_that_could_not_be_filled_in_says_what_is_wrong() {
+    let errors = [
+        ResolveError::Value {
+            name: "token".to_string(),
+            problem: ValueProblem::UnsafeInCmd,
+        },
+        ResolveError::CwdRelative("srv".to_string()),
+        ResolveError::CwdNetworkInCmd(r"\\server\share".to_string()),
+    ];
+    for (error, subject) in errors.iter().zip(["token", "srv", r"\\server\share"]) {
+        let en = error.message(Platform::Windows, Language::En);
+        let es = error.message(Platform::Windows, Language::Es);
+        assert!(en.starts_with(&format!("{subject}: ")), "{en}");
+        assert!(es.starts_with(&format!("{subject}: ")), "{es}");
+        assert_ne!(en, es);
+        assert!(!en.contains("starting with /"), "{en}");
+    }
+}
+
+#[test]
 fn every_problem_has_a_message_in_both_languages() {
     let problems = vec![
         Problem::NameEmpty,
@@ -334,6 +408,7 @@ fn every_problem_has_a_message_in_both_languages() {
         Problem::CwdTooLong,
         Problem::CwdMultiline,
         Problem::CwdRelative,
+        Problem::CwdNetworkInCmd,
         Problem::SecretInCwd,
         Problem::Schedule(ScheduleError::Interval),
         Problem::ScheduleNeedsDefault(0),
@@ -385,6 +460,7 @@ fn every_problem_has_a_message_in_both_languages() {
                 ValueProblem::Empty,
                 ValueProblem::TooLong,
                 ValueProblem::Multiline,
+                ValueProblem::UnsafeInCmd,
             ]
             .into_iter()
             .map(|problem| (problem.message(Language::En), problem.message(Language::Es))),

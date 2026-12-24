@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use rustle_jobs::{
     EnvVar, Every, Job, JobStore, JobStoreError, JobUid, MAX_MISSED, Mode, NewRun, Outcome, Policy,
     RunRetention, RunStatus, RunSummary, RunUid, Schedule, SkipReason, Skipped, Step, StepRecord,
-    StepResult, StepState, StoredRun, Trigger, Unit, Variable, expired,
+    StepResult, StepShell, StepState, StoredRun, Trigger, Unit, Variable, expired,
 };
 use rustle_session::StoreError;
 
@@ -21,6 +21,7 @@ use crate::store::{SqliteStore, TRASH_DIR};
 pub const RUNS_DIR: &str = "job-runs";
 const JOB_COLUMNS: &str = "id, uid, name, description, cwd, mode, schedule_kind, schedule_value, schedule_anchor, created, updated";
 const RUN_COLUMNS: &str = "r.uid, j.uid, r.trigger, r.state, r.outcome, r.step, r.reason, r.skipped, r.started, r.finished, r.bytes";
+const CREATE_SHELLS: &str = "CREATE TABLE IF NOT EXISTS job_shells (job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, shell TEXT NOT NULL)";
 const STEP_COLUMNS: &str =
     "step, attempt, command, exit, state, started, duration, segment, offset, length";
 
@@ -448,6 +449,71 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Tells whether a job of this store ever chose a shell; the table is not there until one does.
+    ///
+    /// # Returns
+    /// True when the table of shells exists.
+    ///
+    /// # Errors
+    /// Returns the database failure.
+    fn keeps_shells(&self) -> Result<bool, JobStoreError> {
+        let found = self.connection.query_int(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_shells'",
+            &[],
+        )?;
+        Ok(found.is_some())
+    }
+
+    /// Writes the shell a job runs in, or forgets it for a job that uses the login shell.
+    ///
+    /// # Arguments
+    /// * `id` - The job's row id.
+    /// * `shell` - The shell.
+    ///
+    /// # Errors
+    /// Returns the database failure.
+    fn write_shell(&self, id: i64, shell: Option<StepShell>) -> Result<(), JobStoreError> {
+        match shell {
+            Some(shell) => {
+                self.connection.execute(CREATE_SHELLS, &[])?;
+                self.connection.execute(
+                    "INSERT OR REPLACE INTO job_shells (job_id, shell) VALUES (?1, ?2)",
+                    &[Value::Int(id), Value::Text(shell.id())],
+                )?;
+            }
+            None if self.keeps_shells()? => {
+                self.connection.execute(
+                    "DELETE FROM job_shells WHERE job_id = ?1",
+                    &[Value::Int(id)],
+                )?;
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// Reads the shell a job runs in.
+    ///
+    /// # Arguments
+    /// * `id` - The job's row id.
+    ///
+    /// # Returns
+    /// The shell, or `None` for the login shell.
+    ///
+    /// # Errors
+    /// Returns the database failure.
+    fn read_shell(&self, id: i64) -> Result<Option<StepShell>, JobStoreError> {
+        if !self.keeps_shells()? {
+            return Ok(None);
+        }
+        let found = self.connection.query(
+            "SELECT shell FROM job_shells WHERE job_id = ?1",
+            &[Value::Int(id)],
+            |row| StepShell::from_id(&row.text(0)),
+        )?;
+        Ok(found.into_iter().flatten().next())
+    }
+
     /// Reads a job's steps, variables and environment.
     ///
     /// # Arguments
@@ -618,7 +684,7 @@ impl SqliteStore {
                     &[Value::Int(id)],
                 )?
                 .unwrap_or(0);
-            if rows != 0 {
+            if rows != 0 || self.read_shell(id)?.is_some() {
                 return Err(JobStoreError::Residue("rows of a deleted job".to_string()));
             }
         }
@@ -692,6 +758,7 @@ impl JobStore for SqliteStore {
                         uid,
                         name: row.text(2),
                         description: row.text(3),
+                        shell: None,
                         steps: Vec::new(),
                         variables: Vec::new(),
                         env: Vec::new(),
@@ -711,6 +778,7 @@ impl JobStore for SqliteStore {
         let mut jobs = Vec::new();
         for (id, mut job) in rows.into_iter().flatten() {
             self.read_parts(id, &mut job)?;
+            job.shell = self.read_shell(id)?;
             jobs.push(job);
         }
         Ok(jobs)
@@ -740,6 +808,7 @@ impl JobStore for SqliteStore {
                 ],
             )?;
             let id = self.job_id(&job.uid)?;
+            self.write_shell(id, job.shell)?;
             self.write_parts(id, job)
         })
     }
@@ -1083,6 +1152,7 @@ mod tests {
             uid: JobUid::from_bytes([seed; 16]),
             name: format!("job {seed}"),
             description: String::new(),
+            shell: None,
             steps: vec![Step::new("true")],
             variables: Vec::new(),
             env: Vec::new(),
@@ -1124,6 +1194,46 @@ mod tests {
             .batch("PRAGMA user_version = 5;")
             .unwrap();
         assert!(SqliteStore::open(&root).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn schema(store: &SqliteStore) -> Vec<(String, String)> {
+        store
+            .connection
+            .query(
+                "SELECT name, COALESCE(sql, '') FROM sqlite_master ORDER BY name",
+                &[],
+                |row| (row.text(0), row.text(1)),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn the_table_of_shells_appears_with_the_first_shell_and_changes_nothing_else() {
+        let root = std::env::temp_dir().join(format!("rustle-jobs-shells-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut store = SqliteStore::open(&root).unwrap();
+        let before = schema(&store);
+        store.save(&job(1)).unwrap();
+        assert_eq!(store.jobs().unwrap(), [job(1)]);
+        store.delete(&job(1).uid).unwrap();
+        assert_eq!(schema(&store), before);
+
+        let mut chosen = job(2);
+        chosen.shell = Some(StepShell::CommandPrompt);
+        store.save(&chosen).unwrap();
+        let mut after = schema(&store);
+        after.retain(|(name, _)| name != "job_shells");
+        assert_eq!(after, before);
+        assert_eq!(version(&store), Some(4));
+        assert_eq!(store.jobs().unwrap(), [chosen.clone()]);
+        store.delete(&chosen.uid).unwrap();
+        let left = store
+            .connection
+            .query_int("SELECT COUNT(*) FROM job_shells", &[])
+            .unwrap();
+        assert_eq!(left, Some(0));
+        drop(store);
         fs::remove_dir_all(&root).unwrap();
     }
 

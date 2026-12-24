@@ -502,6 +502,7 @@ mod tests {
             uid: new_job_uid().unwrap(),
             name: name.to_string(),
             description: String::new(),
+            shell: None,
             steps: vec![Step::new("true")],
             variables: Vec::new(),
             env: Vec::new(),
