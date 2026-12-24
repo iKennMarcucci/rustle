@@ -571,25 +571,86 @@ index 4fcb592..e4a644b 100644
          "sleep" => {
              println!("ready");
 diff --git a/crates/rustle/src/terminal/command.rs b/crates/rustle/src/terminal/command.rs
-index 0542cba..569fd2c 100644
+index 0542cba..7ab4c5b 100644
 --- a/crates/rustle/src/terminal/command.rs
 +++ b/crates/rustle/src/terminal/command.rs
-@@ -1046,6 +1046,14 @@ impl CommandLine {
-         self.awaiting
+@@ -32,6 +32,7 @@ const READY_GRACE: Duration = Duration::from_millis(150);
+ const STARTUP_GRACE: Duration = Duration::from_secs(5);
+ const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
+ const POWERSHELL_STARTUP_GRACE: Duration = Duration::from_secs(20);
++const LONGEST_START: Duration = Duration::from_secs(10);
+ const ITEM_CHARS: usize = 240;
+ const LINE_MARK: &str = " ↵ ";
+ const ELLIPSIS: char = '…';
+@@ -176,7 +177,7 @@ pub struct CommandLine {
+     secret: bool,
+     wheel: bool,
+     on_its_way: Option<Instant>,
+-    awaiting: bool,
++    awaiting: Option<Instant>,
+     idle_since: Option<Instant>,
+     started_at: Option<Instant>,
+     seeded: bool,
+@@ -218,7 +219,7 @@ impl CommandLine {
+             secret: false,
+             wheel: false,
+             on_its_way: None,
+-            awaiting: false,
++            awaiting: None,
+             idle_since: None,
+             started_at: None,
+             seeded: false,
+@@ -255,7 +256,7 @@ impl CommandLine {
+         self.secret = false;
+         self.wheel = false;
+         self.on_its_way = None;
+-        self.awaiting = false;
++        self.awaiting = None;
+         self.idle_since = None;
+         self.started_at = None;
      }
- 
+@@ -1043,12 +1044,21 @@ impl CommandLine {
+     /// # Returns
+     /// True between the submission and the next start or ready marker.
+     pub fn awaiting(&self) -> bool {
+-        self.awaiting
++        self.awaiting.is_some()
++    }
++
 +    /// Tells whether the shell may still be reading a submission.
 +    ///
 +    /// # Returns
-+    /// True from the moment it was sent until the shell starts or refuses it.
++    /// True from the moment it was sent until the shell starts or refuses it, for ten seconds at most.
 +    pub fn on_its_way(&self) -> bool {
-+        self.awaiting && self.queued.is_none()
-+    }
-+
++        let recent = |since: Instant| since.elapsed() < LONGEST_START;
++        self.awaiting.is_some_and(recent) && self.queued.is_none()
+     }
+ 
      /// Records that a submission went to the shell.
      pub fn submitted(&mut self) {
-         self.awaiting = true;
-@@ -2069,6 +2077,21 @@ mod tests {
+-        self.awaiting = true;
++        self.awaiting = Some(Instant::now());
+         self.idle_since = None;
+     }
+ 
+@@ -1271,14 +1281,14 @@ impl CommandLine {
+ 
+     /// Records that a command started.
+     pub fn command_started(&mut self) {
+-        self.awaiting = false;
++        self.awaiting = None;
+         self.on_its_way = None;
+         self.idle_since = None;
+     }
+ 
+     /// Records that the shell's line editor is ready again.
+     pub fn editor_ready(&mut self) {
+-        self.awaiting = false;
++        self.awaiting = None;
+         self.on_its_way = None;
+         self.idle_since = None;
+     }
+@@ -2069,6 +2079,24 @@ mod tests {
          assert!(!command.starting());
      }
  
@@ -606,13 +667,16 @@ index 0542cba..569fd2c 100644
 +        command.submission(b"ls\n".to_vec());
 +        command.editor_ready();
 +        assert!(!command.on_its_way());
++        command.submission(b"ls\n".to_vec());
++        command.awaiting = Instant::now().checked_sub(LONGEST_START);
++        assert!(command.awaiting() && !command.on_its_way());
 +    }
 +
      #[test]
      fn a_plain_shell_gets_everything_typed_early_in_order() {
          let mut command = line(ShellKind::PowerShell, "dir C:\\\ndir D:\\");
 diff --git a/crates/rustle/src/terminal/pane.rs b/crates/rustle/src/terminal/pane.rs
-index d065c11..be00062 100644
+index d065c11..284eaf5 100644
 --- a/crates/rustle/src/terminal/pane.rs
 +++ b/crates/rustle/src/terminal/pane.rs
 @@ -82,6 +82,7 @@ use super::{
@@ -678,15 +742,15 @@ index d065c11..be00062 100644
 +    /// Tells whether Git Bash could lose what it has not read yet if it got the pending size now.
 +    ///
 +    /// # Returns
-+    /// True while keys or a submission are on their way, for three seconds at most.
++    /// True while a submission is on its way or, for three seconds at most, while keys are.
 +    fn loses_input(&self) -> bool {
 +        let Some(Channel::Pty(pty)) = &self.channel else {
 +            return false;
 +        };
 +        let git_bash = PLATFORM == Platform::Windows && self.command.kind() == ShellKind::Bash;
 +        let asked = self.resize.asked_at;
-+        asked.is_some_and(|asked| asked.elapsed() < LONGEST_RESIZE_WAIT)
-+            && (pty.unread() || git_bash && self.command.on_its_way())
++        git_bash && self.command.on_its_way()
++            || pty.unread() && asked.is_some_and(|asked| asked.elapsed() < LONGEST_RESIZE_WAIT)
 +    }
 +
      /// Resizes the terminal grid and the PTY to the pending size, which waits while cmd's prompt is not settled.

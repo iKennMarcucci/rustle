@@ -20,7 +20,8 @@ const STORM: Duration = Duration::from_secs(1);
 const QUIET_KEYS: Duration = Duration::from_millis(100);
 const LONGEST_QUIET_KEYS: Duration = Duration::from_millis(400);
 const QUIET_PER_DELAY: u32 = 3;
-const LONGEST_START: Duration = Duration::from_secs(3);
+const LONGEST_READ: Duration = Duration::from_secs(3);
+const LONGEST_START: Duration = Duration::from_secs(10);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static PANES: AtomicU32 = AtomicU32::new(0);
 
@@ -474,7 +475,7 @@ impl Pane {
     /// Tells whether a new size must wait, because an MSYS2 program may throw away what it has not read when one comes.
     ///
     /// # Arguments
-    /// * `asked` - When the size was asked for, which bounds the wait of Git Bash.
+    /// * `asked` - When the size was asked for, which bounds the wait for keys of Git Bash.
     ///
     /// # Returns
     /// True until typed keys were answered, and for Git Bash also from a submission until the shell starts it.
@@ -484,20 +485,21 @@ impl Pane {
         let unread = match self.screen.shell {
             Family::PowerShell => typed < LONGEST_HOLD && silence < QUIET_KEYS,
             Family::Bash => {
-                let on_its_way = self.screen.phase == Phase::Submitted || !self.input.is_empty();
+                let on_its_way = self.screen.phase == Phase::Submitted
+                    && self.submitted.elapsed() < LONGEST_START;
                 let mut markers = self.screen.markers.iter().rev();
                 let started = markers
                     .find(|(kind, _)| *kind == b'C')
                     .is_some_and(|(_, at)| *at > self.last_input);
                 let pause = self.slowest_answer * QUIET_PER_DELAY;
                 let reads = if self.last_output > self.last_input {
-                    typed < LONGEST_START && silence < pause.clamp(QUIET_KEYS, LONGEST_QUIET_KEYS)
+                    typed < LONGEST_READ && silence < pause.clamp(QUIET_KEYS, LONGEST_QUIET_KEYS)
                 } else {
                     typed < LONGEST_HOLD
                 };
+                let unread = !self.input.is_empty() || reads && !started;
                 self.repair == Repair::BothWait
-                    && asked.elapsed() < LONGEST_START
-                    && (on_its_way || reads && !started)
+                    && (on_its_way || unread && asked.elapsed() < LONGEST_READ)
             }
             Family::Cmd => false,
         };

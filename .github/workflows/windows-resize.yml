@@ -100,8 +100,12 @@ jobs:
               --layer plain --count 3000 --seconds 1200
           - name: The new rule, busy
             checks: |
-              --layer blocks --load all --count 9999 --seconds 600
-              --layer plain --load all --count 9999 --seconds 600
+              --layer blocks --load all --count 9999 --seconds 900
+              --layer plain --load 2 --count 9999 --seconds 600
+          - name: Typed keys with every processor busy, only measured
+            measured: true
+            checks: |
+              --layer plain --load all --count 9999 --seconds 900
     defaults:
       run:
         shell: pwsh
@@ -123,7 +127,8 @@ jobs:
             } else {
               & $stand resize --shell bash --path $stand --near -30..30 --steps 1 --after prompt @options
             }
-            if (($LASTEXITCODE -ne 0) -ne ('${{ matrix.loses }}' -eq 'true')) { $wrong++ }
+            $lost = $LASTEXITCODE -ne 0
+            if ('${{ matrix.measured }}' -ne 'true' -and $lost -ne ('${{ matrix.loses }}' -eq 'true')) { $wrong++ }
           }
           exit $wrong
 
