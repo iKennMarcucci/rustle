@@ -11,7 +11,7 @@ use rustle_editor::complete::{FileEntry, Listing};
 use rustle_shell::PathScanner;
 
 use super::paths::PathCache;
-use crate::platform::{folder_entry, is_remote};
+use crate::platform::{expect_empty_drives, folder_entry, is_remote};
 
 const MAX_ENTRIES: usize = 200_000;
 const MAX_KEPT: usize = 400_000;
@@ -193,6 +193,7 @@ impl Shelf {
         let started = thread::Builder::new()
             .name("folder".to_string())
             .spawn(move || {
+                expect_empty_drives();
                 let changed = shelf.refresh(&place);
                 locked(&shelf.reading).remove(&place);
                 arrivals.unbounded_send(changed).ok();

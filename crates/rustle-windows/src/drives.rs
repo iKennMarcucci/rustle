@@ -7,6 +7,7 @@ use std::path::{Component, Path, Prefix};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, QueryDosDeviceW,
 };
+use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
 
 use crate::text::wide;
 
@@ -70,6 +71,11 @@ fn target(letter: u8) -> String {
     String::from_utf16_lossy(&buffer[..end])
 }
 
+/// Keeps Windows from asking for a disk in a window of its own when this thread looks into an empty drive.
+pub fn expect_empty_drives() {
+    unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, std::ptr::null_mut()) };
+}
+
 /// Reads what a listing already says about an entry, so that a link to a dead server costs nothing.
 ///
 /// # Arguments
@@ -93,7 +99,19 @@ mod tests {
     use std::path::PathBuf;
     use std::process::Command;
 
+    use windows_sys::Win32::System::Diagnostics::Debug::GetThreadErrorMode;
+
     use super::*;
+
+    #[test]
+    fn a_thread_that_reads_folders_asks_for_no_disk() {
+        let modes = std::thread::spawn(|| {
+            let before = unsafe { GetThreadErrorMode() };
+            expect_empty_drives();
+            [before, unsafe { GetThreadErrorMode() }]
+        });
+        assert_eq!(modes.join().unwrap(), [0, SEM_FAILCRITICALERRORS]);
+    }
 
     struct Drive(&'static [&'static str]);
 

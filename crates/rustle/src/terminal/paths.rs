@@ -8,7 +8,7 @@ use rustle_core::path_style::{is_absolute, native};
 use rustle_core::platform::Platform;
 use rustle_shell::{PathScanner, ShellKind};
 
-use crate::platform::{is_remote, listed_name};
+use crate::platform::{expect_empty_drives, is_remote, listed_name};
 
 struct Listing {
     modified: SystemTime,
@@ -22,6 +22,7 @@ pub struct PathCache {
 
 impl PathScanner for PathCache {
     fn executables(&self, directory: &Path) -> Vec<String> {
+        expect_empty_drives();
         let Ok(modified) = fs::metadata(directory).and_then(|metadata| metadata.modified()) else {
             return Vec::new();
         };

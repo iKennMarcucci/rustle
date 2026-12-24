@@ -254,6 +254,9 @@ mod system {
         false
     }
 
+    /// Does nothing: macOS has no drives that wait for a disk.
+    pub fn expect_empty_drives() {}
+
     /// Tells what an entry of a folder is, following symbolic links.
     ///
     /// # Arguments
@@ -319,10 +322,10 @@ mod system {
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
         Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, agent_is_running,
         app_dirs as system_dirs, askpass_helper, base_environment, choose_file, command_name,
-        create_private_file, create_private_folder, decode_environment, family_installed,
-        folder_entry, host_name, is_elevated, is_remote, monospaced_families, on_native_crash,
-        process_started, random_bytes, run_as_helper, shell_stamps, shells, ssh_program,
-        system_name,
+        create_private_file, create_private_folder, decode_environment, expect_empty_drives,
+        family_installed, folder_entry, host_name, is_elevated, is_remote, monospaced_families,
+        on_native_crash, process_started, random_bytes, run_as_helper, shell_stamps, shells,
+        ssh_program, system_name,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
