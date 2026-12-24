@@ -5,13 +5,16 @@ use rustle_core::i18n::Text;
 use rustle_windows::shells;
 
 use super::app::{Session, all_gone, label};
-use super::desktop::Desktop;
+use super::desktop::{Desktop, wait_for};
+use super::processes::Process;
 use crate::util::XResult;
 
 const FIRST_COMMAND: Duration = Duration::from_secs(45);
 const HOST: &str = "OpenConsole.exe";
+const ENDLESS: &str = "ping -t 127.0.0.1";
+const ENDLESS_PROGRAM: &str = "PING.EXE";
 
-/// Runs a typed command in every installed shell, each in a tab of its own, then closes the tabs and the window.
+/// Runs a typed command in every installed shell, each in a tab of its own, then closes the tabs with a program still running.
 ///
 /// # Arguments
 /// * `program` - The program.
@@ -41,11 +44,21 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
             started.elapsed().as_millis()
         );
         session.picture(&format!("shell-{}", shell.id))?;
+        session.enter(ENDLESS)?;
     }
-    let family = session.app.family()?;
-    let hosts = family.iter().filter(|one| one.name == HOST).count();
+    let count = |family: &[Process], name: &str| {
+        family
+            .iter()
+            .filter(|one| one.name.eq_ignore_ascii_case(name))
+            .count()
+    };
+    let family = wait_for("starting a program in every shell", FIRST_COMMAND, || {
+        let family = session.app.family().ok()?;
+        (count(&family, ENDLESS_PROGRAM) == found.len()).then_some(family)
+    })?;
+    let hosts = count(&family, HOST);
     println!(
-        "shells: {} shells, {hosts} console hosts of Rustle's own",
+        "shells: {} shells with a program each, {hosts} console hosts of Rustle's own",
         found.len()
     );
     if hosts != found.len() {
@@ -64,6 +77,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     let proof = session.app.root().join("last.txt");
     let command = greeting(&found[0].id, &proof);
     session.prove(&command, &proof, FIRST_COMMAND)?;
+    session.enter(ENDLESS)?;
     let ended = session.close()?;
     println!("shells: closing the window ended {ended} programs");
     Ok(())
