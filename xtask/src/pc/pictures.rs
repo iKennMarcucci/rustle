@@ -1,18 +1,17 @@
 use std::cell::RefCell;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::path::Path;
+use std::thread;
 use std::time::Duration;
 
-use rustle_core::dirs::{CONFIG_DIR, DATA_ROOT_VARIABLE};
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::platform::Platform;
-use rustle_core::secret::KEYCHAIN_VARIABLE;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F11, VK_RIGHT, VK_SHIFT, VK_SPACE,
 };
 
+use super::app::{App, code};
 use super::desktop::{Control, Desktop, Shown, capture, click, point_at, strike, wait_for};
 use super::png;
 use crate::util::{XResult, io_context};
@@ -21,8 +20,8 @@ const MAIN_AREA: [i32; 4] = [10, 10, 980, 700];
 const SMALLEST_AREA: [i32; 4] = [10, 10, 100, 100];
 const SETTINGS_AREA: [i32; 4] = [120, 80, 800, 600];
 const START: Duration = Duration::from_secs(30);
+const SHOWN: Duration = Duration::from_millis(500);
 const REPLY: Duration = Duration::from_secs(10);
-const SECRETS: &str = "rustle-pictures";
 const SUBMENUS: [Text; 6] = [
     Text::MenuFile,
     Text::MenuEdit,
@@ -47,72 +46,11 @@ const MACOS_WORDS: [&str; 8] = [
     "⌘", "⌥", "⇧", "Keychain", "Llavero", "Finder", "macOS", " Mac",
 ];
 
-struct App {
-    child: Child,
-    root: PathBuf,
-}
-
 struct Tour<'a> {
     desktop: &'a Desktop,
     folder: &'a Path,
     language: Language,
     names: RefCell<String>,
-}
-
-impl App {
-    /// Starts Rustle on empty folders of its own.
-    ///
-    /// # Arguments
-    /// * `program` - The program.
-    /// * `language` - The language of its texts.
-    ///
-    /// # Returns
-    /// The running program, stopped and cleaned up when dropped.
-    ///
-    /// # Errors
-    /// Returns an error when the folders or the program fail.
-    fn start(program: &Path, language: Language) -> XResult<Self> {
-        let root = std::env::temp_dir().join(format!(
-            "rustle-pictures-{}-{}",
-            std::process::id(),
-            code(language)
-        ));
-        let settings = root.join(CONFIG_DIR);
-        fs::create_dir_all(&settings).map_err(io_context("create the settings folder"))?;
-        fs::write(
-            settings.join("config.toml"),
-            format!("[general]\nlanguage = \"{}\"\n", code(language)),
-        )
-        .map_err(io_context("write the settings"))?;
-        let child = Command::new(program)
-            .env(DATA_ROOT_VARIABLE, &root)
-            .env(KEYCHAIN_VARIABLE, SECRETS)
-            .spawn()
-            .map_err(io_context("start Rustle"))?;
-        Ok(Self { child, root })
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
-/// Names a language as the settings file does.
-///
-/// # Arguments
-/// * `language` - The language.
-///
-/// # Returns
-/// Its two letters.
-fn code(language: Language) -> &'static str {
-    match language {
-        Language::En => "en",
-        Language::Es => "es",
-    }
 }
 
 /// Opens Rustle in each language, uses its window with the mouse and keeps pictures of it.
@@ -207,7 +145,7 @@ impl Tour<'_> {
             aim(&row)?;
             self.picture(&format!("menu-{submenu:?}"), main)?;
         }
-        strike(&[VK_ESCAPE])
+        keys(&[VK_ESCAPE])
     }
 
     /// Uses the window with the keyboard alone, then at its smallest size.
@@ -218,34 +156,34 @@ impl Tour<'_> {
     /// # Errors
     /// Returns an error when a shortcut does nothing.
     fn keys(&self, main: Shown) -> XResult<()> {
-        strike(&[VK_CONTROL, VK_SHIFT, VK_SPACE])?;
+        keys(&[VK_CONTROL, VK_SHIFT, VK_SPACE])?;
         self.control(main, Text::Quit)?;
-        strike(&[VK_DOWN])?;
-        strike(&[VK_RIGHT])?;
+        keys(&[VK_DOWN])?;
+        keys(&[VK_RIGHT])?;
         self.control(main, Text::Paste)?;
         self.picture("menu-by-keyboard", main)?;
-        strike(&[VK_ESCAPE])?;
-        strike(&[VK_ESCAPE])?;
+        keys(&[VK_ESCAPE])?;
+        keys(&[VK_ESCAPE])?;
         let windowed = main.area()?;
-        strike(&[VK_F11])?;
+        keys(&[VK_F11])?;
         wait_for("full screen", REPLY, || {
             let area = main.area().ok()?;
             (area.right - area.left > windowed.right - windowed.left).then_some(())
         })?;
         self.picture("full-screen", main)?;
-        strike(&[VK_F11])?;
+        keys(&[VK_F11])?;
         wait_for("leaving full screen", REPLY, || {
             (main.area().ok()? == windowed).then_some(())
         })?;
-        strike(&[VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(u16::from(b'D'))])?;
+        keys(&[VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(u16::from(b'D'))])?;
         self.picture("split", main)?;
-        strike(&[VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(u16::from(b'W'))])?;
+        keys(&[VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(u16::from(b'W'))])?;
         main.place(SMALLEST_AREA)?;
         self.picture("smallest", main)?;
         self.press(main, Text::AppMenu)?;
         aim(&self.control(main, Text::MenuView)?)?;
         self.picture("smallest-menu", main)?;
-        strike(&[VK_ESCAPE])?;
+        keys(&[VK_ESCAPE])?;
         main.place(MAIN_AREA)
     }
 
@@ -360,6 +298,19 @@ impl Tour<'_> {
         fs::write(self.folder.join(file), png::encode(width, &pixels))
             .map_err(io_context("write a picture"))
     }
+}
+
+/// Presses keys together and gives the window time to show what they did.
+///
+/// # Arguments
+/// * `pressed` - The keys, modifiers first.
+///
+/// # Errors
+/// Returns an error when they cannot be sent.
+fn keys(pressed: &[VIRTUAL_KEY]) -> XResult<()> {
+    strike(pressed)?;
+    thread::sleep(SHOWN);
+    Ok(())
 }
 
 /// Moves the pointer to the middle of a control.
