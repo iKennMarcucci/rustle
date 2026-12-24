@@ -337,15 +337,15 @@ mod tests {
         request.args = &args;
         let launch = launch(request);
         assert_eq!(launch.kind, ShellKind::Cmd);
-        assert_eq!(launch.args, ["/d", "/k", "%RUSTLE_R%"]);
+        assert_eq!(launch.args, ["/d", "/k", "%=RUSTLE_R%"]);
         let names: Vec<&str> = launch.env.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(
             names,
             [
-                "RUSTLE_R",
-                "RUSTLE_C",
-                "RUSTLE_D",
-                "RUSTLE_E",
+                "=RUSTLE_R",
+                "=RUSTLE_C",
+                "=RUSTLE_D",
+                "=RUSTLE_E",
                 "CLINK_NOAUTORUN"
             ]
         );

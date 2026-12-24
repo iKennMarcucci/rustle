@@ -1,7 +1,7 @@
 pub const MARKER_CODE: &str = "7777";
 pub const NONCE_VARIABLE: &str = "RUSTLE_NONCE";
 pub const NONCE_BYTES: usize = 16;
-pub const CMD_EXIT_CODE_LINE: &str = "echo %RUSTLE_D%%errorlevel%%RUSTLE_E%";
+pub const CMD_EXIT_CODE_LINE: &str = "echo %=RUSTLE_D%%errorlevel%%=RUSTLE_E%";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MarkerKind {
