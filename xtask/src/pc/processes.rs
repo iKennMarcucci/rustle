@@ -30,7 +30,7 @@ impl Drop for Open {
     }
 }
 
-/// Lists a process and everything it started that still runs.
+/// Lists a process and everything it started that still runs, without older programs whose parent's id was given out again.
 ///
 /// # Arguments
 /// * `root` - The process.
@@ -50,7 +50,7 @@ pub fn family(root: u32) -> XResult<Vec<Process>> {
     let mut parents = vec![root];
     while let Some(parent) = parents.pop() {
         for (id, (above, _)) in &running {
-            if *above == parent && *id != root && !found.contains(id) {
+            if *above == parent && *id != root && !found.contains(id) && !is_older(*id, parent) {
                 found.push(*id);
                 parents.push(*id);
             }
@@ -137,6 +137,37 @@ fn open(id: u32) -> XResult<Open> {
         .map_err(|error| format!("could not look at process {id}: {error}"))
 }
 
+/// Tells whether a process was there before another one.
+///
+/// # Arguments
+/// * `id` - The process.
+/// * `other` - The other one.
+///
+/// # Returns
+/// False also when Windows does not tell the age of both.
+fn is_older(id: u32, other: u32) -> bool {
+    matches!((times(id), times(other)), (Ok([mine, ..]), Ok([its, ..])) if mine < its)
+}
+
+/// Reads when a process started and ended and how long it has run.
+///
+/// # Arguments
+/// * `id` - The process.
+///
+/// # Returns
+/// Its start, its end, and its time in and out of the kernel, in steps of 100 nanoseconds.
+///
+/// # Errors
+/// Returns an error when it is gone.
+fn times(id: u32) -> XResult<[u64; 4]> {
+    let process = open(id)?;
+    let mut times = [FILETIME::default(); 4];
+    let [created, ended, kernel, user] = &mut times;
+    unsafe { GetProcessTimes(process.0, created, ended, kernel, user) }
+        .map_err(|error| format!("could not read the time of process {id}: {error}"))?;
+    Ok(times.map(|time| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)))
+}
+
 /// Reads how much processor time a process has used since it started.
 ///
 /// # Arguments
@@ -148,14 +179,8 @@ fn open(id: u32) -> XResult<Open> {
 /// # Errors
 /// Returns an error when it is gone.
 pub fn processor_time(id: u32) -> XResult<Duration> {
-    let process = open(id)?;
-    let mut times = [FILETIME::default(); 4];
-    let [created, ended, kernel, user] = &mut times;
-    unsafe { GetProcessTimes(process.0, created, ended, kernel, user) }
-        .map_err(|error| format!("could not read the time of process {id}: {error}"))?;
-    let ticks =
-        |time: &FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
-    Ok(Duration::from_nanos((ticks(kernel) + ticks(user)) * 100))
+    let [_, _, kernel, user] = times(id)?;
+    Ok(Duration::from_nanos((kernel + user) * 100))
 }
 
 /// Reads how much memory belongs to a process alone.
@@ -201,6 +226,7 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name.to_lowercase(), "ping.exe");
         assert_eq!(left(&found).unwrap(), found);
+        assert!(is_older(own, child.id()) && !is_older(child.id(), own));
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(left(&found).unwrap().is_empty());
