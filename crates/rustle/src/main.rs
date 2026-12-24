@@ -256,6 +256,9 @@ fn main() {
     let instance = Rc::new(instance);
     let leaving = Rc::clone(&instance);
     logs::start(&dirs.logs);
+    if update::gives_way(|| instance.leave()) {
+        return;
+    }
     logs::starting(true);
     application().run(move |cx: &mut App| {
         let search = Shells::search(cx);

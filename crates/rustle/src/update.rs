@@ -109,6 +109,22 @@ pub fn clean_cache(folder: &Path) {
     }
 }
 
+/// Hands over to the version an update installed while this copy waited for the older one to end.
+///
+/// # Arguments
+/// * `leave` - Stops answering later copies, so that version takes this one's place.
+///
+/// # Returns
+/// True when it starts and this copy must end.
+pub fn gives_way(leave: impl FnOnce()) -> bool {
+    let running = Version::parse(VERSION).unwrap_or_default();
+    let gives_way = platform::gives_way(&running, leave);
+    if gives_way {
+        logs::note("an update went in meanwhile, so the installed version starts instead");
+    }
+    gives_way
+}
+
 /// Finds the main window.
 ///
 /// # Arguments

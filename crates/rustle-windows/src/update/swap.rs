@@ -1,11 +1,12 @@
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use rustle_update::{Installer, Problem, Version};
 
+use super::program::version_of;
 use super::release::{CONSOLE_FOLDER, PROGRAM, Release, is_console, new_folder, write_whole};
 use super::{PATIENCE, clear, entry, is_held, patiently, until};
 
@@ -354,6 +355,18 @@ fn console_version() -> Option<&'static str> {
         .map(|(_, value)| value.trim().trim_matches('"'))
 }
 
+/// Tells whether an update went in after a program was loaded, which then is not the installed one any more.
+///
+/// # Arguments
+/// * `installed` - The folder it was loaded from.
+/// * `running` - Its version.
+///
+/// # Returns
+/// True when the program there says another version.
+fn is_replaced(installed: &Path, running: &Version) -> bool {
+    version_of(&installed.join(PROGRAM)).is_some_and(|found| found != *running)
+}
+
 /// Tells the user's side of an error that called a swap off.
 ///
 /// # Arguments
@@ -385,10 +398,53 @@ impl Install {
             environment,
         }
     }
+
+    /// Starts the version an update installed while this copy waited for the older one to end.
+    ///
+    /// # Arguments
+    /// * `leave` - Called before that, so that the other one does not take this one for the Rustle in use.
+    ///
+    /// # Returns
+    /// True when it did, with what this copy was asked to open; this one must end then.
+    pub fn gives_way(&self, leave: impl FnOnce()) -> bool {
+        let Ok(program) = std::env::current_exe() else {
+            return false;
+        };
+        let folder = program.parent().unwrap_or(&program);
+        if !is_replaced(folder, &self.running) {
+            return false;
+        }
+        leave();
+        self.installed_program(folder)
+            .args(std::env::args_os().skip(1))
+            .spawn()
+            .is_ok()
+    }
+
+    /// Prepares the start of the installed version, which then does not depend on this copy.
+    ///
+    /// # Arguments
+    /// * `folder` - Where it is installed.
+    ///
+    /// # Returns
+    /// The command.
+    fn installed_program(&self, folder: &Path) -> Command {
+        let mut command = Command::new(folder.join(PROGRAM));
+        command
+            .env_clear()
+            .envs((self.environment)())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
 }
 
 impl Installer for Install {
     fn swap(&self, staging: &Path, installed: &Path) -> Result<(), Problem> {
+        if is_replaced(installed, &self.running) {
+            return Err(Problem::InstallFailed);
+        }
         let place = Place { staging, installed };
         let outcome = place.begin(&self.running).and_then(|journal| {
             run_all(&place.forward(&journal), Instant::now() + PATIENCE).inspect_err(|_| {
@@ -412,6 +468,9 @@ impl Installer for Install {
     }
 
     fn settle(&self, staging: &Path, installed: &Path) -> Option<Problem> {
+        if is_replaced(installed, &self.running) {
+            return None;
+        }
         let place = Place { staging, installed };
         let called_off = place.called_off();
         if let Err(error) = place.repair(&self.running) {
@@ -434,13 +493,8 @@ impl Installer for Install {
     }
 
     fn relaunch(&self, bundle: &Path, _leftover: &Path) -> Result<(), Problem> {
-        std::process::Command::new(bundle.join(PROGRAM))
+        self.installed_program(bundle)
             .current_dir(bundle)
-            .env_clear()
-            .envs((self.environment)())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .spawn()
             .map(|_| ())
             .map_err(|_| Problem::InstallFailed)

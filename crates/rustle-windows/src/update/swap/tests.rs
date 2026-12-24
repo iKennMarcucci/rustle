@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::process::{Child, Command};
 use std::thread;
@@ -8,11 +8,13 @@ use std::time::Duration;
 
 use rustle_update::Verifier;
 
+use super::super::program::tests::stamp;
 use super::super::tests::{FILES, Scratch};
 use super::super::{HELPER, Verify};
 use super::*;
 
 const STOP: &str = "RUSTLE_SWAP_STOP";
+const LATE: &str = "RUSTLE_SWAP_LATE";
 const STOPPED: &str = "stopped here";
 const NEVER: usize = usize::MAX;
 const SHARE_READ: u32 = 1;
@@ -309,6 +311,83 @@ fn a_file_nobody_else_may_open_is_told_once_too() {
     assert_eq!(copy.settle(FROM), None);
     assert_eq!(copy.listing(), before);
     assert_eq!(copy.waiting(), Some(version(TO)));
+}
+
+#[test]
+fn a_copy_loaded_before_the_swap_touches_nothing_and_gives_way_to_the_new_version() {
+    let copy = Copy::new("loaded");
+    let (old, new) = (
+        copy.installed.join(PROGRAM),
+        new_folder(&copy.staging).join(PROGRAM),
+    );
+    fs::copy(&old, &new).unwrap();
+    stamp(&old, FROM);
+    stamp(&new, TO);
+    Release::record(&copy.staging, version(TO), &FILES.map(str::to_string)).unwrap();
+    let mut late = Command::new(&old)
+        .args(["--exact", "--nocapture"])
+        .arg("update::swap::tests::a_copy_that_starts_late")
+        .env(LATE, "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut orders = late.stdin.take().unwrap();
+    let mut said = BufReader::new(late.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok);
+    assert!(said.any(|line| line.contains(STOPPED)));
+    assert_eq!(copy.swap(FROM), Ok(()));
+    let after = copy.scratch.digests("installed");
+    assert!(after.contains_key(&format!("{CONSOLE_FOLDER}/{NEW_CONSOLE}/conpty.dll")));
+    writeln!(orders).unwrap();
+    assert!(said.any(|line| line.contains(STOPPED)));
+    assert_eq!(copy.scratch.digests("installed"), after);
+    writeln!(orders).unwrap();
+    assert!(late.wait().unwrap().success());
+    let proof = copy.scratch.0.join(TO);
+    let deadline = Instant::now() + 20 * PATIENCE;
+    while !proof.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(proof.exists(), "the new version did not start");
+    assert_eq!(copy.settle(TO), None);
+    assert!(
+        !copy
+            .listing()
+            .contains_key(&format!("{CONSOLE_FOLDER}/{OLD_CONSOLE}/conpty.dll"))
+    );
+}
+
+#[test]
+fn a_copy_that_starts_late() {
+    if std::env::var_os(LATE).is_none() {
+        return;
+    }
+    let program = std::env::current_exe().unwrap();
+    let installed = program.parent().unwrap();
+    let staging = installed.join(".update");
+    let running = version_of(&program).unwrap().to_string();
+    let copy = Install {
+        environment: || std::env::vars().collect(),
+        ..installer(&running)
+    };
+    if running == TO {
+        assert!(!copy.gives_way(|| panic!("this is the installed version")));
+        fs::write(installed.with_file_name(TO), "").unwrap();
+        return;
+    }
+    let wait = || {
+        println!("{STOPPED}");
+        std::io::stdin().read_line(&mut String::new()).unwrap();
+    };
+    wait();
+    assert_eq!(copy.settle(&staging, installed), None);
+    assert_eq!(copy.swap(&staging, installed), Err(Problem::InstallFailed));
+    wait();
+    let mut has_left = false;
+    assert!(copy.gives_way(|| has_left = true));
+    assert!(has_left);
 }
 
 #[test]

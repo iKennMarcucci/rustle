@@ -69,9 +69,87 @@ pub fn version_of(path: &Path) -> Option<Version> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use std::io;
+
+    use windows_sys::Win32::System::LibraryLoader::{
+        BeginUpdateResourceW, EndUpdateResourceW, UpdateResourceW,
+    };
+
+    use super::super::patiently;
     use super::*;
     use crate::dirs::{Folder, known_folder};
+
+    const RT_VERSION: usize = 16;
+    const ENGLISH: u16 = 0x409;
+    const FIXED_START: [u32; 2] = [0xfeef_04bd, 0x1_0000];
+    const FIXED_SIZE: usize = 52;
+
+    fn node(key: &str, is_text: bool, value: &[u8], child: &[u8]) -> Vec<u8> {
+        let length = value.len() / if is_text { 2 } else { 1 };
+        let mut node = vec![0; 2];
+        node.extend((length as u16).to_le_bytes());
+        node.extend(u16::from(is_text).to_le_bytes());
+        node.extend(key.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        for part in [value, child] {
+            node.resize(node.len().next_multiple_of(4), 0);
+            node.extend(part);
+        }
+        let length = node.len() as u16;
+        node[..2].copy_from_slice(&length.to_le_bytes());
+        node
+    }
+
+    pub fn stamp(path: &Path, version: &str) {
+        let text: Vec<u8> = version
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let line = node("ProductVersion", true, &text, &[]);
+        let table = node(
+            "StringFileInfo",
+            true,
+            &[],
+            &node("040904B0", true, &[], &line),
+        );
+        let mut fixed: Vec<u8> = FIXED_START
+            .iter()
+            .flat_map(|part| part.to_le_bytes())
+            .collect();
+        fixed.resize(FIXED_SIZE, 0);
+        let details = node("VS_VERSION_INFO", false, &fixed, &table);
+        let name = crate::text::wide(path);
+        let written = patiently(|| unsafe {
+            let update = BeginUpdateResourceW(name.as_ptr(), 0);
+            let taken = UpdateResourceW(
+                update,
+                ptr::without_provenance(RT_VERSION),
+                ptr::without_provenance(1),
+                ENGLISH,
+                details.as_ptr().cast(),
+                details.len() as u32,
+            ) != 0;
+            if EndUpdateResourceW(update, i32::from(!taken)) != 0 && taken {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        });
+        written.unwrap();
+    }
+
+    #[test]
+    fn the_version_in_the_details_of_a_program_is_read() {
+        let copy = std::env::temp_dir().join(format!("rustle stamp {}.exe", std::process::id()));
+        std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+        assert_eq!(version_of(&copy), None);
+        for version in ["0.6.0", "0.12.3-rc.1"] {
+            stamp(&copy, version);
+            assert_eq!(version_of(&copy), Version::parse(version));
+        }
+        std::fs::remove_file(&copy).unwrap();
+    }
 
     #[test]
     fn programs_of_windows_are_told_from_other_files() {

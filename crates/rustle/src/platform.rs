@@ -177,6 +177,18 @@ mod system {
         })
     }
 
+    /// Lets the app start: on macOS no copy waits for another one to end.
+    ///
+    /// # Arguments
+    /// * `_running` - The version that is running.
+    /// * `_leave` - Never called.
+    ///
+    /// # Returns
+    /// False.
+    pub fn gives_way(_running: &Version, _leave: impl FnOnce()) -> bool {
+        false
+    }
+
     /// Returns where jobs and connections take their environment from.
     ///
     /// # Returns
@@ -366,6 +378,18 @@ mod system {
     /// The installer.
     pub fn installer(running: &Version, _background: bool) -> Install {
         Install::new(running.clone(), own_environment)
+    }
+
+    /// Starts the version an update installed while this copy waited for the older one to end.
+    ///
+    /// # Arguments
+    /// * `running` - The version that is running.
+    /// * `leave` - Stops answering later copies, called before the other one starts.
+    ///
+    /// # Returns
+    /// True when it did and this copy must end.
+    pub fn gives_way(running: &Version, leave: impl FnOnce()) -> bool {
+        installer(running, false).gives_way(leave)
     }
 
     /// Returns the variables a new session starts from.
