@@ -1,0 +1,35 @@
+name: Windows aliases
+
+on:
+  push:
+    branches: [feature/windows-aliases]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aliases-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  shells:
+    name: Aliases in the real shells
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - run: cargo test --locked --no-fail-fast -p rustle-alias -p rustle-config -p rustle-store
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p rustle-pty --test powershell_aliases --test powershell --test powershell_start -- --nocapture
