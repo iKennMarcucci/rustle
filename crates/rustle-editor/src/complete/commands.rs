@@ -5,6 +5,8 @@ use rustle_shell::{PathExt, PathScanner, ShellKind, ShellMetadata, search_folder
 
 use super::Kind;
 
+const WINDOWS_POWERSHELL: &str = "5.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandEntry {
     pub name: String,
@@ -13,9 +15,15 @@ pub struct CommandEntry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rules {
+    endings: Option<PathExt>,
+    loses_last_backslash: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Commands {
     entries: Vec<CommandEntry>,
-    endings: Option<PathExt>,
+    rules: Rules,
 }
 
 impl Commands {
@@ -46,7 +54,7 @@ impl Commands {
                 .into_iter()
                 .map(|(name, (kind, detail))| CommandEntry { name, kind, detail })
                 .collect(),
-            endings: None,
+            rules: Rules::default(),
         }
     }
 
@@ -92,10 +100,11 @@ impl Commands {
             };
             found.insert(name.to_lowercase(), entry);
         }
-        Self {
+        let old = metadata.version.starts_with(WINDOWS_POWERSHELL);
+        Self::from_entries(found.into_values().collect()).with_rules(Rules {
             endings: Some(endings),
-            ..Self::from_entries(found.into_values().collect())
-        }
+            loses_last_backslash: kind == ShellKind::PowerShell && old,
+        })
     }
 
     /// Builds a set from explicit entries.
@@ -110,8 +119,35 @@ impl Commands {
         entries.dedup_by(|later, earlier| later.name == earlier.name);
         Self {
             entries,
-            endings: None,
+            rules: Rules::default(),
         }
+    }
+
+    /// Returns what the shell does with files and arguments.
+    ///
+    /// # Returns
+    /// The rules.
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    /// Gives the names the rules of a shell.
+    ///
+    /// # Arguments
+    /// * `rules` - The rules.
+    ///
+    /// # Returns
+    /// The set.
+    pub fn with_rules(self, rules: Rules) -> Self {
+        Self { rules, ..self }
+    }
+
+    /// Tells whether a program gets a last `\` wrongly, together with what follows, when the argument has a blank.
+    ///
+    /// # Returns
+    /// True for Windows PowerShell.
+    pub fn loses_last_backslash(&self) -> bool {
+        self.rules.loses_last_backslash
     }
 
     /// Tells whether a file is one the shell runs.
@@ -122,7 +158,8 @@ impl Commands {
     /// # Returns
     /// True on Windows for an ending of `PATHEXT`.
     pub fn runs(&self, file: &str) -> bool {
-        self.endings
+        self.rules
+            .endings
             .as_ref()
             .is_some_and(|endings| endings.command(file).is_some())
     }

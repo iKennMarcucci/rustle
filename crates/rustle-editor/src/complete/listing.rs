@@ -45,7 +45,7 @@ impl Listing {
     /// * `folders_only` - Whether files are left out.
     ///
     /// # Returns
-    /// The best ones in no order; hidden ones only for a name that was started.
+    /// The best ones, the best first; hidden ones only for a name that was started.
     pub(super) fn best(
         &self,
         prefix: &str,
@@ -64,23 +64,32 @@ impl Listing {
         };
         let start = self.entries.partition_point(before);
         let length = self.entries[start..].partition_point(|entry| continues(&entry.name, &lower));
-        let mut found: Vec<_> = (start..start + length)
-            .map(|place| (place, &self.entries[place]))
-            .filter(|(_, entry)| (entry.folder || !folders_only) && shown(entry))
-            .map(|(place, entry)| {
-                (
-                    Reverse(entry.name == prefix),
-                    Reverse(entry.name.starts_with(prefix)),
-                    Reverse(entry.folder),
-                    if typed { entry.name.len() } else { 0 },
-                    place,
-                )
-            })
-            .collect();
-        if found.len() > MAX_ITEMS {
-            found.select_nth_unstable(MAX_ITEMS);
-            found.truncate(MAX_ITEMS);
+        let mut found = Vec::with_capacity(2 * MAX_ITEMS);
+        let mut worst = None;
+        for (place, entry) in self.entries.iter().enumerate().skip(start).take(length) {
+            if (folders_only && !entry.folder) || !shown(entry) {
+                continue;
+            }
+            let same = entry.name.starts_with(prefix);
+            let rank = (
+                Reverse(same && entry.name.len() == prefix.len()),
+                Reverse(same),
+                Reverse(entry.folder),
+                if typed { entry.name.len() } else { 0 },
+                place,
+            );
+            if worst.is_some_and(|worst| rank > worst) {
+                continue;
+            }
+            found.push(rank);
+            if found.len() == 2 * MAX_ITEMS {
+                found.select_nth_unstable(MAX_ITEMS - 1);
+                found.truncate(MAX_ITEMS);
+                worst = found.last().copied();
+            }
         }
+        found.sort_unstable();
+        found.truncate(MAX_ITEMS);
         found
             .into_iter()
             .map(|(.., place)| &self.entries[place])

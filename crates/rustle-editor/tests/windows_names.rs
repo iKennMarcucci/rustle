@@ -9,7 +9,7 @@ use rustle_editor::complete::means_something_else;
 use rustle_editor::specs::{SpecPack, inflate};
 
 const PACK: &[u8] = include_bytes!("../../../assets/specs/specs.bin");
-const SAME_AS_ON_UNIX: [&str; 6] = ["curl", "scp", "sftp", "ssh", "ssh-keygen", "tar"];
+const SAME_AS_ON_UNIX: [&str; 7] = ["curl", "docker", "scp", "sftp", "ssh", "ssh-keygen", "tar"];
 
 #[test]
 fn programs_of_windows_do_not_get_the_help_of_other_programs() {

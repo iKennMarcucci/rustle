@@ -112,7 +112,7 @@ impl Scene<'_> {
     ///
     /// # Returns
     /// The folder the shell will see, `None` with a variable nobody knows here, and what a suggestion starts with.
-    fn read(&self, typed: &str) -> (Option<String>, Written) {
+    pub(super) fn read(&self, typed: &str) -> (Option<String>, Written) {
         let home = self.request.home.to_string_lossy();
         let kept = self
             .raw
@@ -133,13 +133,14 @@ impl Scene<'_> {
                 (Some(meant), written)
             }
             ShellKind::PowerShell => match with_powershell_variables(kept, &home, &value) {
-                Expanded::Known(meant) => (Some(meant), Written::Raw(kept.to_string())),
+                Expanded::Known(meant) => (Some(meant), Written::Raw(single(kept).to_string())),
                 Expanded::Unknown => (None, Written::Typed),
                 Expanded::Plain => {
                     let written = match typed.strip_prefix(['~']) {
                         Some(rest) if self.program && rest.starts_with(['/', '\\']) => {
                             Written::Path(join(Platform::Windows, &home, &rest[1..]))
                         }
+                        _ if single(typed) != typed => Written::Path(single(typed).to_string()),
                         _ => Written::Typed,
                     };
                     (Some(typed.to_string()), written)
@@ -159,6 +160,20 @@ impl Scene<'_> {
                 }
             }
         }
+    }
+}
+
+/// Undoes a last `\` that was doubled for a program.
+///
+/// # Arguments
+/// * `folder` - The folder, with its last separator.
+///
+/// # Returns
+/// The folder with one; the two that start a server stay.
+fn single(folder: &str) -> &str {
+    match folder.strip_suffix("\\\\") {
+        Some(before) if !before.is_empty() => &folder[..before.len() + 1],
+        _ => folder,
     }
 }
 

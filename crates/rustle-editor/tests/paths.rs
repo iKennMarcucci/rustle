@@ -254,6 +254,57 @@ fn the_home_folder_is_written_out_for_programs_that_powershell_does_not_help() {
 }
 
 #[test]
+fn windows_powershell_gets_the_last_backslash_twice_for_programs() {
+    let applied = |version: &str, text: &str| {
+        let metadata = ShellMetadata {
+            version: version.to_string(),
+            ..ShellMetadata::default()
+        };
+        let rules = Commands::windows(PowerShell, &metadata, PathExt::parse(""), &Tools);
+        let mut fake = fake(PowerShell);
+        fake.commands = fake.commands.with_rules(rules.rules().clone());
+        let request = Request {
+            text,
+            cursor: text.len(),
+            cwd: Path::new(CWD),
+            home: Path::new(HOME),
+            comments: true,
+        };
+        let found = complete_in(PowerShell, &request, &fake).unwrap();
+        format!("{}{}", &text[..found.range.start], found.items[0].insert)
+    };
+    for (text, old, new) in [
+        ("git My", r"git My` Docs\\", r"git My` Docs\"),
+        ("git 'My", r"git 'My Docs\\", r"git 'My Docs\"),
+        ("git sr", r"git src\", r"git src\"),
+        ("cd My", r"cd My` Docs\", r"cd My` Docs\"),
+        (
+            r"git $HOME\Doc",
+            r"git $HOME\Documents\\",
+            r"git $HOME\Documents\",
+        ),
+        (
+            r"git ~\Doc",
+            r"git C:\Users\Ana` B\Documents\\",
+            r"git C:\Users\Ana` B\Documents\",
+        ),
+        (
+            r"git My` Docs\\l",
+            r"git 'My Docs\letter 1.txt' ",
+            r"git 'My Docs\letter 1.txt' ",
+        ),
+        (
+            r"git $HOME\\it",
+            r"git $HOME\it`'s.txt ",
+            r"git $HOME\it`'s.txt ",
+        ),
+    ] {
+        assert_eq!(applied("5.1.26100.1", text), old, "{text}");
+        assert_eq!(applied("7.5.0", text), new, "{text}");
+    }
+}
+
+#[test]
 fn variables_stay_as_they_were_typed() {
     check(
         PowerShell,

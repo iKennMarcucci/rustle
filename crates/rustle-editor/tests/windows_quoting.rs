@@ -330,7 +330,9 @@ fn git_bash_and_its_programs_get_what_is_offered() {
         for (line, item) in offered(ShellKind::Bash, &folder, &format!("printf '%s\\n' {quote}")) {
             script.push_str(&line);
             if item.kind == Kind::Folder {
-                script.push_str(&format!("in.txt{quote}"));
+                let opened = item.insert.chars().next().filter(|_| !quote.is_empty());
+                script.push_str("in.txt");
+                script.extend(opened);
                 expected.push(format!("{}in.txt", item.label));
             } else {
                 expected.push(item.label);

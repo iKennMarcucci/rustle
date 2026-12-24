@@ -751,6 +751,16 @@ fn path_insert(
     if !folder {
         return word + candidate.suffix;
     }
+    if scene.program && separator == "\\" && scene.sources.commands().loses_last_backslash() {
+        let before = match &candidate.written {
+            Written::Path(path) => path.clone(),
+            Written::Raw(_) => scene.read(name).0.unwrap_or_default(),
+            Written::Typed => String::new(),
+        };
+        if (before + name).contains(char::is_whitespace) {
+            return word + separator;
+        }
+    }
     if kind == ShellKind::Cmd && !scene.program {
         return windows::for_own_commands(word);
     }
