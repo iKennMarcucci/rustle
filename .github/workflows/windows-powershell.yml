@@ -1,0 +1,41 @@
+name: Windows PowerShell
+
+on:
+  push:
+    branches: [feature/windows-powershell]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  prompt:
+    name: First prompt with and without Rustle
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - run: cargo test --locked -p rustle-pty --test conpty clearing -- --nocapture
+      - run: cargo test --locked -p rustle-pty --test powershell the_integration -- --nocapture
+        if: ${{ !cancelled() }}
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+        if: ${{ !cancelled() }}
+      - run: cargo xtask package-windows
+        if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() }}
+        run: |
+          for round in 1 2; do
+            cargo test --locked -p rustle-pty --test powershell the_integration -- --nocapture
+            for shell in pwsh powershell; do target/debug/xtask.exe pc blocks dist/rustle-windows/rustle.exe target/pictures-$round $shell; done
+          done
