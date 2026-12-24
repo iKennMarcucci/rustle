@@ -1,5 +1,5 @@
 & {
-  $end = (Get-Date).AddSeconds(575)
+  $end = (Get-Date).AddSeconds(570)
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
   $folder = 'C:\rustle-pruebas\0ef061b-late'
@@ -27,7 +27,16 @@
     "$bash plain $after --repair both --seconds 40"
     "$bash blocks $growing --repair both --seconds 45"
   )
-  $ours = { Get-Process | Where-Object { $_.Path -like "$folder\*" } }
+  $below = {
+    param($process)
+    $all = Get-CimInstance Win32_Process | Where-Object CreationDate -ge $process.StartTime
+    $ids = @($process.Id)
+    do {
+      $count = $ids.Count
+      $ids += @($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | ForEach-Object ProcessId)
+    } while ($ids.Count -gt $count)
+    Get-Process -Id $ids -ErrorAction SilentlyContinue
+  }
   $table = @()
   $number = 0
   foreach ($check in $checks) {
@@ -47,7 +56,11 @@
     $process = [Diagnostics.Process]::Start($start)
     $output = $process.StandardOutput.ReadToEndAsync()
     $cut = -not $process.WaitForExit($left)
-    if ($cut) { & $ours | Stop-Process -Force -ErrorAction SilentlyContinue }
+    if ($cut) {
+      $tree = @(& $below $process)
+      $process.Kill()
+      foreach ($one in $tree) { if (-not $one.WaitForExit(2000)) { Stop-Process -InputObject $one -Force -ErrorAction SilentlyContinue } }
+    }
     [IO.File]::WriteAllText("$folder\check-$number.txt", $output.Result)
     $lines = $output.Result -split "`r?`n"
     "== $number. $check"
@@ -56,9 +69,6 @@
     if (-not $result) { $result = "no result$(if ($cut) { ', stopped because the ten minutes are over' }), failed until then: $(@($lines | Select-String -CaseSensitive 'round \d+ failed').Count)" }
     $table += "$number. $result | $($check -replace '^.*--layer ', '')"
   }
-  foreach ($wait in 1..50) { if (& $ours) { Start-Sleep -Milliseconds 100 } }
-  & $ours | Stop-Process -Force -ErrorAction SilentlyContinue
   ''
   $table
-  "Still running from this folder: $(@(& $ours).Count)"
 }

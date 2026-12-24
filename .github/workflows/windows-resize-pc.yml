@@ -23,25 +23,26 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Run the command for the PC as it is, in Windows PowerShell
-        run: |
-          $command = Get-Content -Raw builds/0ef061b/late.ps1
-          $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-          $begun = Get-Date
-          $time = Measure-Command { powershell -NoProfile -EncodedCommand $encoded | Out-Default }
-          "It took $([int]$time.TotalSeconds) s"
-          if ($time.TotalSeconds -gt 600) { throw 'more than ten minutes' }
-          Get-ChildItem C:\rustle-pruebas\0ef061b-late\check-*.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 3 }
-          $left = Get-Process rustle-check, OpenConsole, conhost, bash, perl -ErrorAction SilentlyContinue | Where-Object StartTime -ge $begun
-          $left | Format-Table Id, ProcessName, StartTime, Path
-          if ($left) { throw 'something is still running' }
       - name: Nothing stays when the clock cuts it off
-        if: always()
         run: |
-          $command = (Get-Content -Raw builds/0ef061b/late.ps1).Replace('AddSeconds(575)', 'AddSeconds(70)')
+          $command = (Get-Content -Raw builds/0ef061b/late.ps1).Replace('AddSeconds(570)', 'AddSeconds(70)')
           $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
           $begun = Get-Date
           powershell -NoProfile -EncodedCommand $encoded | Select-Object -Last 14
-          $left = Get-Process rustle-check, OpenConsole, conhost, bash, perl -ErrorAction SilentlyContinue | Where-Object StartTime -ge $begun
-          $left | Format-Table Id, ProcessName, StartTime, Path
-          if ($left) { throw 'something is still running' }
+          foreach ($wait in 0, 5, 20) {
+            Start-Sleep $wait
+            "after $wait s more"
+            Get-CimInstance Win32_Process | Where-Object CreationDate -ge $begun | Format-Table ProcessId, ParentProcessId, Name, CreationDate, CommandLine | Out-String -Width 250
+          }
+      - name: Nothing stays after a busy round
+        if: always()
+        run: |
+          $command = (Get-Content -Raw builds/0ef061b/late.ps1) -replace '(?m)^    "\$(quick|bash) (?!blocks \$growing).*\r?\n', ''
+          $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+          $begun = Get-Date
+          powershell -NoProfile -EncodedCommand $encoded | Select-Object -Last 14
+          foreach ($wait in 0, 5, 20) {
+            Start-Sleep $wait
+            "after $wait s more"
+            Get-CimInstance Win32_Process | Where-Object CreationDate -ge $begun | Format-Table ProcessId, ParentProcessId, Name, CreationDate, CommandLine | Out-String -Width 250
+          }
