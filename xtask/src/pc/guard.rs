@@ -49,6 +49,14 @@ const RUNNING: &str = "in use";
 
 type Fingerprints = BTreeMap<String, String>;
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Comparison {
+    untouched: usize,
+    changed: Vec<String>,
+    opened: Vec<String>,
+    skipped: Vec<String>,
+}
+
 /// Records the state of every place a test must leave alone, as fingerprints that show nothing of their contents.
 ///
 /// # Arguments
@@ -67,13 +75,13 @@ pub fn record(file: &Path) -> XResult<()> {
     Ok(())
 }
 
-/// Checks that every guarded place is as it was recorded.
+/// Checks that every guarded place is as it was recorded, naming those a running Rustle already used then.
 ///
 /// # Arguments
 /// * `file` - The record.
 ///
 /// # Errors
-/// Returns an error naming the places that changed, or when the record cannot be read.
+/// Returns an error naming the places that changed or came into use, or when the record cannot be read.
 pub fn compare(file: &Path) -> XResult<()> {
     let text = fs::read_to_string(file).map_err(io_context("read the record"))?;
     let before: Fingerprints = text
@@ -81,36 +89,56 @@ pub fn compare(file: &Path) -> XResult<()> {
         .filter_map(|line| line.split_once('\t'))
         .map(|(print, place)| (place.to_string(), print.to_string()))
         .collect();
-    let changed = changes(&before, &fingerprints());
-    if changed.is_empty() {
-        println!("guard: {} places untouched", before.len());
+    let found = comparison(&before, &fingerprints());
+    if !found.skipped.is_empty() {
+        println!(
+            "guard: not compared, because Rustle was open when they were recorded: {}",
+            found.skipped.join(", ")
+        );
+    }
+    let mut problems = Vec::new();
+    if !found.changed.is_empty() {
+        problems.push(format!("changed: {}", found.changed.join(", ")));
+    }
+    if !found.opened.is_empty() {
+        problems.push(format!(
+            "in use now but not when recorded, so close Rustle and compare again: {}",
+            found.opened.join(", ")
+        ));
+    }
+    if problems.is_empty() {
+        println!("guard: {} places untouched", found.untouched);
         return Ok(());
     }
-    Err(format!("guard: changed: {}", changed.join(", ")))
+    Err(format!("guard: {}", problems.join("; ")))
 }
 
-/// Lists the places whose fingerprints differ, leaving out folders a running Rustle was using.
+/// Sorts the places by what became of them.
 ///
 /// # Arguments
 /// * `before` - The recorded state.
 /// * `after` - The state now.
 ///
 /// # Returns
-/// The places.
-fn changes(before: &Fingerprints, after: &Fingerprints) -> Vec<String> {
-    before
+/// How many are untouched, and the names of the others.
+fn comparison(before: &Fingerprints, after: &Fingerprints) -> Comparison {
+    let mut found = Comparison::default();
+    let places = before
         .keys()
-        .chain(after.keys().filter(|place| !before.contains_key(*place)))
-        .filter(|place| {
-            let (old, new) = (before.get(*place), after.get(*place));
-            let in_use = [old, new]
-                .into_iter()
-                .flatten()
-                .any(|print| print == RUNNING);
-            !in_use && old != new
-        })
-        .cloned()
-        .collect()
+        .chain(after.keys().filter(|place| !before.contains_key(*place)));
+    for place in places {
+        let (old, new) = (before.get(place), after.get(place));
+        if old.is_some_and(|print| print == RUNNING) {
+            found.skipped.push(place.clone());
+        } else if new.is_some_and(|print| print == RUNNING) {
+            found.opened.push(place.clone());
+        } else if old == new {
+            found.untouched += 1;
+        } else {
+            found.changed.push(place.clone());
+        }
+    }
+    found
 }
 
 /// Takes the fingerprint of every guarded place.
@@ -237,11 +265,35 @@ mod tests {
     }
 
     #[test]
-    fn only_real_changes_are_named() {
-        let before = prints(&[("a", "1"), ("b", "2"), ("c", RUNNING), ("d", ABSENT)]);
-        assert!(changes(&before, &before).is_empty());
-        let after = prints(&[("a", "1"), ("b", "9"), ("c", "3"), ("d", "4"), ("e", "5")]);
-        assert_eq!(changes(&before, &after), ["b", "d", "e"]);
+    fn every_place_is_counted_or_named() {
+        let before = prints(&[
+            ("a", "1"),
+            ("b", "2"),
+            ("c", RUNNING),
+            ("d", ABSENT),
+            ("f", "6"),
+            ("g", RUNNING),
+        ]);
+        let after = prints(&[
+            ("a", "1"),
+            ("b", "9"),
+            ("c", "3"),
+            ("d", "4"),
+            ("e", "5"),
+            ("f", RUNNING),
+            ("g", RUNNING),
+        ]);
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+        assert_eq!(
+            comparison(&before, &after),
+            Comparison {
+                untouched: 1,
+                changed: names(&["b", "d", "e"]),
+                opened: names(&["f"]),
+                skipped: names(&["c", "g"]),
+            }
+        );
+        assert_eq!(comparison(&before, &before).untouched, 4);
     }
 
     #[test]
