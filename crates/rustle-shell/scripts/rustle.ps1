@@ -88,8 +88,10 @@ if ($env:RUSTLE_NONCE) {
       $number = 1 + ($held -band 4) + 2 * ($held -band 1) + [int](($held -band 2) -ne 0)
       return [char]27 + '[' + ($move -f $number)
     }
-    if ($Key.Key -eq 'Backspace') { return [char]$(if ($held -band 4) { 23 } else { 127 }) }
-    if ([int]$Key.KeyChar -and ($held -band 5) -ne 1) { return $Key.KeyChar }
+    $code = if ($Key.Key -ne 'Backspace') { [int]$Key.KeyChar } elseif ($held -band 4) { 23 } else { 127 }
+    if (-not $code) { return }
+    if (($held -band 5) -ne 1) { return [char]$code }
+    if ($Key.Key -in 'Enter', 'Backspace') { return -join [char[]](27, $code) }
   }
 
   function Global:__Rustle-Unread {
