@@ -3,10 +3,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use windows::Win32::System::Threading::{
-    GetCurrentThread, SetThreadAffinityMask, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+    GetCurrentThread, SetThreadAffinityMask, SetThreadPriority, Sleep,
+    THREAD_PRIORITY_TIME_CRITICAL,
 };
 
 use super::desktop::failed;
@@ -14,8 +14,8 @@ use super::figures::{Pause, merged};
 use super::meter::Clock;
 use crate::util::XResult;
 
-const BEAT: Duration = Duration::from_millis(5);
-const LATE: f64 = 25.0;
+const TICK: f64 = 15.625;
+const LATE: f64 = 2.0 * TICK;
 
 pub struct Pulse {
     closed: Arc<AtomicBool>,
@@ -61,7 +61,7 @@ impl Pulse {
     }
 }
 
-/// Sleeps a moment again and again and notes when it was woken late.
+/// Sleeps until the next tick of Windows' clock again and again, which slows nobody down, and notes when it was woken late.
 ///
 /// # Arguments
 /// * `processor` - The processor to stay on ahead of all programs, or none to be served like any program.
@@ -87,15 +87,44 @@ fn beat(processor: Option<usize>, clock: Clock, ending: &AtomicBool) -> XResult<
     let mut pauses = Vec::new();
     let mut last = clock.now();
     while !ending.load(Ordering::Relaxed) {
-        thread::sleep(BEAT);
+        unsafe { Sleep(1) };
         let now = clock.now();
         if now - last > LATE {
             pauses.push(Pause {
-                from: last,
+                from: last + TICK,
                 to: now,
             });
         }
         last = now;
     }
     Ok(pauses)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::windows::io::AsRawHandle;
+    use std::time::{Duration, SystemTime};
+
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Threading::{ResumeThread, SuspendThread};
+
+    use super::*;
+    use crate::pc::figures::without;
+
+    #[test]
+    fn a_thread_that_is_not_served_is_a_pause_of_the_machine() {
+        let clock = Clock(SystemTime::now());
+        let pulse = Pulse::beside(clock);
+        thread::sleep(Duration::from_millis(100));
+        let own = HANDLE(pulse.beats[0].as_raw_handle());
+        let from = clock.now();
+        assert_eq!(unsafe { SuspendThread(own) }, 0);
+        thread::sleep(Duration::from_millis(200));
+        let to = clock.now();
+        assert_eq!(unsafe { ResumeThread(own) }, 1);
+        thread::sleep(Duration::from_millis(100));
+        let pauses = pulse.end().unwrap();
+        assert!(without(from, to, &pauses) <= TICK, "{pauses:?}");
+        assert!(pauses.is_sorted_by(|one, next| one.to < next.from));
+    }
 }

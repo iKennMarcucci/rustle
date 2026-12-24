@@ -25,7 +25,7 @@ const REPEAT: Duration = Duration::from_millis(33);
 const MINUTE: f64 = 60.0;
 
 #[derive(Clone, Copy)]
-pub struct Clock(SystemTime);
+pub struct Clock(pub(super) SystemTime);
 
 pub struct Effort {
     at: Instant,
