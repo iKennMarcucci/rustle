@@ -95,7 +95,7 @@ pub fn runs_remote(text: &str, alias: &dyn Fn(&str) -> Option<String>) -> bool {
 /// * `alias` - Returns what a Rustle alias stands for, or `None` for other names.
 ///
 /// # Returns
-/// True for ssh and programs like it, and outside zsh for PowerShell remoting and for both inside another shell's arguments.
+/// True for ssh and programs like it, in PowerShell and cmd for PowerShell remoting, and in both and bash for either inside another shell's arguments.
 pub fn runs_remote_in(kind: ShellKind, text: &str, alias: &dyn Fn(&str) -> Option<String>) -> bool {
     remote_within(kind, text, alias, ALIAS_DEPTH)
 }

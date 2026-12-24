@@ -175,6 +175,17 @@ fn check_cmdlets(program: &str) {
             expected.push(format!("inside {}", index(&item)));
         }
     }
+    for typed in ["Get-Content -LiteralPath [1", "Write-Output new > [1"] {
+        let (line, _) = offered(&folder, typed)
+            .into_iter()
+            .find(|(_, item)| item.kind == Kind::File)
+            .unwrap();
+        script.push_str(&format!("{line}\n"));
+    }
+    let bracketed = names.iter().position(|name| *name == "[1].txt").unwrap();
+    script.push_str("Get-Content -LiteralPath '[1].txt'\n");
+    expected.push(format!("file {bracketed}"));
+    expected.push("new".to_string());
     assert_eq!(printed_by(program, &folder, &script), expected);
     fs::remove_dir_all(&folder).unwrap();
 }
