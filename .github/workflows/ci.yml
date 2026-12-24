@@ -69,6 +69,28 @@ jobs:
           path: target/pictures
           retention-days: 7
 
+  windows-probe:
+    name: Probe of Git Bash after a resize
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - run: cargo test --locked -p rustle-pty --test resize_probe -- --nocapture
+      - name: With the console host of Windows
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p alone && cp target/debug/deps/resize_probe-*.exe alone/probe.exe
+          PROBE_SYSTEM_HOST=1 alone/probe.exe --nocapture
+
   package:
     name: bundle, dmg, size gate
     runs-on: macos-latest
