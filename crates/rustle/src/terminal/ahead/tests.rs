@@ -97,7 +97,7 @@ fn question(start: Start, hidden: bool) -> String {
 fn given_up_question(start: Start) -> String {
     match start.kind() {
         ShellKind::PowerShell => format!(
-            "$p = Start-Process '{}' -NoNewWindow -PassThru -ArgumentList '-NoProfile','-Command','Read-Host -AsSecureString'; Start-Sleep 6; Stop-Process $p; Write-Host 'gave up'",
+            "$p = Start-Process '{}' -NoNewWindow -PassThru -ArgumentList '-NoProfile','-Command','Read-Host -AsSecureString'; Start-Sleep 6; Stop-Process $p; $p.WaitForExit(); Write-Host 'gave up'",
             start.program().display()
         ),
         _ => "read -s -t 1 x; echo 'gave up'".to_string(),
