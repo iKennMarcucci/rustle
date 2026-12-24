@@ -22,8 +22,8 @@ const PROMPT_COMMAND: &str = "prompt";
 const ECHO_COMMAND: &str = "echo";
 const OFF: &str = "off";
 const KEEPS_CODE: &[&str] = &[
-    "assoc", "break", "cls", "echo", "endlocal", "ftype", "goto", "path", "pause", "popd", "rd", "rem",
-    "rmdir", "set", "setlocal", "shift", "start", "title",
+    "assoc", "break", "cls", "echo", "endlocal", "ftype", "goto", "path", "pause", "popd", "rd",
+    "rem", "rmdir", "set", "setlocal", "shift", "start", "title",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
