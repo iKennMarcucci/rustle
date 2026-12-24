@@ -53,6 +53,48 @@ jobs:
           path: target/recordings
           retention-days: 3
 
+  bash:
+    name: type in Git Bash with half the wait, ${{ matrix.load }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [idle, busy]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - run: |
+          test=a_native_program_in_front_of_git_bash_gets_a_paste_and_ctrl_c_after_a_change_of_size
+          cargo test --locked -p rustle-pty --test conpty -- --nocapture --exact $test
+          sed -i 's/NOBODY_ASKS: Duration = Duration::from_secs(1)/NOBODY_ASKS: Duration = Duration::from_millis(500)/' crates/rustle-pty/src/sys/windows/settle.rs
+          git diff --stat
+          cargo test --locked -p rustle-pty --test conpty -- --nocapture --exact $test
+          program=$(cargo test --locked -p rustle-pty --test conpty --no-run --message-format=json | grep -o '"executable":"[^"]*conpty-[^"]*"' | cut -d'"' -f4 | sed 's/\\\\/\//g' | tail -1)
+          echo "$program"
+          if [ ${{ matrix.load }} = busy ]; then
+            for one in 1 2 3 4; do (while [ ! -e target/over ]; do :; done) & done
+          fi
+          export RUSTLE_ROUNDS=10
+          cd crates/rustle-pty
+          for pane in 1 2 3 4 5 6; do
+            ("$program" --exact git_bash_runs_every_line_typed_right_after_a_change_of_size > ../../target/bash-$pane.txt 2>&1; echo "ended $?" >> ../../target/bash-$pane.txt) &
+            panes="$panes $!"
+          done
+          wait $panes
+          cd ../..
+          touch target/over
+          tail -n 12 target/bash-*.txt
+          [ "$(cat target/bash-*.txt | grep -c 'ended 0')" = 6 ]
+
   live:
     name: change sizes of the release program
     runs-on: windows-2025
