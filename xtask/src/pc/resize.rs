@@ -1,10 +1,16 @@
 use std::path::Path;
-use std::time::Duration;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use rustle_windows::shells;
 
 use super::desktop::Desktop;
 use super::live::Session;
+use super::shells::greeting;
 use crate::util::XResult;
 
+const STARTS: usize = 4;
+const LIMIT: Duration = Duration::from_secs(20);
 const AREAS: [[i32; 4]; 4] = [
     [10, 10, 820, 560],
     [10, 10, 1000, 700],
@@ -22,36 +28,62 @@ const AREAS: [[i32; 4]; 4] = [
 /// Returns an error when a shell stops answering.
 pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let (mut lost, mut tried) = (0, 0);
-    for start in 0..8 {
-        let session = Session::open(program, "git-bash", &desktop, folder)?;
-        for (step, area) in AREAS.into_iter().chain(AREAS).enumerate() {
-            session.window.place(area)?;
-            let proof = session.app.root().join(format!("{start}-{step}.txt"));
-            tried += 1;
-            let line = format!(
-                "echo {start}-{step} > '{}'",
-                proof.display().to_string().replace('\\', "/")
-            );
-            if session
-                .prove(&line, &proof, Duration::from_secs(4))
-                .is_err()
-            {
-                lost += 1;
-                println!("resize: start {start}, size {step} failed");
-                let _ = session.picture(&format!("lost-{start}-{step}"));
-                if lost <= 5 {
-                    let trace = session.app.trace("frames.txt");
-                    let events: Vec<_> =
-                        trace.iter().filter(|(_, event)| event != "frame").collect();
-                    for (time, event) in events.iter().rev().take(260).rev() {
-                        println!("      {time} {event}");
-                    }
-                }
+    for shell in shells() {
+        let mut slowest = Duration::ZERO;
+        for start in 0..STARTS {
+            let session = Session::open(program, &shell.id, &desktop, folder)?;
+            for (step, area) in AREAS.into_iter().enumerate() {
+                session.window.place(area)?;
+                let proof = session.app.root().join(format!("{start}-{step}.txt"));
+                let asked = Instant::now();
+                session
+                    .prove(&greeting(&shell.id, &proof), &proof, LIMIT)
+                    .map_err(|error| {
+                        let _ = session.picture(&format!("stuck-{}", shell.id));
+                        autopsy(&session);
+                        format!(
+                            "{} stopped in start {start}, size {step}: {error}",
+                            shell.name
+                        )
+                    })?;
+                slowest = slowest.max(asked.elapsed());
             }
+            session.close()?;
         }
-        session.close()?;
+        println!(
+            "resize: {} answered after {} sizes, in {} ms at most",
+            shell.name,
+            STARTS * AREAS.len(),
+            slowest.as_millis()
+        );
     }
-    println!("resize: {lost} of {tried} lines failed");
     Ok(())
+}
+
+/// Prints what every program of a stuck session is doing.
+///
+/// # Arguments
+/// * `session` - The run.
+fn autopsy(session: &Session<'_>) {
+    for (time, event) in session.app.trace("frames.txt").iter().rev().take(25).rev() {
+        println!("trace {time} {event}");
+    }
+    for process in session.app.family().unwrap_or_default() {
+        println!("process {} {}", process.id, process.name);
+        let output = Command::new(r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe")
+            .args([
+                "-pv",
+                "-y",
+                r"D:\a\rustle\rustle\target\release",
+                "-c",
+                ".lines -d; ~*kn 40; q",
+                "-p",
+            ])
+            .arg(process.id.to_string())
+            .output();
+        match output {
+            Ok(output) => println!("{}", String::from_utf8_lossy(&output.stdout)),
+            Err(error) => println!("no debugger: {error}"),
+        }
+    }
 }
