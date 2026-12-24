@@ -71,8 +71,6 @@ pub struct Options<'a> {
     pub stacks: bool,
     pub look: bool,
     pub rest: Option<u64>,
-    pub answer: u64,
-    pub sizes_wait: bool,
     pub repaired: bool,
 }
 
@@ -199,7 +197,7 @@ impl Round {
 /// Returns the system error, or what was on screen when a shell does not start.
 pub fn run(options: &Options<'_>) -> Result<i32> {
     let mut report = Report::new(&format!(
-        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, still {}, storm {}, sizes wait {}, rest {:?}, answer after {} ms, repaired {}",
+        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, still {}, storm {}, rest {:?}, repaired {}",
         options.program,
         options.layer,
         name(options.host),
@@ -212,9 +210,7 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
         options.late,
         options.still,
         options.storm,
-        options.sizes_wait,
         options.rest,
-        options.answer,
         options.repaired
     ));
     under_load(options.load, || rounds(&mut report, options))?;
@@ -367,13 +363,6 @@ impl<'a> Bench<'a> {
         };
         pane.repaired = options.repaired;
         pane.storm = options.storm;
-        pane.answer_after = Duration::from_millis(options.answer);
-        pane.sizes_wait_for_keys = options.sizes_wait
-            && match options.program.shell() {
-                Family::PowerShell => true,
-                Family::Bash => options.layer != Layer::Blocks,
-                Family::Cmd => false,
-            };
         if options.layer == Layer::Blocks {
             return Ok(pane);
         }
@@ -765,7 +754,7 @@ fn show_stacks(pid: u32) {
 /// * `pid` - The process.
 ///
 /// # Returns
-/// The functions of each thread in one line, innermost first; none without the debugger.
+/// The name and the functions of each thread in one line, innermost first; none without the debugger.
 fn stacks(pid: u32) -> Vec<String> {
     let Ok(output) = std::process::Command::new(DEBUGGER)
         .args(["-pv", "-p", &pid.to_string(), "-c", "~*kc 14; q"])
@@ -773,11 +762,23 @@ fn stacks(pid: u32) -> Vec<String> {
     else {
         return Vec::new();
     };
+    threads(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Reads what the debugger printed about the threads of a process.
+///
+/// # Arguments
+/// * `text` - The debugger's output.
+///
+/// # Returns
+/// The name and the functions of each thread in one line, innermost first.
+fn threads(text: &str) -> Vec<String> {
     let mut threads: Vec<String> = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
+    for line in text.lines() {
         let line = line.trim();
         if line.contains("  Id: ") {
-            threads.push(String::new());
+            let name = line.rsplit_once("Unfrozen").map_or("", |(_, name)| name);
+            threads.push(format!("{} ", name.trim()));
         } else if let Some(thread) = threads.last_mut()
             && line.contains('!')
         {
@@ -997,5 +998,28 @@ mod tests {
         assert!(swapped(late, "echo r1_"));
         let lost = "me ~$ cho r1_bash: cho: command not foundme ~$ ";
         assert!(!swapped(lost, "echo r1_"));
+    }
+
+    #[test]
+    fn a_thread_that_waits_for_a_record_is_found_in_the_stacks() {
+        let text = concat!(
+            "ntdll    KERNELBASE\n",
+            ".  0  Id: 1930.192c Suspend: 1 Teb: 00000000`003ae000 Unfrozen \"bash\"\n",
+            " # Call Site\n",
+            "00 ntdll!NtWaitForSingleObject\n",
+            "01 KERNELBASE!WaitForSingleObjectEx\n",
+            "\n",
+            "   5  Id: 1930.1cf8 Suspend: 1 Teb: 00000000`003be000 Unfrozen \"conssel\"\n",
+            " # Call Site\n",
+            "00 ntdll!NtDeviceIoControlFile\n",
+            "01 KERNELBASE!GetConsoleInput\n",
+            "02 KERNELBASE!ReadConsoleInputW\n",
+            "quit:\n",
+        );
+        let threads = threads(text);
+        assert_eq!(threads.len(), 2);
+        assert!(!threads[0].contains(READING));
+        assert!(threads[1].starts_with("\"conssel\" ntdll!NtDeviceIoControlFile "));
+        assert!(threads[1].contains(READING));
     }
 }

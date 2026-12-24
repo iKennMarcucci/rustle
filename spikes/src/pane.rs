@@ -54,7 +54,6 @@ pub struct Pane {
     pub mute: bool,
     pub answer_after: Duration,
     pub repaired: bool,
-    pub sizes_wait_for_keys: bool,
     pub storm: bool,
     pub cursor_questions: usize,
     pub size: (u16, u16),
@@ -169,7 +168,6 @@ impl<'a> Start<'a> {
             mute: false,
             answer_after: Duration::ZERO,
             repaired: true,
-            sizes_wait_for_keys: self.program.shell() == Family::PowerShell,
             storm: false,
             cursor_questions: 0,
             size: self.size,
@@ -278,7 +276,6 @@ impl Pane {
         if self.settling.is_none() && !self.input.is_empty() {
             let input = std::mem::take(&mut self.input);
             self.write(&input);
-            self.last_input = now;
         }
     }
 
@@ -425,7 +422,7 @@ impl Pane {
 
     /// Changes the size on both sides, Rustle's first, once nothing is on its way.
     fn apply_size(&mut self) {
-        let typing = self.sizes_wait_for_keys
+        let typing = self.screen.shell == Family::PowerShell
             && self.last_input.elapsed() < LONGEST_HOLD
             && self.last_input.max(self.last_output).elapsed() < QUIET_KEYS;
         if self.repaired && (typing || self.screen.holds_keys()) {
