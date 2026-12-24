@@ -2,6 +2,7 @@ mod font;
 mod keyboard;
 mod limits;
 mod privacy;
+mod shell;
 mod theme_editor;
 mod themes;
 mod updates;
@@ -22,6 +23,7 @@ use rustle_core::metrics::{font_size, font_weight, spacing};
 use rustle_core::path_style;
 use rustle_core::settings::{CursorStyle, SettingChange};
 use rustle_core::theme::{Appearance, ThemeMode};
+use rustle_shell::ShellCatalog;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
 use rustle_ui::caption::CaptionButtons;
 use rustle_ui::icon::Icon;
@@ -38,6 +40,7 @@ use crate::actions::{
 use crate::chrome::{TITLEBAR_HEIGHT, drag_area, title_insets, traffic_light_position};
 use crate::platform::{PLATFORM, home_dir};
 use crate::settings::SettingsCenter;
+use crate::shells::shell_catalog;
 use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
 
@@ -303,6 +306,8 @@ pub struct SettingsView {
     scroll: ScrollHandle,
     font_menu: Option<font::FontMenu>,
     theme_menu: Option<Appearance>,
+    shells: ShellCatalog,
+    shell_menu: bool,
     editor: Option<theme_editor::ThemeEditor>,
     deleting: Option<StoredTheme>,
     import_problem: Option<Vec<String>>,
@@ -332,6 +337,7 @@ impl SettingsView {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     SettingsCenter::reread(cx);
+                    this.shells = shell_catalog(cx);
                 } else {
                     this.stop_recording(cx);
                 }
@@ -342,6 +348,7 @@ impl SettingsView {
                 this.retitle_redact_input(cx);
             }),
             cx.observe_global::<SettingsCenter>(|this, cx| {
+                this.shells = this.shells.prefer(&SettingsCenter::get(cx).shell.default);
                 this.sync_limit_fields(cx);
                 cx.notify();
             }),
@@ -356,6 +363,8 @@ impl SettingsView {
             scroll: ScrollHandle::new(),
             font_menu: None,
             theme_menu: None,
+            shells: shell_catalog(cx),
+            shell_menu: false,
             editor: None,
             deleting: None,
             import_problem: None,
@@ -381,6 +390,7 @@ impl SettingsView {
             self.scroll = ScrollHandle::new();
             self.font_menu = None;
             self.theme_menu = None;
+            self.shell_menu = false;
             self.recording = None;
             match section {
                 Section::Keyboard => self.prepare_key_search(cx),
@@ -501,7 +511,7 @@ impl SettingsView {
     /// * `cx` - The view's context.
     ///
     /// # Returns
-    /// The language and click sound rows.
+    /// The language, shell and click sound rows.
     fn render_general(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let general = SettingsCenter::get(cx).general.clone();
         let languages = [
@@ -513,30 +523,33 @@ impl SettingsView {
             .iter()
             .position(|language| *language == general.language)
             .unwrap_or(0);
-        vec![
-            SettingRow::new(cx.tr(Text::LanguageMenu))
-                .description(cx.tr(Text::LanguageDescription))
-                .control(
-                    Segmented::new(
-                        "settings-language",
-                        vec![
-                            cx.tr(Text::SystemOption).into(),
-                            Language::En.native_name().into(),
-                            Language::Es.native_name().into(),
-                        ],
-                        selected,
-                    )
-                    .on_select(move |index, _, cx| use_language(cx, languages[*index])),
+        let shell = self.render_shell_choice(cx);
+        let language = SettingRow::new(cx.tr(Text::LanguageMenu))
+            .description(cx.tr(Text::LanguageDescription))
+            .control(
+                Segmented::new(
+                    "settings-language",
+                    vec![
+                        cx.tr(Text::SystemOption).into(),
+                        Language::En.native_name().into(),
+                        Language::Es.native_name().into(),
+                    ],
+                    selected,
                 )
-                .into_any_element(),
-            SettingRow::new(cx.tr(Text::ClickSound))
-                .description(cx.tr(Text::ClickSoundDescription))
-                .control(
-                    Switch::new("settings-click-sound", general.click_sound)
-                        .on_toggle(|on, _, cx| use_click_sound(cx, *on)),
-                )
-                .into_any_element(),
-        ]
+                .on_select(move |index, _, cx| use_language(cx, languages[*index])),
+            )
+            .into_any_element();
+        let sound = SettingRow::new(cx.tr(Text::ClickSound))
+            .description(cx.tr(Text::ClickSoundDescription))
+            .control(
+                Switch::new("settings-click-sound", general.click_sound)
+                    .on_toggle(|on, _, cx| use_click_sound(cx, *on)),
+            )
+            .into_any_element();
+        std::iter::once(language)
+            .chain(shell)
+            .chain(Some(sound))
+            .collect()
     }
 
     /// Renders the Appearance section.

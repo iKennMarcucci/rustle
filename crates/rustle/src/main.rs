@@ -16,6 +16,7 @@ mod recorder;
 mod remote;
 mod settings;
 mod settings_window;
+mod shells;
 mod terminal;
 mod trace;
 mod update;

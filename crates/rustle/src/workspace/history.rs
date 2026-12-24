@@ -26,11 +26,10 @@ use super::runs::AfterStop;
 use super::{Session, Workspace, recording_uid};
 use crate::actions::{NewIncognitoSession, NewSession};
 use crate::limits::session_retention;
-use crate::platform::missing_shell;
 use crate::purge;
 use crate::recorder::{Recorder, now_ms};
 use crate::settings::SettingsCenter;
-use crate::terminal::shell_catalog;
+use crate::shells::{missing_entries, shell_catalog};
 
 const RENAME_CONTEXT: &str = "SessionRename";
 const RELOAD_DELAY: Duration = Duration::from_millis(500);
@@ -802,17 +801,7 @@ impl Workspace {
                 move |this, window, cx| this.open_session(shell.clone(), false, window, cx),
             )));
         }
-        if let Some(missing) = missing_shell(catalog.shells()) {
-            let install = format::install(cx.language(), missing.name);
-            entries.push(MenuEntry::Action(
-                MenuAction::new(missing.name, |_, _| {})
-                    .icon(Icon::Terminal)
-                    .disabled(true),
-            ));
-            entries.push(MenuEntry::Action(
-                MenuAction::new(install, move |_, cx| cx.open_url(missing.url)).icon(Icon::Jump),
-            ));
-        }
+        entries.extend(missing_entries(catalog, cx));
         entries.push(MenuEntry::Action(
             MenuAction::new(cx.tr(Text::NewIncognitoSession), |window, cx| {
                 window.dispatch_action(Box::new(NewIncognitoSession), cx)

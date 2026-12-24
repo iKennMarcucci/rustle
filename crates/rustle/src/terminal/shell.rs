@@ -2,13 +2,11 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use gpui::App;
 use rustle_core::platform::Platform;
 use rustle_core::shell::{NONCE_BYTES, encode_hex};
-use rustle_shell::{INTEGRATION_FILES, ShellCatalog, ShellKind, ShellProfile, parse_history};
+use rustle_shell::{INTEGRATION_FILES, ShellKind, ShellProfile, parse_history};
 
-use crate::platform::{create_private_file, create_private_folder, random_bytes, shells};
-use crate::settings::SettingsCenter;
+use crate::platform::{create_private_file, create_private_folder, random_bytes};
 
 const SHELL_DIR: &str = "shell";
 const RUN_DIR: &str = "run";
@@ -20,21 +18,6 @@ const POWERSHELL_FOR_TESTS: [&str; 4] = [
     "-Command",
     "Set-PSReadLineOption -HistorySaveStyle SaveNothing",
 ];
-
-/// Finds the shells a session can run and the one the settings prefer.
-///
-/// # Arguments
-/// * `cx` - Application context.
-///
-/// # Returns
-/// The shells installed now.
-pub fn shell_catalog(cx: &App) -> ShellCatalog {
-    let preferred = cx
-        .try_global::<SettingsCenter>()
-        .map(|center| center.settings().shell.default.clone())
-        .unwrap_or_default();
-    ShellCatalog::new(shells(), &preferred)
-}
 
 /// Lists what tells programs that they run inside Rustle.
 ///

@@ -434,6 +434,8 @@ pub enum Text {
     SectionData,
     LanguageDescription,
     ClickSoundDescription,
+    DefaultShell,
+    DefaultShellDescription,
     AppearanceMode,
     AppearanceModeDescription,
     SettingsFolder,
@@ -1031,6 +1033,10 @@ fn english(key: Text) -> &'static str {
         Text::LanguageDescription => "The language of Rustle's windows and menus",
         Text::ClickSoundDescription => {
             "A soft click on buttons, tabs and lists; silent while macOS sound effects are off"
+        }
+        Text::DefaultShell => "Default shell",
+        Text::DefaultShellDescription => {
+            "New sessions open with it. The arrow beside + opens the others"
         }
         Text::AppearanceMode => "Mode",
         Text::AppearanceModeDescription => "System follows macOS; Dark and Light stay as chosen",
@@ -1641,6 +1647,10 @@ fn spanish(key: Text) -> &'static str {
         Text::LanguageDescription => "El idioma de las ventanas y los menús de Rustle",
         Text::ClickSoundDescription => {
             "Un clic suave en botones, pestañas y listas; calla mientras los efectos de sonido de macOS estén desactivados"
+        }
+        Text::DefaultShell => "Shell predeterminado",
+        Text::DefaultShellDescription => {
+            "Las sesiones nuevas se abren con él. La flecha junto a + abre los demás"
         }
         Text::AppearanceMode => "Modo",
         Text::AppearanceModeDescription => {

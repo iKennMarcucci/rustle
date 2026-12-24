@@ -61,7 +61,8 @@ use crate::recorder::{Recorder, new_uid, now_ms};
 use crate::remote::center::HostCenter;
 use crate::settings::SettingsCenter;
 use crate::settings_window;
-use crate::terminal::{PaneEvent, PaneStatus, TerminalPane, shell_catalog};
+use crate::shells::shell_catalog;
+use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
 use crate::update::{ToastAction, UpdateCenter};
 
 use aliases::AliasTab;
@@ -91,12 +92,24 @@ pub enum SidebarTab {
 }
 
 impl SidebarTab {
-    const ALL: [SidebarTab; 4] = [
-        SidebarTab::Sessions,
-        SidebarTab::Jobs,
-        SidebarTab::Control,
-        SidebarTab::Alias,
-    ];
+    /// Lists the tabs that work on a system, in the strip's order.
+    ///
+    /// # Arguments
+    /// * `platform` - The system.
+    ///
+    /// # Returns
+    /// The tabs; the rest reach Windows with jobs, hosts and aliases.
+    fn shown(platform: Platform) -> &'static [SidebarTab] {
+        match platform {
+            Platform::MacOs => &[
+                SidebarTab::Sessions,
+                SidebarTab::Jobs,
+                SidebarTab::Control,
+                SidebarTab::Alias,
+            ],
+            Platform::Windows => &[SidebarTab::Sessions],
+        }
+    }
 
     /// Returns the tab icon.
     ///
@@ -156,14 +169,6 @@ impl SidebarTab {
             ),
             SidebarTab::Alias => (Text::AliasEmptyTitle, Text::AliasEmptyBody, Text::NewAlias),
         }
-    }
-
-    /// Returns the index of the tab in the strip.
-    ///
-    /// # Returns
-    /// 0 to 3.
-    fn index(self) -> usize {
-        Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
     }
 }
 
@@ -1198,12 +1203,15 @@ impl Workspace {
         }
     }
 
-    /// Shows a tab, opening the sidebar if needed.
+    /// Shows a tab this system has, opening the sidebar if needed.
     ///
     /// # Arguments
     /// * `tab` - The tab to show.
     /// * `cx` - The view's context.
     fn show_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
+        if !SidebarTab::shown(cx.platform()).contains(&tab) {
+            return;
+        }
         self.tab = tab;
         if tab == SidebarTab::Alias {
             AliasBook::reload(cx);
@@ -1377,7 +1385,8 @@ impl Workspace {
         };
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let width = sidebar_beside_captions(width, viewport, insets);
-        let tabs = SidebarTab::ALL
+        let shown = SidebarTab::shown(cx.platform());
+        let tabs = shown
             .iter()
             .map(|tab| TabSpec {
                 icon: tab.icon(),
@@ -1414,16 +1423,18 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                     ),
             )
-            .child(
-                TabStrip::new("sidebar-tabs", tabs, self.tab.index()).on_select({
-                    let entity = entity.clone();
-                    move |index, _, cx| {
-                        entity
-                            .update(cx, |this, cx| this.show_tab(SidebarTab::ALL[*index], cx))
-                            .ok();
-                    }
-                }),
-            )
+            .when(shown.len() > 1, |el| {
+                let selected = shown.iter().position(|tab| *tab == self.tab);
+                el.child(
+                    TabStrip::new("sidebar-tabs", tabs, selected.unwrap_or(0)).on_select(
+                        move |index, _, cx| {
+                            entity
+                                .update(cx, |this, cx| this.show_tab(shown[*index], cx))
+                                .ok();
+                        },
+                    ),
+                )
+            })
             .children(page)
             .when(!form_open, |el| {
                 el.child(self.render_sidebar_header(action, cx))
