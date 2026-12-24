@@ -970,13 +970,13 @@ impl Workspace {
                     )
                     .child(LabeledField::new(
                         cx.tr(Text::Authentication),
-                        Segmented::new("host-auth", auths, auth_index).on_select(
-                            move |index, _, cx| {
+                        Segmented::new("host-auth", auths, auth_index)
+                            .named(cx.tr(Text::Authentication))
+                            .on_select(move |index, _, cx| {
                                 on_auth
                                     .update(cx, |this, cx| this.set_host_auth(*index, cx))
                                     .ok();
-                            },
-                        ),
+                            }),
                     ))
                     .children(agent_note.flatten())
                     .when(form.auth == Auth::Key, |el| {
@@ -1005,6 +1005,7 @@ impl Workspace {
                                     .clone()
                                     .unwrap_or_else(|| cx.tr(Text::JumpNone).to_string()),
                             )
+                            .named(cx.tr(Text::JumpHost))
                             .icon(Icon::Jump)
                             .muted(jump_name.is_none())
                             .invalid(jump_invalid)
