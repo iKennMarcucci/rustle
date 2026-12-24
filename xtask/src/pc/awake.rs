@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use super::desktop::{Desktop, click, failed, point_at, wait_for};
+use super::front::somebody_took_over;
 use super::hands::minimize;
 use super::keyboard::stroke;
 use super::live::{Session, label};
@@ -85,7 +86,7 @@ struct Other {
 /// * `folder` - Where the pictures go.
 ///
 /// # Errors
-/// Returns every situation in which the window did not draw.
+/// Returns every situation in which the window did not draw, or stops at the first one in which another program got in front.
 pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
     let _animations = Animations::allow()?;
@@ -95,6 +96,9 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
         let lived = situation(&mut watch).and_then(|()| watch.session.close().map(|_| ()));
         if let Err(failure) = lived {
             eprintln!("awake: {failure}");
+            if somebody_took_over(&failure) {
+                return Err(format!("stopped, because {failure}"));
+            }
             failures.push(failure);
         }
     }

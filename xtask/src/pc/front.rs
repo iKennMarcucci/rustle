@@ -20,6 +20,9 @@ use super::desktop::{owner, wait_for};
 use crate::util::XResult;
 
 const PROGRAM: &str = "rustle.exe";
+const SUITE: &str = "the suite";
+const INSTEAD: &str = "is there instead of";
+pub const NOT_IN_FRONT: &str = "Rustle is no longer in front, so no key was sent";
 const PATIENCE: Duration = Duration::from_secs(3);
 const LONGEST_PATH: usize = 32_768;
 
@@ -59,11 +62,21 @@ pub fn may_send(event: &INPUT) -> XResult<()> {
 pub fn keyboard_is_ours() -> XResult<()> {
     let front = || unsafe { GetForegroundWindow() };
     if owner(front()) == std::process::id() {
-        return Err(format!(
-            "no key was sent: the suite is there instead of {PROGRAM}"
-        ));
+        return Err(format!("no key was sent: {SUITE} {INSTEAD} {PROGRAM}"));
     }
     ours("no key was sent", front)
+}
+
+/// Tells whether a suite failed because another program is where Rustle was, as when somebody uses the PC.
+///
+/// # Arguments
+/// * `failure` - The error.
+///
+/// # Returns
+/// True when going on would only get in that person's way.
+pub fn somebody_took_over(failure: &str) -> bool {
+    let instead = failure.contains(INSTEAD) && !failure.contains(&format!("{SUITE} {INSTEAD}"));
+    instead || failure.contains(NOT_IN_FRONT)
 }
 
 /// Waits until the pointer is over Rustle or a window of this program, so that no click reaches another one.
@@ -98,7 +111,7 @@ fn ours(held: &str, window: impl Fn() -> HWND) -> XResult<()> {
         program = program_of(owner(window())).unwrap_or_else(|| "no program".to_string());
         program.eq_ignore_ascii_case(PROGRAM).then_some(())
     })
-    .map_err(|_| format!("{held}: {program} is there instead of {PROGRAM}"))
+    .map_err(|_| format!("{held}: {program} {INSTEAD} {PROGRAM}"))
 }
 
 /// Names the program of a process.
@@ -141,5 +154,17 @@ mod tests {
         assert!(typed.starts_with("no key was sent: "), "{typed}");
         let clicked = click().unwrap_err();
         assert!(clicked.starts_with("the mouse was not used: "), "{clicked}");
+        assert!(somebody_took_over(&typed) && somebody_took_over(&clicked));
+    }
+
+    #[test]
+    fn only_another_program_in_front_ends_a_suite() {
+        assert!(somebody_took_over(NOT_IN_FRONT));
+        for failure in [
+            "no key was sent: the suite is there instead of rustle.exe",
+            "covered: the window stayed asleep",
+        ] {
+            assert!(!somebody_took_over(failure), "{failure}");
+        }
     }
 }

@@ -16,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::desktop::{Shown, capture, failed, send};
+use super::front::NOT_IN_FRONT;
 use super::hands::is_in_front;
 use super::live::App;
 use super::processes::{Process, created, cycles};
@@ -127,7 +128,7 @@ impl Effort {
 fn press(window: Shown, key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> XResult<()> {
     let released = flags == KEYEVENTF_KEYUP;
     if !released && !is_in_front(window) {
-        return Err("Rustle is no longer in front, so no key was sent".to_string());
+        return Err(NOT_IN_FRONT.to_string());
     }
     send(&[INPUT {
         r#type: INPUT_KEYBOARD,
