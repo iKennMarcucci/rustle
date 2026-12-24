@@ -513,6 +513,7 @@ impl RenderOnce for TabStrip {
 #[derive(IntoElement)]
 pub struct Segmented {
     id: ElementId,
+    name: Option<SharedString>,
     options: Vec<SharedString>,
     selected: usize,
     on_select: Option<SelectHandler>,
@@ -531,10 +532,23 @@ impl Segmented {
     pub fn new(id: impl Into<ElementId>, options: Vec<SharedString>, selected: usize) -> Self {
         Self {
             id: id.into(),
+            name: None,
             options,
             selected,
             on_select: None,
         }
+    }
+
+    /// Names the choice for screen readers.
+    ///
+    /// # Arguments
+    /// * `name` - What is chosen, usually the title beside it.
+    ///
+    /// # Returns
+    /// The segmented control.
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     /// Sets the handler receiving the chosen option index.
@@ -559,6 +573,7 @@ impl RenderOnce for Segmented {
         div()
             .id(self.id)
             .role(Role::RadioGroup)
+            .when_some(self.name, |el, name| el.aria_label(name))
             .flex()
             .flex_none()
             .p(px(spacing::S2))

@@ -17,6 +17,8 @@ use crate::icon::{Icon, IconView};
 pub use crate::menu::{MenuAction, MenuEntry, PopoverMenu};
 use crate::state::{ToHsla, UiExt};
 
+const MAX_TAB_STOPS: usize = 1_000;
+
 pub type ActionHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 
 #[derive(IntoElement)]
@@ -95,6 +97,27 @@ impl Modal {
     }
 }
 
+/// Moves the keyboard to the next control of a dialog, skipping those it covers.
+///
+/// # Arguments
+/// * `dialog` - The dialog's handle.
+/// * `back` - True to go to the previous one.
+/// * `window` - The window.
+/// * `cx` - Application context.
+fn focus_inside(dialog: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+    for _ in 0..MAX_TAB_STOPS {
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        if dialog.contains_focused(window, cx) {
+            return;
+        }
+    }
+    dialog.focus(window, cx);
+}
+
 impl RenderOnce for Modal {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
@@ -151,11 +174,16 @@ impl RenderOnce for Modal {
             .bg(theme.scrim.hsla())
             .when_some(self.focus, |el, focus| {
                 el.track_focus(&focus)
-                    .on_key_down(move |event, window, cx| {
-                        if event.keystroke.key == "escape" {
-                            dismiss_key(window, cx);
-                        }
-                    })
+                    .on_key_down(
+                        move |event, window, cx| match event.keystroke.key.as_str() {
+                            "escape" => dismiss_key(window, cx),
+                            "tab" if cx.platform() == Platform::Windows => {
+                                focus_inside(&focus, event.keystroke.modifiers.shift, window, cx);
+                                cx.stop_propagation();
+                            }
+                            _ => {}
+                        },
+                    )
             })
             .when(cx.platform() == Platform::Windows, |el| {
                 el.child(

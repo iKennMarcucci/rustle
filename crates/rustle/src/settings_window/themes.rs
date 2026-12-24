@@ -10,6 +10,7 @@ use rustle_core::config::{FileIssue, StoredTheme};
 use rustle_core::config_text::{and_more, file_issue, file_problem, import_note, with_line};
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, font_weight, radius, spacing};
+use rustle_core::platform::Platform;
 use rustle_core::theme::{Appearance, ThemeBase, dark_base, free_name, light_base, same_name};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::{Icon, IconView};
@@ -582,6 +583,7 @@ impl SettingsView {
             let picker = div()
                 .child(
                     Picker::new(("settings-theme", appearance as usize), name.clone())
+                        .named(cx.tr(label))
                         .invalid(!usable)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.theme_menu = if this.theme_menu == Some(appearance) {
@@ -642,6 +644,11 @@ impl SettingsView {
                     .rounded(px(radius::CONTROL))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
+                    .when(PLATFORM == Platform::Windows, |el| {
+                        el.focusable()
+                            .tab_stop(true)
+                            .focus_visible(move |style| style.bg(hover))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         play_click(cx);
                         this.theme_menu = None;

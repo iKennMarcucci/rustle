@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, AppContext, Context, Entity, FontWeight, IntoElement, Keystroke, OperatingSystem,
-    ParentElement, Styled, Subscription, Window, div, prelude::*, px,
+    ParentElement, Role, Styled, Subscription, Window, div, prelude::*, px,
 };
 use rustle_core::config_text::{and_more, file_problem, taken_by};
 use rustle_core::i18n::{Text, text};
@@ -520,6 +520,8 @@ impl SettingsView {
         };
         let row = div()
             .id(("key-command", index))
+            .role(Role::Group)
+            .aria_label(cx.tr(command.label))
             .flex()
             .items_center()
             .gap(px(spacing::S12))
