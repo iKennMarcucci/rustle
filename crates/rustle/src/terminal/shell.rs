@@ -381,7 +381,7 @@ mod tests {
         let (start_at_work, said) = start(Path::is_dir);
         let _shell = block_on(start_at_work).unwrap();
         says(&said, &work);
-        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
