@@ -47,7 +47,7 @@ fn placed(home: &Path, local: &Path) -> AppDirs {
     AppDirs {
         home: home.to_path_buf(),
         settings_home: home.to_path_buf(),
-        config: home.join(CONFIG_DIR),
+        config: home.join(CONFIG_DIR).components().collect(),
         cache: state.join("cache"),
         logs: state.join("logs"),
         state,

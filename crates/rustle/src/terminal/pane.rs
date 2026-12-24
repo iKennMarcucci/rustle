@@ -16,6 +16,7 @@ use rustle_alias::aliases_path;
 use rustle_core::i18n::Text;
 use rustle_core::metrics::{font_size, radius, spacing};
 use rustle_core::path_style;
+use rustle_core::platform::Platform;
 use rustle_core::ports::SystemPreferences;
 use rustle_core::settings::CursorStyle;
 use rustle_core::shell::{MarkerKind, ShellMarker};
@@ -1957,12 +1958,12 @@ impl TerminalPane {
     /// Tells whether copying would put something on the clipboard.
     ///
     /// # Returns
-    /// True with text or a block selected.
+    /// True with text selected.
     fn copyable(&self) -> bool {
         let terminal = self.terminal.lock();
         (self.editor_active() && !self.command.input().selection().is_empty())
             || if blocks::active(&terminal) {
-                self.view.has_selection() || self.view.selected_block().is_some()
+                self.view.has_selection()
             } else {
                 terminal.has_selection()
             }
@@ -1993,6 +1994,11 @@ impl TerminalPane {
         };
         if let Some(text) = text {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        if PLATFORM == Platform::Windows {
+            self.terminal.lock().clear_selection();
+            self.view.clear_selection();
+            cx.notify();
         }
     }
 

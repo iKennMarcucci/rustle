@@ -10,6 +10,7 @@ const Y: &str = "y";
 const WIDTH: &str = "width";
 const HEIGHT: &str = "height";
 const DISPLAY: &str = "display";
+const MAXIMIZED: &str = "maximized";
 
 /// Reads the window state from the text of `state.toml`, ignoring whatever is unusable.
 ///
@@ -38,6 +39,10 @@ pub fn read_state(text: &str) -> WindowState {
                     .get(DISPLAY)
                     .and_then(Item::as_str)
                     .map(str::to_string),
+                maximized: table
+                    .get(MAXIMIZED)
+                    .and_then(Item::as_bool)
+                    .unwrap_or(false),
             })
         });
     let sidebar_width = root
@@ -68,6 +73,9 @@ pub fn write_state(state: &WindowState) -> String {
         window[HEIGHT] = value(f64::from(saved.frame.height));
         if let Some(display) = &saved.display {
             window[DISPLAY] = value(display.as_str());
+        }
+        if saved.maximized {
+            window[MAXIMIZED] = value(true);
         }
         document[WINDOW] = Item::Table(window);
     }
@@ -110,6 +118,7 @@ mod tests {
                     height: 720.0,
                 },
                 display: Some("1E2D-AA".into()),
+                maximized: false,
             }),
             sidebar_width: Some(312.5),
         }
@@ -122,6 +131,16 @@ mod tests {
             read_state(&write_state(&WindowState::default())),
             WindowState::default()
         );
+    }
+
+    #[test]
+    fn a_maximised_window_is_remembered_with_the_frame_it_goes_back_to() {
+        let mut maximized = state();
+        maximized.window.as_mut().unwrap().maximized = true;
+        let text = write_state(&maximized);
+        assert!(text.contains("maximized = true"), "{text}");
+        assert_eq!(read_state(&text), maximized);
+        assert!(!write_state(&state()).contains(MAXIMIZED));
     }
 
     #[test]

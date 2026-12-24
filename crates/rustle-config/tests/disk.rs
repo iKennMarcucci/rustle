@@ -329,6 +329,7 @@ fn window_state_round_trips_and_is_clamped() {
                 height: 700.0,
             },
             display: Some("display-1".into()),
+            maximized: false,
         }),
         sidebar_width: Some(9999.0),
     };

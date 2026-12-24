@@ -67,6 +67,7 @@ pub const HOOK_VARIABLES: [&str; 8] = [
 /// Window options at the saved frame when it still fits, else centered at the default size.
 fn main_window_options(cx: &App, focus: bool, saved: &WindowState) -> WindowOptions {
     let forced = chosen_display(cx);
+    let maximized = saved.window.as_ref().is_some_and(|saved| saved.maximized);
     let (display, bounds) = match restored_frame(cx, saved, forced) {
         Some((display, frame)) => (
             Some(display),
@@ -83,7 +84,11 @@ fn main_window_options(cx: &App, focus: bool, saved: &WindowState) -> WindowOpti
     WindowOptions {
         focus,
         display_id: display,
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(if maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        }),
         titlebar: Some(TitlebarOptions {
             title: Some("Rustle".into()),
             appears_transparent: true,
@@ -207,6 +212,7 @@ fn main() {
         aliases::init(cx);
         actions::register(cx);
         keymap::rebind(cx);
+        cx.on_keyboard_layout_change(keymap::rebind).detach();
         let (recorder, opened) = Recorder::start(
             dirs.state,
             limits::redactor(&settings),

@@ -1,9 +1,11 @@
 use gpui::{
-    Div, MouseButton, Pixels, Point, Stateful, Window, WindowControlArea, div, point, prelude::*,
-    px,
+    App, Div, MouseButton, Pixels, Point, Stateful, Window, WindowControlArea, div, point,
+    prelude::*, px,
 };
-use rustle_core::metrics::{TitleInsets, size, spacing};
+use rustle_core::i18n::Text;
+use rustle_core::metrics::{TitleInsets, radius, size, spacing};
 use rustle_core::platform::Platform;
+use rustle_ui::state::{ToHsla, UiExt};
 
 use crate::platform::TITLE_INSETS;
 
@@ -61,6 +63,25 @@ pub fn minimum_width(platform: Platform) -> f32 {
         Platform::MacOs => 560.0,
         Platform::Windows => 500.0,
     }
+}
+
+/// Marks the window of a copy that runs as administrator, whose shells can change the whole computer.
+///
+/// # Arguments
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The mark, which still lets the titlebar drag the window.
+pub fn administrator_mark(cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_none()
+        .px(px(spacing::S6))
+        .py(px(1.0))
+        .rounded(px(radius::CHIP))
+        .bg(theme.status.warn.with_alpha(0.16).hsla())
+        .text_color(theme.text.primary.hsla())
+        .child(cx.tr(Text::AdministratorMark))
 }
 
 /// Creates an empty area of the custom titlebar that drags the window.

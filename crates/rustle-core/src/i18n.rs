@@ -114,6 +114,7 @@ pub enum Text {
     OpenAppMenu,
     FullScreen,
     AltGrWarning,
+    AdministratorMark,
     Appearance,
     AppearanceSystem,
     AppearanceDark,
@@ -656,7 +657,6 @@ pub fn text(platform: Platform, language: Language, key: Text) -> &'static str {
 /// The string, or `None` when both systems share the entry.
 fn windows(language: Language, key: Text) -> Option<&'static str> {
     let (en, es) = match key {
-        Text::Quit => ("Exit Rustle", "Salir de Rustle"),
         Text::MenuView => ("View", "Ver"),
         Text::IncognitoBody => (
             "Rustle deletes what it saved for this session and stops saving it. Windows may keep restore points that still contain it, usually for about 3 days and up to 60 days with System Restore.",
@@ -667,7 +667,7 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Rustle borra de este equipo sus comandos y su salida. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
         ),
         Text::ResetBody => (
-            "Rustle closes every session, removes its session history, settings, aliases and logs from this PC, takes its line out of your shell's startup files, and exits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
+            "Rustle closes every session, removes its session history, settings, aliases and logs from this PC, takes its line out of your shell's startup files, and quits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
             "Rustle cierra todas las sesiones, borra de este equipo su historial de sesiones, sus ajustes, sus alias y sus registros, quita su línea de los archivos de inicio de tu shell y se cierra. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
         ),
         Text::RcBody => (
@@ -814,6 +814,7 @@ fn english(key: Text) -> &'static str {
         Text::AppMenu => "Menu",
         Text::OpenAppMenu => "Open Menu",
         Text::FullScreen => "Full Screen",
+        Text::AdministratorMark => "Administrator",
         Text::AltGrWarning => "types a character on some keyboards; use another one",
         Text::Appearance => "Appearance",
         Text::AppearanceSystem => "Use System Setting",
@@ -1422,6 +1423,7 @@ fn spanish(key: Text) -> &'static str {
         Text::AppMenu => "Menú",
         Text::OpenAppMenu => "Abrir el menú",
         Text::FullScreen => "Pantalla completa",
+        Text::AdministratorMark => "Administrador",
         Text::AltGrWarning => "escribe un carácter en algunos teclados; usa otro",
         Text::Appearance => "Apariencia",
         Text::AppearanceSystem => "Usar ajuste del sistema",
@@ -2025,8 +2027,7 @@ mod tests {
         "CategoryTerminal",
     ];
 
-    const WINDOWS_TEXTS: [Text; 29] = [
-        Text::Quit,
+    const WINDOWS_TEXTS: [Text; 28] = [
         Text::MenuView,
         Text::IncognitoBody,
         Text::DeleteSessionBody,
