@@ -145,9 +145,12 @@ pub fn check_stalls(folder: &Path, rounds: usize, programs: &[&str]) -> XResult<
             let bench = Bench::open(program, SHELL, &desktop, folder)?;
             let trace = bench.session.app.root().join("frames.txt");
             let notes = folder.join(format!("{title} samples.txt"));
-            let watch = Watch::on(bench.session.window, program, &trace, bench.clock, notes)?;
+            let window = bench.session.window;
+            let watch = (round % 3 > 0)
+                .then(|| Watch::on(window, program, &trace, bench.clock, notes, round % 3 == 2))
+                .transpose()?;
             let figures = bench.held_with_output();
-            watch.end()?;
+            watch.map(Watch::end).transpose()?;
             bench.keep_trace(&title)?;
             for figure in figures? {
                 println!("{title}: {}: {}", figure.name, figure.text());

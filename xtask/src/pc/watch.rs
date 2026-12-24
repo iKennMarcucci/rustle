@@ -43,8 +43,9 @@ const NAME: usize = 256;
 const STACK: usize = 96 * 1024;
 const FRAMES: usize = 90;
 const LOOK: Duration = Duration::from_millis(3);
+const REST: Duration = Duration::from_millis(10);
 const QUIET: Duration = Duration::from_millis(55);
-const LONG: Duration = Duration::from_millis(3_000);
+const LONG: Duration = Duration::from_millis(1_600);
 const BEAT: Duration = Duration::from_millis(5);
 const SKIPPED: Duration = Duration::from_millis(25);
 const EVERY_THREAD: usize = 6;
@@ -79,8 +80,16 @@ struct ProcessNote {
     threads: Vec<ThreadNote>,
 }
 
+impl ProcessNote {
+    fn switches(&self) -> u32 {
+        let each = self.threads.iter().map(|thread| thread.switches);
+        each.fold(0, u32::wrapping_add)
+    }
+}
+
 struct Sample {
     at: f64,
+    took: f64,
     main_cycles: u64,
     ticks: u64,
     threads: Vec<(ThreadNote, usize)>,
@@ -122,6 +131,7 @@ impl Watch {
         trace: &Path,
         clock: Clock,
         file: PathBuf,
+        pulsing: bool,
     ) -> XResult<Self> {
         let symbols = std::path::absolute(program.parent().unwrap_or(program))
             .map_err(io_context("find the program's folder"))?;
@@ -140,6 +150,7 @@ impl Watch {
         });
         let processors = thread::available_parallelism().map_or(1, usize::from);
         let pulses = (0..=processors)
+            .filter(|_| pulsing)
             .map(|processor| {
                 let (ending, skipped) = (Arc::clone(&ended), Arc::clone(&skipped));
                 thread::spawn(move || pulse(processor, processors, clock, &ending, &skipped))
@@ -222,33 +233,31 @@ impl Watcher {
 
     fn run(&mut self, trace: &Path, clock: Clock, ending: &AtomicBool) -> String {
         let mut report = String::new();
-        self.walk(self.main);
+        for _ in 0..2 {
+            self.sample(clock, true);
+        }
         let Ok(file) = File::open(trace) else {
             return "no trace".to_string();
         };
         let length = || file.metadata().map_or(0, |facts| facts.len());
         let (mut seen, mut since) = (length(), Instant::now());
         let mut armed = false;
-        let mut before = self.list();
-        let mut before_at = Instant::now();
         while !ending.load(Ordering::Relaxed) {
-            thread::sleep(LOOK);
+            thread::sleep(REST);
             let now = length();
             if now != seen {
                 (seen, since, armed) = (now, Instant::now(), true);
-                if before_at.elapsed() > Duration::from_millis(400) {
-                    before = self.list();
-                    before_at = Instant::now();
-                }
                 continue;
             }
             if !armed || since.elapsed() < QUIET {
                 continue;
             }
             let began = clock.now() - since.elapsed().as_secs_f64() * 1000.0;
+            let before = self.list();
+            let before_at = Instant::now();
             let mut samples = Vec::new();
             while length() == seen && since.elapsed() < LONG && !ending.load(Ordering::Relaxed) {
-                samples.push(self.sample(clock, samples.len() % EVERY_THREAD == 0));
+                samples.push(self.sample(clock, samples.len() % EVERY_THREAD == 1));
                 thread::sleep(LOOK);
             }
             let ended = clock.now();
@@ -292,6 +301,7 @@ impl Watcher {
             .collect();
         Sample {
             at,
+            took: clock.now() - at,
             main_cycles: self.cycles(main),
             ticks: unsafe { std::arch::x86_64::_rdtsc() },
             threads,
@@ -533,8 +543,9 @@ impl Watcher {
             last = Some(sample);
             let _ = write!(
                 report,
-                "  +{:.1} ready {} main {share:.0}%",
+                "  +{:.1} ({:.1}) ready {} main {share:.0}%",
                 sample.at - began,
+                sample.took,
                 sample.ready
             );
             for (thread, stack) in &sample.threads {
@@ -562,8 +573,10 @@ impl Watcher {
                 let then = before.get(id)?;
                 let cycles = now.cycles.saturating_sub(then.cycles);
                 let facts = format!(
-                    "{}({id}) faults {} hard {}",
+                    "{}({id}) switches {} running {} faults {} hard {}",
                     now.name,
+                    now.switches().wrapping_sub(then.switches()),
+                    now.threads.iter().filter(|it| it.state != 5).count(),
                     now.faults.wrapping_sub(then.faults),
                     now.hard_faults.wrapping_sub(then.hard_faults)
                 );
@@ -576,7 +589,7 @@ impl Watcher {
             "  processors over {:.0} ms, in millions of cycles:",
             time.as_secs_f64() * 1000.0
         );
-        for (cycles, facts) in used.iter().take(12) {
+        for (cycles, facts) in used.iter().filter(|(cycles, _)| *cycles > 1_000_000) {
             let _ = writeln!(report, "    {} {facts}", cycles / 1_000_000);
         }
     }

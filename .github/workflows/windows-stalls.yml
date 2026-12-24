@@ -17,8 +17,8 @@ env:
   CARGO_TERM_COLOR: always
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
-  PROGRAMS_RUN: ""
-  ROUNDS: "12"
+  PROGRAMS_RUN: "51568565953"
+  ROUNDS: "39"
 
 jobs:
   build:
