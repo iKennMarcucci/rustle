@@ -183,29 +183,33 @@ impl Place<'_> {
     /// * `journal` - What was changing.
     ///
     /// # Returns
-    /// The steps, for the last file first.
-    fn backward(&self, journal: &Journal) -> Vec<Step> {
-        let mut steps = Vec::new();
-        for (added, name) in journal.files.iter().rev() {
-            let old = self.staging.join(OLD).join(name);
+    /// The steps of each file that changed, the last one first.
+    fn backward(&self, journal: &Journal) -> Vec<Vec<Step>> {
+        let changed = journal.files.iter().rev().filter_map(|(added, name)| {
+            let (old, installed) = (self.staging.join(OLD).join(name), self.installed.join(name));
             if *added {
-                steps.push(Step::Remove(self.installed.join(name)));
-            } else if old.exists() {
-                steps.extend(self.put(old, name));
+                Some(vec![Step::Remove(installed)])
+            } else {
+                (old.exists() && !is_same(&old, &installed)).then(|| self.put(old, name).into())
             }
-        }
-        steps
+        });
+        changed.collect()
     }
 
-    /// Puts back what was installed and closes the journal.
+    /// Puts back every file it can and closes the journal when that was all of them.
     ///
     /// # Arguments
     /// * `journal` - What was changing.
     ///
     /// # Errors
-    /// Returns the I/O error; the journal stays then.
+    /// Returns the first I/O error; the journal stays then.
     fn undo(&self, journal: &Journal) -> io::Result<()> {
-        run_all(&self.backward(journal))?;
+        let deadline = Instant::now() + PATIENCE;
+        let mut outcome = Ok(());
+        for steps in self.backward(journal) {
+            outcome = outcome.and(run_all(&steps, deadline));
+        }
+        outcome?;
         for (_, name) in journal.files.iter().filter(|(added, _)| *added) {
             let folders = Path::new(name).ancestors().skip(1);
             for folder in folders.filter(|folder| !folder.as_os_str().is_empty()) {
@@ -262,15 +266,30 @@ impl Place<'_> {
     }
 }
 
+/// Tells whether two files hold the same.
+///
+/// # Arguments
+/// * `one` - A file.
+/// * `other` - The other one.
+///
+/// # Returns
+/// False also when one cannot be read.
+fn is_same(one: &Path, other: &Path) -> bool {
+    match (fs::read(one), fs::read(other)) {
+        (Ok(one), Ok(other)) => one == other,
+        _ => false,
+    }
+}
+
 /// Carries out steps in order, waiting a bounded time for files that others hold.
 ///
 /// # Arguments
 /// * `steps` - The steps.
+/// * `deadline` - When to stop waiting.
 ///
 /// # Errors
 /// Returns the I/O error of the first one that failed.
-fn run_all(steps: &[Step]) -> io::Result<()> {
-    let deadline = Instant::now() + PATIENCE;
+fn run_all(steps: &[Step], deadline: Instant) -> io::Result<()> {
     steps
         .iter()
         .try_for_each(|step| until(deadline, || step.run()))
@@ -341,7 +360,7 @@ impl Installer for Install {
     fn swap(&self, staging: &Path, installed: &Path) -> Result<(), Problem> {
         let place = Place { staging, installed };
         let outcome = place.begin(&self.running).and_then(|journal| {
-            run_all(&place.forward(&journal)).inspect_err(|_| {
+            run_all(&place.forward(&journal), Instant::now() + PATIENCE).inspect_err(|_| {
                 let _ = place.undo(&journal);
             })?;
             let _ = place.close();

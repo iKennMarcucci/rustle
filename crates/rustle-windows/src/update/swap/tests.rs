@@ -124,6 +124,14 @@ impl Copy {
         }
     }
 
+    fn hold(&self, name: &str) -> File {
+        OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ)
+            .open(self.installed.join(name))
+            .unwrap()
+    }
+
     fn steps(&self) -> usize {
         let files = FILES
             .iter()
@@ -161,7 +169,7 @@ fn a_copy_that_stops_half_way() {
     }
     let backward: usize = backward.parse().unwrap();
     if backward != NEVER {
-        for step in place.backward(&journal).iter().take(backward) {
+        for step in place.backward(&journal).iter().flatten().take(backward) {
             step.run().unwrap();
         }
     }
@@ -247,15 +255,8 @@ fn a_file_held_by_another_program_calls_the_swap_off_and_is_told_once() {
     let copy = Copy::new("held");
     let before = copy.listing();
     let expected = copy.updated(&before);
-    let hold = |name: &str| -> File {
-        OpenOptions::new()
-            .read(true)
-            .share_mode(SHARE_READ)
-            .open(copy.installed.join(name))
-            .unwrap()
-    };
     for name in [FILES[0], FILES[4], HELPER, PROGRAM] {
-        let held = hold(name);
+        let held = copy.hold(name);
         let started = Instant::now();
         assert_eq!(copy.swap(FROM), Err(Problem::FilesInUse), "{name}");
         assert!(started.elapsed() < 3 * PATIENCE, "{name}");
@@ -265,7 +266,7 @@ fn a_file_held_by_another_program_calls_the_swap_off_and_is_told_once() {
         assert_eq!(copy.waiting(), Some(version(TO)), "{name}");
         drop(held);
     }
-    let held = hold(HELPER);
+    let held = copy.hold(HELPER);
     let letting_go = thread::spawn(move || {
         thread::sleep(Duration::from_millis(500));
         drop(held);
@@ -273,6 +274,23 @@ fn a_file_held_by_another_program_calls_the_swap_off_and_is_told_once() {
     assert_eq!(copy.swap(FROM), Ok(()));
     letting_go.join().unwrap();
     assert_eq!(copy.listing(), expected);
+}
+
+#[test]
+fn a_file_held_while_the_old_ones_come_back_is_put_back_once_it_is_free() {
+    let copy = Copy::new("late");
+    let before = copy.listing();
+    copy.stop_after(copy.steps() - 1, NEVER);
+    let held = copy.hold(HELPER);
+    assert_eq!(copy.settle(FROM), Some(Problem::FilesInUse));
+    let mut others = copy.listing();
+    assert_ne!(others.insert(HELPER.into(), before[HELPER].clone()), None);
+    assert_ne!(copy.listing(), before);
+    assert_eq!(others, before);
+    drop(held);
+    assert_eq!(copy.settle(FROM), None);
+    assert_eq!(copy.listing(), before);
+    assert_eq!(copy.waiting(), Some(version(TO)));
 }
 
 #[test]
