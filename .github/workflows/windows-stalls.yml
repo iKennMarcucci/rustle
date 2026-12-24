@@ -1,0 +1,67 @@
+name: Windows stalls
+
+on:
+  push:
+    branches: [feature/windows-app]
+    paths: [.github/workflows/windows-stalls.yml]
+
+concurrency:
+  group: windows-stalls
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    name: Before and after the join, machine ${{ matrix.machine }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch both programs
+        run: |
+          gh run download 51548067011 -n rustle-windows-frames -D before
+          gh run download 51554913012 -n rustle-windows-frames -D after
+          mkdir programs
+          cp -r before/dist/frames/patched programs/before
+          cp -r after/dist/frames/patched programs/after
+          sha256sum programs/*/rustle.exe
+      - name: Hold a key with output, in turns
+        run: |
+          cat > sleeper.py <<'PY'
+          import time
+          last = time.time()
+          with open("sleeper.txt", "w", buffering=1) as notes:
+              while True:
+                  time.sleep(0.005)
+                  now = time.time()
+                  if now - last > 0.05:
+                      notes.write(f"{last:.3f} {1000 * (now - last):.0f}\n")
+                  last = now
+          PY
+          python sleeper.py & sleeper=$!
+          for turn in 1 2; do
+            date +%s.%N
+            after/target/debug/xtask.exe pc held "traces/$turn" programs/before/rustle.exe programs/after/rustle.exe || true
+          done
+          kill $sleeper
+          cat sleeper.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: stalls-${{ matrix.machine }}
+          path: |
+            traces/**/*.txt
+            sleeper.txt
+          retention-days: 7
