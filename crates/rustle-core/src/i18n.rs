@@ -266,6 +266,17 @@ pub enum Text {
     CopyLine,
     RcEditFailed,
     RcUpdated,
+    AliasShells,
+    AliasNoShell,
+    RcReadOnly,
+    RcIsLink,
+    RcUnanswered,
+    RcOtherEncoding,
+    RcByHand,
+    PolicyBlocked,
+    PolicyCommand,
+    PolicyOrganization,
+    AliasesStillWork,
     JobOptions,
     RunJob,
     EditJob,
@@ -687,6 +698,14 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Rustle adds this line at the end of your shell's startup file, so Windows Terminal and other apps load your aliases too. Turn a file off to take the line out.",
             "Rustle agrega esta línea al final del archivo de inicio de tu shell, así Windows Terminal y otras apps también cargan tus alias. Desactiva un archivo para quitar la línea.",
         ),
+        Text::AliasSaveFailed => (
+            "Rustle couldn't save aliases.toml",
+            "Rustle no pudo guardar aliases.toml",
+        ),
+        Text::AliasReadFailed => (
+            "Rustle couldn't read your aliases",
+            "Rustle no pudo leer tus alias",
+        ),
         Text::DeleteRunBody => (
             "Rustle removes this run and its output from this PC.",
             "Rustle borra de este equipo esta ejecución y su salida.",
@@ -1002,6 +1021,23 @@ fn english(key: Text) -> &'static str {
             "Rustle couldn't change this file. Copy the line and paste it at the end yourself."
         }
         Text::RcUpdated => "Startup files updated",
+        Text::AliasShells => "Works in",
+        Text::AliasNoShell => "Choose at least one shell",
+        Text::RcReadOnly => "The file is read-only, so Rustle leaves it alone",
+        Text::RcIsLink => "The file is a link, so Rustle leaves it alone",
+        Text::RcUnanswered => "The folder of this file does not answer",
+        Text::RcOtherEncoding => {
+            "Rustle can't keep the encoding of this file, so it leaves it alone"
+        }
+        Text::RcByHand => "Add the line yourself:",
+        Text::PolicyBlocked => "Blocked by Windows policy",
+        Text::PolicyCommand => {
+            "PowerShell does not run your profile here. To allow it, run this yourself:"
+        }
+        Text::PolicyOrganization => {
+            "PowerShell does not run your profile here, and only your organization can change that."
+        }
+        Text::AliasesStillWork => "Your aliases work in Rustle's own terminals either way.",
         Text::JobOptions => "Job options",
         Text::RunJob => "Run",
         Text::EditJob => "Edit job",
@@ -1639,6 +1675,23 @@ fn spanish(key: Text) -> &'static str {
             "Rustle no pudo cambiar este archivo. Copia la línea y pégala al final tú mismo."
         }
         Text::RcUpdated => "Archivos de inicio actualizados",
+        Text::AliasShells => "Funciona en",
+        Text::AliasNoShell => "Elige al menos un shell",
+        Text::RcReadOnly => "El archivo es de solo lectura y Rustle no lo toca",
+        Text::RcIsLink => "El archivo es un enlace y Rustle no lo toca",
+        Text::RcUnanswered => "La carpeta de este archivo no responde",
+        Text::RcOtherEncoding => {
+            "Rustle no puede conservar la codificación de este archivo y no lo toca"
+        }
+        Text::RcByHand => "Añade tú la línea:",
+        Text::PolicyBlocked => "Bloqueado por la política de Windows",
+        Text::PolicyCommand => {
+            "PowerShell no ejecuta tu perfil en este equipo. Para permitirlo, ejecuta tú esto:"
+        }
+        Text::PolicyOrganization => {
+            "PowerShell no ejecuta tu perfil en este equipo y solo tu organización puede cambiarlo."
+        }
+        Text::AliasesStillWork => "Tus alias funcionan igual en las terminales de Rustle.",
         Text::JobOptions => "Opciones de la tarea",
         Text::RunJob => "Ejecutar",
         Text::EditJob => "Editar tarea",
@@ -2101,13 +2154,15 @@ mod tests {
         "CategoryTerminal",
     ];
 
-    const WINDOWS_TEXTS: [Text; 30] = [
+    const WINDOWS_TEXTS: [Text; 32] = [
         Text::MenuView,
         Text::ToggleSidebar,
         Text::IncognitoBody,
         Text::DeleteSessionBody,
         Text::ResetBody,
         Text::RcBody,
+        Text::AliasSaveFailed,
+        Text::AliasReadFailed,
         Text::DeleteRunBody,
         Text::JobVariablesHint,
         Text::SkipAsleep,

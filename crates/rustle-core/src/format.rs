@@ -918,6 +918,36 @@ pub fn alias_replaces_shell_alias(language: Language, name: &str) -> String {
     }
 }
 
+/// Explains that a shell cannot run a command by an alias's name.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `shell` - The shell's name.
+///
+/// # Returns
+/// The message.
+pub fn alias_unusable(language: Language, shell: &str) -> String {
+    match language {
+        Language::En => format!("{shell} can't run a command with this name"),
+        Language::Es => format!("{shell} no puede ejecutar un comando con este nombre"),
+    }
+}
+
+/// Explains that a shell would wait for the rest of an alias's command.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `shell` - The shell's name.
+///
+/// # Returns
+/// The message.
+pub fn alias_unfinished(language: Language, shell: &str) -> String {
+    match language {
+        Language::En => format!("In {shell} this command is not complete"),
+        Language::Es => format!("En {shell} este comando no está completo"),
+    }
+}
+
 /// Reports a startup file the purge took Rustle's line out of.
 ///
 /// # Arguments
@@ -1600,6 +1630,8 @@ mod tests {
         );
         assert!(alias_hides_command(Language::Es, "ls").contains("“ls”"));
         assert!(alias_replaces_shell_alias(Language::En, "ll").contains("“ll”"));
+        assert!(alias_unusable(Language::Es, "PowerShell").starts_with("PowerShell no puede"));
+        assert!(alias_unfinished(Language::En, "Git Bash").contains("Git Bash"));
     }
 
     #[test]
