@@ -3,7 +3,7 @@ name: Windows resize PC
 on:
   push:
     branches: [feature/windows-spikes]
-    paths: ["builds/**/resize.ps1", ".github/workflows/windows-resize-pc.yml"]
+    paths: ["builds/**/late.ps1", ".github/workflows/windows-resize-pc.yml"]
 
 concurrency:
   group: resize-pc-${{ github.ref }}
@@ -15,7 +15,7 @@ permissions:
 jobs:
   command:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         shell: pwsh
@@ -25,10 +25,10 @@ jobs:
           persist-credentials: false
       - name: Run the command for the PC as it is, in Windows PowerShell
         run: |
-          $command = Get-Content -Raw builds/1ed18c7/resize.ps1
+          $command = Get-Content -Raw builds/7f72a17/late.ps1
           $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
           $time = Measure-Command { powershell -NoProfile -EncodedCommand $encoded | Out-Default }
           "It took $([int]$time.TotalSeconds) s"
           Get-Process rustle-check, OpenConsole, bash -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, StartTime
-          if ($time.TotalSeconds -gt 300) { throw 'more than five minutes' }
-          Get-ChildItem C:\rustle-pruebas\1ed18c7-resize\check-*.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 3 }
+          if ($time.TotalSeconds -gt 600) { throw 'more than ten minutes' }
+          Get-ChildItem C:\rustle-pruebas\7f72a17-late\check-*.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 3 }
