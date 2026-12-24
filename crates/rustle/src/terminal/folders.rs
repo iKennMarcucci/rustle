@@ -449,6 +449,7 @@ mod tests {
             files: &cache,
             outputs: &outputs,
             cwd: &folder,
+            git_root: None,
         };
         for (text, first) in [
             ("type ", "photo-000000.jpg"),

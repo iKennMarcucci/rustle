@@ -57,7 +57,7 @@ impl Known {
                 &["-NoLogo"],
             ),
             Known::CommandPrompt => ("cmd", "Command Prompt", ShellKind::Cmd, &[]),
-            Known::GitBash => ("git-bash", "Git Bash", ShellKind::Other, &["--login", "-i"]),
+            Known::GitBash => ("git-bash", "Git Bash", ShellKind::Bash, &["--login", "-i"]),
         };
         ShellProfile {
             id: id.to_string(),

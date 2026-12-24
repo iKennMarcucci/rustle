@@ -15,6 +15,7 @@ pub struct AppSources<'a> {
     pub files: &'a FileCache,
     pub outputs: &'a Outputs,
     pub cwd: &'a Path,
+    pub git_root: Option<&'a str>,
 }
 
 impl Sources for AppSources<'_> {
@@ -40,6 +41,10 @@ impl Sources for AppSources<'_> {
 
     fn variable(&self, name: &str) -> Option<String> {
         std::env::var(name).ok()
+    }
+
+    fn git_bash_root(&self) -> Option<&str> {
+        self.git_root
     }
 
     fn output(&self, script: &[String]) -> Option<Arc<str>> {
@@ -82,6 +87,7 @@ mod tests {
             files: &cache,
             outputs: &outputs,
             cwd: &folder,
+            git_root: None,
         };
         let first = |text: &str| {
             let request = Request {
@@ -199,6 +205,7 @@ mod tests {
             files: &cache,
             outputs: &outputs,
             cwd: &folder,
+            git_root: None,
         };
         let run = |text: &str| {
             let request = Request {

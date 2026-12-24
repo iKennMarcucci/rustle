@@ -27,7 +27,7 @@ const SECRET: &str = "hunter2";
 
 fn everywhere(check: impl Fn(Start) + Sync) {
     thread::scope(|scope| {
-        for start in shells() {
+        for &start in shells() {
             let check = &check;
             scope.spawn(move || check(start));
         }

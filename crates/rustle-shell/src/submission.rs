@@ -8,6 +8,9 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 const BASH_SYNC: &[u8] = b"\x18\x1d";
 const BASH_KILL_LINE: &[u8] = b"\x1b[5998~";
 const BASH_QUOTED_INSERT: &[u8] = b"\x1b[5997~";
+const GIT_BASH_SYNC: &[u8] = b"\x1b[5996~";
+
+pub const GIT_BASH_RUN: &[u8] = b"\x1b[5996~\x1b[5998~__rustle_run\r";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Delivery {
@@ -51,6 +54,22 @@ pub fn deliver(text: &str, kind: ShellKind) -> Delivery {
         ShellKind::PowerShell => Delivery::File(text),
         ShellKind::Cmd | ShellKind::Other => Delivery::Keys(format!("{text}\r").into_bytes()),
     }
+}
+
+/// Encodes a submission for Git Bash, whose console host takes no control characters on some keyboard layouts.
+///
+/// # Arguments
+/// * `text` - The editor text.
+///
+/// # Returns
+/// The keys, or the text to save in the file that `GIT_BASH_RUN` runs when it is long or has a tab or a line break.
+pub fn deliver_to_git_bash(text: &str) -> Delivery {
+    let text = sanitize(text);
+    let body = bash_body(&text);
+    if body.len() > BASH_KEYS_LIMIT || body.contains(['\t', '\n']) {
+        return Delivery::File(text);
+    }
+    Delivery::Keys([GIT_BASH_SYNC, BASH_KILL_LINE, body.as_bytes(), b"\r"].concat())
 }
 
 /// Encodes the keys that make a shell run a submission saved to a file, which it deletes.
@@ -126,6 +145,25 @@ mod tests {
             sanitize("a\tb\nc\r\x1b[201~\0\x7f\x03ñ😀"),
             "a\tb\nc[201~ñ😀"
         );
+    }
+
+    #[test]
+    fn git_bash_gets_short_lines_as_keys_and_the_others_in_a_file() {
+        assert_eq!(
+            keys(deliver_to_git_bash("echo ñ\x03")),
+            "\x1b[5996~\x1b[5998~echo ñ\r"
+        );
+        assert_eq!(
+            keys(deliver_to_git_bash("# a\n\n  # b")),
+            "\x1b[5996~\x1b[5998~\r"
+        );
+        for text in ["echo\ta", "echo 1\necho 2"] {
+            assert_eq!(keys(deliver_to_git_bash(text)), format!("FILE:{text}"));
+        }
+        let full = "x".repeat(BASH_KEYS_LIMIT);
+        assert!(matches!(deliver_to_git_bash(&full), Delivery::Keys(_)));
+        let long = format!("{full}x");
+        assert_eq!(deliver_to_git_bash(&long), Delivery::File(long));
     }
 
     #[test]

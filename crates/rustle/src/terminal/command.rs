@@ -25,13 +25,15 @@ use super::ahead::{Typed, first_typed, without_wheel};
 use super::completion::AppSources;
 use super::folders::{Ask, CurrentFolder, FileCache};
 use super::generators::Outputs;
+use super::git_bash;
 use super::pane::INTERRUPT;
 use super::paths::PathCache;
 
 const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
 const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
-const POWERSHELL_STARTUP_GRACE: Duration = Duration::from_secs(20);
+const CONSOLE_STARTUP_GRACE: Duration = Duration::from_secs(20);
+const START_LIMIT: Duration = Duration::from_secs(2);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
 const ELLIPSIS: char = '…';
@@ -153,6 +155,7 @@ pub struct CommandLine {
     editor: Editor,
     history: History,
     kind: ShellKind,
+    git_root: Option<String>,
     metadata: Option<ShellMetadata>,
     index: Option<CommandIndex>,
     commands: Commands,
@@ -195,6 +198,7 @@ impl CommandLine {
             editor: Editor::new(),
             history: History::new(),
             kind,
+            git_root: None,
             metadata: None,
             index: None,
             commands: Commands::default(),
@@ -239,7 +243,46 @@ impl CommandLine {
     /// * `kind` - The new shell family.
     pub fn set_kind(&mut self, kind: ShellKind) {
         self.kind = kind;
+        self.git_root = None;
         self.reset();
+    }
+
+    /// Reads the paths of the shell from now on as Git Bash writes them.
+    ///
+    /// # Arguments
+    /// * `root` - The folder it shows as `/`.
+    pub fn set_git_root(&mut self, root: String) {
+        self.git_root = Some(root);
+    }
+
+    /// Tells whether the shell reports a search path of Windows, where a file is a command by its ending.
+    ///
+    /// # Returns
+    /// True for PowerShell, cmd and Git Bash.
+    pub fn has_windows_path(&self) -> bool {
+        matches!(self.kind, ShellKind::PowerShell | ShellKind::Cmd) || self.git_root.is_some()
+    }
+
+    /// Rewrites a link of a program so that this system can open it.
+    ///
+    /// # Arguments
+    /// * `link` - The link as it was printed.
+    ///
+    /// # Returns
+    /// The link; one from Git Bash with a path of Windows.
+    pub fn local_link(&self, link: &str) -> String {
+        match &self.git_root {
+            Some(root) => git_bash::link(link, root),
+            None => link.to_string(),
+        }
+    }
+
+    /// Tells whether the shell reads its lines through the console of Windows and takes one at a time.
+    ///
+    /// # Returns
+    /// True for PowerShell and Git Bash; cmd has rules of its own.
+    fn behind_a_console(&self) -> bool {
+        self.kind == ShellKind::PowerShell || git_bash::is_git_bash(self.kind)
     }
 
     /// Forgets the shell's names and any submission in flight, keeping the text and history.
@@ -446,7 +489,10 @@ impl CommandLine {
     /// # Arguments
     /// * `metadata` - The parsed metadata.
     pub fn set_metadata(&mut self, metadata: ShellMetadata) {
-        self.metadata = Some(metadata);
+        self.metadata = Some(match &self.git_root {
+            Some(root) => git_bash::on_windows(metadata, root),
+            None => metadata,
+        });
     }
 
     /// Returns the latest metadata.
@@ -535,6 +581,7 @@ impl CommandLine {
             files: &self.files,
             outputs: &self.outputs,
             cwd,
+            git_root: self.git_root.as_deref(),
         };
         let request = Request {
             text,
@@ -1046,6 +1093,16 @@ impl CommandLine {
         self.awaiting
     }
 
+    /// Tells how long a new size may still have to wait, because one that lands on a line that was just sent can take it away.
+    ///
+    /// # Returns
+    /// What is left of the limit until PowerShell or Git Bash starts or refuses the line, zero when nothing is on its way.
+    pub fn resize_wait(&self) -> Duration {
+        self.on_its_way.map_or(Duration::ZERO, |sent| {
+            START_LIMIT.saturating_sub(sent.elapsed())
+        })
+    }
+
     /// Records that a submission went to the shell.
     pub fn submitted(&mut self) {
         self.awaiting = true;
@@ -1194,10 +1251,10 @@ impl CommandLine {
     /// * `keys` - The keys of the submission.
     ///
     /// # Returns
-    /// The bytes to send at once; PowerShell's line editor would swallow the others, so there they wait for the command.
+    /// The bytes to send at once; behind a console of Windows the others wait for the command, because its line editor may swallow them.
     pub fn submission(&mut self, mut keys: Vec<u8>) -> Vec<u8> {
         self.submitted();
-        if self.kind == ShellKind::PowerShell {
+        if self.behind_a_console() {
             self.on_its_way = Some(Instant::now());
             return keys;
         }
@@ -1309,22 +1366,24 @@ impl CommandLine {
     /// Returns how long the editor takes the keys while the shell loads its startup files.
     ///
     /// # Returns
-    /// The startup grace period, longer for PowerShell, whose profiles are slow and whose prompt reads no keys meanwhile.
+    /// The startup grace period, longer behind a console of Windows, where profiles are slow.
     pub fn startup_grace(&self) -> Duration {
-        match self.kind {
-            ShellKind::PowerShell => POWERSHELL_STARTUP_GRACE,
-            _ => STARTUP_GRACE,
+        if self.behind_a_console() {
+            CONSOLE_STARTUP_GRACE
+        } else {
+            STARTUP_GRACE
         }
     }
 
     /// Returns how long the editor stays up while the shell's line editor is not ready.
     ///
     /// # Returns
-    /// The grace period, longer for PowerShell, whose prompts may run programs, and for cmd, which would lose the keys.
+    /// The grace period, longer for PowerShell and Git Bash, whose prompts may run programs, and for cmd, which would lose the keys.
     pub fn grace(&self) -> Duration {
-        match self.kind {
-            ShellKind::PowerShell | ShellKind::Cmd => CONSOLE_READY_GRACE,
-            _ => READY_GRACE,
+        if self.behind_a_console() || self.kind == ShellKind::Cmd {
+            CONSOLE_READY_GRACE
+        } else {
+            READY_GRACE
         }
     }
 }

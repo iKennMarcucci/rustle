@@ -64,13 +64,13 @@ pub fn folder_of_disk(platform: Platform, reported: &str) -> Option<PathBuf> {
 /// Leaves the folders of other machines out of a `PATH`, because one that does not answer takes long to say so.
 ///
 /// # Arguments
-/// * `kind` - The shell family; only those of Windows are looked at.
+/// * `kind` - The shell family; only those that run on Windows are looked at.
 /// * `path` - The value the shell reported.
 ///
 /// # Returns
 /// The value with the folders of this machine.
 pub fn local_folders(kind: ShellKind, path: &str) -> String {
-    if !matches!(kind, ShellKind::PowerShell | ShellKind::Cmd) {
+    if matches!(kind, ShellKind::Zsh | ShellKind::Other) {
         return path.to_string();
     }
     let local: Vec<&str> = path

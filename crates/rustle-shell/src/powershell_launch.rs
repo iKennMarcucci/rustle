@@ -3,7 +3,6 @@ use rustle_core::shell::MARKER_CODE;
 use crate::{LaunchRequest, path_text};
 
 pub(crate) const SCRIPT: &str = "powershell/rustle.ps1";
-pub(crate) const RUN_VARIABLE: &str = "RUSTLE_RUN";
 pub(crate) const SUBMIT: &[u8] = b"\x1b[24;8~";
 const COMMAND: &str = "-Command";
 const STAY: &str = "-NoExit";

@@ -54,7 +54,7 @@ pub trait Relay {
     /// False once the program ended.
     fn running(&self) -> bool;
 
-    /// Returns the file that brings PowerShell its submissions.
+    /// Returns the file that brings PowerShell and Git Bash their submissions.
     ///
     /// # Returns
     /// The path, or `None` for other shells.
@@ -272,6 +272,9 @@ impl Relay for TerminalPane {
     }
 
     fn reported(&mut self, marker: &ShellMarker, cx: &mut Context<Self>) {
+        if self.resize.pending.is_some() && self.command.resize_wait().is_zero() {
+            self.retry_resize(cx);
+        }
         match marker.kind {
             MarkerKind::CommandStart | MarkerKind::LateStart => trace::frame("command"),
             MarkerKind::EditorReady => {

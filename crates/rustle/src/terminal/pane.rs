@@ -33,8 +33,8 @@ use rustle_editor::{Motion, byte_to_utf16, utf16_to_byte, width};
 use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, login_argv0};
 use rustle_session::recordable;
 use rustle_shell::{
-    ALIASES_VARIABLE, CommandIndex, Delivery, LaunchRequest, PathExt, ShellKind, ShellMetadata,
-    ShellProfile, USER_ZDOTDIR_VARIABLE, deliver, launch, run_file, sanitize,
+    ALIASES_VARIABLE, CommandIndex, Delivery, HOST_SYNC_VARIABLE, LaunchRequest, PathExt,
+    RUN_VARIABLE, ShellKind, ShellMetadata, ShellProfile, USER_ZDOTDIR_VARIABLE, launch, sanitize,
 };
 use rustle_term::{
     Block, BlockId, GridSize, Link, Modes, MouseAction, MouseButton as TermButton, MouseEvent,
@@ -62,6 +62,7 @@ use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels
 use super::command::{CommandLine, SearchView, clean};
 use super::element::TerminalElement;
 use super::generators;
+use super::git_bash::{self, delivery, is_git_bash, keys_that_run};
 use super::keys::{
     EditKey, context, copied_text, editor_key, ends_with_eof, modifiers, opens_links, pressed_key,
 };
@@ -104,7 +105,13 @@ pub(crate) const REMOVED_ENV: [&str; 11] = [
     "VTE_VERSION",
     "WINDOWID",
 ];
-const INTEGRATION_VARIABLES: [&str; 3] = [USER_ZDOTDIR_VARIABLE, ALIASES_VARIABLE, NONCE_VARIABLE];
+const INTEGRATION_VARIABLES: [&str; 5] = [
+    USER_ZDOTDIR_VARIABLE,
+    ALIASES_VARIABLE,
+    NONCE_VARIABLE,
+    RUN_VARIABLE,
+    HOST_SYNC_VARIABLE,
+];
 pub(crate) const LOCALE_VARIABLES: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 const EOF: u8 = 0x04;
 pub const INTERRUPT: u8 = 0x03;
@@ -1031,26 +1038,33 @@ impl TerminalPane {
         if self.resize.frozen || self.resize.timer.is_some() {
             return;
         }
-        let elapsed = self
-            .resize
-            .applied_at
-            .map_or(RESIZE_INTERVAL, |applied| applied.elapsed());
-        if elapsed >= RESIZE_INTERVAL {
+        let interval = self.resize.applied_at.map_or(Duration::ZERO, |applied| {
+            RESIZE_INTERVAL.saturating_sub(applied.elapsed())
+        });
+        let wait = interval.max(self.command.resize_wait());
+        if wait.is_zero() {
             self.apply_pending_resize();
             return;
         }
-        let wait = RESIZE_INTERVAL - elapsed;
         self.resize.timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
-                this.resize.timer = None;
-                if !this.resize.frozen {
-                    this.apply_pending_resize();
-                    cx.notify();
-                }
+                this.retry_resize(cx);
+                cx.notify();
             })
             .ok();
         }));
+    }
+
+    /// Applies the size that waited, as soon as nothing stands in its way.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    fn retry_resize(&mut self, cx: &mut Context<Self>) {
+        self.resize.timer = None;
+        if let Some(size) = self.resize.pending {
+            self.request_resize(size, cx);
+        }
     }
 
     /// Resizes the terminal grid and the PTY to the pending size, which waits while cmd's prompt is not settled.
@@ -1214,10 +1228,8 @@ impl TerminalPane {
         let (Ok(folder), Ok(nonce)) = (install_integration(state), nonce()) else {
             return;
         };
-        self.run_file = match self.shell.kind {
-            ShellKind::PowerShell => run_path(state).ok(),
-            _ => None,
-        };
+        let takes_files = self.shell.kind == ShellKind::PowerShell || is_git_bash(self.shell.kind);
+        self.run_file = takes_files.then(|| run_path(state).ok()).flatten();
         let zdotdir = std::env::var("ZDOTDIR")
             .ok()
             .filter(|value| !value.is_empty());
@@ -1242,6 +1254,11 @@ impl TerminalPane {
             .retain(|key| !spec.env.iter().any(|(name, _)| name == key));
         if launch.kind.integrated() {
             self.command.set_kind(launch.kind);
+            if is_git_bash(launch.kind)
+                && let Some(root) = git_bash::root(&spec.program.to_string_lossy())
+            {
+                self.command.set_git_root(root);
+            }
             let mut terminal = self.terminal.lock();
             if launch.kind == ShellKind::Cmd {
                 terminal.start_cmd_blocks(&nonce, TerminalSettings::get(cx).cmd_exit_codes);
@@ -1420,6 +1437,7 @@ impl TerminalPane {
         };
         let paths = self.command.paths();
         let kind = self.command.kind();
+        let windows = self.command.has_windows_path();
         let managed = if kind.integrated() {
             AliasBook::aliases_in(cx, &self.shell)
         } else {
@@ -1437,24 +1455,22 @@ impl TerminalPane {
                     let path = local_folders(kind, &metadata.path);
                     let mut complete = path == metadata.path;
                     metadata.path = path;
-                    let (index, commands) =
-                        if matches!(kind, ShellKind::PowerShell | ShellKind::Cmd) {
-                            complete &= kind == ShellKind::Cmd || names.is_some();
-                            metadata
-                                .builtins
-                                .extend(names.iter().flat_map(|names| names.iter().cloned()));
-                            let endings = PathExt::parse(&metadata.endings);
-                            let scanner = paths.as_ref();
-                            let commands =
-                                Commands::windows(kind, &metadata, endings.clone(), scanner);
-                            let index = CommandIndex::windows(kind, &metadata, endings, scanner);
-                            (index, commands)
-                        } else {
-                            (
-                                CommandIndex::new(&metadata, paths.as_ref()),
-                                Commands::new(&metadata, paths.as_ref()),
-                            )
-                        };
+                    let (index, commands) = if windows {
+                        complete &= kind != ShellKind::PowerShell || names.is_some();
+                        metadata
+                            .builtins
+                            .extend(names.iter().flat_map(|names| names.iter().cloned()));
+                        let endings = PathExt::parse(&metadata.endings);
+                        let scanner = paths.as_ref();
+                        let commands = Commands::windows(kind, &metadata, endings.clone(), scanner);
+                        let index = CommandIndex::windows(kind, &metadata, endings, scanner);
+                        (index, commands)
+                    } else {
+                        (
+                            CommandIndex::new(&metadata, paths.as_ref()),
+                            Commands::new(&metadata, paths.as_ref()),
+                        )
+                    };
                     let rules = commands.rules().clone();
                     let commands = described(commands, &managed, kind).with_rules(rules);
                     (complete.then_some(index), commands)
@@ -1921,7 +1937,7 @@ impl TerminalPane {
         if self.command.kind() == ShellKind::Cmd {
             return self.deliver_to_cmd(text, cx);
         }
-        let (bytes, file) = match deliver(text, self.command.kind()) {
+        let (bytes, file) = match delivery(text, self.command.kind()) {
             Delivery::Keys(bytes) => (bytes, None),
             Delivery::File(body) => {
                 let own = self.run_file.clone();
@@ -1931,10 +1947,7 @@ impl TerminalPane {
                 if write_run_file(&path, &body).is_err() {
                     return Delivered::NotYet;
                 }
-                (
-                    run_file(&path.to_string_lossy(), self.command.kind()),
-                    Some(path),
-                )
+                (keys_that_run(&path, self.command.kind()), Some(path))
             }
         };
         let terminal = self.terminal.clone();
@@ -2412,7 +2425,7 @@ impl TerminalPane {
         if button == TermButton::Left && opens_links(PLATFORM, &event.modifiers) {
             let link = self.terminal.lock().link_at(cell);
             if let Some(link) = link {
-                open_link(&link.target, cx);
+                open_link(&self.command.local_link(&link.target), cx);
                 return;
             }
         }
@@ -2457,7 +2470,7 @@ impl TerminalPane {
             && opens_links(PLATFORM, &event.modifiers)
             && let Some(link) = &link
         {
-            open_link(link.target(), cx);
+            open_link(&self.command.local_link(link.target()), cx);
             return;
         }
         let screen = self.view.screen_row(&self.terminal.lock(), cell.row);
@@ -3374,6 +3387,7 @@ impl TerminalPane {
         let entries = match menu {
             Menu::Link(target) => {
                 let copy_target = target.clone();
+                let target = self.command.local_link(&target);
                 vec![
                     MenuEntry::Action(
                         MenuAction::new(cx.tr(Text::OpenLink), move |_, cx| open_link(&target, cx))

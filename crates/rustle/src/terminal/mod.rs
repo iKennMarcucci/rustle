@@ -5,6 +5,7 @@ mod completion;
 mod element;
 mod folders;
 mod generators;
+mod git_bash;
 mod glyphs;
 mod input;
 mod keys;
