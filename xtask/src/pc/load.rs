@@ -165,7 +165,7 @@ fn listen(
     Ok(())
 }
 
-/// Prints coloured lines as fast as the console takes them.
+/// Prints numbered pages of coloured lines as fast as the console takes them, no two alike.
 ///
 /// # Arguments
 /// * `screen` - The console's output.
@@ -174,15 +174,20 @@ fn listen(
 /// # Returns
 /// How many bytes it took.
 fn pour(mut screen: File, end: Instant) -> usize {
-    let page: String = (0..LINES)
-        .map(|line| {
-            let colour = FIRST_COLOUR + line % COLOURS;
-            format!("\x1b[{colour}m{line:02} the quick brown fox jumps over the lazy dog\x1b[m\r\n")
-        })
-        .collect();
     let mut printed = 0;
-    while Instant::now() < end && screen.write_all(page.as_bytes()).is_ok() {
-        printed += page.len();
+    for page in 0.. {
+        let text: String = (0..LINES)
+            .map(|line| {
+                let colour = FIRST_COLOUR + line % COLOURS;
+                format!(
+                    "\x1b[{colour}m{page:07} {line:02} the quick brown fox jumps over the lazy dog\x1b[m\r\n"
+                )
+            })
+            .collect();
+        if Instant::now() >= end || screen.write_all(text.as_bytes()).is_err() {
+            break;
+        }
+        printed += text.len();
     }
     printed
 }
