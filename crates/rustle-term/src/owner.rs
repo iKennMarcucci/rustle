@@ -137,6 +137,21 @@ pub(crate) fn first_row_is_clear<T>(term: &Term<T>) -> bool {
     term.grid()[grid_line(term, 0)].is_clear()
 }
 
+/// Counts the rows down to the last one that was written to.
+///
+/// # Arguments
+/// * `term` - The terminal.
+///
+/// # Returns
+/// The history rows and the screen rows in use, blank ones between them included.
+pub(crate) fn written_rows<T>(term: &Term<T>) -> usize {
+    let history = term.grid().history_size();
+    (history..history + term.screen_lines())
+        .rev()
+        .find(|row| !term.grid()[grid_line(term, *row)].is_clear())
+        .map_or(history, |row| row + 1)
+}
+
 /// Freezes a range of rows.
 ///
 /// # Arguments

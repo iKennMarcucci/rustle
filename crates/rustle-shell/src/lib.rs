@@ -2,6 +2,7 @@
 
 mod catalog;
 mod cmd;
+mod cmd_launch;
 mod commands;
 mod history;
 mod language;
@@ -19,6 +20,9 @@ use rustle_core::shell::NONCE_VARIABLE;
 
 pub use catalog::{ShellCatalog, ShellProfile};
 pub use cmd::CMD_BUILTINS;
+pub use cmd_launch::{
+    CMD_LINE_LIMIT, CmdSubmission, ask_exit_code, cmd_submissions, expand_first_word, parse_macros,
+};
 pub use commands::{CommandIndex, PathScanner};
 pub use history::{history_tail, parse_history};
 pub use language::{Language, TypedWord, analyze, typed_words};
@@ -86,9 +90,9 @@ impl ShellKind {
     /// Tells whether Rustle ships an integration for this shell.
     ///
     /// # Returns
-    /// True for zsh, bash and PowerShell.
+    /// True for zsh, bash, PowerShell and cmd.
     pub fn integrated(self) -> bool {
-        matches!(self, Self::Zsh | Self::Bash | Self::PowerShell)
+        self != Self::Other
     }
 }
 
@@ -118,7 +122,7 @@ pub struct Launch {
 /// * `request` - The shell and its own arguments, the integration folder, the nonce, the inherited `ZDOTDIR`, the alias file and the file PowerShell takes submissions from.
 ///
 /// # Returns
-/// The launch for zsh, bash or PowerShell, or a plain login shell for other shells.
+/// The launch for zsh, bash, PowerShell or cmd, or a plain login shell for other shells.
 pub fn launch(request: LaunchRequest<'_>) -> Launch {
     let kind = ShellKind::detect(request.program);
     let name = request
@@ -147,9 +151,12 @@ pub fn launch(request: LaunchRequest<'_>) -> Launch {
             ],
         ),
         ShellKind::PowerShell => (name, powershell_launch::arguments(&request)),
-        ShellKind::Cmd | ShellKind::Other => (format!("-{name}"), Vec::new()),
+        ShellKind::Cmd => (name, cmd_launch::arguments(request.args)),
+        ShellKind::Other => (format!("-{name}"), Vec::new()),
     };
-    if kind.integrated() {
+    if kind == ShellKind::Cmd {
+        env.extend(cmd_launch::variables(request.nonce));
+    } else if kind.integrated() {
         env.push((NONCE_VARIABLE.to_string(), request.nonce.to_string()));
     }
     match (kind, request.aliases, request.run_file) {
@@ -249,7 +256,7 @@ mod tests {
             ("CMD", ShellKind::Cmd),
         ] {
             assert_eq!(ShellKind::detect(Path::new(program)), kind, "{program}");
-            assert_eq!(kind.integrated(), kind == ShellKind::PowerShell);
+            assert!(kind.integrated());
         }
         assert_eq!(
             ShellKind::detect(Path::new(r"C:\Program Files\Git\bin\bash.exe")),
@@ -321,6 +328,34 @@ mod tests {
         assert_eq!(
             launch.env_remove,
             vec!["RUSTLE_USER_ZDOTDIR", "RUSTLE_ALIASES"]
+        );
+    }
+
+    #[test]
+    fn cmd_gets_its_markers_and_nothing_of_the_other_shells() {
+        let mut request = request(Path::new(r"C:\Windows\System32\cmd.exe"), Some("/z"));
+        request.aliases = Some(Path::new("/a/aliases.sh"));
+        request.run_file = Some(Path::new("/state/run/abc"));
+        let args = ["/d".to_string()];
+        request.args = &args;
+        let launch = launch(request);
+        assert_eq!(launch.kind, ShellKind::Cmd);
+        assert_eq!(launch.args, ["/d", "/k", "%RUSTLE_R%"]);
+        let names: Vec<&str> = launch.env.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "RUSTLE_R",
+                "RUSTLE_C",
+                "RUSTLE_D",
+                "RUSTLE_E",
+                "CLINK_NOAUTORUN"
+            ]
+        );
+        assert!(launch.env[1].1.contains(";abc123;C;"));
+        assert_eq!(
+            launch.env_remove,
+            vec!["RUSTLE_USER_ZDOTDIR", "RUSTLE_ALIASES", "RUSTLE_NONCE"]
         );
     }
 

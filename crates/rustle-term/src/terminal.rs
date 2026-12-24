@@ -21,7 +21,7 @@ use crate::frozen::{self, FrozenLine};
 use crate::input::{self, Key, KeyModes, Modifiers, MouseModes};
 use crate::links::{LinkFinder, LinkKind};
 use crate::markers::{MarkerScanner, Piece, Stop, Watch};
-use crate::owner::ScreenOwner;
+use crate::owner::{self, ScreenOwner};
 use crate::palette::{ColorResolver, Palette, to_rgb};
 use crate::snapshot::{
     self, CursorShape, CursorSnapshot, LinkMarks, Row, Snapshot, line_to_viewport, viewport_to_line,
@@ -285,13 +285,10 @@ impl Terminal {
     /// The rows in use.
     fn used_rows(&self) -> usize {
         let grid = self.term.grid();
-        let shown = self.shown_rows().saturating_sub(grid.history_size());
-
+        let history = grid.history_size();
         let cursor = usize::try_from(grid.cursor.point.line.0).unwrap_or(0) + 1;
-        let written = (0..self.term.screen_lines())
-            .rev()
-            .find(|row| !grid[Line(i32::try_from(*row).unwrap_or(i32::MAX))].is_clear())
-            .map_or(0, |row| row + 1);
+        let written = owner::written_rows(&self.term) - history;
+        let shown = self.shown_rows().saturating_sub(history);
         cursor.max(written).min(shown)
     }
 

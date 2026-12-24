@@ -602,6 +602,18 @@ fn a_prompt_without_markers_leaves_a_plain_terminal_until_they_return() {
 }
 
 #[test]
+fn a_prompt_without_markers_is_shown_before_the_first_command_too() {
+    let mut term = loading(true);
+    let ready = mark(MarkerKind::Ready, "");
+    term.feed(format!("{ready}{CLEAR}\r\n").as_bytes());
+    assert_eq!(live(&term), [""; 0]);
+    term.feed(b"mine> ");
+    assert_eq!(live(&term), ["", "mine>"]);
+    assert!(term.live_rows(0, 9, None).1.is_some());
+    assert!(!term.editing());
+}
+
+#[test]
 fn a_shell_that_ends_closes_its_block() {
     let mut term = started(true);
     start(&mut term, "exit");

@@ -37,7 +37,7 @@ struct Prompt {
 
 pub(super) struct CmdPrompt {
     asks_code: bool,
-    start: Place,
+    start: Option<Place>,
     end: Place,
     candidate: Option<Prompt>,
     owed: Option<Prompt>,
@@ -61,7 +61,7 @@ impl CmdPrompt {
     fn new(asks_code: bool) -> Self {
         Self {
             asks_code,
-            start: Place::default(),
+            start: None,
             end: Place::default(),
             candidate: None,
             owed: None,
@@ -115,7 +115,8 @@ impl CmdPrompt {
             .into_iter()
             .flatten()
             .flat_map(|prompt| [&mut prompt.start, &mut prompt.end])
-            .chain([&mut self.start, &mut self.end])
+            .chain(&mut self.start)
+            .chain([&mut self.end])
             .collect()
     }
 
@@ -237,7 +238,10 @@ impl BlockEngine {
     pub fn own_row<T>(&self, term: &Term<T>) -> Option<usize> {
         let cmd = self.cmd.as_ref()?;
         if self.phase == Phase::Idle && !self.editing && !self.echoing() {
-            return Some(0);
+            return Some(
+                cmd.start
+                    .map_or_else(|| owner::written_rows(term), |start| start.row),
+            );
         }
         let prompt = cmd.asked.and(cmd.owed).or(cmd.candidate)?;
         (prompt.alternate == is_alternate(term)).then_some(prompt.start.row)
@@ -414,10 +418,10 @@ impl BlockEngine {
     pub(super) fn prompt_started<T>(&mut self, folder: String, term: &Term<T>) {
         self.cwd = folder;
         if let Some(cmd) = self.cmd.as_mut() {
-            cmd.start = Place {
+            cmd.start = Some(Place {
                 row: owner::cursor_place(term).row,
                 column: 0,
-            };
+            });
         }
     }
 
@@ -432,7 +436,7 @@ impl BlockEngine {
         cmd.end = owner::cursor_place(term);
         let prompt = Prompt {
             alternate: is_alternate(term),
-            start: cmd.start,
+            start: cmd.start.unwrap_or(cmd.end),
             end: cmd.end,
             at: Instant::now(),
             question: None,
@@ -473,10 +477,12 @@ impl BlockEngine {
         cmd.silent = false;
         let owed = cmd.owed.take();
         let end = cmd.candidate.take().or(owed);
-        let (start, after) = (cmd.start, cmd.end);
+        let (start, after) = (cmd.start.take(), cmd.end);
         if let Some(end) = end {
             self.end_at(end, code, term);
-        } else if self.recorded.row < start.row {
+        } else if let Some(start) = start
+            && self.recorded.row < start.row
+        {
             let lines = self.unrecorded(start.row, term);
             self.pending.extend(lines);
             self.recorded = after;
