@@ -37,6 +37,7 @@ const BUSY_RECORD_WAIT: Duration = Duration::from_secs(1);
 const MOST_RECORDS: u16 = 600;
 const PRINTED_LINES: u64 = 40;
 const DEBUGGER: &str = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe";
+const READING: &str = "ReadConsoleInput";
 const ANOTHER_ORDER: &str = "every key came, in another order";
 const BASH_PROMPT: &str = "~$ ";
 const BASH_ERROR: &str = "bash: ";
@@ -68,6 +69,9 @@ pub struct Options<'a> {
     pub still: bool,
     pub storm: bool,
     pub stacks: bool,
+    pub look: bool,
+    pub rest: Option<u64>,
+    pub answer: u64,
     pub sizes_wait: bool,
     pub repaired: bool,
 }
@@ -195,7 +199,7 @@ impl Round {
 /// Returns the system error, or what was on screen when a shell does not start.
 pub fn run(options: &Options<'_>) -> Result<i32> {
     let mut report = Report::new(&format!(
-        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, still {}, storm {}, sizes wait {}, repaired {}",
+        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, still {}, storm {}, sizes wait {}, rest {:?}, answer after {} ms, repaired {}",
         options.program,
         options.layer,
         name(options.host),
@@ -209,6 +213,8 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
         options.still,
         options.storm,
         options.sizes_wait,
+        options.rest,
+        options.answer,
         options.repaired
     ));
     under_load(options.load, || rounds(&mut report, options))?;
@@ -361,6 +367,7 @@ impl<'a> Bench<'a> {
         };
         pane.repaired = options.repaired;
         pane.storm = options.storm;
+        pane.answer_after = Duration::from_millis(options.answer);
         pane.sizes_wait_for_keys = options.sizes_wait
             && match options.program.shell() {
                 Family::PowerShell => true,
@@ -428,6 +435,7 @@ impl<'a> Bench<'a> {
         let before = pane.screen.blocks.len();
         let finish = format!("line {PRINTED_LINES:05}");
         let late = self.options.late;
+        pane.idle(Duration::from_millis(self.options.rest.unwrap_or(0)));
         if printing {
             let text = self.printer(shell, round);
             if blocks {
@@ -462,6 +470,17 @@ impl<'a> Bench<'a> {
         pane.idle(Duration::from_millis(round.delay));
         if blocks {
             return self.submission(pane, round, before + usize::from(printing));
+        }
+        if self.options.look {
+            pane.idle(Duration::from_millis(600));
+            for pid in pane.programs() {
+                for thread in stacks(pid).iter().filter(|text| text.contains(READING)) {
+                    note(
+                        &format!("round {}, a reader of {pid} is stuck", round.number),
+                        thread,
+                    );
+                }
+            }
         }
         pane.record.clear();
         let keys = self.keys(shell, round);
@@ -735,18 +754,38 @@ fn received(pane: &Pane, from: usize) -> Vec<u8> {
 /// # Arguments
 /// * `pid` - The process.
 fn show_stacks(pid: u32) {
+    for thread in stacks(pid) {
+        note(&format!("stacks of {pid}"), &thread);
+    }
+}
+
+/// Asks the debugger of the Windows SDK where every thread of a process stands, without stopping it for long.
+///
+/// # Arguments
+/// * `pid` - The process.
+///
+/// # Returns
+/// The functions of each thread in one line, innermost first; none without the debugger.
+fn stacks(pid: u32) -> Vec<String> {
     let Ok(output) = std::process::Command::new(DEBUGGER)
-        .args(["-pv", "-p", &pid.to_string(), "-c", "lm1m; ~*kc 14; q"])
+        .args(["-pv", "-p", &pid.to_string(), "-c", "~*kc 14; q"])
         .output()
     else {
-        note("stacks", "no debugger");
-        return;
+        return Vec::new();
     };
-    let text = String::from_utf8_lossy(&output.stdout);
-    let from = text.find("Reading initial command").unwrap_or(0);
-    for line in text[from..].lines().filter(|line| !line.trim().is_empty()) {
-        note(&format!("stacks of {pid}"), line.trim_end());
+    let mut threads: Vec<String> = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let line = line.trim();
+        if line.contains("  Id: ") {
+            threads.push(String::new());
+        } else if let Some(thread) = threads.last_mut()
+            && line.contains('!')
+        {
+            thread.push_str(line.split_whitespace().last().unwrap_or(line));
+            thread.push(' ');
+        }
     }
+    threads
 }
 
 /// Gives a pane the sizes of a round.
