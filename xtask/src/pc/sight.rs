@@ -5,18 +5,25 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::RECT;
 
-use super::meter::{Clock, colours};
+use super::desktop::capture;
+use super::meter::Clock;
 use crate::util::XResult;
 
 const PAUSE: Duration = Duration::from_millis(4);
 
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub at: f64,
+    pub changed: bool,
+}
+
 pub struct Sight {
     closed: Arc<AtomicBool>,
-    eye: JoinHandle<XResult<Vec<f64>>>,
+    eye: JoinHandle<XResult<Vec<Look>>>,
 }
 
 impl Sight {
-    /// Looks at a part of the screen each time Windows puts its windows together, on a thread of its own.
+    /// Looks at a part of the screen as often as Windows gives it, on a thread of its own.
     ///
     /// # Arguments
     /// * `area` - The part.
@@ -28,17 +35,18 @@ impl Sight {
         let closed = Arc::new(AtomicBool::new(false));
         let ending = Arc::clone(&closed);
         let eye = thread::spawn(move || {
-            let mut changes = Vec::new();
-            let mut last = colours(&[area])?;
+            let mut looks = Vec::new();
+            let (_, mut last) = capture(area)?;
             while !ending.load(Ordering::Relaxed) {
                 thread::sleep(PAUSE);
-                let now = colours(&[area])?;
-                if now != last {
-                    changes.push(clock.now());
-                    last = now;
-                }
+                let (_, seen) = capture(area)?;
+                looks.push(Look {
+                    at: clock.now(),
+                    changed: seen != last,
+                });
+                last = seen;
             }
-            Ok(changes)
+            Ok(looks)
         });
         Self { closed, eye }
     }
@@ -46,11 +54,11 @@ impl Sight {
     /// Stops looking.
     ///
     /// # Returns
-    /// When the picture was seen to have changed, in order.
+    /// Every look, in order.
     ///
     /// # Errors
     /// Returns an error when Windows gave no picture.
-    pub fn end(self) -> XResult<Vec<f64>> {
+    pub fn end(self) -> XResult<Vec<Look>> {
         self.closed.store(true, Ordering::Relaxed);
         self.eye
             .join()

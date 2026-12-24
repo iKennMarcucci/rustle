@@ -41,7 +41,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   frames <folder> <rustle.exe>...  compares copies of Rustle: rest, held key, resize and waking up
   held <folder> <rustle.exe>...    compares only how they draw while a key is held with output
   awake <rustle.exe> <folder>      hides, covers and leaves the window and checks that it draws again
-  load <file> <seconds> <manner>   runs inside a pane for the suite frames, loud or quiet
+  load <file> <seconds> <manner>   runs inside a pane for the suite frames: loud, steady or quiet
   shells <rustle.exe> <folder>     types a command in every shell and closes them
   sessions <rustle.exe> <folder>   splits, closes and reopens a session and changes the default shell
   quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
