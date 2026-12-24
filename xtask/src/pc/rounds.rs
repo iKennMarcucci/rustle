@@ -18,10 +18,10 @@ const CAPTIONS: [i32; 2] = [150, 45];
 const MENU_REACH: i32 = 80;
 const NOTICE: Duration = Duration::from_secs(1);
 const SESSIONS: [VIRTUAL_KEY; 2] = [VK_CONTROL, letter(b'1')];
-const PAGES: [([VIRTUAL_KEY; 2], Text); 3] = [
-    ([VK_CONTROL, letter(b'2')], Text::NewJob),
-    ([VK_CONTROL, letter(b'3')], Text::NewHost),
-    ([VK_CONTROL, letter(b'4')], Text::NewAlias),
+const PAGES: [([VIRTUAL_KEY; 2], Text, Text); 3] = [
+    ([VK_CONTROL, letter(b'2')], Text::TabJobs, Text::NewJob),
+    ([VK_CONTROL, letter(b'3')], Text::TabControl, Text::NewHost),
+    ([VK_CONTROL, letter(b'4')], Text::TabAlias, Text::NewAlias),
 ];
 const IDLE_IN_EMPTY_FORMS: [Text; 4] = [Text::Save, Text::MoveUp, Text::MoveDown, Text::RemoveStep];
 
@@ -272,7 +272,7 @@ impl Tour<'_> {
         self.stays_among(buttons)?;
         strike(&[VK_CONTROL, VK_SHIFT, VK_SPACE])?;
         self.gone(main, Text::Quit)?;
-        let [(jobs, _), ..] = PAGES;
+        let [(jobs, ..), ..] = PAGES;
         strike(&jobs)?;
         self.stays_among(buttons)?;
         self.picture("delete-all", main)?;
@@ -283,7 +283,7 @@ impl Tour<'_> {
         strike(&[VK_ESCAPE])
     }
 
-    /// Goes round the other tabs of the sidebar and the form of each, and leaves a form and comes back.
+    /// Goes round the other tabs the sidebar shows and the form of each, and leaves a form and comes back.
     ///
     /// # Arguments
     /// * `main` - The main window.
@@ -291,7 +291,12 @@ impl Tour<'_> {
     /// # Errors
     /// Returns an error when the keyboard is lost.
     pub fn pages(&self, main: Shown) -> XResult<()> {
-        for (show, create) in PAGES {
+        let shown = self.desktop.controls(main)?;
+        for (show, tab, create) in PAGES {
+            if !shown.iter().any(|control| control.name == self.say(tab)) {
+                println!("pictures: the sidebar has no tab for \"{}\"", self.say(tab));
+                continue;
+            }
             strike(&show)?;
             self.has_keyboard(Text::Search)?;
             self.picture(&format!("{create:?}-tab"), main)?;
