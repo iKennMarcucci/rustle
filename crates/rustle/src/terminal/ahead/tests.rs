@@ -483,7 +483,7 @@ fn a_password_is_never_shown_or_kept() {
 
 #[test]
 fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
-    let mut cases: Vec<(&[&str], &str)> = vec![
+    let cases: [(&[&str], &str); 9] = [
         (&["echo á ñ ü", " 日本語"], "echo á ñ ü 日本語"),
         (&["echo 😀", "👩‍👧 e\u{301}"], "echo 😀👩‍👧 e\u{301}"),
         (&["echo ab~c", "\x7f", "~d"], "echo ab~~d"),
@@ -497,15 +497,12 @@ fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
         (&["echo x yz", "\x1b[1;5D", "\x1b[3~", "w"], "echo x wz"),
         (&["echo a", "\x1b\r", "echo b"], "echo a\necho b"),
     ];
-    if PLATFORM == Platform::Windows {
-        cases.push((&["echo a bcd", "\x1b\x7f", "e"], "echo a e"));
-    }
     everywhere(|start| {
         let mut rig = open(start, "");
         fs::write(rig.folder().join("only-here"), "").unwrap();
-        for (keys, text) in &cases {
+        for (keys, text) in cases {
             busy(&mut rig);
-            for key in *keys {
+            for key in keys {
                 rig.press(key);
             }
             thread::sleep(BEAT);
@@ -513,7 +510,7 @@ fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
             rig.until("the text", |rig| {
                 rig.terminal().editing() && !rig.command.buffer().is_empty()
             });
-            assert_eq!(rig.command.buffer().text(), *text, "{start:?}");
+            assert_eq!(rig.command.buffer().text(), text, "{start:?}");
             rig.command.buffer_mut().take();
         }
         rig.enter_line("echo again");

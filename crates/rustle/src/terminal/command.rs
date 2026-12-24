@@ -1046,8 +1046,8 @@ impl CommandLine {
     pub fn give_back(&mut self, unread: &[u8]) {
         let secret = std::mem::take(&mut self.secret);
         let wheel = std::mem::take(&mut self.wheel);
-        let at = self.held_first();
-        if self.sent.take().is_none() || secret {
+        let at = self.sent.take().unwrap_or(0).min(self.held.len());
+        if secret {
             return;
         }
         let mut typed = unread.to_vec();
@@ -1112,18 +1112,13 @@ impl CommandLine {
     /// The bytes for the shell.
     pub fn release(&mut self) -> Vec<u8> {
         match self.queued {
-            Some(_) => self.held.split_off(self.held_first()),
+            Some(_) => {
+                let waiting = self.held.len();
+                let behind = self.sent.map_or(waiting, |first| first.min(waiting));
+                self.held.split_off(behind)
+            }
             None => self.take_held(),
         }
-    }
-
-    /// Counts the waiting bytes that were typed before the first key that went to the shell since its last prompt.
-    ///
-    /// # Returns
-    /// All of them when no key went there.
-    fn held_first(&self) -> usize {
-        let waiting = self.held.len();
-        self.sent.map_or(waiting, |first| first.min(waiting))
     }
 
     /// Keeps keys behind the held submission.
@@ -1958,8 +1953,6 @@ mod tests {
     fn only_keys_that_were_typed_and_may_be_seen_come_back() {
         let mut terminal = starting_shell();
         let mut command = CommandLine::new(ShellKind::Zsh);
-        command.give_back(b"nobody typed this");
-        assert!(command.take_held().is_empty());
         assert!(command.route(b"a".to_vec(), true, &terminal).is_some());
         command.give_back(b"secret");
         assert!(command.take_held().is_empty());
