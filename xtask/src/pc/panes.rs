@@ -8,6 +8,7 @@ use rustle_windows::shells;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VK_V};
 
 use super::desktop::{Desktop, point_at, wait_for};
+use super::front::{keyboard_is_ours, pointer_is_ours};
 use super::hands::{drag, is_in_front, minimize, wheel, write};
 use super::keyboard::{clipboard, stroke};
 use super::live::{Session, label};
@@ -306,16 +307,19 @@ fn grow(session: &Session<'_>) -> XResult<()> {
     Ok(())
 }
 
-/// Starts Rustle again while its window is minimised.
+/// Starts Rustle again while its window is minimised and no key or click may be sent.
 ///
 /// # Arguments
 /// * `session` - The run.
 /// * `program` - The program.
 ///
 /// # Errors
-/// Returns an error when the copy stays or the first window does not come forward.
+/// Returns an error when they would be sent, the copy stays or the first window does not come forward.
 fn second_copy(session: &Session<'_>, program: &Path) -> XResult<()> {
     minimize(session.window);
+    if keyboard_is_ours().is_ok() || pointer_is_ours().is_ok() {
+        return Err("keys and clicks would go on with the window minimised".to_string());
+    }
     let code = session.app.start_again(program)?;
     wait_for("bringing the first window forward", REPLY, || {
         is_in_front(session.window).then_some(())

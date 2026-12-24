@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::desktop::{Shown, point_at, send};
+use super::front::{keyboard_is_ours, pointer_is_ours};
 use crate::util::XResult;
 
 const TYPING: Duration = Duration::from_millis(8);
@@ -89,9 +90,10 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, amount: i32) -> INPUT {
 /// * `to` - Where it goes up.
 ///
 /// # Errors
-/// Returns an error when Windows does not take the events.
+/// Returns an error when another program would get the events or Windows does not take them.
 pub fn drag(from: (i32, i32), to: (i32, i32)) -> XResult<()> {
     point_at(from.0, from.1)?;
+    pointer_is_ours()?;
     send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0)])?;
     point_at((from.0 + to.0) / 2, (from.1 + to.1) / 2)?;
     point_at(to.0, to.1)?;
@@ -106,10 +108,11 @@ pub fn drag(from: (i32, i32), to: (i32, i32)) -> XResult<()> {
 /// * `notches` - How far, up when positive.
 ///
 /// # Errors
-/// Returns an error when Windows does not take the events.
+/// Returns an error when another program would get the events or Windows does not take them.
 pub fn wheel(notches: i32) -> XResult<()> {
     let step = WHEEL_DELTA.cast_signed() * notches.signum();
     for _ in 0..notches.abs() {
+        pointer_is_ours()?;
         send(&[mouse(MOUSEEVENTF_WHEEL, step)])?;
         thread::sleep(TYPING);
     }
@@ -123,7 +126,7 @@ pub fn wheel(notches: i32) -> XResult<()> {
 /// * `text` - The text, without line breaks.
 ///
 /// # Errors
-/// Returns an error when Windows does not take the events.
+/// Returns an error when another program would get the events or Windows does not take them.
 pub fn write(text: &str) -> XResult<()> {
     let event = |unit: u16, flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -136,6 +139,7 @@ pub fn write(text: &str) -> XResult<()> {
         },
     };
     for unit in text.encode_utf16() {
+        keyboard_is_ours()?;
         send(&[
             event(unit, KEYBD_EVENT_FLAGS(0)),
             event(unit, KEYEVENTF_KEYUP),
