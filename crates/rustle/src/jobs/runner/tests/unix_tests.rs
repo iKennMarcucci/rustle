@@ -183,7 +183,7 @@ fn environment_folder_and_secrets_reach_the_step_but_never_its_arguments() {
                     Policy::Stop,
                 ),
                 (
-                    "sleep 0.5 & sleep 0.1; ps -A -o pgid= -o args= | awk -v g=$$ '$1 == g' > ../args.txt; wait; echo ${#RUSTLE_SECRET_token}",
+                    "sleep 60 & sleep 0.1; ps -A -o pgid= -o args= | awk -v g=$$ '$1 == g' > ../args.txt; echo ${#RUSTLE_SECRET_token}",
                     Policy::Stop,
                 ),
             ],
@@ -207,7 +207,7 @@ fn environment_folder_and_secrets_reach_the_step_but_never_its_arguments() {
         assert_eq!(blocks[0].info.cwd, work.to_string_lossy());
         assert_eq!(lines(&blocks[1]), vec![SECRET.len().to_string()]);
         let args = lab.read("args.txt");
-        assert!(args.contains("sleep 0.5"), "{shell}: {args}");
+        assert!(args.contains("sleep 60"), "{shell}: {args}");
         assert!(!args.contains(SECRET), "{shell}: {args}");
         assert!(!args.contains("RUSTLE_SECRET"), "{shell}: {args}");
     }

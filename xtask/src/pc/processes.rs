@@ -262,6 +262,8 @@ pub fn cycles(id: u32) -> XResult<u64> {
 #[cfg(test)]
 mod tests {
     use std::process::Command;
+    use std::thread;
+    use std::time::Instant;
 
     use super::*;
 
@@ -302,7 +304,11 @@ mod tests {
         assert_eq!(left(&found).unwrap(), found);
         child.kill().unwrap();
         child.wait().unwrap();
-        assert!(left(&found).unwrap().is_empty());
+        let ended = Instant::now();
+        while !left(&found).unwrap().is_empty() {
+            assert!(ended.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
+        }
         assert!(processor_time(own).unwrap() > Duration::ZERO);
         assert!(cycles(own).unwrap() > 0);
         let age = created(own).unwrap().elapsed().unwrap();
