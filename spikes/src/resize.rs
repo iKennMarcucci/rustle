@@ -8,7 +8,7 @@ use alacritty_terminal::vte::{Parser, Perform};
 use crate::cmdline::under_load;
 use crate::host;
 use crate::order::name;
-use crate::pane::{Event, LIMIT, Pane, Start};
+use crate::pane::{Event, LIMIT, Pane, Repair, Start};
 use crate::report::Report;
 use crate::screen::{Family, Phase};
 use crate::shells::Program;
@@ -36,6 +36,9 @@ const RECORD_WAIT: Duration = Duration::from_millis(100);
 const BUSY_RECORD_WAIT: Duration = Duration::from_secs(1);
 const MOST_RECORDS: u16 = 600;
 const PRINTED_LINES: u64 = 40;
+const TENTH: Duration = Duration::from_micros(100);
+const CLOCK_TICK: usize = 160;
+const NEAR_GROUP: i64 = 5;
 const DEBUGGER: &str = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe";
 const ANOTHER_ORDER: &str = "every key came, in another order";
 const WRONG_BLOCKS: &str = "the blocks are";
@@ -51,12 +54,15 @@ pub enum Layer {
     Plain,
     Program,
     Alone,
+    Reads,
+    Selects,
     Host,
 }
 
 pub struct Options<'a> {
     pub host: Option<&'a Path>,
     pub program: Program,
+    pub path: Option<&'a Path>,
     pub layer: Layer,
     pub count: usize,
     pub limit: Duration,
@@ -67,11 +73,14 @@ pub struct Options<'a> {
     pub steps: Option<usize>,
     pub pause: Option<u64>,
     pub late: bool,
+    pub near: Option<(i64, i64)>,
     pub still: bool,
     pub storm: bool,
     pub stacks: bool,
     pub rest: Option<u64>,
-    pub repaired: bool,
+    pub looks: usize,
+    pub patience: Option<u64>,
+    pub repair: Repair,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +91,13 @@ struct Round {
     step_pause: u64,
     delay: u64,
     key_pause: u64,
+    near: Option<Near>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Near {
+    after_tick: u32,
+    distance: i64,
 }
 
 #[derive(Default)]
@@ -97,7 +113,7 @@ impl Layer {
     /// Finds a layer by the name used on the command line.
     ///
     /// # Arguments
-    /// * `name` - `blocks`, `plain`, `program`, `alone` or `host`.
+    /// * `name` - `blocks`, `plain`, `program`, `alone`, `reads`, `selects` or `host`.
     ///
     /// # Returns
     /// The layer, or `None`.
@@ -107,9 +123,22 @@ impl Layer {
             "plain" => Some(Self::Plain),
             "program" => Some(Self::Program),
             "alone" => Some(Self::Alone),
+            "reads" => Some(Self::Reads),
+            "selects" => Some(Self::Selects),
             "host" => Some(Self::Host),
             _ => None,
         }
+    }
+}
+
+impl Options<'_> {
+    /// Finds the shell's program.
+    ///
+    /// # Returns
+    /// The path asked for, or the usual one.
+    fn shell_path(&self) -> PathBuf {
+        self.path
+            .map_or_else(|| self.program.path(), Path::to_path_buf)
     }
 }
 
@@ -149,6 +178,14 @@ impl Round {
             last = others[random.below(others.len())];
             sizes.push(last);
         }
+        let near = options.near.map(|(first, last)| {
+            let distances = usize::try_from(last - first).unwrap_or(0) + 1;
+            let step = i64::try_from(random.below(distances)).unwrap_or(0);
+            Near {
+                after_tick: u32::try_from(random.below(CLOCK_TICK)).unwrap_or(0),
+                distance: first + step,
+            }
+        });
         Self {
             number,
             printing: options.printing.unwrap_or_else(|| random.below(3) == 0),
@@ -156,14 +193,21 @@ impl Round {
             step_pause: options.pause.unwrap_or(step_pause),
             delay: options.delay.unwrap_or(delay),
             key_pause,
+            near,
         }
     }
 
     /// Names the group a round is counted in.
     ///
     /// # Returns
-    /// Where it resizes, in how many steps, and how soon the input follows.
+    /// Where it resizes, in how many steps, and how soon the input follows, or how near both are.
     fn group(&self) -> String {
+        if let Some(near) = self.near {
+            let from = near.distance.div_euclid(NEAR_GROUP) * NEAR_GROUP;
+            let sign = if from < 0 { '-' } else { '+' };
+            let (whole, tenth) = (from.abs() / 10, from.abs() % 10);
+            return format!("the size {sign}{whole}.{tenth} ms from the input");
+        }
         format!(
             "{}, {}, input after {}",
             if self.printing {
@@ -197,8 +241,8 @@ impl Round {
 /// Returns the system error, or what was on screen when a shell does not start.
 pub fn run(options: &Options<'_>) -> Result<i32> {
     let mut report = Report::new(&format!(
-        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, still {}, storm {}, rest {:?}, repaired {}",
-        options.program,
+        "S7 input after a resize, {}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, near {:?}, still {}, storm {}, rest {:?}, repair {:?}",
+        options.shell_path().display(),
         options.layer,
         name(options.host),
         options.load,
@@ -208,10 +252,11 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
         options.steps,
         options.pause,
         options.late,
+        options.near,
         options.still,
         options.storm,
         options.rest,
-        options.repaired
+        options.repair
     ));
     under_load(options.load, || rounds(&mut report, options))?;
     Ok(report.finish())
@@ -232,6 +277,8 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
     let mut groups: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut times = Vec::new();
+    let mut starts = Vec::new();
+    let mut held = Vec::new();
     let mut failures = 0;
     let mut played = 0;
     let mut out_of_order = 0;
@@ -261,6 +308,11 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
         }
         let Some(problem) = problem else {
             times.push(begun.elapsed());
+            starts.extend(pane.started_after());
+            while pane.resizing() {
+                pane.idle(RECORD_WAIT);
+            }
+            held.append(&mut pane.held);
             continue;
         };
         group.1 += 1;
@@ -274,6 +326,8 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
         }
         let cause = if problem.starts_with(WRONG_BLOCKS) {
             "the shell went on, but the blocks are wrong".to_string()
+        } else if failures > options.looks {
+            "nothing came, not looked at".to_string()
         } else {
             bench.examine(&mut pane, &round, failures)
         };
@@ -287,11 +341,9 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
     for (kind, count) in &kinds {
         report.note(&format!("{count} times"), kind);
     }
-    times.sort_unstable();
-    report.note(
-        "a round that worked took",
-        &format!("{:?} in the middle", times.get(times.len() / 2)),
-    );
+    report.note("a round that worked took", &spread(times));
+    report.note("the shell started a line after", &spread(starts));
+    report.note("a new size waited", &spread(held));
     report.check(
         "input after a resize",
         failures == 0,
@@ -328,7 +380,7 @@ impl<'a> Bench<'a> {
             .join("resize");
         std::fs::create_dir_all(&folder)?;
         std::fs::write(folder.join(".bash_profile"), "")?;
-        let shell = options.program.path().display().to_string();
+        let shell = options.shell_path().display().to_string();
         let command = match (options.layer, options.program.shell()) {
             (Layer::Blocks, _) => None,
             (Layer::Host, Family::Bash) => Some(format!("\"{exe}\" emit listen vt")),
@@ -360,12 +412,13 @@ impl<'a> Bench<'a> {
         let mut start = Start::new(options.host, options.program, &self.folder);
         start.env = &self.env;
         start.command = self.command.as_deref();
+        start.path = options.path;
         let mut pane = if options.layer == Layer::Blocks {
             start.open()?
         } else {
             start.launch()?
         };
-        pane.repaired = options.repaired;
+        pane.repair = options.repair;
         pane.storm = options.storm;
         if options.layer == Layer::Blocks {
             return Ok(pane);
@@ -376,7 +429,7 @@ impl<'a> Bench<'a> {
             pane.send(format!("{}\r", sum(shell, 0)).as_bytes());
             ready = appears(&mut pane, &total(shell, 0), LIMIT);
         }
-        if matches!(options.layer, Layer::Program | Layer::Alone) {
+        if !matches!(options.layer, Layer::Plain | Layer::Host) {
             pane.idle(Duration::from_millis(300));
             pane.send(format!("{}\r", self.reader()).as_bytes());
             pane.idle(Duration::from_millis(1_500));
@@ -405,6 +458,10 @@ impl<'a> Bench<'a> {
             Family::Bash if self.options.layer == Layer::Alone => {
                 "stty raw -echo; printf '\\033[?9001h'; cat -v".to_string()
             }
+            Family::Bash if self.options.layer == Layer::Reads => perl_reader(""),
+            Family::Bash if self.options.layer == Layer::Selects => perl_reader(
+                "vec($r=\"\",0,1)=1; next if select($r,undef,undef,undef)<1;",
+            ),
             Family::Bash => "stty raw -echo; cat -v".to_string(),
             Family::PowerShell => {
                 "while (1) { [Console]::Write([Console]::ReadKey($true).KeyChar) }".to_string()
@@ -427,7 +484,7 @@ impl<'a> Bench<'a> {
         let printing = round.printing && matches!(self.options.layer, Layer::Blocks | Layer::Plain);
         let before = pane.screen.blocks.len();
         let finish = format!("line {PRINTED_LINES:05}");
-        let late = self.options.late;
+        let late = self.options.late || round.near.is_some();
         pane.idle(Duration::from_millis(self.options.rest.unwrap_or(0)));
         if printing {
             let text = self.printer(shell, round);
@@ -466,17 +523,18 @@ impl<'a> Bench<'a> {
         }
         pane.record.clear();
         let keys = self.keys(shell, round);
-        if round.key_pause == 0 {
-            pane.send(keys.as_bytes());
-        } else {
-            for key in keys.chars() {
-                pane.send(key.to_string().as_bytes());
-                pane.idle(Duration::from_millis(round.key_pause));
+        give(pane, round, late, |pane| {
+            if round.key_pause == 0 {
+                pane.send(keys.as_bytes());
+                return;
             }
-        }
-        if late {
-            change_sizes(pane, round);
-        }
+            for (number, key) in keys.chars().enumerate() {
+                if number > 0 {
+                    pane.idle(Duration::from_millis(round.key_pause));
+                }
+                pane.send(key.to_string().as_bytes());
+            }
+        });
         let wanted = self.wanted(shell, round);
         if appears(pane, &wanted, self.patience()) {
             return None;
@@ -506,10 +564,8 @@ impl<'a> Bench<'a> {
             Family::PowerShell => format!("'r{number}'"),
             Family::Cmd | Family::Bash => format!("echo r{number}"),
         };
-        pane.submit(&text);
-        if self.options.late {
-            change_sizes(pane, round);
-        }
+        let late = self.options.late || round.near.is_some();
+        give(pane, round, late, |pane| pane.submit(&text));
         becomes(pane, self.patience(), at_prompt);
         match pane.finish(before, Duration::ZERO) {
             Err(error) => Some(error),
@@ -526,10 +582,10 @@ impl<'a> Bench<'a> {
     /// # Returns
     /// The time.
     fn patience(&self) -> Duration {
-        if self.options.load == 0 {
-            PATIENCE
-        } else {
-            BUSY_PATIENCE
+        match self.options.patience {
+            Some(seconds) => Duration::from_secs(seconds),
+            None if self.options.load == 0 => PATIENCE,
+            None => BUSY_PATIENCE,
         }
     }
 
@@ -636,7 +692,7 @@ impl<'a> Bench<'a> {
         if waiting(&later).is_some_and(|left| Some(left) < waiting(&input)) {
             return "it was still reading, only slower than the check waits".to_string();
         }
-        pane.repaired = false;
+        pane.repair = Repair::Nothing;
         pane.storm = false;
         let (records, printed) = self.feed_events(pane);
         note(
@@ -784,6 +840,66 @@ fn change_sizes(pane: &mut Pane, round: &Round) {
         }
         pane.resize(*size);
     }
+}
+
+/// Sends the input of a round, with the new sizes behind it or at the exact distance the round asks for.
+///
+/// # Arguments
+/// * `pane` - The pane.
+/// * `round` - The round.
+/// * `late` - True when the sizes were not given yet.
+/// * `send` - Sends the input.
+fn give(pane: &mut Pane, round: &Round, late: bool, send: impl FnOnce(&mut Pane)) {
+    let Some(near) = round.near else {
+        send(pane);
+        if late {
+            change_sizes(pane, round);
+        }
+        return;
+    };
+    let between = u32::try_from(near.distance.unsigned_abs()).unwrap_or(0) * TENTH;
+    pane.spin(near.after_tick * TENTH);
+    if near.distance < 0 {
+        change_sizes(pane, round);
+        pane.spin(between);
+        send(pane);
+    } else {
+        send(pane);
+        pane.spin(between);
+        change_sizes(pane, round);
+    }
+}
+
+/// Writes the line that starts a perl program which prints every key it reads.
+///
+/// # Arguments
+/// * `before` - What it does before each read.
+///
+/// # Returns
+/// The line; it answers a change of size like bash, so that nothing but `before` tells two of them apart.
+fn perl_reader(before: &str) -> String {
+    format!(
+        "stty raw -echo; perl -e '$|=1; $SIG{{WINCH}}=sub{{}}; while(1){{ {before} $n=sysread(STDIN,$c,1); exit if defined $n && $n==0; print $c if $n; }}'"
+    )
+}
+
+/// Describes how long something took over many rounds.
+///
+/// # Arguments
+/// * `times` - The times.
+///
+/// # Returns
+/// How many there are, the middle one, the one that 99 of 100 stay below, and the longest.
+fn spread(mut times: Vec<Duration>) -> String {
+    times.sort_unstable();
+    let (Some(last), count) = (times.last(), times.len()) else {
+        return "never".to_string();
+    };
+    format!(
+        "{:?} in the middle, {:?} for 99 of 100, {last:?} at most, {count} times",
+        times[count / 2],
+        times[count * 99 / 100]
+    )
 }
 
 /// Counts the events that waited in the console.

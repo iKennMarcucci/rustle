@@ -116,6 +116,7 @@ fn terminal(name: &str, args: &[String]) -> i32 {
         ("resize", Some(program), _) => resize::run(&resize::Options {
             host,
             program,
+            path: option(args, "--path").map(Path::new),
             layer: option(args, "--layer")
                 .and_then(resize::Layer::named)
                 .unwrap_or(resize::Layer::Blocks),
@@ -137,11 +138,22 @@ fn terminal(name: &str, args: &[String]) -> i32 {
             steps: option(args, "--steps").and_then(|text| text.parse().ok()),
             pause: option(args, "--pause").and_then(|text| text.parse().ok()),
             late: args.iter().any(|arg| arg == "--late"),
+            near: option(args, "--near")
+                .and_then(|text| text.split_once(".."))
+                .and_then(|(first, last)| Some((first.parse().ok()?, last.parse().ok()?))),
             still: args.iter().any(|arg| arg == "--still"),
             storm: args.iter().any(|arg| arg == "--storm"),
             stacks: args.iter().any(|arg| arg == "--stacks"),
             rest: option(args, "--rest").and_then(|text| text.parse().ok()),
-            repaired: option(args, "--repair") != Some("no"),
+            looks: option(args, "--looks")
+                .and_then(|text| text.parse().ok())
+                .unwrap_or(usize::MAX),
+            patience: option(args, "--patience").and_then(|text| text.parse().ok()),
+            repair: match option(args, "--repair") {
+                Some("no") => pane::Repair::Nothing,
+                Some("input") => pane::Repair::InputWaits,
+                _ => pane::Repair::BothWait,
+            },
         }),
         ("cmd", ..) => cmdline::run(host, part, count(1_000)),
         ("all", _, [_, rest @ ..]) => every_check(rest),

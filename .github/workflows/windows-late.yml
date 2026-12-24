@@ -1,0 +1,85 @@
+name: Windows late
+
+on:
+  push:
+    branches: [feature/windows-spikes]
+    paths: [".github/workflows/windows-late.yml"]
+
+concurrency:
+  group: late-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: spikes
+        shell: pwsh
+    env:
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: spikes
+      - run: cargo test --no-default-features --locked
+      - run: cargo build --release --no-default-features --locked
+      - name: Take the console host of the last PC build
+        run: |
+          Expand-Archive ../builds/1ed18c7/rustle-check-1ed18c7.zip "$env:RUNNER_TEMP\last"
+          Get-ChildItem "$env:RUNNER_TEMP\last" -Recurse | Select-Object FullName, Length
+          Copy-Item -Recurse "$env:RUNNER_TEMP\last\conpty" target/release/conpty
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: late-check
+          path: |
+            spikes/target/release/rustle-check.exe
+            spikes/target/release/conpty
+          retention-days: 14
+
+  rounds:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shell:
+          - C:\Program Files\Git\bin\bash.exe
+          - C:\msys64\usr\bin\bash.exe
+          - C:\rtools45\usr\bin\bash.exe
+        layer: [blocks]
+        include:
+          - shell: C:\Program Files\Git\bin\bash.exe
+            layer: readers
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: late-check
+          path: check
+      - name: Three repairs
+        run: |
+          $common = 'resize', '--shell', 'bash', '--path', '${{ matrix.shell }}', '--count', '5000', '--looks', '3'
+          $checks = if ('${{ matrix.layer }}' -eq 'readers') {
+            foreach ($repair in 'no', 'both') { foreach ($layer in 'reads', 'selects', 'plain') { , @('--layer', $layer, '--near', '1..30', '--steps', '1', '--after', 'prompt', '--seconds', '240', '--repair', $repair) } }
+          } else {
+            foreach ($repair in 'no', 'input', 'both') { , @('--layer', 'blocks', '--near', '-30..30', '--steps', '1', '--after', 'prompt', '--seconds', '360', '--repair', $repair) }
+          }
+          foreach ($check in $checks) {
+            ./check/rustle-check.exe @common @check
+          }
+          exit 0

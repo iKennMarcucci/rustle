@@ -18,6 +18,7 @@ const TICK: Duration = Duration::from_millis(5);
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 const STORM: Duration = Duration::from_secs(1);
 const QUIET_KEYS: Duration = Duration::from_millis(100);
+const LONGEST_START: Duration = Duration::from_secs(3);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static PANES: AtomicU32 = AtomicU32::new(0);
 
@@ -32,6 +33,13 @@ pub struct Start<'a> {
     pub env: &'a [(String, String)],
     pub profile: bool,
     pub job: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repair {
+    Nothing,
+    InputWaits,
+    BothWait,
 }
 
 struct Prober {
@@ -53,7 +61,7 @@ pub struct Pane {
     pub trace: Vec<(Instant, Event)>,
     pub mute: bool,
     pub answer_after: Duration,
-    pub repaired: bool,
+    pub repair: Repair,
     pub storm: bool,
     pub cursor_questions: usize,
     pub size: (u16, u16),
@@ -61,10 +69,12 @@ pub struct Pane {
     pub returned: Vec<u8>,
     pub prefix: bool,
     pub key: Vec<u8>,
+    pub held: Vec<Duration>,
     run_file: PathBuf,
     prober: Option<Prober>,
     answers: VecDeque<(Instant, String)>,
-    later: Option<(u16, u16)>,
+    later: Option<((u16, u16), Instant)>,
+    submitted: Instant,
     settling: Option<Settling>,
     resized: Instant,
     input: Vec<u8>,
@@ -167,7 +177,7 @@ impl<'a> Start<'a> {
             trace: Vec::new(),
             mute: false,
             answer_after: Duration::ZERO,
-            repaired: true,
+            repair: Repair::BothWait,
             storm: false,
             cursor_questions: 0,
             size: self.size,
@@ -175,10 +185,12 @@ impl<'a> Start<'a> {
             returned: Vec::new(),
             prefix: true,
             key: shells::POWERSHELL_KEY.to_vec(),
+            held: Vec::new(),
             run_file,
             prober: None,
             answers: VecDeque::new(),
             later: None,
+            submitted: Instant::now(),
             settling: None,
             resized: Instant::now(),
             input: Vec::new(),
@@ -275,6 +287,7 @@ impl Pane {
         }
         if self.settling.is_none() && !self.input.is_empty() {
             let input = std::mem::take(&mut self.input);
+            self.last_input = now;
             self.write(&input);
         }
     }
@@ -317,6 +330,17 @@ impl Pane {
         true
     }
 
+    /// Handles output for an exact time without sleeping, because a sleep ends with the system's clock tick.
+    ///
+    /// # Arguments
+    /// * `time` - How long.
+    pub fn spin(&mut self, time: Duration) {
+        let until = Instant::now() + time;
+        while Instant::now() < until {
+            self.pump(Instant::now());
+        }
+    }
+
     /// Handles output for a time, whatever comes.
     ///
     /// # Arguments
@@ -331,6 +355,7 @@ impl Pane {
     /// * `text` - The command text.
     pub fn submit(&mut self, text: &str) {
         self.screen.submit(text);
+        self.submitted = Instant::now();
         let keys = match self.screen.shell {
             Family::Cmd if !self.prefix => shells::cmd_line(text),
             shell => {
@@ -343,6 +368,16 @@ impl Pane {
             }
         };
         self.send(&keys);
+    }
+
+    /// Finds how long the shell took to start the last submission.
+    ///
+    /// # Returns
+    /// The time, or `None` when it did not start it.
+    pub fn started_after(&self) -> Option<Duration> {
+        let started = |(kind, at): &&(u8, Instant)| *kind == b'C' && *at >= self.submitted;
+        let (_, at) = self.screen.markers.iter().rev().find(started)?;
+        Some(*at - self.submitted)
     }
 
     /// Types keys the way the pane does while a program runs.
@@ -410,26 +445,51 @@ impl Pane {
         Ok(self.screen.blocks[start..].to_vec())
     }
 
-    /// Asks for another size, which waits while cmd's prompt or typed text is on its way.
+    /// Asks for another size, which waits while the shell may have input it has not read.
     ///
     /// # Arguments
     /// * `size` - Columns and rows.
     pub fn resize(&mut self, size: (u16, u16)) {
-        self.later = Some(size);
+        let asked = self.later.map_or_else(Instant::now, |(_, asked)| asked);
+        self.later = Some((size, asked));
         self.apply_size();
+    }
+
+    /// Tells whether a size was asked for and still waits.
+    ///
+    /// # Returns
+    /// True until the shell gets it.
+    pub fn resizing(&self) -> bool {
+        self.later.is_some()
+    }
+
+    /// Tells whether a new size must wait, because it would hurt what the shell has not read yet.
+    ///
+    /// # Returns
+    /// True for a moment after typed keys, and from a submission until the shell starts it or a limit is over.
+    fn holds_size(&self) -> bool {
+        let typing = self.last_input.elapsed() < LONGEST_HOLD
+            && self.last_input.max(self.last_output).elapsed() < QUIET_KEYS;
+        let unread = match (self.screen.shell, self.screen.phase) {
+            (Family::PowerShell, _) => typing,
+            (Family::Bash, Phase::Submitted) => {
+                self.repair == Repair::BothWait && self.submitted.elapsed() < LONGEST_START
+            }
+            (Family::Bash, Phase::Starting) => self.repair == Repair::BothWait && typing,
+            _ => false,
+        };
+        self.repair != Repair::Nothing && (unread || self.screen.holds_keys())
     }
 
     /// Changes the size on both sides, Rustle's first, once nothing is on its way.
     fn apply_size(&mut self) {
-        let typing = self.screen.shell == Family::PowerShell
-            && self.last_input.elapsed() < LONGEST_HOLD
-            && self.last_input.max(self.last_output).elapsed() < QUIET_KEYS;
-        if self.repaired && (typing || self.screen.holds_keys()) {
+        if self.holds_size() {
             return;
         }
-        let Some(size) = self.later.take() else {
+        let Some((size, asked)) = self.later.take() else {
             return;
         };
+        self.held.push(asked.elapsed());
         self.size = size;
         self.screen.resize(size);
         let begun = Instant::now();
@@ -437,7 +497,7 @@ impl Pane {
         self.pty.resize(size);
         let resized = Event::Resized(size, begun.elapsed());
         self.trace.push((begun, resized));
-        if self.repaired && self.screen.shell == Family::Bash {
+        if self.repair != Repair::Nothing && self.screen.shell == Family::Bash {
             self.settling = Some(Settling::new(begun));
         }
     }
