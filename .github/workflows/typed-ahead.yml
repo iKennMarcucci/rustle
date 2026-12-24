@@ -32,7 +32,41 @@ jobs:
         with:
           shared-key: typed-ahead
       - run: cargo xtask fetch-conpty
-      - run: cargo test --locked -p rustle --bin rustle terminal -- --nocapture
+      - run: |
+          for turn in 1 2 3; do
+            cargo test --locked -p rustle --bin rustle terminal -- --nocapture || failed="$failed $turn"
+          done
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - if: ${{ !cancelled() }}
+        run: |
+          for k in 1 2 3 4; do pwsh -NoProfile -Command 'while ($true) {}' & done
+          for turn in 1 2 3 4 5; do
+            cargo test --locked -p rustle --bin rustle ahead -- --nocapture || failed="$failed $turn"
+          done
+          kill $(jobs -p)
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - if: ${{ !cancelled() }}
+        run: |
+          cat >> crates/rustle/src/terminal/ahead/tests.rs <<'END'
+          #[test]
+          fn probe_the_console_host() {
+              everywhere(|start| {
+                  let mut rig = open(start, "");
+                  let line = "1..4 | ForEach-Object { $k = [Console]::ReadKey($true); \"<$($k.Key) $($k.Modifiers) $([int]$k.KeyChar)>\" }";
+                  rig.enter_line(line);
+                  rig.until("the reader", |rig| rig.runs(line));
+                  thread::sleep(BEAT * 10);
+                  for key in ["\x1b\x7f", "e", "\x1b\r", "f", "g"] {
+                      rig.press(key);
+                      thread::sleep(BEAT * 3);
+                  }
+                  finished(&mut rig, 1);
+                  println!("PROBE {start:?} {:?} left {:?}", rig.blocks(), rig.command.buffer().text());
+              });
+          }
+          END
+          cargo test --locked -p rustle --bin rustle probe_the_console_host -- --nocapture
+          git checkout crates
       - run: cargo test --locked -p rustle-pty --no-fail-fast -- --nocapture
         if: ${{ !cancelled() }}
 
