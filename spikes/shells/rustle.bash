@@ -19,7 +19,7 @@ if [ -n "$__rustle_nonce" ]; then
   __rustle_empty=
   __rustle_reset=
   if [ "$__rustle_sync" = 1 ]; then
-    __rustle_empty=$'\033[H\033[2J\033[3J'
+    __rustle_empty=$'\033[H\033[J\033[3J'
     __rustle_reset=$'\033[?1049l\033[?9l\033[?1000l\033[?1002l\033[?1003l\033[?1005l\033[?1006l\033[?1l\033[?66l\033[?25h\033[m\033[r'
   fi
 

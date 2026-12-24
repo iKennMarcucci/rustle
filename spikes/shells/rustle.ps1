@@ -3,7 +3,7 @@ if ($env:RUSTLE_NONCE) {
     Nonce    = $env:RUSTLE_NONCE
     RunFile  = $env:RUSTLE_RUN
     Out      = [Console]::OpenStandardOutput()
-    Clear    = '{0}[H{0}[2J{0}[3J' -f [char]27
+    Clear    = '{0}[H{0}[J{0}[3J' -f [char]27
     Reset    = '{0}[?1049l{0}[?9l{0}[?1000l{0}[?1002l{0}[?1003l{0}[?1005l{0}[?1006l{0}[?1l{0}[?66l{0}[?25h{0}[m{0}[r' -f [char]27
     Prompts  = New-Object System.Collections.ArrayList
     Read     = $null

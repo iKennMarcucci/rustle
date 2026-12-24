@@ -12,7 +12,7 @@ use alacritty_terminal::vte::ansi::{
 
 use crate::scanner::{Marker, Scanner, Stop};
 
-pub const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
+pub const CLEAR: &str = "\x1b[H\x1b[J\x1b[3J";
 pub const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
 pub const HIDDEN_LINE: &str = "echo %RUSTLE_D%%errorlevel%%RUSTLE_E%";
 const HISTORY: usize = 1_000_000;
@@ -598,7 +598,13 @@ impl Screen {
     fn beside_hidden_line(&self) -> Vec<String> {
         self.rows_between(self.recorded, self.cursor_row())
             .into_iter()
-            .map(|line| line.replace(HIDDEN_LINE, ""))
+            .map(|line| {
+                if line == HIDDEN_LINE[1..] {
+                    String::new()
+                } else {
+                    line.replace(HIDDEN_LINE, "")
+                }
+            })
             .collect()
     }
 
@@ -1134,6 +1140,41 @@ mod tests {
         assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
         answer(&mut screen, 0);
         assert_eq!(screen.blocks[0].lines, ["hi"]);
+    }
+
+    #[test]
+    fn the_hidden_line_after_a_prompt_as_wide_as_the_window_is_no_output() {
+        for width in 38..=42_usize {
+            let mut screen = screen(Family::Cmd);
+            start(&mut screen, "echo hi");
+            let folder = format!("C:\\{}", "f".repeat(width - 4));
+            screen.feed(format!("hi\r\n\r\n{}", prompt(&folder)).as_bytes());
+            let (column, row) = screen.picture().cursor;
+            assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
+            screen.feed(format!("\x1b[{};{}H", row + 1, column + 1).as_bytes());
+            answer(&mut screen, 0);
+            assert_eq!(lines(&screen), [(Some("echo hi"), vec!["hi"])], "{width}");
+        }
+    }
+
+    #[test]
+    fn a_size_that_comes_while_the_screen_is_emptied_leaves_no_empty_line() {
+        for shell in [Family::Bash, Family::PowerShell] {
+            let started = format!("dir\r\n{}{CLEAR}", mark('C', "dir"));
+            for cut in 0..started.len() {
+                let (before, after) = started.as_bytes().split_at(cut);
+                for size in [(60, 12), (20, 4), (100, 6)] {
+                    let mut screen = screen(shell);
+                    screen.submit("dir");
+                    screen.feed(before);
+                    screen.resize(size);
+                    screen.feed(after);
+                    screen.feed(format!("out\r\n{}", end_marker("0")).as_bytes());
+                    let wanted = [(Some("dir"), vec!["out"])];
+                    assert_eq!(lines(&screen), wanted, "{shell:?} {cut} {size:?}");
+                }
+            }
+        }
     }
 
     #[test]
