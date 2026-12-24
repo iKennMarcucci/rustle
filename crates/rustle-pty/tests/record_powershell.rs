@@ -97,6 +97,7 @@ fn record_npm_install() {
     .unwrap();
     let mut start = Start::new(Edition::Seven);
     start.folder = folder;
+    start.env = &[("npm_config_progress", "true")];
     let pane = start.open();
     pane.reads.lock().unwrap().clear();
     pane.submit("npm install express eslint typescript");

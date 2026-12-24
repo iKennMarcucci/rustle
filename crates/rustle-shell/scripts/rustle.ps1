@@ -41,9 +41,16 @@ if ($env:RUSTLE_NONCE) {
     $Global:__Rustle.Out.Flush()
   }
 
+  function Global:__Rustle-Parse {
+    $tokens = $null
+    $errors = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseInput($Global:__Rustle.Line, [ref]$tokens, [ref]$errors)
+    @{ Empty = -not $errors -and -not $tree.EndBlock.Statements.Count; Problem = $errors | Select-Object -First 1 }
+  }
+
   function Global:__Rustle-Status([bool]$Ok, $Code) {
     $state = $Global:__Rustle
-    if ($Ok) { return '0' }
+    if ($Ok -or (__Rustle-Parse).Empty) { return '0' }
     if ((Get-History -Count 1).ExecutionStatus -eq 'Stopped') { return '-1073741510' }
     $new = $Error.Count -and -not [object]::ReferenceEquals($Error[0], $state.Failure)
     $native = $new -and "$($Error[0].FullyQualifiedErrorId)" -match '^(NativeCommandError|ProgramExitedWithNonZeroCode)'
@@ -161,12 +168,9 @@ if ($env:RUSTLE_NONCE) {
   }
 
   function Global:__Rustle-Unfinished {
-    $state = $Global:__Rustle
-    $state.Broken = $true
-    $tokens = $null
-    $errors = $null
-    [void][System.Management.Automation.Language.Parser]::ParseInput($state.Line, [ref]$tokens, [ref]$errors)
-    if ($errors) { $Host.UI.WriteErrorLine($errors[0].Message) }
+    $Global:__Rustle.Broken = $true
+    $problem = (__Rustle-Parse).Problem
+    if ($problem) { $Host.UI.WriteErrorLine($problem.Message) }
   }
 
   function Global:__Rustle-Read {

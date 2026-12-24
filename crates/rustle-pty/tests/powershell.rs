@@ -154,7 +154,7 @@ fn texts_that_typing_would_break_arrive_whole() {
         pane.gives("function add($a, $b) {\n  $a + $b\n}\nadd 2 3", &["5"], 0);
         pane.gives("'ñ é 漢字 🙂'.Length; 'ñandú'", &["9", "ñandú"], 0);
         pane.gives(&format!("'{}'.Length", "x".repeat(200_000)), &["200000"], 0);
-        pane.gives("  'a\tb'", &["a       b"], 0);
+        pane.gives("  'a\tb'", &["a\t      b"], 0);
         assert_eq!(history(&pane) - first - 1, 5);
         let saved = std::fs::read_to_string(pane.scratch.join("history.txt")).unwrap();
         assert_eq!(saved.matches("ñandú").count(), 1);
