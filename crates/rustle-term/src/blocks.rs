@@ -528,7 +528,7 @@ impl BlockEngine {
             return;
         }
         self.move_out(history, term);
-        if self.phase == Phase::Idle && !self.echoing() {
+        if self.phase == Phase::Idle && self.submitted.is_none() {
             self.push_background();
         }
     }
@@ -640,10 +640,10 @@ impl BlockEngine {
     /// # Arguments
     /// * `above` - The lines above the command's output.
     /// * `command` - The command text.
-    fn keep_above(&mut self, mut above: Vec<FrozenLine>, command: &str) {
-        let echo = echo_lines(above.iter().rev(), command);
-        above.truncate(above.len() - echo);
+    fn keep_above(&mut self, above: Vec<FrozenLine>, command: &str) {
         self.pending.extend(above);
+        let echo = echo_lines(self.pending.iter().rev(), command);
+        self.pending.truncate(self.pending.len() - echo);
         self.push_background();
     }
 

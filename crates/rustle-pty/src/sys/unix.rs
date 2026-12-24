@@ -2,7 +2,7 @@
 
 use std::ffi::{CStr, OsString};
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -10,8 +10,9 @@ use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
 use std::ptr;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
-use crate::{Capture, PtySize, SpawnSpec};
+use crate::{Capture, Piece, PtySize, SpawnSpec};
 
 const FALLBACK_SHELL: &str = "/bin/zsh";
 const SIGNAL_EXIT_BASE: i32 = 128;
@@ -28,6 +29,8 @@ pub struct ProcessTree {
 
 pub(crate) struct Console(OwnedFd);
 
+pub(crate) struct Writer(File);
+
 pub(crate) struct Child {
     process: std::process::Child,
     terminal: Option<OwnedFd>,
@@ -36,7 +39,7 @@ pub(crate) struct Child {
 pub(crate) struct Spawned {
     pub(crate) console: Console,
     pub(crate) reader: File,
-    pub(crate) writer: File,
+    pub(crate) writer: Writer,
     pub(crate) child: Child,
     pub(crate) pid: u32,
     pub(crate) tree: ProcessTree,
@@ -156,14 +159,35 @@ impl Console {
     /// # Arguments
     /// * `size` - The new grid and cell size.
     ///
+    /// # Returns
+    /// False, because input never has to wait for a new size here.
+    ///
     /// # Errors
     /// Returns the OS error from `ioctl`.
-    pub(crate) fn resize(&self, size: PtySize) -> io::Result<()> {
-        set_window_size(self.0.as_raw_fd(), size)
+    pub(crate) fn resize(&self, size: PtySize) -> io::Result<bool> {
+        set_window_size(self.0.as_raw_fd(), size).map(|()| false)
     }
 
     /// Does nothing, because no host keeps a screen of its own here.
     pub(crate) fn clear(&self) {}
+}
+
+impl Writer {
+    /// Writes what is queued in order until nobody can queue more.
+    ///
+    /// # Arguments
+    /// * `queue` - The bytes.
+    ///
+    /// # Errors
+    /// Returns the OS error when the terminal is gone.
+    pub(crate) fn serve(mut self, queue: &Receiver<Piece>) -> io::Result<()> {
+        for piece in queue {
+            if let Piece::Bytes(bytes) = piece {
+                self.0.write_all(&bytes)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Child {
@@ -220,7 +244,7 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
     let pid = process.id();
     Ok(Spawned {
         reader: File::from(master.try_clone()?),
-        writer: File::from(master.try_clone()?),
+        writer: Writer(File::from(master.try_clone()?)),
         tree: ProcessTree {
             terminal: Some(Arc::new(master.try_clone()?)),
             ..ProcessTree::of_leader(pid)?

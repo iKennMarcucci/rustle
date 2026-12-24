@@ -36,7 +36,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
                 let proof = session.app.root().join(format!("{start}-{step}.txt"));
                 let asked = Instant::now();
                 session
-                    .prove(&after_resize(&greeting(&shell.id, &proof)), &proof, LIMIT)
+                    .prove(&greeting(&shell.id, &proof), &proof, LIMIT)
                     .map_err(|error| {
                         let _ = session.picture(&format!("stuck-{}", shell.id));
                         format!(
@@ -56,15 +56,4 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
         );
     }
     Ok(())
-}
-
-/// Puts a space before a line, because Git Bash itself may drop the first key after a change of size.
-///
-/// # Arguments
-/// * `line` - The line.
-///
-/// # Returns
-/// The line to type.
-pub fn after_resize(line: &str) -> String {
-    format!(" {line}")
 }

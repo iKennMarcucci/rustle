@@ -598,6 +598,8 @@ fn without_hidden_line(line: FrozenLine) -> FrozenLine {
     if line.text().contains(CMD_EXIT_CODE_LINE) {
         let rest = line.text().replace(CMD_EXIT_CODE_LINE, "");
         FrozenLine::styled(rest.trim_end(), frozen::PLAIN)
+    } else if line.text().trim_end() == &CMD_EXIT_CODE_LINE[1..] {
+        FrozenLine::styled("", frozen::PLAIN)
     } else {
         line
     }
