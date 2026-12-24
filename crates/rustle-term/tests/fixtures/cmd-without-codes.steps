@@ -1,0 +1,45 @@
+664 submit echo hello
+1359 release 
+1359 submit cmd /c exit 3
+2063 release 
+2063 submit echo %errorlevel%
+2757 release 
+2757 submit loud.bat
+3872 release 
+3872 submit if
+4086 release 
+4086 submit inner.cmd
+5507 release 
+5507 submit waits.bat
+6628 keys  
+6801 keys kenn\r
+7319 release 
+7319 submit errors.bat
+8018 release 
+8018 submit dir /b
+8810 release 
+8810 submit long.bat
+35691 release 
+35691 submit echo a line that is longer than the eighty columns of this window, so that it has to wrap on two rows
+36662 release 
+36662 submit echo \u{f1} \u{6f22}\u{5b57} \u{1f642}
+37384 release 
+37384 submit ping -n 2 127.0.0.1
+38007 keys echo typed early\r
+38738 release 
+38738 submit powershell -NoProfile -Command \"[Console]::Write([char]27 + \'[31mred\' + [char]27 + \'[0m\')\"
+39611 release 
+39611 submit powershell -NoProfile -Command \"[Console]::Write(\'left\' + [char]27 + \'[?1049h\' + [char]27 + \'[?1000h\' + [char]27 + \'[2Jinside\')\"
+40575 release 
+40575 submit echo after the full screen
+41318 release 
+41318 submit cd sub
+42006 release 
+42006 submit | dir
+42218 release 
+42218 submit cls
+42926 release 
+42926 submit echo after cls
+43641 release 
+43641 submit nosuchcommand
+44378 release 

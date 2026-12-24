@@ -155,7 +155,7 @@ impl CmdPrompt {
         let last = std::mem::replace(&mut self.code, code);
         let failed = code.filter(|code| *code != 0);
         if !started {
-            return failed.or(Some(NEVER_STARTED));
+            return failed.filter(|_| last != code).or(Some(NEVER_STARTED));
         }
         let stale = failed.is_some() && (last.is_none() || last == code);
         if self.effects.keeps_code && stale {
