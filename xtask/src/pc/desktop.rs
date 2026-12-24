@@ -13,7 +13,7 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_CONTROLTYPE_ID,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, TreeScope_Descendants, UIA_CONTROLTYPE_ID,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -37,6 +37,7 @@ const SETTLE: Duration = Duration::from_millis(500);
 #[derive(Clone, Copy, PartialEq)]
 pub struct Shown(HWND);
 
+#[derive(PartialEq)]
 pub struct Control {
     pub name: String,
     pub kind: UIA_CONTROLTYPE_ID,
@@ -79,6 +80,26 @@ unsafe extern "system" fn collect(window: HWND, search: LPARAM) -> BOOL {
         search.found.push(window);
     }
     true.into()
+}
+
+/// Reads what a screen reader says of an element.
+///
+/// # Arguments
+/// * `element` - The element.
+///
+/// # Returns
+/// Its name, kind and place.
+///
+/// # Errors
+/// Returns an error when it is gone.
+fn describe(element: &IUIAutomationElement) -> windows::core::Result<Control> {
+    unsafe {
+        Ok(Control {
+            name: element.CurrentName()?.to_string(),
+            kind: element.CurrentControlType()?,
+            area: element.CurrentBoundingRectangle()?,
+        })
+    }
 }
 
 /// Waits until something is true.
@@ -382,16 +403,17 @@ impl Desktop {
                 &self.automation.CreateTrueCondition()?,
             )?;
             (0..all.Length()?)
-                .map(|index| {
-                    let element = all.GetElement(index)?;
-                    Ok(Control {
-                        name: element.CurrentName()?.to_string(),
-                        kind: element.CurrentControlType()?,
-                        area: element.CurrentBoundingRectangle()?,
-                    })
-                })
+                .map(|index| describe(&all.GetElement(index)?))
                 .collect::<windows::core::Result<Vec<Control>>>()
         };
         read().map_err(failed("read the names of the controls"))
+    }
+
+    /// Reads what has the keyboard.
+    ///
+    /// # Returns
+    /// The control, or `None` while there is none.
+    pub fn focused(&self) -> Option<Control> {
+        describe(&unsafe { self.automation.GetFocusedElement() }.ok()?).ok()
     }
 }
