@@ -163,7 +163,8 @@ pub fn launch(request: LaunchRequest<'_>) -> Launch {
     if let (ShellKind::PowerShell, Some(file)) = (kind, request.run_file) {
         env.push((powershell_launch::RUN_VARIABLE.to_string(), path_text(file)));
     }
-    if let (true, Some(aliases)) = (kind.integrated(), request.aliases) {
+    let loads_aliases = kind.integrated() && kind != ShellKind::Cmd;
+    if let (true, Some(aliases)) = (loads_aliases, request.aliases) {
         env.push((ALIASES_VARIABLE.to_string(), path_text(aliases)));
     }
     let env_remove = [USER_ZDOTDIR_VARIABLE, ALIASES_VARIABLE, NONCE_VARIABLE]

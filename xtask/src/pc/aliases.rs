@@ -92,7 +92,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     write("echo 'pushed")?;
     board.session.picture("aliases-problems")?;
     write("'")?;
-    board.fill(Text::AliasNamePlaceholder, "if", "gp")?;
+    board.fill(Text::AliasNamePlaceholder, "gp")?;
     board
         .session
         .press(&format!("{}: Git Bash", label(Text::AliasShells)))?;
@@ -115,11 +115,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
 
     board.press(Text::TabAlias)?;
     board.open_row("gp")?;
-    board.fill(
-        Text::AliasCommandPlaceholder,
-        "echo 'pushed'",
-        "echo pulled",
-    )?;
+    board.fill(Text::AliasCommandPlaceholder, "echo pulled")?;
     strike(&[VK_RETURN])?;
     board.shows("gp")?;
     for (index, place) in panes.into_iter().enumerate() {
@@ -330,7 +326,7 @@ fn outside(board: &Board<'_>, file: &Profile) -> XResult<String> {
     Ok(said)
 }
 
-/// Makes the first alias in Spanish, looks at the offer it brings, at the list and at the form.
+/// Makes the first alias in Spanish, says no to the offer it brings and uses it in the open Command Prompt.
 ///
 /// # Arguments
 /// * `program` - The program.
@@ -348,13 +344,13 @@ pub fn spanish(program: &Path, folder: &Path) -> XResult<()> {
         Language::Es,
         Text::TabAlias,
     )?;
-    copies(&board)?;
+    let files = copies(&board)?;
     board.session.picture("es-aliases-empty")?;
     board.press(Text::NewAlias)?;
     board.session.picture("es-aliases-form-empty")?;
     write("gp")?;
     strike(&[VK_TAB])?;
-    write("git push")?;
+    write("echo subido")?;
     let shells = text(Platform::Windows, Language::Es, Text::AliasShells);
     let cmd = text(Platform::Windows, Language::Es, Text::CommandPrompt);
     board.press_named(&format!("{shells}: {cmd}"))?;
@@ -368,9 +364,20 @@ pub fn spanish(program: &Path, folder: &Path) -> XResult<()> {
     board.press(Text::NotNow)?;
     board.shows("gp")?;
     board.session.picture("es-aliases-list")?;
-    println!(
-        "alias-pictures: the first alias offered the line and nothing was written without a yes"
-    );
+    for file in &files {
+        if fs::read(&file.path).map_err(io_context("read a profile"))? != file.before {
+            return Err(format!("the file of {} changed without a yes", file.shell));
+        }
+    }
+    println!("alias-pictures: the first alias offered the line and nothing changed without a yes");
+    board.echoes("GP a", "subido a")?;
+    board.open_row("gp")?;
+    board.fill(Text::AliasCommandPlaceholder, "echo traido")?;
+    strike(&[VK_RETURN])?;
+    board.shows("gp")?;
+    board.echoes("gp b", "traido b")?;
+    board.session.picture("es-aliases-cmd")?;
+    println!("alias-pictures: the open Command Prompt has the alias and its edit");
     board.session.close_in(Language::Es)?;
     Ok(())
 }
@@ -513,13 +520,11 @@ impl Board<'_> {
     ///
     /// # Arguments
     /// * `field` - The field's text.
-    /// * `current` - What it holds.
     /// * `wanted` - What it must hold.
     ///
     /// # Errors
     /// Returns an error when the field does not appear.
-    fn fill(&self, field: Text, current: &str, wanted: &str) -> XResult<()> {
-        println!("aliases: {} from {current:?} to {wanted:?}", label(field));
+    fn fill(&self, field: Text, wanted: &str) -> XResult<()> {
         self.press(field)?;
         strike(&[VK_CONTROL, VK_A])?;
         write(wanted)
@@ -545,6 +550,24 @@ impl Board<'_> {
         } else {
             strike(&[VK_ESCAPE])?;
             Err(format!("`{line}` said {said:?}, not {wanted:?}"))
+        }
+    }
+
+    /// Runs an alias in the open Command Prompt and checks what it prints.
+    ///
+    /// # Arguments
+    /// * `line` - The command.
+    /// * `wanted` - What it must print.
+    ///
+    /// # Errors
+    /// Returns an error when it prints anything else.
+    fn echoes(&self, line: &str, wanted: &str) -> XResult<()> {
+        pane(LEFT_PANE)?;
+        let proof = self.file(&format!("{wanted}.txt"));
+        let line = format!("{line} > \"{}\"", proof.display());
+        match self.session.prove(&line, &proof, FIRST_RUN)? {
+            said if said == wanted => Ok(()),
+            said => Err(format!("`{line}` said {said:?}, not {wanted:?}")),
         }
     }
 }

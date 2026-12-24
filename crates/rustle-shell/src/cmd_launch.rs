@@ -75,11 +75,11 @@ pub(crate) fn variables(nonce: &str) -> Vec<(String, String)> {
 ///
 /// # Arguments
 /// * `text` - The editor text.
-/// * `macros` - The macros doskey would expand, which it cannot do behind Rustle's prefix.
+/// * `expand` - Replaces an alias or macro at the start of a command, which doskey cannot do behind Rustle's prefix.
 ///
 /// # Returns
 /// One submission per command, a `( … )` group being one; `None` when a line is longer than cmd accepts.
-pub fn cmd_submissions(text: &str, macros: &[(String, String)]) -> Option<Vec<CmdSubmission>> {
+pub fn cmd_submissions(text: &str, expand: impl Fn(&str) -> String) -> Option<Vec<CmdSubmission>> {
     let text = sanitize(text).replace('\t', " ");
     let mut commands: Vec<String> = Vec::new();
     let mut open = false;
@@ -97,7 +97,7 @@ pub fn cmd_submissions(text: &str, macros: &[(String, String)]) -> Option<Vec<Cm
     }
     commands
         .into_iter()
-        .map(|command| submission(command, macros))
+        .map(|command| submission(command, &expand))
         .collect()
 }
 
@@ -105,12 +105,12 @@ pub fn cmd_submissions(text: &str, macros: &[(String, String)]) -> Option<Vec<Cm
 ///
 /// # Arguments
 /// * `text` - The command, on several lines only when cmd asks for more after each.
-/// * `macros` - The macros doskey would expand.
+/// * `expand` - Replaces an alias or macro at its start.
 ///
 /// # Returns
 /// The submission, or `None` when a line is too long.
-fn submission(text: String, macros: &[(String, String)]) -> Option<CmdSubmission> {
-    let run = expand_first_word(&text, macros);
+fn submission(text: String, expand: impl Fn(&str) -> String) -> Option<CmdSubmission> {
+    let run = expand(&text);
     let mut room = CMD_LINE_LIMIT - start_length();
     for line in run.split('\n') {
         if line.encode_utf16().count() > room {
@@ -246,7 +246,7 @@ mod tests {
     }
 
     fn submitted(text: &str) -> Vec<(String, String)> {
-        cmd_submissions(text, &macros())
+        cmd_submissions(text, |line| expand_first_word(line, &macros()))
             .unwrap()
             .into_iter()
             .map(|submission| {
@@ -313,14 +313,14 @@ mod tests {
         let room = CMD_LINE_LIMIT - start_length();
         assert!((7_900..8_100).contains(&room));
         let longest = format!("echo {}", "ñ".repeat(room - 5));
-        assert!(cmd_submissions(&longest, &[]).is_some());
-        assert!(cmd_submissions(&format!("{longest}x"), &[]).is_none());
-        assert!(cmd_submissions(&format!("dir\n{longest}x"), &[]).is_none());
+        assert!(cmd_submissions(&longest, str::to_string).is_some());
+        assert!(cmd_submissions(&format!("{longest}x"), str::to_string).is_none());
+        assert!(cmd_submissions(&format!("dir\n{longest}x"), str::to_string).is_none());
         let group = format!("(\necho {}\n)", "x".repeat(CMD_LINE_LIMIT - 5));
-        assert!(cmd_submissions(&group, &[]).is_some());
+        assert!(cmd_submissions(&group, str::to_string).is_some());
         let macros = [("long".to_string(), longest + "$*")];
-        assert!(cmd_submissions("long", &macros).is_some());
-        assert!(cmd_submissions("long x", &macros).is_none());
+        assert!(cmd_submissions("long", |line| expand_first_word(line, &macros)).is_some());
+        assert!(cmd_submissions("long x", |line| expand_first_word(line, &macros)).is_none());
     }
 
     #[test]
@@ -344,7 +344,9 @@ mod tests {
             ("echo a && dir", false, false),
             ("ECHO a", false, true),
         ] {
-            let submission = cmd_submissions(text, &macros()).unwrap().remove(0);
+            let submission = cmd_submissions(text, |line| expand_first_word(line, &macros()))
+                .unwrap()
+                .remove(0);
             assert_eq!(submission.clears_blocks, clears, "{text}");
             assert_eq!(submission.keeps_code, keeps, "{text}");
         }

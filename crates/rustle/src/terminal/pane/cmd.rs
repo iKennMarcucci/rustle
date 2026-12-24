@@ -1,13 +1,17 @@
 use std::time::Instant;
 
 use gpui::Context;
+use rustle_alias::{cmd_aliases, expand_alias};
 use rustle_editor::Motion;
 use rustle_pty::SpawnSpec;
-use rustle_shell::{CMD_BUILTINS, ShellKind, ShellMetadata, ask_exit_code, cmd_submissions};
+use rustle_shell::{
+    CMD_BUILTINS, ShellKind, ShellMetadata, ask_exit_code, cmd_submissions, expand_first_word,
+};
 use rustle_term::{CmdEffects, Phase};
 
 use super::super::macros::user_macros;
 use super::{INTERRUPT, PaneEvent, PaneStatus, TerminalPane};
+use crate::aliases::AliasBook;
 use crate::platform::session_environment;
 use crate::trace;
 
@@ -85,7 +89,12 @@ impl TerminalPane {
         let Some(metadata) = self.command.metadata() else {
             return false;
         };
-        let Some(lines) = cmd_submissions(text, &metadata.aliases) else {
+        let aliases = cmd_aliases(&AliasBook::aliases_in(cx, &self.shell));
+        let expand = |line: &str| {
+            expand_alias(line, &aliases)
+                .unwrap_or_else(|| expand_first_word(line, &metadata.aliases))
+        };
+        let Some(lines) = cmd_submissions(text, expand) else {
             self.command.editor_ready();
             self.command.restore(text);
             cx.emit(PaneEvent::LineTooLong);

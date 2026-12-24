@@ -54,7 +54,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   job-secret <rustle.exe> <folder> runs a job with a saved secret and looks for traces of it
   job-clock <rustle.exe> <folder>  waits in Spanish for a scheduled run and opens its history
   aliases <rustle.exe> <folder> <shell>  makes, edits and removes aliases and uses them in the pwsh or powershell of this PC
-  alias-pictures <rustle.exe> <folder>  shows the Alias tab, its form and its profile panel in Spanish
+  alias-pictures <rustle.exe> <folder>  shows the Alias tab in Spanish and uses an alias in Command Prompt
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
