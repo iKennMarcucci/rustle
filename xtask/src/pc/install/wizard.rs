@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::Path;
-use std::process::Child;
+use std::process::{Child, Command};
 use std::time::Duration;
 
 use super::product::Product;
+use crate::conpty::system_tool;
 use crate::pc::desktop::{Control, Desktop, Shown, capture, click, point_at, wait_for};
 use crate::pc::png;
 use crate::pc::processes::family;
@@ -140,6 +141,16 @@ impl<'a> Wizard<'a> {
             self.child.try_wait().ok().flatten()
         })?;
         Ok(status.code().unwrap_or(-1))
+    }
+}
+
+impl Drop for Wizard<'_> {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = Command::new(system_tool("taskkill.exe"))
+                .args(["/F", "/T", "/PID", &self.child.id().to_string()])
+                .output();
+        }
     }
 }
 

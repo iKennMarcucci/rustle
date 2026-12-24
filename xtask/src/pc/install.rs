@@ -59,8 +59,6 @@ const STANDARD_PARENTS: [&str; 2] = [
     r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\",
     r"folder ~\.config",
 ];
-const UNINSTALL_PLACE: &str =
-    r"registry HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\";
 const VERB_PLACE: &str = r"registry HKEY_CURRENT_USER\Software\Classes\Directory\";
 const PATH_PLACE: &str = r"registry HKEY_CURRENT_USER\Environment\Path";
 
@@ -271,17 +269,19 @@ fn cycle(setup: &Path, folder: &Path, language: &str) -> XResult<()> {
     println!("install: with the program open an update and a removal stop and it stays open");
     worked("the update", product.install(&[])?)?;
     let updated = Snapshot::take(scope)?;
-    let touched: Vec<String> = used
-        .changes(&updated)
-        .into_iter()
-        .filter(|place| !place.starts_with(UNINSTALL_PLACE) && !place.ends_with(r"\unins000.dat"))
-        .collect();
+    let touched = outside(&product, &used.changes(&updated), &own_places(&product));
     let chosen = product.details()?.remove("Inno Setup: Selected Tasks");
     if !touched.is_empty() || chosen.as_deref() != Some(tasks) {
         return Err(format!(
             "the update changed {touched:?} and kept the choices {chosen:?}"
         ));
     }
+    let link = format!(r"file ~\Desktop\{}.lnk", product.name);
+    if updated.get(&link).is_none() {
+        return Err("the update removed the desktop icon".to_string());
+    }
+    check_files(&product)?;
+    check_shortcut(&product)?;
     println!("install: an update over itself keeps the choices ({tasks}), the PATH and the data");
     worked("the removal", product.uninstall()?)?;
     let removed = Snapshot::take(scope)?;
@@ -366,6 +366,27 @@ fn outside(product: &Product, changes: &BTreeSet<String>, places: &[String]) -> 
         .collect()
 }
 
+/// Lists what every installation and update writes, whatever the user chose about the PATH and the menu of folders.
+///
+/// # Arguments
+/// * `product` - The product.
+///
+/// # Returns
+/// The starts of the names, the folder that is not always new first.
+fn own_places(product: &Product) -> Vec<String> {
+    let name = product.name;
+    let key = product
+        .entry()
+        .replacen("HKCU", "registry HKEY_CURRENT_USER", 1);
+    vec![
+        r"folder ~\AppData\Local\Programs".to_string(),
+        format!(r"file ~\AppData\Local\Programs\{name}\"),
+        format!(r"file ~\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\{name}.lnk"),
+        format!(r"file ~\Desktop\{name}.lnk"),
+        format!(r"{key}\"),
+    ]
+}
+
 /// Checks that an installation added what it should and nothing else.
 ///
 /// # Arguments
@@ -376,17 +397,7 @@ fn outside(product: &Product, changes: &BTreeSet<String>, places: &[String]) -> 
 /// # Errors
 /// Returns an error naming what is missing or too much.
 fn check_installed(product: &Product, before: &Snapshot, after: &Snapshot) -> XResult<()> {
-    let name = product.name;
-    let key = product
-        .entry()
-        .replacen("HKCU", "registry HKEY_CURRENT_USER", 1);
-    let mut places = vec![
-        r"folder ~\AppData\Local\Programs".to_string(),
-        format!(r"file ~\AppData\Local\Programs\{name}\"),
-        format!(r"file ~\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\{name}.lnk"),
-        format!(r"file ~\Desktop\{name}.lnk"),
-        format!(r"{key}\"),
-    ];
+    let mut places = own_places(product);
     if !product.is_test_copy() {
         places.push(PATH_PLACE.to_string());
         places.push(VERB_PLACE.to_string());
@@ -405,6 +416,7 @@ fn check_installed(product: &Product, before: &Snapshot, after: &Snapshot) -> XR
     }
     check_files(product)?;
     check_shortcut(product)?;
+    let name = product.name;
     let details = product.details()?;
     if details.get("DisplayVersion") != Some(&product.version)
         || details.get("DisplayName").map(String::as_str) != Some(name)
@@ -733,8 +745,14 @@ fn pages(setup: &Path, folder: &Path, language: &str) -> XResult<()> {
     let desktop = Desktop::connect()?;
     let choices: &[&str] = match (product.is_test_copy(), product.in_spanish()) {
         (true, _) => &[],
-        (false, false) => &["Add Rustle to the PATH", "Add \"Open in Rustle\""],
-        (false, true) => &["Añadir Rustle al PATH", "Añadir \"Abrir en Rustle\""],
+        (false, false) => &[
+            "Add Rustle to the PATH, to start it from any terminal",
+            "Add \"Open in Rustle\" to the menu of folders, under \"Show more options\"",
+        ],
+        (false, true) => &[
+            "Añadir Rustle al PATH, para abrirlo desde cualquier terminal",
+            "Añadir \"Abrir en Rustle\" al menú de las carpetas, en \"Mostrar más opciones\"",
+        ],
     };
     wizard::install(&product, choices, &desktop, folder)?;
     let (id, window) = wait_for("opening Rustle from the last page", START, || {

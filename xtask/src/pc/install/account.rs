@@ -35,7 +35,7 @@ pub fn run(folder: &Path, suite: &[&str]) -> XResult<()> {
         return Err("the user could not be made".to_string());
     }
     let program = std::env::current_exe().map_err(io_context("find this program"))?;
-    let output = folder.join("suite.log");
+    let output = folder.join(format!("suite-{}.log", std::process::id()));
     let words: String = suite.iter().map(|word| format!(" \"{word}\"")).collect();
     let line = format!(
         "\"{}\" /D /S /C \"set GITHUB_ACTIONS=true&& cd /D \"{}\" && \"{}\" pc{words} > \"{}\" 2>&1\"",
