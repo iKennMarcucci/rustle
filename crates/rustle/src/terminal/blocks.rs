@@ -22,6 +22,8 @@ const GAP_ROWS: usize = 1;
 const COMPACT_GAP_ROWS: usize = 0;
 const STICKY_MAX_ROWS: usize = 3;
 const RESTORED_FADE: f32 = 0.45;
+const BADGE_GAP: u16 = 2;
+const SHORTEST_FOLDER: u16 = 12;
 const WORD_SYMBOLS: &str = "_-./~:@%+#=?&";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -851,7 +853,15 @@ impl BlockView {
             return None;
         }
         let branch = self.branch(&info.cwd);
-        let mut header = header(&info, self.columns, theme, labels, branch.as_deref());
+        let status = failure(&info, theme, labels);
+        let mut header = header(
+            &info,
+            self.columns,
+            theme,
+            labels,
+            branch.as_deref(),
+            status,
+        );
         header.truncate(STICKY_MAX_ROWS);
         if terminal.is_restored(info.id) {
             dim(&mut header, theme);
@@ -1140,16 +1150,18 @@ impl Painter<'_, '_> {
         };
         let branch = self.view.branch(&info.cwd);
         let running = (slot == Slot::Running).then_some(self.labels.running);
+        let status = match running {
+            Some(label) => Some((label.to_string(), self.theme.accent)),
+            None => failure(&info, self.theme, self.labels),
+        };
         let mut rows = header(
             &info,
             self.columns,
             self.theme,
             self.labels,
             branch.as_deref(),
+            status,
         );
-        if let (Some(label), Some(meta)) = (running, rows.first_mut()) {
-            badge(meta, label, self.theme.accent, self.columns);
-        }
         if self.terminal.is_restored(info.id) {
             dim(&mut rows, self.theme);
         }
@@ -1378,6 +1390,7 @@ fn header_rows(info: &BlockInfo, columns: u16) -> usize {
 /// * `theme` - The UI theme.
 /// * `labels` - Translated words and the home folder.
 /// * `branch` - The git branch of the block's folder.
+/// * `status` - The label at the right end and its color, which the folder makes room for.
 ///
 /// # Returns
 /// The metadata row, then the command rows.
@@ -1387,43 +1400,36 @@ fn header(
     theme: &Theme,
     labels: &Labels<'_>,
     branch: Option<&str>,
+    status: Option<(String, Rgba)>,
 ) -> Vec<Row> {
     if info.kind == BlockKind::Background {
         return Vec::new();
     }
     let mut meta = Row::default();
     let mut column = 0;
+    let folder = display_path(&info.cwd, labels.home);
+    let duration = info.duration.map(format_duration);
+    let taken = status.as_ref().map_or(0, |(label, _)| badge_width(label));
+    let room = columns.checked_sub(taken).unwrap_or(columns);
+    let (folder, details) = fit_folder(&folder, branch, duration.as_deref(), room);
     push_text(
         &mut meta,
         &mut column,
-        columns,
-        &display_path(&info.cwd, labels.home),
+        room,
+        &folder,
         theme.text.secondary,
         false,
     );
-    if let Some(branch) = branch {
-        push_text(
-            &mut meta,
-            &mut column,
-            columns,
-            &format!("  {branch}"),
-            theme.text.tertiary,
-            false,
-        );
-    }
-    if let Some(duration) = info.duration {
-        push_text(
-            &mut meta,
-            &mut column,
-            columns,
-            &format!("  {}", format_duration(duration)),
-            theme.text.tertiary,
-            false,
-        );
-    }
-    if let Some(code) = info.exit.filter(|code| *code != 0) {
-        let code = format::exit_code(labels.language, code);
-        badge(&mut meta, &format!("✕ {code}"), theme.status.error, columns);
+    push_text(
+        &mut meta,
+        &mut column,
+        room,
+        &details,
+        theme.text.tertiary,
+        false,
+    );
+    if let Some((label, color)) = status {
+        badge(&mut meta, &label, color, columns);
     }
     let mut rows = vec![meta];
     for piece in wrap_text(&info.command, columns) {
@@ -1440,6 +1446,73 @@ fn header(
         rows.push(row);
     }
     rows
+}
+
+/// Builds the label of a command that failed.
+///
+/// # Arguments
+/// * `info` - The block header.
+/// * `theme` - The UI theme.
+/// * `labels` - The language.
+///
+/// # Returns
+/// The exit code and its color, or `None` when it did not fail or that is not known.
+fn failure(info: &BlockInfo, theme: &Theme, labels: &Labels<'_>) -> Option<(String, Rgba)> {
+    let code = info.exit.filter(|code| *code != 0)?;
+    let code = format::exit_code(labels.language, code);
+    Some((format!("✕ {code}"), theme.status.error))
+}
+
+/// Shares a row between a folder and what follows it, which gives way first.
+///
+/// # Arguments
+/// * `folder` - The folder.
+/// * `branch` - Its git branch, the first to go.
+/// * `duration` - How long the command took.
+/// * `room` - The cells for all of them.
+///
+/// # Returns
+/// The folder, with its end kept when it is too long, and the text after it.
+fn fit_folder(
+    folder: &str,
+    branch: Option<&str>,
+    duration: Option<&str>,
+    room: u16,
+) -> (String, String) {
+    let least = text_width(folder).min(SHORTEST_FOLDER);
+    let mut details: Vec<String> = [branch, duration]
+        .into_iter()
+        .flatten()
+        .map(|detail| format!("  {detail}"))
+        .collect();
+    while !details.is_empty() && text_width(&details.concat()) + least > room {
+        details.remove(0);
+    }
+    let details = details.concat();
+    let folder = keep_end(folder, room.saturating_sub(text_width(&details)));
+    (folder, details)
+}
+
+/// Shortens text from its start, marked with an ellipsis.
+///
+/// # Arguments
+/// * `text` - The text.
+/// * `columns` - The cells it may take.
+///
+/// # Returns
+/// The whole text, or as much of its end as fits.
+fn keep_end(text: &str, columns: u16) -> String {
+    if text_width(text) <= columns {
+        return text.to_string();
+    }
+    let mut start = text.len();
+    for (at, _) in text.char_indices().rev() {
+        if text_width(&text[at..]) >= columns {
+            break;
+        }
+        start = at;
+    }
+    format!("…{}", &text[start..])
 }
 
 /// Fades rows toward the background, as restored blocks are drawn.
@@ -1468,13 +1541,23 @@ fn dim(rows: &mut [Row], theme: &Theme) {
 /// * `color` - Its color.
 /// * `columns` - The row width in cells.
 fn badge(row: &mut Row, label: &str, color: Rgba, columns: u16) {
-    let width = text_width(label);
     let used = row.text.last().map_or(0, |run| run.column + run.cells);
-    if used + width + 2 > columns {
+    if used.saturating_add(badge_width(label)) > columns {
         return;
     }
-    let mut column = columns - width;
+    let mut column = columns - text_width(label);
     push_text(row, &mut column, columns, label, color, true);
+}
+
+/// Measures a label at the right end of a row with the space before it.
+///
+/// # Arguments
+/// * `label` - The label.
+///
+/// # Returns
+/// Its cells.
+fn badge_width(label: &str) -> u16 {
+    text_width(label).saturating_add(BADGE_GAP)
 }
 
 /// Appends text to a row, one cell per narrow character and two per wide one.
@@ -1984,5 +2067,37 @@ mod tests {
         push_text(&mut full, &mut column, 6, "~/abcd", Rgba::WHITE, false);
         badge(&mut full, "✕ 1", Rgba::WHITE, 6);
         assert_eq!(full.text.len(), 1);
+    }
+
+    #[test]
+    fn a_long_folder_leaves_room_for_the_status() {
+        let fit = |room| fit_folder("~/projects/rustle", Some("main"), Some("3.1s"), room);
+        assert_eq!(fit(29), ("~/projects/rustle".into(), "  main  3.1s".into()));
+        assert_eq!(fit(26), ("…ojects/rustle".into(), "  main  3.1s".into()));
+        assert_eq!(fit(20), ("…ojects/rustle".into(), "  3.1s".into()));
+        assert_eq!(fit(15), ("…rojects/rustle".into(), String::new()));
+        assert_eq!(keep_end("ab中中", 4), "…中");
+        assert_eq!(keep_end("abc", 1), "…");
+    }
+
+    #[test]
+    fn a_failed_command_shows_its_code_after_any_folder() {
+        let theme = Theme::builtin(Appearance::Dark);
+        let info = BlockInfo {
+            cwd: format!("/tmp/{}end", "deep/".repeat(20)),
+            exit: Some(1),
+            ..session().blocks().last().unwrap().info.clone()
+        };
+        let status = failure(&info, &theme, &LABELS);
+        let rows = header(&info, 20, &theme, &LABELS, Some("main"), status);
+        let meta: String = rows[0].text.iter().map(|run| run.text.as_str()).collect();
+        assert!(meta.starts_with('…') && meta.contains("/end"), "{meta}");
+        assert!(meta.ends_with("✕ 1") && !meta.contains("main"), "{meta}");
+        assert_eq!(rows[0].text.last().map(|run| run.column), Some(17));
+        let fine = BlockInfo {
+            exit: Some(0),
+            ..info
+        };
+        assert_eq!(failure(&fine, &theme, &LABELS), None);
     }
 }
