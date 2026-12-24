@@ -1,0 +1,35 @@
+name: Typed ahead
+
+on:
+  push:
+    branches: ["feature/windows-powershell"]
+
+concurrency:
+  group: typed-ahead-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  windows:
+    name: Lines typed across the prompt
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: typed-ahead
+      - run: cargo xtask fetch-conpty
+      - run: cargo test --locked -p rustle --bin rustle ahead -- --nocapture
