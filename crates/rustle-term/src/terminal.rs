@@ -221,6 +221,7 @@ impl Terminal {
             ..
         } = self;
         let mut refused = false;
+        let mut cleared = false;
         carry.split(bytes, |chunk| match engine {
             Some(engine) => bounded(chunk, engine.limits().chunk, |part| {
                 scan(scanner, part, |piece, stop| {
@@ -229,6 +230,7 @@ impl Terminal {
                         Some(Stop::Marker(marker)) => {
                             refused |= marker.kind == MarkerKind::Refused
                                 && engine.phase() == Phase::Starting;
+                            cleared |= marker.kind == MarkerKind::Clear;
                             engine.apply(&marker, term, parser);
                             markers.push(marker);
                         }
@@ -247,6 +249,9 @@ impl Terminal {
         });
         if refused {
             self.stop_blocks();
+        }
+        if cleared {
+            self.live_floor = None;
         }
         self.dirty |= self.parser.sync_bytes_count() < bytes.len();
         self.answer(self.owner == ScreenOwner::Host && arrived.elapsed() > ANSWER_LIMIT);
@@ -350,11 +355,7 @@ impl Terminal {
             CursorShape::Beam => AnsiCursorShape::Beam,
             CursorShape::Underline => AnsiCursorShape::Underline,
         };
-        let history = if self.engine.is_some() {
-            UNBOUNDED_HISTORY
-        } else {
-            self.history
-        };
+        let history = self.history_limit();
         self.drain_events();
         self.term.set_options(Config {
             scrolling_history: history,
@@ -384,13 +385,25 @@ impl Terminal {
         }
     }
 
+    /// Says how much history the grid may hold, which has no end once an engine moves it into blocks.
+    ///
+    /// # Returns
+    /// The lines.
+    fn history_limit(&self) -> usize {
+        match &self.engine {
+            Some(engine) if !engine.loading() => UNBOUNDED_HISTORY,
+            _ => self.history,
+        }
+    }
+
     /// Installs a block engine; history is never dropped because the engine moves it into blocks.
     ///
     /// # Arguments
     /// * `engine` - The engine.
     fn use_engine(&mut self, engine: BlockEngine) {
-        self.term.grid_mut().update_history(UNBOUNDED_HISTORY);
         self.engine = Some(engine);
+        let history = self.history_limit();
+        self.term.grid_mut().update_history(history);
         if self.owner == ScreenOwner::Host && self.scanner.is_none() {
             self.scanner = Some(MarkerScanner::new(None, true));
         }
@@ -427,7 +440,9 @@ impl Terminal {
     /// The rows no live view may show again.
     fn recorded(&self) -> usize {
         match &self.engine {
-            Some(engine) if !self.term.mode().contains(TermMode::ALT_SCREEN) => engine.recorded(),
+            Some(engine) if !self.term.mode().contains(TermMode::ALT_SCREEN) => {
+                engine.recorded(&self.term)
+            }
             _ => 0,
         }
     }
@@ -1125,7 +1140,7 @@ impl Terminal {
     /// Clears finished blocks, or scrollback and screen in a classic terminal, keeping the cursor line.
     pub fn clear_buffer(&mut self) {
         if let Some(engine) = self.engine.as_mut() {
-            engine.clear_blocks(false);
+            engine.clear_blocks();
             self.dirty = true;
             return;
         }

@@ -483,6 +483,7 @@ impl BlockView {
                     .is_none_or(|block| !self.measures.contains_key(&block.info.id))
             });
             self.revision = Some(revision);
+            self.spill = SpillMeasure::default();
             for entry in self.branches.values_mut() {
                 entry.stale = true;
             }

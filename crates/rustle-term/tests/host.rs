@@ -233,11 +233,15 @@ fn a_recorded_place_is_found_again_after_a_resize() {
         term.submit("next");
         term.resize(grid(columns, rows));
         term.feed(b", late");
-        term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+        term.feed(format!("{}{}{}", begin("next"), end("0"), prompt()).as_bytes());
         term.submit("again");
         let stored: Vec<_> = term.blocks().iter().map(texts).collect();
         let first = "a row longer than the window";
-        let wanted = [vec![first, first, first, "and 50 % of another one"]];
+        let wanted = [
+            vec![first, first, first, "and 50 % of another one"],
+            vec![", late"],
+            vec![],
+        ];
         assert_eq!(stored, wanted, "{columns}x{rows}");
     }
 }
@@ -418,6 +422,143 @@ fn cls_removes_the_blocks_and_its_own() {
     term.feed(format!("{}{clear}{CLEAR}{}{}", begin("cls"), end("0"), prompt()).as_bytes());
     assert!(term.blocks().is_empty());
     assert!(term.editing());
+}
+
+#[test]
+fn a_clear_inside_a_command_drops_only_what_came_before_it() {
+    let clear = format!("{}{CLEAR}", mark(MarkerKind::Clear, ""));
+    for (before, after, code, kept) in [
+        ("a\r\n", "b\r\n", "0", Some(vec!["b"])),
+        (
+            "",
+            "building\r\nFAILED\r\n",
+            "3",
+            Some(vec!["building", "FAILED"]),
+        ),
+        ("a\r\n", "", "3", Some(vec![])),
+        ("a\r\n", "\r\n", "0", None),
+        ("a\r\n", "", "", None),
+    ] {
+        let mut term = started(40, 6);
+        term.submit("earlier");
+        term.feed(format!("{}x\r\n{}{}", begin("earlier"), end("0"), prompt()).as_bytes());
+        term.submit("script");
+        term.feed(format!("{}{before}{clear}{after}", begin("script")).as_bytes());
+        assert!(term.blocks().is_empty());
+        assert_eq!(live(&mut term).join("\r\n"), after, "{before:?}");
+        term.feed(format!("{}{}", end(code), prompt()).as_bytes());
+        let stored: Vec<_> = term.blocks().iter().map(texts).collect();
+        assert_eq!(stored, Vec::from_iter(kept), "{before:?} {after:?}");
+        let exits: Vec<_> = term.blocks().iter().map(|block| block.info.exit).collect();
+        assert!(exits.iter().all(|exit| *exit == code.parse().ok()));
+    }
+}
+
+#[test]
+fn a_clear_drops_lines_that_already_left_the_grid() {
+    let mut term = started(20, 4);
+    term.set_spill_limits(6, 2);
+    term.submit("script");
+    term.feed(format!("{}{}", begin("script"), print(0..40)).as_bytes());
+    assert!(!term.running_block().unwrap().1.is_empty());
+    term.feed(mark(MarkerKind::Clear, "").as_bytes());
+    assert!(term.running_block().unwrap().1.is_empty());
+    assert_eq!(live(&mut term), [""]);
+    term.feed(format!("{CLEAR}{}{}{}", print(40..60), end("0"), prompt()).as_bytes());
+    assert_eq!(texts(&term.blocks()[0]), numbers(40..60));
+}
+
+#[test]
+fn a_clear_in_the_alternate_screen_leaves_the_blocks() {
+    let mut term = started(20, 4);
+    term.submit("menu");
+    let clear = format!("{}{CLEAR}", mark(MarkerKind::Clear, ""));
+    term.feed(format!("{}first\r\n\x1b[?1049h{clear}menu", begin("menu")).as_bytes());
+    assert_eq!(live(&mut term)[0], "menu");
+    term.feed(format!("\x1b[?1049llast\r\n{}{}", end("0"), prompt()).as_bytes());
+    assert_eq!(texts(&term.blocks()[0]), ["first", "last"]);
+}
+
+#[test]
+fn text_printed_between_a_submission_and_its_start_is_stored() {
+    for (before, between, kept) in [
+        ("", "JOB FAILED\r\n", vec![vec!["JOB FAILED"]]),
+        ("tick\r\n", "tick\r\n", vec![vec!["tick"], vec!["tick"]]),
+        ("50 %\r", "100 %\r\n", vec![vec!["50 %"], vec!["100 %"]]),
+        ("50 %\r", "\nlast\r\n", vec![vec!["50 %"], vec!["last"]]),
+        ("", "JOB FAILED\r\nnext\r\n", vec![vec!["JOB FAILED"]]),
+    ] {
+        for starts in [true, false] {
+            let mut term = started(40, 6);
+            term.feed(before.as_bytes());
+            term.submit("next");
+            term.feed(between.as_bytes());
+            let mut wanted = kept.clone();
+            if starts {
+                term.feed(format!("{}out\r\n{}", begin("next"), end("0")).as_bytes());
+                wanted.push(vec!["out"]);
+            }
+            term.feed(prompt().as_bytes());
+            let stored: Vec<_> = term.blocks().iter().map(texts).collect();
+            assert_eq!(stored, wanted, "{before:?} {between:?} {starts}");
+            assert!(term.editing());
+        }
+    }
+}
+
+#[test]
+fn rows_erased_after_they_were_recorded_leave_a_place_inside_the_grid() {
+    for rows in [3, 60, 2_500] {
+        for erase in ["\x1b[3J", CLEAR, "\x1bc"] {
+            let mut term = started(40, 6);
+            term.feed(print(0..rows).as_bytes());
+            assert!(term.submit("next"));
+            term.feed(erase.as_bytes());
+            let extent = term.live_extent();
+            term.live_rows(0, extent.history + extent.used, None);
+            term.resize(grid(30, 6));
+            term.resize(grid(50, 12));
+            term.feed(format!("{}out\r\n{}{}", begin("next"), end("0"), prompt()).as_bytes());
+            let stored: Vec<_> = term.blocks().iter().map(texts).collect();
+            let rows = numbers(0..rows);
+            assert_eq!(
+                stored,
+                [rows.iter().map(String::as_str).collect(), vec!["out"]]
+            );
+        }
+    }
+}
+
+#[test]
+fn text_of_the_start_stays_whole_when_the_shell_refuses_the_integration() {
+    let refused = format!("{}PS> ", mark(MarkerKind::Refused, ""));
+    let mut wanted = numbers(0..12);
+    wanted.push("PS>".to_string());
+    for meanwhile in ["", "\x1b[?1049hmenu\x1b[?1049l"] {
+        let mut term = hosted(40, 4);
+        term.set_spill_limits(6, 2);
+        term.feed(print(0..6).as_bytes());
+        term.feed(meanwhile.as_bytes());
+        term.resize(grid(40, 8));
+        term.feed(print(6..12).as_bytes());
+        term.feed(refused.as_bytes());
+        assert_eq!(term.phase(), None);
+        assert_eq!(term.live_lines(), wanted, "{meanwhile:?}");
+    }
+}
+
+#[test]
+fn text_of_the_start_is_stored_once_after_the_window_grew() {
+    let mut term = hosted(40, 4);
+    term.feed(print(0..12).as_bytes());
+    term.resize(grid(40, 8));
+    term.feed(print(12..15).as_bytes());
+    term.feed(format!("{}{}", ready(), prompt()).as_bytes());
+    assert_eq!(texts(&term.blocks()[0]), numbers(0..15));
+    term.submit("many");
+    term.feed(format!("{}{}", begin("many"), print(0..2_000)).as_bytes());
+    term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+    assert_eq!(texts(&term.blocks()[1]), numbers(0..2_000));
 }
 
 #[test]

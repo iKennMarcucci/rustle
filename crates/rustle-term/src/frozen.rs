@@ -499,6 +499,15 @@ pub(crate) fn trim_trailing_empty(lines: &mut Vec<FrozenLine>) {
     }
 }
 
+/// Removes empty lines at the start of some output.
+///
+/// # Arguments
+/// * `lines` - The lines to trim in place.
+pub(crate) fn trim_leading_empty(lines: &mut Vec<FrozenLine>) {
+    let empty = lines.iter().take_while(|line| line.is_empty()).count();
+    lines.drain(..empty);
+}
+
 /// Tells whether a grid row continues on the next row.
 ///
 /// # Arguments

@@ -69,12 +69,13 @@ struct Running {
     info: BlockInfo,
     clock: Instant,
     spilled: Vec<FrozenLine>,
-    discard: bool,
+    cleared: bool,
 }
 
 pub(crate) struct BlockEngine {
     owner: ScreenOwner,
     recorded: Place,
+    ahead: String,
     typed: String,
     phase: Phase,
     blocks: Vec<Block>,
@@ -104,6 +105,7 @@ impl BlockEngine {
         Self {
             owner,
             recorded: Place::default(),
+            ahead: String::new(),
             typed: String::new(),
             phase: Phase::Starting,
             blocks: Vec::new(),
@@ -224,10 +226,38 @@ impl BlockEngine {
 
     /// Counts the oldest grid rows that a block already holds, because the grid could not be moved then.
     ///
+    /// # Arguments
+    /// * `term` - The terminal.
+    ///
     /// # Returns
     /// The rows to skip; always none when Rustle owns the screen.
-    pub fn recorded(&self) -> usize {
-        self.recorded.row + usize::from(self.recorded.column > 0)
+    pub fn recorded<T>(&self, term: &Term<T>) -> usize {
+        let place = self.place(term);
+        place.row + usize::from(place.column > 0)
+    }
+
+    /// Finds the end of what a block already holds, which is the cursor once a program erased those rows.
+    ///
+    /// # Arguments
+    /// * `term` - The terminal.
+    ///
+    /// # Returns
+    /// A place inside the grid.
+    fn place<T>(&self, term: &Term<T>) -> Place {
+        let rows = term.grid().history_size() + term.screen_lines();
+        if self.recorded.row < rows {
+            self.recorded
+        } else {
+            owner::cursor_place(term)
+        }
+    }
+
+    /// Tells whether a shell that a host serves is still loading and may yet go on without blocks.
+    ///
+    /// # Returns
+    /// True while every row has to stay in the grid.
+    pub fn loading(&self) -> bool {
+        self.owner == ScreenOwner::Host && self.phase == Phase::Starting
     }
 
     /// Notes keys sent past the editor; a host's shell shows those no program read, and they are not output.
@@ -267,7 +297,7 @@ impl BlockEngine {
                     self.end(marker.exit_code(), term, parser);
                 }
             }
-            MarkerKind::Clear => self.clear_blocks(true),
+            MarkerKind::Clear => self.clear(term, parser),
             MarkerKind::Metadata | MarkerKind::Refused => {}
         }
     }
@@ -377,16 +407,28 @@ impl BlockEngine {
     }
 
     /// Removes finished blocks, keeping the running one.
-    ///
-    /// # Arguments
-    /// * `from_shell` - True for the `clear` command, whose own block is dropped when it ends.
-    pub fn clear_blocks(&mut self, from_shell: bool) {
+    pub fn clear_blocks(&mut self) {
         self.blocks.clear();
         self.pending.clear();
-        if from_shell && let Some(running) = self.running.as_mut() {
-            running.discard = true;
-        }
         self.revision += 1;
+    }
+
+    /// Handles the shell's clear marker: the blocks go, and so does what the running command printed so far.
+    ///
+    /// # Arguments
+    /// * `term` - The terminal; the shell clears a host's screen right after the marker.
+    /// * `parser` - The parser.
+    fn clear<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
+        flush_sync(term, parser);
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        self.clear_blocks();
+        self.clear_rows(term);
+        if let Some(running) = self.running.as_mut() {
+            running.spilled.clear();
+            running.cleared = true;
+        }
     }
 
     /// Moves the oldest complete history lines out of the grid once history passes the threshold.
@@ -395,7 +437,7 @@ impl BlockEngine {
     /// * `term` - The terminal.
     pub fn spill<T>(&mut self, term: &mut Term<T>) {
         let history = term.grid().history_size();
-        if history < self.limits.spill_at {
+        if history < self.limits.spill_at || self.loading() {
             return;
         }
         let top = -offset(history);
@@ -414,7 +456,8 @@ impl BlockEngine {
     /// * `count` - How many rows leave the grid; those recorded before are only dropped.
     /// * `term` - The terminal.
     fn move_out<T>(&mut self, count: usize, term: &mut Term<T>) {
-        let lines = owner::rows_between(term, self.recorded, count);
+        self.recorded = self.place(term);
+        let lines = self.unrecorded(count, term);
         self.recorded = match self.recorded.row.checked_sub(count) {
             Some(row) => Place {
                 row,
@@ -440,10 +483,10 @@ impl BlockEngine {
                 if size.screen_lines() > term.screen_lines() || size.columns() > term.columns() {
                     self.empty_history(term);
                 }
-                if self.recorded() == 0 || term.mode().contains(TermMode::ALT_SCREEN) {
+                if self.recorded(term) == 0 || term.mode().contains(TermMode::ALT_SCREEN) {
                     term.resize(size);
                 } else {
-                    let recorded = owner::anchor(term, self.recorded);
+                    let recorded = owner::anchor(term, self.place(term));
                     term.resize(size);
                     self.recorded = owner::anchored(term, recorded);
                 }
@@ -462,13 +505,13 @@ impl BlockEngine {
         self.empty_history(term);
     }
 
-    /// Moves the whole history out of the main grid, so that a growing window pulls nothing back onto the screen.
+    /// Moves the whole history out of the main grid once the shell has loaded, so that a growing window pulls nothing back.
     ///
     /// # Arguments
     /// * `term` - The terminal.
     fn empty_history<T>(&mut self, term: &mut Term<T>) {
         let history = term.grid().history_size();
-        if history == 0 || term.mode().contains(TermMode::ALT_SCREEN) {
+        if history == 0 || self.loading() || term.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
         self.move_out(history, term);
@@ -506,6 +549,7 @@ impl BlockEngine {
         self.push_background();
         self.phase = Phase::Idle;
         self.editing = false;
+        term.grid_mut().update_history(UNBOUNDED_HISTORY);
     }
 
     /// Handles the editor-ready marker: output above the prompt becomes a background block.
@@ -514,8 +558,13 @@ impl BlockEngine {
     /// * `term` - The terminal.
     /// * `parser` - The parser.
     fn editor_ready<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
-        if self.submitted.take().is_some() && self.phase == Phase::Idle {
-            self.take_finished(term, parser);
+        if let Some(text) = self.submitted.take()
+            && self.phase == Phase::Idle
+        {
+            let above = self.take_finished(term, parser);
+            if self.owner == ScreenOwner::Host {
+                self.keep_above(above, &text);
+            }
             self.editing = true;
             return;
         }
@@ -560,21 +609,25 @@ impl BlockEngine {
             Phase::Idle => {}
         }
         let mut above = self.take_finished(term, parser);
-        let command = match self.submitted.take() {
-            Some(text) => {
-                above.clear();
-                text
-            }
-            None => {
-                let echo = echo_lines(above.iter().rev(), &command);
-                above.truncate(above.len() - echo);
-                command
-            }
-        };
-        self.pending.extend(above);
+        if self.submitted.is_some() && self.owner == ScreenOwner::Rustle {
+            above.clear();
+        }
+        let command = self.submitted.take().unwrap_or(command);
         clear_grid(term);
-        self.push_background();
+        self.keep_above(above, &command);
         self.begin(BlockKind::Command, command);
+    }
+
+    /// Stores what was printed before a command as a background block, without the shell's echo of the command.
+    ///
+    /// # Arguments
+    /// * `above` - The lines above the command's output.
+    /// * `command` - The command text.
+    fn keep_above(&mut self, mut above: Vec<FrozenLine>, command: &str) {
+        let echo = echo_lines(above.iter().rev(), command);
+        above.truncate(above.len() - echo);
+        self.pending.extend(above);
+        self.push_background();
     }
 
     /// Handles a command the shell reports only after it ran: its output is already on screen.
@@ -639,14 +692,14 @@ impl BlockEngine {
             info,
             clock: Instant::now(),
             spilled: Vec::new(),
-            discard: false,
+            cleared: false,
         });
         self.phase = Phase::Running;
         self.editing = false;
         self.revision += 1;
     }
 
-    /// Stores the running block as finished.
+    /// Stores the running block as finished, unless it did nothing but clear the screen.
     ///
     /// # Arguments
     /// * `exit` - The exit status, when known.
@@ -661,10 +714,14 @@ impl BlockEngine {
             frozen::join_cut_lines(&mut output);
         }
         frozen::trim_trailing_empty(&mut output);
+        if running.cleared {
+            frozen::trim_leading_empty(&mut output);
+        }
         let mut info = running.info;
         info.exit = exit;
         info.duration = Some(running.clock.elapsed());
-        if !running.discard {
+        let only_cleared = running.cleared && output.is_empty() && exit.unwrap_or(0) == 0;
+        if !only_cleared {
             self.blocks.push(Block {
                 info,
                 lines: output,
@@ -677,11 +734,10 @@ impl BlockEngine {
     fn push_background(&mut self) {
         let mut lines = std::mem::take(&mut self.pending);
         frozen::trim_trailing_empty(&mut lines);
-        let first = lines.iter().position(|line| !line.is_empty());
-        let Some(first) = first else {
+        frozen::trim_leading_empty(&mut lines);
+        if lines.is_empty() {
             return;
-        };
-        lines.drain(..first);
+        }
         let mut info = self.info(BlockKind::Background, String::new());
         info.duration = Some(Duration::ZERO);
         self.blocks.push(Block { info, lines });
@@ -725,11 +781,44 @@ impl BlockEngine {
     ) -> Vec<FrozenLine> {
         flush_sync(term, parser);
         let cursor = owner::cursor_place(term);
-        let mut lines = owner::rows_between(term, self.recorded, cursor.row + 1);
+        let mut lines = self.unrecorded(cursor.row + 1, term);
         lines.pop_if(|last| self.typed.contains(last.text()));
         self.recorded = cursor;
+        self.ahead = owner::rows_between(term, cursor, cursor.row + 1)
+            .iter()
+            .map(FrozenLine::text)
+            .collect();
         self.typed.clear();
         lines
+    }
+
+    /// Reads rows from the recorded place on, without text the cursor went back over after it was recorded.
+    ///
+    /// # Arguments
+    /// * `to` - The row after the last one, counted from the oldest history row.
+    /// * `term` - The terminal.
+    ///
+    /// # Returns
+    /// The logical lines no block holds yet.
+    fn unrecorded<T>(&mut self, to: usize, term: &Term<T>) -> Vec<FrozenLine> {
+        let mut lines = owner::rows_between(term, self.place(term), to);
+        if let Some(first) = lines.first() {
+            let ahead = std::mem::take(&mut self.ahead);
+            if !ahead.is_empty() && first.text() == ahead {
+                lines.remove(0);
+            }
+        }
+        lines
+    }
+
+    /// Empties the grid, which leaves nothing recorded in it.
+    ///
+    /// # Arguments
+    /// * `term` - The terminal.
+    fn clear_rows<T: EventListener>(&mut self, term: &mut Term<T>) {
+        clear_grid(term);
+        self.recorded = Place::default();
+        self.ahead.clear();
     }
 
     /// Takes the rows a marker closes: those above the cursor, or all of them when the host clears its screen too.
@@ -765,10 +854,9 @@ impl BlockEngine {
         parser: &mut Parser,
     ) -> Vec<FrozenLine> {
         flush_sync(term, parser);
-        let mut lines = owner::rows_between(term, self.recorded, usize::MAX);
+        let mut lines = self.unrecorded(usize::MAX, term);
         frozen::trim_trailing_empty(&mut lines);
-        clear_grid(term);
-        self.recorded = Place::default();
+        self.clear_rows(term);
         lines
     }
 
