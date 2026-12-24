@@ -1122,6 +1122,19 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_is_not_there_is_named_and_one_on_another_computer_is_not_looked_at() {
+        let nowhere = std::env::temp_dir().join("rustle-no-such-key");
+        assert_eq!(
+            look_at_key(PLATFORM, &nowhere.to_string_lossy()),
+            Some(KeyTrouble::Missing)
+        );
+        assert_eq!(
+            look_at_key(Platform::Windows, r"\\server.invalid\keys\id_web"),
+            None
+        );
+    }
+
+    #[test]
     fn the_draft_trims_fields_reads_the_port_and_drops_unused_keys() {
         let base = key_host();
         let host = draft_host(
