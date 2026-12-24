@@ -34,6 +34,13 @@ mod system {
 
     pub const PLATFORM: Platform = Platform::MacOs;
 
+    pub struct Instance;
+
+    impl Instance {
+        /// Does nothing: macOS never sends a later copy here.
+        pub fn leave(&self) {}
+    }
+
     /// Lets the app start: macOS already keeps one copy of an app running.
     ///
     /// # Arguments
@@ -41,9 +48,23 @@ mod system {
     /// * `_show` - Never called.
     ///
     /// # Returns
-    /// Nothing to keep.
-    pub fn sole_instance(_state: &Path, _show: impl Fn() + Send + 'static) -> Option<()> {
-        Some(())
+    /// A place nobody disputes.
+    pub fn sole_instance(_state: &Path, _show: impl Fn() + Send + 'static) -> Option<Instance> {
+        Some(Instance)
+    }
+
+    /// Lets a purge go on: on macOS it has never looked whether Rustle is open.
+    ///
+    /// # Arguments
+    /// * `_state` - The state folder.
+    ///
+    /// # Returns
+    /// Nothing to hold.
+    ///
+    /// # Errors
+    /// Never.
+    pub fn keep_closed(_state: &Path) -> io::Result<Option<()>> {
+        Ok(Some(()))
     }
 
     /// Does nothing: programs started from a terminal already print to it.
@@ -165,6 +186,8 @@ mod system {
 
 #[cfg(windows)]
 mod system {
+    use std::fs::File;
+    use std::io;
     use std::path::Path;
     use std::sync::Arc;
 
@@ -242,6 +265,23 @@ mod system {
             Err(error) => alert(&format::start_failed(language, &error.to_string(), state)),
         }
         None
+    }
+
+    /// Keeps every Rustle from starting while its files are removed.
+    ///
+    /// # Arguments
+    /// * `state` - The state folder.
+    ///
+    /// # Returns
+    /// The lock to hold meanwhile, not needed without the folder, or `None` while Rustle is open.
+    ///
+    /// # Errors
+    /// Returns the I/O error when the lock cannot be read.
+    pub fn keep_closed(state: &Path) -> io::Result<Option<Option<File>>> {
+        if !state.exists() {
+            return Ok(Some(None));
+        }
+        Ok(rustle_windows::keep_out(state)?.map(Some))
     }
 
     /// Lets a command-line mode print to the console Rustle was started from.
