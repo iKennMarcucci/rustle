@@ -18,6 +18,12 @@ pub struct Figure {
     pub verdict: Verdict,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pause {
+    pub from: f64,
+    pub to: f64,
+}
+
 impl Figure {
     /// Judges a figure that has a target.
     ///
@@ -126,22 +132,56 @@ pub fn table(runs: &[(String, Vec<Figure>)]) -> String {
     text
 }
 
+/// Joins the pauses that overlap.
+///
+/// # Arguments
+/// * `pauses` - The pauses, in any order.
+///
+/// # Returns
+/// Pauses apart from each other, in order.
+pub fn merged(mut pauses: Vec<Pause>) -> Vec<Pause> {
+    pauses.sort_by(|one, other| one.from.total_cmp(&other.from));
+    let mut joined: Vec<Pause> = Vec::new();
+    for pause in pauses {
+        match joined.last_mut() {
+            Some(last) if pause.from <= last.to => last.to = last.to.max(pause.to),
+            _ => joined.push(pause),
+        }
+    }
+    joined
+}
+
+/// Measures the time between two moments without the pauses in it.
+///
+/// # Arguments
+/// * `from` - The first moment, in milliseconds.
+/// * `to` - The second.
+/// * `pauses` - The pauses, apart from each other.
+///
+/// # Returns
+/// The milliseconds left.
+pub fn without(from: f64, to: f64, pauses: &[Pause]) -> f64 {
+    let within = |pause: &Pause| (pause.to.min(to) - pause.from.max(from)).max(0.0);
+    to - from - pauses.iter().map(within).sum::<f64>()
+}
+
 /// Finds the longest time without a frame.
 ///
 /// # Arguments
 /// * `from` - When the watch began, in milliseconds.
 /// * `to` - When it ended.
 /// * `frames` - When each frame was presented, in order.
+/// * `pauses` - Times that do not count.
 ///
 /// # Returns
 /// The gap in milliseconds, counting the ones at both ends.
-pub fn longest_gap(from: f64, to: f64, frames: &[f64]) -> f64 {
+pub fn longest_gap(from: f64, to: f64, frames: &[f64], pauses: &[Pause]) -> f64 {
     let within = frames.iter().copied().filter(|at| (from..to).contains(at));
     let ends: Vec<f64> = within.chain([to]).collect();
     let starts = [from].into_iter().chain(ends.iter().copied());
     ends.iter()
         .zip(starts)
-        .map(|(end, start)| end - start)
+        .map(|(end, start)| without(start, *end, pauses))
         .fold(0.0, f64::max)
 }
 
@@ -199,13 +239,28 @@ mod tests {
 
     #[test]
     fn a_gap_counts_at_both_ends_and_a_window_without_frames_is_one_gap() {
-        assert_eq!(longest_gap(100.0, 200.0, &[]), 100.0);
-        assert_eq!(
-            longest_gap(100.0, 200.0, &[90.0, 110.0, 150.0, 210.0]),
-            50.0
-        );
-        assert_eq!(longest_gap(100.0, 200.0, &[160.0, 170.0]), 60.0);
-        assert_eq!(longest_gap(100.0, 200.0, &[120.0, 190.0]), 70.0);
+        let gap = |frames: &[f64]| longest_gap(100.0, 200.0, frames, &[]);
+        assert_eq!(gap(&[]), 100.0);
+        assert_eq!(gap(&[90.0, 110.0, 150.0, 210.0]), 50.0);
+        assert_eq!(gap(&[160.0, 170.0]), 60.0);
+        assert_eq!(gap(&[120.0, 190.0]), 70.0);
+    }
+
+    #[test]
+    fn a_gap_does_not_count_the_time_the_machine_itself_stood_still() {
+        let pause = |from, to| Pause { from, to };
+        let pauses = merged(vec![
+            pause(400.0, 520.0),
+            pause(150.0, 170.0),
+            pause(500.0, 530.0),
+        ]);
+        assert_eq!(pauses, [pause(150.0, 170.0), pause(400.0, 530.0)]);
+        let frames = [140.0, 380.0, 540.0];
+        assert_eq!(longest_gap(100.0, 600.0, &frames, &[]), 240.0);
+        assert_eq!(longest_gap(100.0, 600.0, &frames, &pauses), 220.0);
+        assert_eq!(without(380.0, 540.0, &pauses), 30.0);
+        assert_eq!(without(160.0, 165.0, &pauses), 0.0);
+        assert_eq!(without(200.0, 300.0, &pauses), 100.0);
     }
 
     #[test]

@@ -18,6 +18,7 @@ mod pictures;
 mod plain;
 mod png;
 mod processes;
+mod pulse;
 mod quit;
 mod resize;
 mod rounds;

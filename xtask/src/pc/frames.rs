@@ -9,13 +9,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_BACK, VK_CONTROL, VK_
 
 use super::awake;
 use super::desktop::{Desktop, click, point_at, wait_for};
-use super::figures::{Figure, Verdict, delays, longest_gap, next_frames, table};
+use super::figures::{Figure, Pause, Verdict, delays, longest_gap, next_frames, table, without};
 use super::hands::scale;
 use super::keyboard::stroke;
 use super::live::{Session, label};
 use super::load::{DONE, KEY, LOUD, QUIET, READY, SIZE};
 use super::measure;
 use super::meter::{Clock, Effort, colours, drawn_area, hold, set_size, tap};
+use super::pulse::Pulse;
 use super::sight::{Look, Sight};
 use crate::measure::write_step_summary;
 use crate::util::{XResult, io_context};
@@ -80,6 +81,49 @@ struct Held {
     from: f64,
     to: f64,
     sent: Vec<f64>,
+    pauses: Vec<Pause>,
+}
+
+impl Held {
+    /// Says what the machine did meanwhile, so that its own pauses are not taken for Rustle's.
+    ///
+    /// # Returns
+    /// How often it stood still itself and for how long at most.
+    fn machine(&self) -> String {
+        let during = |pause: &&Pause| pause.to > self.from && pause.from < self.to;
+        let lengths: Vec<f64> = (self.pauses.iter().filter(during))
+            .map(|pause| pause.to - pause.from)
+            .collect();
+        let longest = lengths.iter().copied().fold(0.0, f64::max);
+        match lengths.len() {
+            0 => "the machine itself never stood still".to_string(),
+            1 => format!("the machine itself stood still once, for {longest:.1} ms"),
+            times => {
+                format!("the machine itself stood still {times} times, for {longest:.1} ms at most")
+            }
+        }
+    }
+
+    /// Judges the longest pause, which says nothing about Rustle when only the machine's own pauses make it too long.
+    ///
+    /// # Arguments
+    /// * `name` - The figure's name.
+    /// * `longest` - The longest pause in milliseconds.
+    /// * `own` - The longest without the machine's own pauses.
+    /// * `counts` - What else was found.
+    ///
+    /// # Returns
+    /// The figure.
+    fn judge(&self, name: &str, longest: f64, own: f64, counts: &str) -> Figure {
+        let machine = self.machine();
+        let text = format!(
+            "{longest:.1} ms, {own:.1} without the machine's own pauses; {machine}; {counts}"
+        );
+        if longest > LONGEST_GAP && own <= LONGEST_GAP {
+            return Figure::unmeasured(name, text);
+        }
+        Figure::judged(name, text, longest <= LONGEST_GAP)
+    }
 }
 
 /// Measures how each program rests, draws while a key is held, follows a resize and wakes up.
@@ -477,14 +521,17 @@ impl<'a> Bench<'a> {
         let before = self.clock.now();
         thread::sleep(MOMENT);
         let from = self.clock.now();
-        let sent = hold(self.session.window, VK_A, HELD, &self.clock)?;
+        let pulse = Pulse::beside(self.clock);
+        let sent = hold(self.session.window, VK_A, HELD, &self.clock);
         let to = self.clock.now();
+        let pauses = pulse.end()?;
         thread::sleep(WARM_UP);
         Ok(Held {
             before,
             from,
             to,
-            sent,
+            sent: sent?,
+            pauses,
         })
     }
 
@@ -499,7 +546,9 @@ impl<'a> Bench<'a> {
     /// The gap and how long the keys took, not measured when keys are missing without a gap that explains it.
     fn judge(&self, place: &str, answer: &str, held: &Held) -> Vec<Figure> {
         let name = gap_in(place);
-        let gap = longest_gap(held.from, held.to, &self.times("frame ", held.before));
+        let frames = self.times("frame ", held.before);
+        let gap = longest_gap(held.from, held.to, &frames, &[]);
+        let own = longest_gap(held.from, held.to, &frames, &held.pauses);
         let gap = if let Some(lost) = self.lost(held).filter(|_| gap <= LONGEST_GAP) {
             Figure::unmeasured(&name, lost)
         } else {
@@ -508,14 +557,14 @@ impl<'a> Bench<'a> {
                 let times = self.times(event, held.from);
                 times.iter().filter(|at| during.contains(at)).count()
             };
-            let text = format!(
-                "{gap:.1} ms; {} keys, {} arrived, {} frames presented, {} drawn and not presented",
+            let counts = format!(
+                "{} keys, {} arrived, {} frames presented, {} drawn and not presented",
                 held.sent.len(),
                 self.times(KEY, held.before).len(),
                 count("frame "),
                 count("unseen frame ")
             );
-            Figure::judged(&name, text, gap <= LONGEST_GAP)
+            held.judge(&name, gap, own, &counts)
         };
         vec![
             gap,
@@ -533,7 +582,7 @@ impl<'a> Bench<'a> {
     fn lost(&self, held: &Held) -> Option<String> {
         let (sent, arrived) = (held.sent.len(), self.times(KEY, held.before).len());
         (sent < FEWEST_KEYS || arrived != sent)
-            .then(|| format!("{sent} keys sent, {arrived} arrived"))
+            .then(|| format!("{sent} keys sent, {arrived} arrived; {}", held.machine()))
     }
 
     /// Holds a key while the program in the pane prints without rest.
@@ -849,25 +898,26 @@ fn stillness(looks: &[Look], held: &Held) -> Figure {
         .iter()
         .filter(|look| during.contains(&look.at))
         .collect();
-    let (mut since, mut longest, mut changes) = (held.from, 0.0_f64, 0);
+    let (mut since, mut longest, mut own, mut changes) = (held.from, 0.0_f64, 0.0_f64, 0);
     for look in &looks {
         if look.changed {
             since = look.at;
             changes += 1;
         } else {
             longest = longest.max(look.at - since);
+            own = own.max(without(since, look.at, &held.pauses));
         }
     }
     let times: Vec<f64> = looks.iter().map(|look| look.at).collect();
-    let apart = longest_gap(held.from, held.to, &times);
-    let text = format!(
-        "{longest:.1} ms; {changes} changes in {} looks, at most {apart:.1} ms apart",
+    let apart = longest_gap(held.from, held.to, &times, &[]);
+    let counts = format!(
+        "{changes} changes in {} looks, at most {apart:.1} ms apart",
         looks.len()
     );
     if longest <= LONGEST_GAP && apart > LONGEST_GAP {
-        return Figure::unmeasured(STILL, text);
+        return Figure::unmeasured(STILL, counts);
     }
-    Figure::judged(STILL, text, longest <= LONGEST_GAP)
+    held.judge(STILL, longest, own, &counts)
 }
 
 /// Names the figure of the longest gap with a key held.
@@ -915,13 +965,14 @@ mod tests {
 
     #[test]
     fn a_screen_that_stands_still_while_a_key_is_held_is_a_miss() {
-        let held = Held {
+        let steady = Held {
             before: 0.0,
             from: 500.0,
             to: 900.0,
             sent: Vec::new(),
+            pauses: Vec::new(),
         };
-        let judged = |looks: &[(f64, bool)]| {
+        let judged = |looks: &[(f64, bool)], held: &Held| {
             let looks: Vec<Look> = looks
                 .iter()
                 .map(|(at, changed)| Look {
@@ -929,7 +980,7 @@ mod tests {
                     changed: *changed,
                 })
                 .collect();
-            let figure = stillness(&looks, &held);
+            let figure = stillness(&looks, held);
             (figure.found, figure.verdict)
         };
         let moving = [
@@ -942,22 +993,36 @@ mod tests {
             (860.0, true),
         ];
         assert_eq!(
-            judged(&moving),
+            judged(&moving, &steady),
             (
-                "90.0 ms; 4 changes in 6 looks, at most 90.0 ms apart".to_string(),
+                "90.0 ms, 90.0 without the machine's own pauses; the machine itself never stood still; 4 changes in 6 looks, at most 90.0 ms apart".to_string(),
                 Verdict::Met
             )
         );
         let frozen = [(400.0, true), (550.0, true), (700.0, false), (860.0, false)];
         assert_eq!(
-            judged(&frozen),
+            judged(&frozen, &steady),
             (
-                "310.0 ms; 1 changes in 3 looks, at most 160.0 ms apart".to_string(),
+                "310.0 ms, 310.0 without the machine's own pauses; the machine itself never stood still; 1 changes in 3 looks, at most 160.0 ms apart".to_string(),
                 Verdict::Missed
             )
         );
-        assert_eq!(judged(&[(400.0, false)]).1, Verdict::Unmeasured);
+        assert_eq!(judged(&[(400.0, false)], &steady).1, Verdict::Unmeasured);
         let blind = [(400.0, true), (550.0, true), (860.0, true)];
-        assert_eq!(judged(&blind).1, Verdict::Unmeasured);
+        assert_eq!(judged(&blind, &steady).1, Verdict::Unmeasured);
+        let stopped = Held {
+            pauses: vec![Pause {
+                from: 560.0,
+                to: 850.0,
+            }],
+            ..steady
+        };
+        assert_eq!(
+            judged(&frozen, &stopped),
+            (
+                "310.0 ms, 50.0 without the machine's own pauses; the machine itself stood still once, for 290.0 ms; 1 changes in 3 looks, at most 160.0 ms apart".to_string(),
+                Verdict::Unmeasured
+            )
+        );
     }
 }
