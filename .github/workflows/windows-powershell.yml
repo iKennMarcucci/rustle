@@ -52,6 +52,7 @@ jobs:
       - run: cargo build --release --locked -p rustle -p rustle-helper
       - run: cargo xtask package-windows
       - name: Use both PowerShells with the keyboard and the mouse
+        if: ${{ !cancelled() }}
         timeout-minutes: 20
         run: |
           mkdir -p target/live/program
