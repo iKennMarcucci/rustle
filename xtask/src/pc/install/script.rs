@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Write, copy, sink};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use rustle_windows::{Launch, claim, sha256, signature_of};
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ const FAILING: &str = "failing.exe";
 const POWERSHELL_7: &str = r"C:\Program Files\PowerShell\7\pwsh.exe";
 const PIN_START: &str = "$pin = '";
 const LANGUAGE: &str = "$PSUICulture";
+const PATIENCE: Duration = Duration::from_secs(5);
 
 type Files = HashMap<String, Arc<Vec<u8>>>;
 
@@ -539,7 +541,7 @@ fn serve(files: Files) -> XResult<String> {
     Ok(format!("http://{address}"))
 }
 
-/// Answers one request.
+/// Answers one request and waits until the client has read it all and closed.
 ///
 /// # Arguments
 /// * `connection` - The connection.
@@ -547,8 +549,10 @@ fn serve(files: Files) -> XResult<String> {
 ///
 /// # Errors
 /// Returns the I/O error.
-fn answer(mut connection: TcpStream, files: &Files) -> std::io::Result<()> {
-    let mut lines = BufReader::new(connection.try_clone()?).lines();
+fn answer(connection: TcpStream, files: &Files) -> std::io::Result<()> {
+    connection.set_read_timeout(Some(PATIENCE))?;
+    let mut stream = &connection;
+    let mut lines = BufReader::new(stream).lines();
     let request = lines.next().transpose()?.unwrap_or_default();
     while lines
         .next()
@@ -566,11 +570,13 @@ fn answer(mut connection: TcpStream, files: &Files) -> std::io::Result<()> {
         "text/plain; charset=utf-8"
     };
     write!(
-        connection,
+        stream,
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
-    connection.write_all(body)
+    stream.write_all(body)?;
+    connection.shutdown(Shutdown::Write)?;
+    copy(&mut stream, &mut sink()).map(|_| ())
 }
 
 #[cfg(test)]
@@ -590,9 +596,11 @@ mod tests {
             connection.read_to_string(&mut said).unwrap();
             said
         };
-        let found = ask("/a/b.json");
-        assert!(found.starts_with("HTTP/1.1 200") && found.ends_with("\r\n\r\n[]"));
-        assert!(ask("/a/c.json").starts_with("HTTP/1.1 404"));
+        for _ in 0..200 {
+            let found = ask("/a/b.json");
+            assert!(found.starts_with("HTTP/1.1 200") && found.ends_with("\r\n\r\n[]"));
+            assert!(ask("/a/c.json").starts_with("HTTP/1.1 404"));
+        }
     }
 
     #[test]
