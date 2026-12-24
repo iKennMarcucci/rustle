@@ -33,7 +33,7 @@ pub fn line(shell: StepShell, words: &str) -> String {
     format!("{program} {ENTRY} {} {words}", FLAGS.join(" "))
 }
 
-/// Drops what the test harness prints around a probe.
+/// Drops what the test harness prints before a probe.
 ///
 /// # Arguments
 /// * `lines` - A block's lines.
@@ -45,6 +45,7 @@ pub fn said(lines: &[String]) -> Vec<String> {
         .iter()
         .map(|line| line.trim_end().to_string())
         .filter(|line| !line.is_empty() && line != "running 1 test")
+        .filter(|line| !line.starts_with(&format!("test {ENTRY}")))
         .collect()
 }
 
@@ -55,6 +56,7 @@ fn probe_entry() {
     else {
         return;
     };
+    println!();
     act(words);
     exit(0);
 }

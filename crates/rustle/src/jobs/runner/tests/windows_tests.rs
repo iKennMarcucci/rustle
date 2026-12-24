@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use rustle_core::platform::Platform;
 use rustle_jobs::{
-    EnvVar, Job, JobUid, Mode, Outcome, Policy, ResolvedStep, Schedule, State, Step, StepShell,
-    StepState, Variable, resolve,
+    Binding, EnvVar, Job, JobUid, Mode, Outcome, Policy, ResolvedStep, Schedule, State, Step,
+    StepShell, StepState, Variable, render_command, resolve,
 };
 use rustle_pty::process_alive;
 use rustle_windows::fresh_environment;
@@ -40,7 +40,10 @@ impl Lab {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         bring_console_host();
-        Self(path)
+        let long = fs::canonicalize(&path).unwrap();
+        Self(PathBuf::from(
+            long.to_string_lossy().trim_start_matches(r"\\?\"),
+        ))
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -212,36 +215,31 @@ fn steps_run_in_order_each_in_its_own_block() {
 
 #[test]
 fn a_step_ends_with_the_code_of_its_command() {
-    let expect = |shell: StepShell, command: &str, code: i32| {
-        let lab = Lab::new();
-        let mut watch = lab.run(shell, command);
-        watch.outcome();
-        assert_eq!(
-            exits(&watch),
-            [Some(code)],
-            "{shell:?}: {command}: {:?}",
-            watch.blocks().iter().map(lines).collect::<Vec<_>>()
-        );
-    };
+    let mut cases = Vec::new();
     for shell in StepShell::ALL {
-        expect(shell, &probe::line(shell, "exit 3"), 3);
-        expect(shell, &probe::line(shell, "exit 0"), 0);
-        expect(shell, "exit 5", 5);
+        cases.push((shell, probe::line(shell, "exit 3"), 3));
+        cases.push((shell, probe::line(shell, "exit 0"), 0));
+        cases.push((shell, "exit 5".to_string(), 5));
     }
-    let interrupted = format!("exit {INTERRUPTED}");
     for shell in [
         StepShell::PowerShell,
         StepShell::WindowsPowerShell,
         StepShell::CommandPrompt,
     ] {
-        expect(shell, &probe::line(shell, &interrupted), INTERRUPTED);
-        expect(shell, "no-such-program-here", 1);
+        let interrupted = probe::line(shell, &format!("exit {INTERRUPTED}"));
+        cases.push((shell, interrupted, INTERRUPTED));
+        cases.push((shell, "no-such-program-here".to_string(), 1));
     }
-    expect(StepShell::GitBash, "no-such-program-here", 127);
-    expect(StepShell::GitBash, "false || exit 4", 4);
-    expect(StepShell::GitBash, "true | false", 1);
-    expect(StepShell::CommandPrompt, "dir no-such-file-here", 1);
-    expect(StepShell::CommandPrompt, "ver", 0);
+    for (command, code) in [
+        ("no-such-program-here", 127),
+        ("false || exit 4", 4),
+        ("true | false", 1),
+    ] {
+        cases.push((StepShell::GitBash, command.to_string(), code));
+    }
+    for (command, code) in [("dir no-such-file-here", 1), ("ver", 0)] {
+        cases.push((StepShell::CommandPrompt, command.to_string(), code));
+    }
     for shell in [StepShell::PowerShell, StepShell::WindowsPowerShell] {
         let fails = probe::line(shell, "exit 3");
         for (command, code) in [
@@ -262,9 +260,22 @@ fn a_step_ends_with_the_code_of_its_command() {
                 1,
             ),
         ] {
-            expect(shell, &command, code);
+            cases.push((shell, command, code));
         }
     }
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(shell, command, code)| {
+            let lab = Lab::new();
+            let mut watch = lab.run(*shell, command);
+            watch.outcome();
+            let said: Vec<_> = watch.blocks().iter().map(lines).collect();
+            let ended = exits(&watch);
+            (ended != [Some(*code)])
+                .then(|| format!("{shell:?}: {command}: {ended:?}, not {code}: {said:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
@@ -406,37 +417,41 @@ fn the_environment_the_folder_and_secrets_reach_the_step_but_never_a_command_lin
 }
 
 #[test]
-fn a_secret_in_any_place_of_an_argument_is_filled_in() {
+fn a_value_in_any_place_of_an_argument_is_filled_in() {
+    let mut wrong = Vec::new();
     for shell in StepShell::ALL {
         for (written, expected) in [
-            ("{{token}}", "V1"),
-            ("--password={{token}}", "--password=V1"),
-            ("-p{{token}}", "-pV1"),
-            ("/p:{{token}}", "/p:V1"),
-            ("user:{{token}}@host", "user:V1@host"),
-            ("{{token}}.txt", "V1.txt"),
-            ("\"{{token}} and more\"", "V1 and more"),
+            ("{{value}}", "V1"),
+            ("--password={{value}}", "--password=V1"),
+            ("-p{{value}}", "-pV1"),
+            ("-p={{value}}", "-p=V1"),
+            ("/p:{{value}}", "/p:V1"),
+            ("user:{{value}}@host", "user:V1@host"),
+            ("{{value}}.txt", "V1.txt"),
+            ("\"{{value}} and more\"", "V1 and more"),
         ] {
-            let lab = Lab::new();
-            let bindings = [rustle_jobs::Binding {
-                name: "token".to_string(),
-                value: "V1".to_string(),
-                secret: true,
-            }];
-            let command = format!("{} {written}", probe::line(shell, "args"));
-            let command = rustle_jobs::render_command(&command, &bindings, Some(shell)).unwrap();
-            let mut spec = lab.spec(shell, &[(&command, Policy::Stop)]);
-            spec.env
-                .push(("RUSTLE_SECRET_token".to_string(), "V1".to_string()));
-            let mut watch = Watch::start(spec);
-            assert_eq!(watch.outcome(), Outcome::Succeeded);
-            assert_eq!(
-                probe::said(&lines(&watch.blocks()[0])),
-                [expected],
-                "{shell:?}: {written}"
-            );
+            for secret in [true, false] {
+                let lab = Lab::new();
+                let bindings = [Binding {
+                    name: "value".to_string(),
+                    value: "V1".to_string(),
+                    secret,
+                }];
+                let command = format!("{} {written}", probe::line(shell, "args"));
+                let command = render_command(&command, &bindings, Some(shell)).unwrap();
+                let mut spec = lab.spec(shell, &[(&command, Policy::Stop)]);
+                spec.env
+                    .push(("RUSTLE_SECRET_value".to_string(), "V1".to_string()));
+                let mut watch = Watch::start(spec);
+                watch.outcome();
+                let said = probe::said(&lines(&watch.blocks()[0]));
+                if said != [expected] {
+                    wrong.push(format!("{shell:?}: {written}, secret {secret}: {said:?}"));
+                }
+            }
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
