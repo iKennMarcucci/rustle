@@ -6,7 +6,7 @@ use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
 use rustle_core::platform::Platform;
 use rustle_core::ports::{SecretStore, SystemPreferences};
-use rustle_core::secret::{KEYCHAIN_VARIABLE, SecretError, Service};
+use rustle_core::secret::{SecretError, Service};
 use rustle_store::{FileAliasFs, PurgeReport, purge};
 use rustle_update::{bundle_of, staging_path};
 
@@ -126,12 +126,23 @@ fn remove_own_lines(home: &Path) -> Vec<RcRemoval> {
 /// What was edited, kept, removed and what could not be.
 pub fn purge_home() -> PurgeOutcome {
     AskpassEndpoint::sweep();
-    let dirs = app_dirs();
+    purge_run(&app_dirs(), &SecretVault::from_env())
+}
+
+/// Purges the folders of a run and the secrets that are its own.
+///
+/// # Arguments
+/// * `dirs` - The run's folders.
+/// * `vault` - Where it keeps its secrets.
+///
+/// # Returns
+/// What was edited, kept, removed and what could not be.
+fn purge_run(dirs: &AppDirs, vault: &SecretVault) -> PurgeOutcome {
     purge_home_in(
-        &dirs,
+        dirs,
         || remove_own_lines(&dirs.home),
-        &SecretVault::from_env(),
-        std::env::var_os(KEYCHAIN_VARIABLE).is_some_and(|name| !name.is_empty()),
+        vault,
+        vault.is_separate(),
     )
 }
 
