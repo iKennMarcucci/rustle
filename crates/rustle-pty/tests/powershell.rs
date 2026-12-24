@@ -584,6 +584,40 @@ fn random_sizes_lose_repeat_and_mix_no_line_of_any_length() {
 }
 
 #[test]
+fn a_list_below_the_cursor_stays_whole_at_random_sizes() {
+    both(|edition| {
+        let pane = Start::new(edition).open();
+        let mut random = Random::new(edition as u64 + 1);
+        let mut wanted: Vec<String> = (1..=30)
+            .map(|line| format!("line {line} {}end", "- ".repeat(line * 7 % 60)))
+            .collect();
+        wanted.push("done".to_string());
+        for round in 0..rounds() {
+            let before = pane.count();
+            pane.submit(&format!(
+                "1..30 | ForEach-Object {{ \"line $_ $('- ' * ($_ * 7 % 60))end\" }}; $e = [char]27; [Console]::Write(\"$e[{}A$e[?1000h\"); [void][Console]::ReadKey($true); [Console]::WriteLine(\"$e[99B\"); 'done'",
+                random.between(1..=40)
+            ));
+            pane.wait("the cursor above the list", |terminal| {
+                terminal.modes().mouse.click
+            });
+            for _ in 0..random.between(1..=8) {
+                pane.resize((random.between(20..=160), random.between(4..=50)));
+                thread::sleep(Duration::from_millis(random.below(50)));
+            }
+            pane.press(b"x");
+            let blocks = pane.finish(before);
+            let shown: Vec<&str> = texts(&blocks[0])
+                .into_iter()
+                .map(str::trim_end)
+                .filter(|line| !line.is_empty())
+                .collect();
+            assert_eq!(shown, wanted, "{edition:?} {round}");
+        }
+    });
+}
+
+#[test]
 fn a_full_screen_program_leaves_only_what_it_printed_before() {
     both(|edition| {
         let pane = Start::new(edition).open();

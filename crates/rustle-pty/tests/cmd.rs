@@ -380,6 +380,42 @@ fn random_sizes_lose_repeat_and_mix_no_line_of_any_length() {
 }
 
 #[test]
+fn a_list_below_the_cursor_stays_whole_at_random_sizes() {
+    let pane = CmdStart::default().open();
+    let mut wanted: Vec<String> = (1..=30)
+        .map(|line| format!("line {line} {}end", "- ".repeat(line * 7 % 60)))
+        .collect();
+    let list = wanted.join("\r\necho ");
+    wanted.push("done".to_string());
+    let mut random = Random::new(4);
+    for round in 0..rounds() {
+        let up = random.between(1..=40);
+        let batch = format!(
+            "@echo off\r\necho {list}\r\necho \x1b[{up}A\x1b[?1000h\r\npause >nul\r\necho \x1b[?1000l\x1b[99B\r\necho done\r\n"
+        );
+        std::fs::write(pane.folder.join("list.bat"), batch).unwrap();
+        let before = pane.count();
+        pane.submit("list");
+        pane.wait("the cursor above the list", |terminal| {
+            terminal.modes().mouse.click
+        });
+        for _ in 0..random.between(1..=8) {
+            pane.resize((random.between(20..=160), random.between(4..=50)));
+            thread::sleep(Duration::from_millis(random.below(50)));
+        }
+        assert!(pane.press(b"x"));
+        let blocks = pane.finish(before);
+        let shown: Vec<&str> = texts(&blocks[0])
+            .into_iter()
+            .map(str::trim_end)
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(shown, wanted, "{round}");
+        clean(&pane);
+    }
+}
+
+#[test]
 fn the_longest_line_that_is_sent_runs_and_a_longer_one_would_not() {
     let pane = CmdStart {
         size: (200, 50),
