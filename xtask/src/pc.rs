@@ -10,6 +10,7 @@ mod pictures;
 mod png;
 mod processes;
 mod shells;
+mod ssh;
 mod typing;
 
 use std::path::Path;
@@ -32,7 +33,9 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
-  keyboard <rustle.exe>            types with Spanish and international keyboards";
+  keyboard <rustle.exe>            types with Spanish and international keyboards
+this one makes a user, a key and an ssh server, so it only runs on a CI runner:
+  ssh <rustle.exe> <folder> <language>  adds hosts and logs in with a password, a passphrase and a jump host";
 
 /// Runs one of the suites of the Windows test PC.
 ///
@@ -56,6 +59,9 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["panes", program, folder] => panes::check(Path::new(program), Path::new(folder)),
         ["pictures", program, folder] => pictures::take(Path::new(program), Path::new(folder)),
         ["keyboard", program] => typing::check(Path::new(program)),
+        ["ssh", program, folder, language] => {
+            ssh::check(Path::new(program), Path::new(folder), language)
+        }
         _ => Err(USAGE.to_string()),
     }
 }
