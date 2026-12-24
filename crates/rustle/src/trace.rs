@@ -5,6 +5,8 @@ use std::path::Path;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
+use gpui::{App, Window};
+
 use crate::platform::process_started;
 
 pub const START_VARIABLE: &str = "RUSTLE_TRACE_START";
@@ -27,12 +29,37 @@ pub fn start(event: impl Display) {
     record(START.as_ref(), event);
 }
 
-/// Records a drawn frame, or what one should answer to, when `RUSTLE_TRACE_FRAMES` names a file.
+/// Records what the next frame should answer to when `RUSTLE_TRACE_FRAMES` names a file.
 ///
 /// # Arguments
-/// * `event` - `frame`, or the event.
+/// * `event` - The event.
 pub fn frame(event: impl Display) {
     record(FRAMES.as_ref(), event);
+}
+
+/// Records the frame a window is drawing once it is presented, when `RUSTLE_TRACE_FRAMES` names a file.
+///
+/// # Arguments
+/// * `name` - The window's name in the trace, written before the frame's size in pixels.
+/// * `window` - The window.
+/// * `cx` - Application context.
+pub fn presented(name: &'static str, window: &Window, cx: &mut App) {
+    if FRAMES.is_some() {
+        let size = window.viewport_size();
+        let [width, height] =
+            [size.width, size.height].map(|side| (side.as_f32() * window.scale_factor()).round());
+        cx.defer(move |_| frame(format_args!("{name} {width}x{height}")));
+    }
+}
+
+/// Records every key when it reaches a window, when `RUSTLE_TRACE_FRAMES` names a file.
+///
+/// # Arguments
+/// * `cx` - Application context.
+pub fn keys(cx: &mut App) {
+    if FRAMES.is_some() {
+        cx.intercept_keystrokes(|_, _, _| frame("key")).detach();
+    }
 }
 
 /// Adds an event to a trace that is on.

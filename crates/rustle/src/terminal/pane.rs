@@ -1530,7 +1530,6 @@ impl TerminalPane {
     /// * `event` - The key event.
     /// * `cx` - The pane's context.
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        trace::frame("key");
         self.restart_blink(cx);
         if self.editor_active() {
             if self.command.input().marked().is_some() {

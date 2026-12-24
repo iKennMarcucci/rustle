@@ -140,7 +140,7 @@ fn spent(family: &[Process]) -> XResult<Vec<Duration>> {
 fn frames(app: &App) -> usize {
     app.trace("frames.txt")
         .iter()
-        .filter(|(_, event)| event == "frame")
+        .filter(|(_, event)| event.starts_with("frame "))
         .count()
 }
 

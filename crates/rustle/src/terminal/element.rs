@@ -531,7 +531,6 @@ impl Element for TerminalElement {
         let started = prepared.started;
         self.pane
             .update(cx, |pane, _| pane.frames_mut().record(started));
-        crate::trace::frame("frame");
     }
 }
 
