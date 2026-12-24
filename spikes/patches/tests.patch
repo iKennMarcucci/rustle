@@ -132,3 +132,29 @@ index d3de03c..b278e3c 100644
  #[test]
  fn a_command_that_ends_without_a_status_still_ends() {
      let mut term = started(40, 6);
+diff --git a/crates/rustle/tests/shell_integration.rs b/crates/rustle/tests/shell_integration.rs
+index c452eaa..ebcbaea 100644
+--- a/crates/rustle/tests/shell_integration.rs
++++ b/crates/rustle/tests/shell_integration.rs
+@@ -784,6 +784,21 @@ fn zsh_history_files_read_back_as_submitted() {
+     assert_eq!(latest_metadata(&shell).history_file, "relative");
+ }
+ 
++#[test]
++fn bash_runs_a_submission_that_lost_its_first_key() {
++    let mut options = Options::new("/bin/bash");
++    options.blocks = true;
++    let mut shell = Shell::start(options);
++    assert!(shell.terminal.lock().submit("echo whole"));
++    let Delivery::Keys(keys) = deliver("echo whole", ShellKind::Bash) else {
++        panic!("a short line goes through a file");
++    };
++    shell.pty.write(keys[1..].to_vec());
++    shell.wait_prompt();
++    let block = ("echo whole".to_string(), Some(0), vec!["whole".to_string()]);
++    assert_eq!(shell.last_block(), block);
++}
++
+ #[test]
+ fn bash_history_files_read_back_as_submitted() {
+     let mut options = Options::new("/bin/bash");

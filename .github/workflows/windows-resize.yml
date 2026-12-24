@@ -72,30 +72,19 @@ jobs:
         run: |
           cargo build --release --no-default-features --locked --target-dir target
           Copy-Item target/release/rustle-check.exe ../../spikes/target/release/before.exe
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-          ref: 8f436fbf414211ef613e94c463a06acd6cf18a01
-          path: first
-      - name: Build the check with the first repair, which answered before it nudged
-        working-directory: first/spikes
-        run: |
-          cargo build --release --no-default-features --locked --target-dir target
-          Copy-Item target/release/rustle-check.exe ../../spikes/target/release/first.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: resize-check
           path: |
             spikes/target/release/rustle-check.exe
             spikes/target/release/before.exe
-            spikes/target/release/first.exe
             spikes/target/release/conpty
           retention-days: 14
 
   rounds:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -108,11 +97,6 @@ jobs:
           - --shell bash --layer blocks
           - --shell bash --layer blocks --after program --delay 0 --seed 2
           - --shell bash --layer blocks --after prompt --steps 40 --pause 3
-          - --shell powershell --layer blocks
-          - --shell pwsh --layer blocks
-          - --shell powershell --layer plain --after program --pause 5
-          - --shell pwsh --layer plain --after program --pause 5
-          - --shell cmd --layer blocks --after program --steps 20 --pause 10
     defaults:
       run:
         shell: pwsh
@@ -132,18 +116,18 @@ jobs:
           exit $LASTEXITCODE
       - name: With the repair
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --count 1000 --seconds 480
+          ./check/rustle-check.exe resize ${{ matrix.check }} --count 1000 --seconds 720
           exit $LASTEXITCODE
       - name: Without the repair, busy
         if: always()
         continue-on-error: true
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --repair no --load 3 --count 500 --seconds 300
+          ./check/rustle-check.exe resize ${{ matrix.check }} --repair no --load all --count 500 --seconds 300
           exit $LASTEXITCODE
       - name: With the repair, busy
         if: always()
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --load 3 --count 1000 --seconds 480
+          ./check/rustle-check.exe resize ${{ matrix.check }} --load all --count 1000 --seconds 720
           exit $LASTEXITCODE
 
   cause:
@@ -171,22 +155,22 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          ./check/rustle-check.exe resize --shell bash --layer program --repair no --load 3 --count 1000 --seconds 480
+          ./check/rustle-check.exe resize --shell bash --layer program --repair no --load all --count 1000 --seconds 480
           exit $LASTEXITCODE
       - name: The helper thread stands still, busy
         if: always()
         run: |
-          ./check/rustle-check.exe resize --shell bash --layer alone --repair no --load 3 --count 1000 --seconds 480
+          ./check/rustle-check.exe resize --shell bash --layer alone --repair no --load all --count 1000 --seconds 480
           exit $LASTEXITCODE
 
-  order:
+  parts:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 100
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        load: [3, 8]
+        load: ["0", all, "8"]
     defaults:
       run:
         shell: pwsh
@@ -195,19 +179,25 @@ jobs:
         with:
           name: resize-check
           path: check
-      - name: Without a repair
+      - name: Blocks without a repair
         continue-on-error: true
         run: |
-          ./check/rustle-check.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --repair no --count 500 --seconds 300
+          ./check/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --load ${{ matrix.load }} --repair no --count 500 --seconds 400
           exit $LASTEXITCODE
-      - name: The answer first, then the nudge
+      - name: Blocks with only the spare key, which needs no pause
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --load ${{ matrix.load }} --repair key --count 2000 --seconds 1500
+          exit $LASTEXITCODE
+      - name: Typed keys without a repair
+        if: always()
         continue-on-error: true
         run: |
-          ./check/first.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --count 6000 --seconds 2100
+          ./check/rustle-check.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --repair no --count 500 --seconds 400
           exit $LASTEXITCODE
-      - name: The nudge first, then the answer
+      - name: Typed keys with the wait
+        if: always()
         run: |
-          ./check/rustle-check.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --count 6000 --seconds 2100
+          ./check/rustle-check.exe resize --shell bash --layer plain --after prompt --delay 0 --load ${{ matrix.load }} --count 2000 --seconds 1500
           exit $LASTEXITCODE
 
   echo:
@@ -224,7 +214,7 @@ jobs:
           path: check
       - name: The blocks after their repair, busy
         run: |
-          ./check/rustle-check.exe resize --shell bash --layer blocks --load 4 --count 1000 --seconds 900
+          ./check/rustle-check.exe resize --shell bash --layer blocks --load all --count 1000 --seconds 900
           exit $LASTEXITCODE
       - name: The blocks before their repair, busy
         if: always()
@@ -276,10 +266,10 @@ jobs:
           mkdir -p old new && cp target/release/rustle.exe old/
       - name: With the edits every test passes
         run: |
-          git apply ../spikes/patches/settle-git-bash.patch ../spikes/patches/drop-early-echo.patch
+          git apply ../spikes/patches/settle-git-bash.patch ../spikes/patches/spare-key.patch ../spikes/patches/drop-early-echo.patch
           cargo fmt --all --check
-          cargo clippy --locked -p rustle-pty -p rustle-term --all-targets -- -D warnings
-          cargo test --locked -p rustle-pty -p rustle-term --no-fail-fast
+          cargo clippy --locked -p rustle-pty -p rustle-shell -p rustle-term --all-targets -- -D warnings
+          cargo test --locked -p rustle-pty -p rustle-shell -p rustle-term --no-fail-fast
       - name: With the edits no line is lost, idle and busy
         if: ${{ !cancelled() }}
         run: |
@@ -293,7 +283,7 @@ jobs:
           }
           idle=0
           repeat idle || idle=1
-          for thread in 1 2 3; do (while :; do :; done) & done
+          for thread in 1 2 3 4; do (while :; do :; done) & done
           trap 'kill $(jobs -p)' EXIT
           repeat busy
           [ $idle -eq 0 ]

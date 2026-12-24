@@ -149,7 +149,7 @@ index 678eb95..741f3b6 100644
          child: Child(child),
          pid,
 diff --git a/crates/rustle-pty/src/sys/windows.rs b/crates/rustle-pty/src/sys/windows.rs
-index 15b8ef4..464c184 100644
+index 15b8ef4..e3cd367 100644
 --- a/crates/rustle-pty/src/sys/windows.rs
 +++ b/crates/rustle-pty/src/sys/windows.rs
 @@ -3,15 +3,18 @@
@@ -214,7 +214,7 @@ index 15b8ef4..464c184 100644
      pub(crate) child: Child,
      pub(crate) pid: u32,
      pub(crate) tree: ProcessTree,
-@@ -287,6 +299,75 @@ impl Read for Reader {
+@@ -287,6 +299,74 @@ impl Read for Reader {
      }
  }
  
@@ -230,20 +230,19 @@ index 15b8ef4..464c184 100644
 +        let mut settling: Option<Settling> = None;
 +        let mut input = Vec::new();
 +        loop {
-+            let due = settling
-+                .as_ref()
-+                .and_then(|state| state.due(!input.is_empty()));
-+            let piece = match due {
-+                Some(due) => queue.recv_timeout(due.saturating_duration_since(Instant::now())),
++            let piece = match &settling {
++                Some(state) => {
++                    queue.recv_timeout(state.due().saturating_duration_since(Instant::now()))
++                }
 +                None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
 +            };
 +            let now = Instant::now();
 +            match piece {
 +                Ok(Piece::Bytes(bytes)) if answers_cursor(&bytes) => {
-+                    if settling.as_mut().is_some_and(|state| state.answering(now)) {
-+                        self.nudge()?;
-+                    }
 +                    self.pipe.write_all(&bytes)?;
++                    if let Some(state) = settling.as_mut() {
++                        state.answered(now);
++                    }
 +                }
 +                Ok(Piece::Bytes(bytes)) => input.extend(bytes),
 +                Ok(Piece::Resized) if self.settles && self.grid_changed() => {
@@ -258,7 +257,7 @@ index 15b8ef4..464c184 100644
 +                Some(Step::Finished) => settling = None,
 +                Some(Step::Wait) | None => {}
 +            }
-+            if !settling.as_ref().is_some_and(|state| state.holds(now)) {
++            if settling.is_none() {
 +                self.pipe.write_all(&std::mem::take(&mut input))?;
 +            }
 +        }
@@ -290,7 +289,7 @@ index 15b8ef4..464c184 100644
  impl Child {
      /// Waits for the program to end and for its output to be delivered.
      ///
-@@ -327,6 +408,21 @@ impl Child {
+@@ -327,6 +407,21 @@ impl Child {
      }
  }
  
@@ -312,7 +311,7 @@ index 15b8ef4..464c184 100644
  /// Starts a program on a new pseudoconsole, inside a job object of its own unless it is a pane's.
  ///
  /// # Arguments
-@@ -381,7 +477,12 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
+@@ -381,7 +476,12 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
              pipe: reader,
              delivery: Arc::clone(&delivery),
          },
@@ -395,18 +394,19 @@ index d41e971..87c58ff 100644
          if let Some(clear) = self.library.clear {
 diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
 new file mode 100644
-index 0000000..fc6659b
+index 0000000..5501896
 --- /dev/null
 +++ b/crates/rustle-pty/src/sys/windows/settle.rs
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,219 @@
 +use std::time::{Duration, Instant};
 +
-+const QUIET: Duration = Duration::from_millis(50);
-+const CALM: Duration = Duration::from_millis(10);
-+const CALM_ANSWERS: u32 = 3;
-+const SILENCE: Duration = Duration::from_millis(100);
-+const SILENT_NUDGES: u32 = 6;
-+const LONGEST: Duration = Duration::from_secs(1);
++const PAUSE: Duration = Duration::from_millis(60);
++const LONGEST_PAUSE: Duration = Duration::from_millis(400);
++const PAUSE_PER_DELAY: u32 = 3;
++const NUDGE_AGAIN: Duration = Duration::from_millis(250);
++const NOBODY_ASKS: Duration = Duration::from_secs(1);
++const LONGEST: Duration = Duration::from_secs(3);
++const CLEAN_NUDGES: u32 = 2;
 +
 +#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 +pub enum Step {
@@ -418,11 +418,12 @@ index 0000000..fc6659b
 +#[derive(Debug, Clone, PartialEq, Eq)]
 +pub struct Settling {
 +    resized: Instant,
-+    first_answer: Option<Instant>,
-+    last_answer: Option<Instant>,
++    began: Instant,
 +    nudged: Option<Instant>,
-+    calm: u32,
-+    silent: u32,
++    asked: Option<Instant>,
++    questions: u32,
++    clean: u32,
++    pause: Duration,
 +}
 +
 +impl Settling {
@@ -432,37 +433,33 @@ index 0000000..fc6659b
 +    /// * `now` - The current time.
 +    ///
 +    /// # Returns
-+    /// What to follow until the program reads its input again.
++    /// What to follow until input may go to the program again.
 +    pub fn new(now: Instant) -> Self {
 +        Self {
 +            resized: now,
-+            first_answer: None,
-+            last_answer: None,
++            began: now,
 +            nudged: None,
-+            calm: 0,
-+            silent: 0,
++            asked: None,
++            questions: 0,
++            clean: 0,
++            pause: PAUSE,
 +        }
 +    }
 +
-+    /// Notes that the console host's question for the cursor is about to be answered.
++    /// Notes that the console host's question for the cursor was answered.
 +    ///
 +    /// # Arguments
 +    /// * `now` - The current time.
-+    ///
-+    /// # Returns
-+    /// True when a nudge must go out before the answer, so that whoever asked sees only the final size.
-+    pub fn answering(&mut self, now: Instant) -> bool {
-+        if self.nudged.take().is_none() {
-+            self.calm = self.calm.min(1);
++    pub fn answered(&mut self, now: Instant) {
++        if self.nudged.is_some() && self.questions == 0 {
++            let slow = PAUSE_PER_DELAY * now.saturating_duration_since(self.began);
++            self.pause = self.pause.max(slow.min(LONGEST_PAUSE));
 +        }
-+        self.last_answer = Some(now);
-+        self.silent = 0;
-+        let nudge = self.first_answer.is_some();
-+        self.first_answer.get_or_insert(now);
-+        nudge
++        self.questions += 1;
++        self.asked = Some(now);
 +    }
 +
-+    /// Decides what to do once time has passed.
++    /// Decides what to do once time has passed; a nudge that led to one question and no more is clean.
 +    ///
 +    /// # Arguments
 +    /// * `now` - The current time.
@@ -470,58 +467,40 @@ index 0000000..fc6659b
 +    /// # Returns
 +    /// Whether to nudge the program, or that it reads again or is not one that asks.
 +    pub fn step(&mut self, now: Instant) -> Step {
-+        if self.next_step().is_none_or(|due| now < due) {
++        if now < self.due() {
 +            return Step::Wait;
 +        }
-+        if self.nudged.is_some() {
-+            self.silent += 1;
-+        } else {
-+            self.calm += 1;
-+        }
-+        let late = self
-+            .first_answer
-+            .is_some_and(|first| now >= first + LONGEST);
-+        if self.calm >= CALM_ANSWERS || self.silent >= SILENT_NUDGES || late {
++        if now >= self.resized + LONGEST {
 +            return Step::Finished;
++        }
++        if self.questions == 0 {
++            if now >= self.began + NOBODY_ASKS {
++                return Step::Finished;
++            }
++        } else {
++            let clean = self.nudged.is_some() && self.questions == 1;
++            self.clean = if clean { self.clean + 1 } else { 0 };
++            if self.clean == CLEAN_NUDGES {
++                return Step::Finished;
++            }
++            self.began = now;
++            self.questions = 0;
 +        }
 +        self.nudged = Some(now);
 +        Step::Nudge
 +    }
 +
-+    /// Finds when to act next.
++    /// Finds when to look again if no question comes.
 +    ///
 +    /// # Returns
-+    /// The time, or `None` as long as no question was answered.
-+    fn next_step(&self) -> Option<Instant> {
-+        match self.nudged {
-+            Some(at) => Some(at + SILENCE),
-+            None => self
-+                .last_answer
-+                .map(|last| (last + CALM).max(self.resized + QUIET)),
-+        }
-+    }
-+
-+    /// Finds when to look again if nothing else happens.
-+    ///
-+    /// # Arguments
-+    /// * `input` - Whether input waits.
-+    ///
-+    /// # Returns
-+    /// The time, or `None` when only an answer can change anything.
-+    pub fn due(&self, input: bool) -> Option<Instant> {
-+        let release = input.then_some(self.resized + LONGEST);
-+        self.next_step().into_iter().chain(release).min()
-+    }
-+
-+    /// Tells whether input must still wait.
-+    ///
-+    /// # Arguments
-+    /// * `now` - The current time.
-+    ///
-+    /// # Returns
-+    /// False once it waited for the longest time.
-+    pub fn holds(&self, now: Instant) -> bool {
-+        now.saturating_duration_since(self.resized) < LONGEST
++    /// The time.
++    pub fn due(&self) -> Instant {
++        let next = match (self.asked, self.nudged) {
++            (Some(asked), _) if self.questions > 0 => asked + self.pause,
++            (_, Some(nudged)) => (nudged + NUDGE_AGAIN).min(self.began + NOBODY_ASKS),
++            _ => self.began + NOBODY_ASKS,
++        };
++        next.min(self.resized + LONGEST)
 +    }
 +}
 +
@@ -551,61 +530,82 @@ index 0000000..fc6659b
 +
 +    const MILLISECOND: Duration = Duration::from_millis(1);
 +
-+    fn resized(start: Instant) -> Settling {
++    fn nudged(start: Instant) -> Settling {
 +        let mut settling = Settling::new(start);
-+        assert!(!settling.answering(start + 10 * MILLISECOND));
-+        assert_eq!(settling.step(start + 49 * MILLISECOND), Step::Wait);
-+        assert_eq!(settling.step(start + QUIET), Step::Nudge);
++        settling.answered(start);
++        assert_eq!(settling.step(start + 59 * MILLISECOND), Step::Wait);
++        assert_eq!(settling.step(start + PAUSE), Step::Nudge);
 +        settling
 +    }
 +
 +    #[test]
-+    fn nothing_is_sent_before_the_program_noticed_the_size() {
++    fn a_program_that_never_asks_gets_its_input_after_a_second() {
 +        let start = Instant::now();
 +        let mut settling = Settling::new(start);
-+        assert_eq!(settling.step(start + 900 * MILLISECOND), Step::Wait);
-+        assert!(settling.holds(start + 900 * MILLISECOND));
-+        assert_eq!(settling.due(false), None);
-+        assert_eq!(settling.due(true), Some(start + LONGEST));
-+        assert!(!settling.holds(start + LONGEST));
++        assert_eq!(settling.step(start + 999 * MILLISECOND), Step::Wait);
++        assert_eq!(settling.step(start + NOBODY_ASKS), Step::Finished);
 +    }
 +
 +    #[test]
-+    fn two_nudges_whose_answers_end_the_questions_settle_it() {
++    fn two_nudges_with_one_question_each_settle_it() {
 +        let start = Instant::now();
-+        let mut settling = resized(start);
-+        assert!(settling.answering(start + 51 * MILLISECOND));
-+        assert_eq!(settling.step(start + 60 * MILLISECOND), Step::Wait);
-+        assert_eq!(settling.step(start + 61 * MILLISECOND), Step::Nudge);
-+        assert!(settling.answering(start + 62 * MILLISECOND));
-+        assert_eq!(settling.step(start + 72 * MILLISECOND), Step::Finished);
++        let mut settling = nudged(start);
++        settling.answered(start + 61 * MILLISECOND);
++        assert_eq!(settling.step(start + 121 * MILLISECOND), Step::Nudge);
++        settling.answered(start + 122 * MILLISECOND);
++        assert_eq!(settling.step(start + 181 * MILLISECOND), Step::Wait);
++        assert_eq!(settling.step(start + 182 * MILLISECOND), Step::Finished);
 +    }
 +
 +    #[test]
-+    fn a_question_after_an_answer_starts_the_count_again() {
++    fn a_second_question_means_that_the_size_between_was_seen() {
 +        let start = Instant::now();
-+        let mut settling = resized(start);
-+        assert!(settling.answering(start + 51 * MILLISECOND));
-+        assert_eq!(settling.step(start + 61 * MILLISECOND), Step::Nudge);
-+        assert!(settling.answering(start + 62 * MILLISECOND));
-+        assert!(settling.answering(start + 65 * MILLISECOND));
-+        assert_eq!(settling.step(start + 75 * MILLISECOND), Step::Nudge);
-+        assert!(settling.answering(start + 76 * MILLISECOND));
-+        assert_eq!(settling.step(start + 86 * MILLISECOND), Step::Finished);
++        let mut settling = nudged(start);
++        settling.answered(start + 61 * MILLISECOND);
++        assert_eq!(settling.step(start + 121 * MILLISECOND), Step::Nudge);
++        settling.answered(start + 122 * MILLISECOND);
++        settling.answered(start + 138 * MILLISECOND);
++        let mut now = start + 198 * MILLISECOND;
++        for _ in 0..CLEAN_NUDGES {
++            assert_eq!(settling.step(now), Step::Nudge);
++            settling.answered(now);
++            now += PAUSE;
++        }
++        assert_eq!(settling.step(now), Step::Finished);
++    }
++
++    #[test]
++    fn a_slow_answer_to_a_nudge_makes_the_pauses_longer() {
++        let start = Instant::now();
++        let mut settling = nudged(start);
++        let answer = start + PAUSE + 100 * MILLISECOND;
++        settling.answered(answer);
++        assert_eq!(settling.step(answer + 299 * MILLISECOND), Step::Wait);
++        assert_eq!(settling.step(answer + 300 * MILLISECOND), Step::Nudge);
 +    }
 +
 +    #[test]
 +    fn a_nudge_without_a_question_is_repeated_and_then_given_up() {
 +        let start = Instant::now();
-+        let mut settling = Settling::new(start);
-+        settling.answering(start);
-+        for nudge in 0..SILENT_NUDGES {
-+            let due = start + QUIET + nudge * SILENCE;
-+            assert_eq!(settling.due(false), Some(due));
-+            assert_eq!(settling.step(due), Step::Nudge);
++        let mut settling = nudged(start);
++        let first = start + PAUSE;
++        for nudge in 1..4 {
++            assert_eq!(settling.due(), first + nudge * NUDGE_AGAIN);
++            assert_eq!(settling.step(first + nudge * NUDGE_AGAIN), Step::Nudge);
 +        }
-+        let end = start + QUIET + SILENT_NUDGES * SILENCE;
-+        assert_eq!(settling.step(end), Step::Finished);
++        assert_eq!(settling.step(first + NOBODY_ASKS), Step::Finished);
++    }
++
++    #[test]
++    fn endless_questions_hold_the_input_for_three_seconds_at_most() {
++        let start = Instant::now();
++        let mut settling = Settling::new(start);
++        for step in 0..300 {
++            let now = start + step * 10 * MILLISECOND;
++            settling.answered(now);
++            assert_eq!(settling.step(now), Step::Wait);
++        }
++        assert_eq!(settling.step(start + LONGEST), Step::Finished);
 +    }
 +
 +    #[test]
