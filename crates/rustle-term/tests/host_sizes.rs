@@ -3,7 +3,7 @@
 mod support;
 
 use rustle_term::{Row, ScreenOwner, ScrollTarget, SelectionKind, Side, Terminal, ViewportPoint};
-use support::{grid, terminal};
+use support::{grid, palette, terminal};
 
 const RECORDED: &str = include_str!("fixtures/host-sizes.txt");
 const VIEWS: usize = 350;
@@ -43,7 +43,7 @@ fn view(cursor: (u16, u16), rows: &[&str]) -> View {
 
 fn everything(term: &mut Terminal) -> String {
     term.select_all();
-    let text = term.selected_text().unwrap();
+    let text = term.selected_text().unwrap_or_default();
     term.clear_selection();
     text
 }
@@ -280,5 +280,44 @@ fn a_cleared_screen_starts_at_the_top_after_any_size() {
         term.resize(grid(20, 6));
         assert_eq!(shown(&mut term), view((4, 1), &["", "C:\\>"]));
         assert_eq!(term.live_extent().history, 0);
+    }
+}
+
+#[test]
+fn many_sizes_lose_and_repeat_nothing_in_the_history() {
+    for history in [0, 5, 1000] {
+        let mut term =
+            Terminal::new(grid(40, 10), palette(), history).with_owner(ScreenOwner::Host);
+        let mut printed = String::new();
+        let mut random = 1u32;
+        let mut below = |limit: u32| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            u16::try_from((random >> 16) % limit).unwrap()
+        };
+        for step in 0..600 {
+            let line = format!("<{step}>").repeat(1 + usize::from(below(12)));
+            term.feed(format!("{line}\r\n").as_bytes());
+            printed.push_str(&line);
+            let full = below(4) == 0;
+            if full {
+                term.feed("\x1b[?1049h\x1b[Hfull 漢字".as_bytes());
+            }
+            for _ in 0..below(4) {
+                term.resize(grid(2 + below(60), 1 + below(20)));
+            }
+            if full {
+                term.feed(b"\x1b[?1049l\x1b[99H\r\n");
+            }
+            let kept = everything(&mut term).replace('\n', "");
+            if history == 1000 {
+                assert_eq!(kept, printed, "{step}");
+                if step % 5 == 0 {
+                    term.clear_buffer();
+                    printed.clear();
+                }
+            } else {
+                assert!(printed.ends_with(&kept), "{step}");
+            }
+        }
     }
 }

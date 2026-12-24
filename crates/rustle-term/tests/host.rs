@@ -682,3 +682,43 @@ fn a_size_that_comes_while_the_screen_is_emptied_leaves_no_empty_line() {
         }
     }
 }
+
+#[test]
+fn random_sizes_lose_repeat_and_mix_no_text_of_a_block() {
+    let mut random = 7u32;
+    let mut below = |limit: u16| {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        u16::try_from((random >> 16) % u32::from(limit)).unwrap()
+    };
+    let mut term = started(40, 6);
+    for command in 0..200 {
+        let name = format!("command {command}");
+        assert!(term.submit(&name));
+        term.feed(begin(&name).as_bytes());
+        let lines: Vec<String> = (0..1 + below(30))
+            .map(|line| format!("{line}") + &"-漢".repeat(below(40).into()))
+            .collect();
+        let text = lines.join("\n");
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            let cut = rest.char_indices().nth(1 + usize::from(below(300)));
+            let (now, later) = rest.split_at(cut.map_or(rest.len(), |(at, _)| at));
+            term.feed(now.replace('\n', "\r\n").as_bytes());
+            rest = later;
+            let full = below(5) == 0;
+            if full {
+                term.feed(b"\x1b[?1049h\x1b[Hfull");
+            }
+            for _ in 0..below(4) {
+                term.resize(grid(2 + below(90), 1 + below(30)));
+            }
+            if full {
+                term.feed(b"\x1b[?1049l");
+            }
+        }
+        term.feed(format!("\r\n{}{}", end("0"), prompt()).as_bytes());
+        let blocks = term.blocks();
+        assert_eq!(blocks.len(), command + 1);
+        assert_eq!(texts(&blocks[command]), lines, "{command}");
+    }
+}

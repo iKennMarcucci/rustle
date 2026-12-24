@@ -35,7 +35,7 @@ struct Hidden {
 #[derive(Clone, PartialEq)]
 struct Screen {
     rows: Vec<Row<Cell>>,
-    cursor: Point,
+    cursor: Cursor<Cell>,
 }
 
 struct Wrapped {
@@ -56,7 +56,7 @@ impl Screen {
             rows: (0..signed(grid.screen_lines()))
                 .map(|line| grid[Line(line)].clone())
                 .collect(),
-            cursor: grid.cursor.point,
+            cursor: grid.cursor.clone(),
         }
     }
 
@@ -77,7 +77,8 @@ impl Screen {
         blocks: bool,
         places: &mut [&mut Place],
     ) -> Wrapped {
-        let cursor = Point::new(row_index(self.cursor.line), self.cursor.column);
+        let cursor = self.cursor.point;
+        let cursor = Point::new(row_index(cursor.line), cursor.column);
         let last = self
             .rows
             .iter()
@@ -208,7 +209,7 @@ impl Reflow {
         term.resize(size);
         if let Some(mut full) = full {
             if !blocks {
-                main.cursor.point = clamped(before.cursor, &main);
+                main.cursor.point = clamped(before.cursor.point, &main);
             }
             self.hidden = Some(Hidden {
                 before,
@@ -232,6 +233,16 @@ impl Reflow {
         *term.grid_mut() = main;
         term.selection = selection
             .and_then(|selection| selection.rotate(term, &(Line(0)..Line(rows)), signed(scrolled)));
+    }
+
+    /// Forgets the screen behind a full-screen program once the program has left.
+    ///
+    /// # Arguments
+    /// * `term` - The terminal, after it parsed output.
+    pub fn parsed<T>(&mut self, term: &Term<T>) {
+        if !term.mode().contains(TermMode::ALT_SCREEN) {
+            self.hidden = None;
+        }
     }
 
     /// Finds the line a host writes again after every change of size, before anything else is printed.
@@ -368,7 +379,8 @@ fn lay_out(
 ) -> usize {
     let (columns, lines) = (size.columns(), size.screen_lines());
     let offset = grid.display_offset();
-    let (cursor, mut saved) = (grid.cursor.clone(), grid.saved_cursor.clone());
+    let mut saved = grid.saved_cursor.clone();
+    let pushed = pushed.min(grid.history_size());
     let old = grid.history_size() - pushed;
     let mut places: Vec<&mut Place> = places
         .iter_mut()
@@ -379,10 +391,10 @@ fn lay_out(
         place.row -= old;
     }
     let mut next = Place {
-        row: row_index(screen.cursor.line),
+        row: row_index(screen.cursor.point.line),
         column: grid.columns(),
     };
-    let full = blocks && cursor.input_needs_wrap;
+    let full = blocks && screen.cursor.input_needs_wrap;
     if full {
         places.push(&mut next);
     }
@@ -419,7 +431,7 @@ fn lay_out(
     if full {
         point = Point::new(next.row - history, Column(next.column.min(columns - 1)));
     }
-    grid.cursor = cursor;
+    grid.cursor = screen.cursor.clone();
     grid.cursor.point = Point::new(Line(signed(point.line.saturating_sub(above))), point.column);
     grid.cursor.input_needs_wrap = full && next.column == columns;
     saved.point = clamped(saved.point, grid);

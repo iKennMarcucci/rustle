@@ -225,6 +225,7 @@ impl Terminal {
             rest = &rest[end..];
         }
         self.parse(rest, arrived);
+        self.reflow.parsed(&self.term);
     }
 
     /// Parses program output and handles the markers in it.
