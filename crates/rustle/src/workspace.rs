@@ -99,24 +99,12 @@ pub enum SidebarTab {
 }
 
 impl SidebarTab {
-    /// Lists the tabs that work on a system, in the strip's order.
-    ///
-    /// # Arguments
-    /// * `platform` - The system.
-    ///
-    /// # Returns
-    /// The tabs; the rest reach Windows with aliases.
-    fn shown(platform: Platform) -> &'static [SidebarTab] {
-        match platform {
-            Platform::MacOs => &[
-                SidebarTab::Sessions,
-                SidebarTab::Jobs,
-                SidebarTab::Control,
-                SidebarTab::Alias,
-            ],
-            Platform::Windows => &[SidebarTab::Sessions, SidebarTab::Jobs, SidebarTab::Control],
-        }
-    }
+    const ALL: [SidebarTab; 4] = [
+        SidebarTab::Sessions,
+        SidebarTab::Jobs,
+        SidebarTab::Control,
+        SidebarTab::Alias,
+    ];
 
     /// Returns the tab icon.
     ///
@@ -840,10 +828,11 @@ impl Workspace {
         let blocks = if remote {
             blocks
         } else {
+            let shell = view.read(cx).shell();
             local_blocks(
-                view.read(cx).shell().kind,
+                shell.kind,
                 blocks,
-                &AliasBook::aliases(cx),
+                &AliasBook::aliases_in(cx, shell),
                 cx.tr(Text::RemoteOutputNotKept),
             )
         };
@@ -1293,15 +1282,12 @@ impl Workspace {
         }
     }
 
-    /// Shows a tab this system has, opening the sidebar if needed.
+    /// Shows a tab, opening the sidebar if needed.
     ///
     /// # Arguments
     /// * `tab` - The tab to show.
     /// * `cx` - The view's context.
     fn show_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
-        if !SidebarTab::shown(cx.platform()).contains(&tab) {
-            return;
-        }
         self.tab = tab;
         if tab == SidebarTab::Alias {
             AliasBook::reload(cx);
@@ -1542,8 +1528,7 @@ impl Workspace {
         };
         let width = jobs::drawn_sidebar_width(self.sidebar_width, editing, viewport);
         let width = sidebar_beside_captions(width, viewport, insets);
-        let shown = SidebarTab::shown(cx.platform());
-        let tabs = shown
+        let tabs = SidebarTab::ALL
             .iter()
             .map(|tab| TabSpec {
                 icon: tab.icon(),
@@ -1582,16 +1567,14 @@ impl Workspace {
                             ),
                     ),
             )
-            .when(shown.len() > 1, |el| {
-                let selected = shown.iter().position(|tab| *tab == self.tab);
-                el.child(
-                    TabStrip::new("sidebar-tabs", tabs, selected.unwrap_or(0)).on_select(
-                        move |index, _, cx| {
-                            entity
-                                .update(cx, |this, cx| this.show_tab(shown[*index], cx))
-                                .ok();
-                        },
-                    ),
+            .child({
+                let selected = SidebarTab::ALL.iter().position(|tab| *tab == self.tab);
+                TabStrip::new("sidebar-tabs", tabs, selected.unwrap_or(0)).on_select(
+                    move |index, _, cx| {
+                        entity
+                            .update(cx, |this, cx| this.show_tab(SidebarTab::ALL[*index], cx))
+                            .ok();
+                    },
                 )
             })
             .children(page)
@@ -2105,6 +2088,7 @@ mod tests {
             name: "prod".to_string(),
             value: "ssh deploy@prod".to_string(),
             description: None,
+            shells: Vec::new(),
         }];
         let blocks = vec![
             (

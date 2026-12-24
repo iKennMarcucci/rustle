@@ -144,7 +144,7 @@ fn startup_files(shell: StepShell, program: &Path) -> Vec<PathBuf> {
 ///
 /// # Returns
 /// `HOME` when the user set it, else the profile.
-fn bash_home() -> Option<PathBuf> {
+pub fn bash_home() -> Option<PathBuf> {
     fresh_environment()
         .ok()?
         .into_iter()

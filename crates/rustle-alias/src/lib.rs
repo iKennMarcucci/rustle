@@ -4,6 +4,8 @@ mod book;
 mod file;
 mod model;
 mod rc;
+mod shells;
+mod windows;
 
 pub use book::{
     ALIAS_FILE, AliasFs, Creation, FsError, FsErrorKind, MAX_FILE_BYTES, RcRemoval, RcStatus,
@@ -16,6 +18,12 @@ pub use model::{
     value_problem,
 };
 pub use rc::{
-    BASH_LOGIN_FILES, BASH_RC, RC_LINE, RC_MARK, RcShell, RcState, RcTarget, ZSH_RC, bash_rc,
-    rc_candidates, rc_state, with_rc_line, without_rc_line, zsh_rc,
+    BASH_LOGIN_FILES, BASH_RC, RC_LINE, RC_MARK, RcShell, RcState, RcTarget, Refusal, ZSH_RC,
+    bash_rc, rc_candidates, rc_state, with_rc_line, without_rc_line, zsh_rc,
+};
+pub use shells::{AliasShell, aliases_of, name_problem_in, value_problem_in};
+pub use windows::{
+    AliasDocument, POLICY_COMMAND, ScriptPolicy, StartupError, StartupFs, StartupText,
+    WindowsAliases, bash_aliases, cmd_aliases, expand_first_word, loader_line, policy_question,
+    powershell_aliases, remove_startup_lines, set_startup, startup_status, startup_targets,
 };

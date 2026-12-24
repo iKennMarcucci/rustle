@@ -171,12 +171,12 @@ pub fn create_folder(folder: &Path, creation: Creation) -> io::Result<()> {
 /// # Arguments
 /// * `temp` - The temporary file, which must not exist.
 /// * `path` - The file to replace; its mode is kept.
-/// * `text` - The contents.
+/// * `bytes` - The contents.
 /// * `creation` - The mode when there is no file yet.
 ///
 /// # Errors
 /// Any I/O error.
-pub fn fill_and_swap(temp: &Path, path: &Path, text: &str, creation: Creation) -> io::Result<()> {
+pub fn fill_and_swap(temp: &Path, path: &Path, bytes: &[u8], creation: Creation) -> io::Result<()> {
     let mode = match fs::metadata(path) {
         Ok(metadata) => metadata.permissions().mode() & MODE_BITS,
         Err(error) if error.kind() == io::ErrorKind::NotFound => match creation {
@@ -190,7 +190,7 @@ pub fn fill_and_swap(temp: &Path, path: &Path, text: &str, creation: Creation) -
         .create_new(true)
         .mode(PRIVATE_FILE)
         .open(temp)?;
-    file.write_all(text.as_bytes())?;
+    file.write_all(bytes)?;
     file.set_permissions(Permissions::from_mode(mode))?;
     file.sync_all()?;
     drop(file);

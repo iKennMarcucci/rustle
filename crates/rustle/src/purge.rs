@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use rustle_alias::{RcRemoval, remove_rc_lines};
+use rustle_alias::{RcRemoval, remove_rc_lines, remove_startup_lines, startup_targets};
 use rustle_core::dirs::AppDirs;
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
@@ -11,7 +11,9 @@ use rustle_store::{FileAliasFs, PurgeReport, purge};
 use rustle_update::{bundle_of, staging_path};
 
 use crate::aliases::user_zdotdir;
-use crate::platform::{AskpassEndpoint, PLATFORM, Preferences, SecretVault, app_dirs, keep_closed};
+use crate::platform::{
+    AskpassEndpoint, PLATFORM, Preferences, SecretVault, app_dirs, keep_closed, startup_folders,
+};
 
 pub const FLAG: &str = "--purge-all-data";
 
@@ -65,7 +67,13 @@ pub fn purge_home_in(
     let mut places: Vec<PathBuf> = dirs.written().map(Path::to_path_buf).into();
     let mut lines = Vec::new();
     if dirs.is_default() {
-        lines = remove_rc_lines(&FileAliasFs, &dirs.home, zdotdir);
+        lines = match PLATFORM {
+            Platform::MacOs => remove_rc_lines(&FileAliasFs, &dirs.home, zdotdir),
+            Platform::Windows => startup_folders().map_or_else(Vec::new, |(documents, home)| {
+                let targets = startup_targets(&FileAliasFs, &documents, &home);
+                remove_startup_lines(&FileAliasFs, &targets)
+            }),
+        };
         places.extend(staged_update());
     }
     let files = purge(&places);

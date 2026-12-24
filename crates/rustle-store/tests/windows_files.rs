@@ -4,19 +4,24 @@
 mod support;
 
 use std::fs::{self, File, OpenOptions};
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{OpenOptionsExt, symlink_file};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use support::{Root, fill, uid};
 
-use rustle_alias::{AliasFs, Creation, FsErrorKind};
+use rustle_alias::{
+    AliasFs, Creation, FsErrorKind, RcShell, RcTarget, Refusal, StartupError, StartupFs,
+    loader_line, set_startup,
+};
 use rustle_session::SessionStore;
 use rustle_store::{FileAliasFs, SqliteStore, decode_frame, encode_frame, purge};
 
 const SHARE_READ_WRITE: u32 = 0x3;
+const SILENT_PROFILE: &str =
+    r"\\192.0.2.1\home\Documents\PowerShell\Microsoft.PowerShell_profile.ps1";
 
 fn hold(path: &Path) -> File {
     OpenOptions::new()
@@ -160,4 +165,67 @@ fn new_segments_are_deflate_and_a_mac_segment_reads_as_damaged() {
     let sum = rustle_store::crc32(&frame[8..]).to_le_bytes();
     frame[4..8].copy_from_slice(&sum);
     assert_eq!(decode_frame(&frame), None);
+}
+
+#[test]
+fn a_profile_gets_back_its_bytes_and_its_access_rights() {
+    let root = Root::new();
+    fs::create_dir_all(&root.0).unwrap();
+    let text = "function prompt { 'é> ' }\r\nSet-Alias g git";
+    let wide = text.encode_utf16().flat_map(u16::to_le_bytes);
+    let narrow = text
+        .chars()
+        .map(|letter| u8::try_from(u32::from(letter)).unwrap());
+    for (index, bytes) in [
+        text.as_bytes().to_vec(),
+        [b"\xef\xbb\xbf", text.as_bytes()].concat(),
+        [0xff, 0xfe].into_iter().chain(wide).collect(),
+        narrow.collect(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (shell, end) in [
+            (RcShell::PowerShell, ""),
+            (RcShell::WindowsPowerShell, "\n"),
+            (RcShell::GitBash, "\r\n"),
+        ] {
+            let bytes = match index {
+                2 => [
+                    bytes.clone(),
+                    end.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                ],
+                _ => [bytes.clone(), end.as_bytes().to_vec()],
+            }
+            .concat();
+            let path = root.0.join("profile.ps1");
+            fs::write(&path, &bytes).unwrap();
+            let rights = access(&path);
+            let target = RcTarget { shell, path };
+            let line = loader_line(shell, None);
+            set_startup(&FileAliasFs, &target, Some(&line)).unwrap();
+            assert!(fs::read(&target.path).unwrap().len() > bytes.len());
+            set_startup(&FileAliasFs, &target, None).unwrap();
+            assert_eq!(fs::read(&target.path).unwrap(), bytes);
+            assert_eq!(access(&target.path), rights);
+            assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_linked_profile_and_one_on_a_silent_server_are_left_alone() {
+    let root = Root::new();
+    fs::create_dir_all(&root.0).unwrap();
+    fs::write(root.0.join("dotfiles.ps1"), "# mine\r\n").unwrap();
+    let link = root.0.join("profile.ps1");
+    symlink_file(root.0.join("dotfiles.ps1"), &link).unwrap();
+    let refused = |refusal| Err(StartupError::Refused(refusal));
+    assert_eq!(FileAliasFs.read_bytes(&link), refused(Refusal::Link));
+    let begun = Instant::now();
+    assert_eq!(
+        FileAliasFs.read_bytes(Path::new(SILENT_PROFILE)),
+        refused(Refusal::Unanswered)
+    );
+    assert!(begun.elapsed() < Duration::from_secs(6));
 }

@@ -124,6 +124,14 @@ mod system {
         vec![ShellProfile::login(rustle_pty::user_shell())]
     }
 
+    /// Finds the folders with the startup files of the shells of Windows.
+    ///
+    /// # Returns
+    /// `None`: on macOS they are in the home folder.
+    pub fn system_startup_folders() -> Option<(PathBuf, PathBuf)> {
+        None
+    }
+
     /// Tells what the user could install to have one more shell.
     ///
     /// # Arguments
@@ -251,7 +259,7 @@ mod system {
     use std::fs::File;
     use std::io;
     use std::os::windows::process::CommandExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::Arc;
 
@@ -264,7 +272,7 @@ mod system {
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
     use rustle_term::ScreenOwner;
-    use rustle_windows::{Access, Instance, Launch, distrusted};
+    use rustle_windows::{Access, Folder, Instance, Launch, bash_home, distrusted, known_folder};
 
     use super::MissingShell;
     use super::shell_env::ShellEnvironment;
@@ -297,6 +305,14 @@ mod system {
     /// False when that host was missing or blocked and Windows used its own.
     pub fn has_own_console(shell: &PtyHandle) -> bool {
         shell.console_host() == ConsoleHost::Bundled
+    }
+
+    /// Finds the folders with the startup files of the shells of Windows.
+    ///
+    /// # Returns
+    /// The documents folder, for both PowerShells, and the one Git Bash takes as home.
+    pub fn system_startup_folders() -> Option<(PathBuf, PathBuf)> {
+        Some((known_folder(Folder::Documents)?, bash_home()?))
     }
 
     /// Tells what the user could install to have one more shell.
@@ -476,6 +492,20 @@ pub fn app_dirs() -> AppDirs {
         }
         None => dirs,
     }
+}
+
+/// Returns the folders with the startup files of the shells of Windows, both inside the data root of an isolated run.
+///
+/// # Returns
+/// The documents folder and the one Git Bash takes as home, `None` on macOS.
+pub fn startup_folders() -> Option<(PathBuf, PathBuf)> {
+    let folders = system_startup_folders()?;
+    let dirs = app_dirs();
+    Some(if dirs.is_default() {
+        folders
+    } else {
+        (dirs.settings_home.join("Documents"), dirs.settings_home)
+    })
 }
 
 /// Returns the user's home folder.

@@ -6,12 +6,15 @@ use gpui::{
     Pixels, Point, Styled, Subscription, Window, actions, div, prelude::*, px,
 };
 use rustle_alias::{
-    Alias, Problem, SaveError, delete, description_problem, name_problem, save, value_problem,
+    Alias, AliasShell, Problem, SaveError, aliases_of, delete, description_problem, name_problem,
+    name_problem_in, save, value_problem, value_problem_in,
 };
+use rustle_core::dirs::AppDirs;
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing};
 use rustle_core::platform::Platform;
+use rustle_shell::ShellProfile;
 use rustle_store::FileAliasFs;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::field::{Field, FieldMessage};
@@ -20,12 +23,14 @@ use rustle_ui::input::{InputEvent, TextInput};
 use rustle_ui::list::ListRow;
 use rustle_ui::overlay::{MenuEntry, Modal, PopoverMenu, ToastKind};
 use rustle_ui::state::{ToHsla, UiExt};
+use rustle_ui::switch::Switch;
 
 use super::Workspace;
 use super::history::{fold_header, folded_contains, section};
 use super::rc::{RcPanel, read_user_rc, should_offer};
-use crate::aliases::{AliasBook, RcEntry};
+use crate::aliases::{AliasBook, RcEntry, alias_shell, with_windows_aliases};
 use crate::platform::{PLATFORM, app_dirs};
+use crate::shells::{Shells, shell_catalog};
 
 const FORM_CONTEXT: &str = "AliasForm";
 const FOLD_AT: usize = 20;
@@ -72,6 +77,7 @@ struct FormNotes {
     name: Option<Note>,
     command: Option<Note>,
     description: Option<Note>,
+    shells: Option<Note>,
 }
 
 impl FormNotes {
@@ -80,7 +86,7 @@ impl FormNotes {
     /// # Returns
     /// True when no field has an error; hints do not count.
     fn can_save(&self) -> bool {
-        [&self.name, &self.command, &self.description]
+        [&self.name, &self.command, &self.description, &self.shells]
             .iter()
             .all(|note| !matches!(note, Some(Note::Problem(_))))
     }
@@ -96,6 +102,7 @@ struct AliasForm {
     name: Entity<TextInput>,
     command: Entity<TextInput>,
     description: Entity<TextInput>,
+    shells: Vec<AliasShell>,
     name_edited: bool,
     command_edited: bool,
     tried: bool,
@@ -124,6 +131,7 @@ impl AliasForm {
             self.command.read(cx).text(),
             Some(self.description.read(cx).text()),
         )
+        .in_shells(&self.shells)
     }
 
     /// Tells whether the form differs from what it opened with.
@@ -286,6 +294,47 @@ pub(super) fn name_note(
     names_command.then_some(Note::HidesCommand)
 }
 
+/// Checks the name typed in the form of Windows, where an alias is for some shells only.
+///
+/// # Arguments
+/// * `draft` - The alias as typed.
+/// * `previous` - The name being edited, or `None` for a new alias.
+/// * `managed` - The aliases Rustle manages.
+/// * `focused` - The shell of the focused session.
+/// * `reported` - The aliases that shell reports.
+/// * `names_command` - True when that shell already runs a command, builtin or function by that name.
+///
+/// # Returns
+/// An error, a hint about the focused shell when the alias is for it, or `None`.
+pub(super) fn marked_name_note(
+    draft: &Alias,
+    previous: Option<&str>,
+    managed: &[Alias],
+    focused: Option<AliasShell>,
+    reported: &[(String, String)],
+    names_command: bool,
+) -> Option<Note> {
+    if let Some(problem) = name_problem_in(&draft.name, &draft.shells) {
+        return Some(Note::Problem(problem));
+    }
+    let mut others = managed
+        .iter()
+        .filter(|alias| Some(alias.name.as_str()) != previous);
+    if others.any(|alias| alias.clashes_with(draft)) {
+        return Some(Note::Problem(Problem::Duplicate));
+    }
+    let shell = focused.filter(|shell| draft.shells.contains(shell))?;
+    let same = |name: &str| shell.same_name(name, &draft.name);
+    let here = aliases_of(managed, Some(shell));
+    if here.iter().any(|alias| same(&alias.name)) {
+        return None;
+    }
+    if reported.iter().any(|(name, _)| same(name)) {
+        return Some(Note::ReplacesShellAlias);
+    }
+    names_command.then_some(Note::HidesCommand)
+}
+
 /// Hides the "empty" errors until the user has typed in the field or tried to save.
 ///
 /// # Arguments
@@ -323,8 +372,31 @@ pub(super) fn problem_text(language: Language, problem: &Problem) -> String {
         Problem::ValueTooLong => Text::AliasCommandTooLong,
         Problem::MultilineValue | Problem::MultilineDescription => Text::AliasOneLine,
         Problem::DescriptionTooLong => Text::AliasDescriptionTooLong,
+        Problem::NoShell => Text::AliasNoShell,
+        Problem::Unusable(shell) => {
+            return format::alias_unusable(language, shell_label(language, *shell));
+        }
+        Problem::Unfinished(shell) => {
+            return format::alias_unfinished(language, shell_label(language, *shell));
+        }
     };
     text(PLATFORM, language, key).to_string()
+}
+
+/// Names a shell the way the form lists it.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `shell` - The shell; both PowerShells are one.
+///
+/// # Returns
+/// The name.
+fn shell_label(language: Language, shell: AliasShell) -> &'static str {
+    match shell {
+        AliasShell::PowerShell => "PowerShell",
+        AliasShell::CommandPrompt => text(PLATFORM, language, Text::CommandPrompt),
+        AliasShell::GitBash => "Git Bash",
+    }
 }
 
 /// Turns a note into the line under a field.
@@ -445,7 +517,39 @@ fn run_change(change: &Change, home: &Path) -> Result<Vec<Alias>, SaveError> {
     Ok(file.aliases().into_iter().cloned().collect())
 }
 
+/// Makes a change the way this system keeps its aliases.
+///
+/// # Arguments
+/// * `change` - The save or delete.
+/// * `dirs` - Rustle's folders.
+///
+/// # Returns
+/// The managed aliases afterwards.
+///
+/// # Errors
+/// Returns the problems with the alias, or why a file could not be read or written.
+fn change_aliases(change: &Change, dirs: &AppDirs) -> Result<Vec<Alias>, SaveError> {
+    match PLATFORM {
+        Platform::MacOs => run_change(change, &dirs.settings_home),
+        Platform::Windows => with_windows_aliases(dirs, |book| match change {
+            Change::Save { previous, alias } => book.save(previous.as_deref(), alias),
+            Change::Delete(name) => book.delete(name).map_err(SaveError::Fs),
+        }),
+    }
+}
+
 impl Workspace {
+    /// Returns which shell of the alias form the focused session runs.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The shell, or `None` without a session and on macOS.
+    fn focused_alias_shell(&self, cx: &App) -> Option<AliasShell> {
+        alias_shell(self.active_pane()?.read(cx).shell())
+    }
+
     /// Returns the aliases the focused pane's shell reported at its last prompt.
     ///
     /// # Arguments
@@ -502,11 +606,20 @@ impl Workspace {
         })
         .collect();
         name.focus_handle(cx).focus(window, cx);
+        let shells = match (&previous, cx.platform()) {
+            (Some(alias), _) => alias.shells.clone(),
+            (None, Platform::MacOs) => Vec::new(),
+            (None, Platform::Windows) => {
+                let focused = self.focused_alias_shell(cx);
+                vec![focused.unwrap_or(AliasShell::PowerShell)]
+            }
+        };
         self.aliases.form = Some(AliasForm {
             previous,
             name,
             command,
             description,
+            shells,
             name_edited: false,
             command_edited: false,
             tried: false,
@@ -536,6 +649,24 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Marks the alias of the open form for a shell, or takes the mark away.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell.
+    /// * `on` - Whether the alias is for it.
+    /// * `cx` - The view's context.
+    fn set_alias_shell(&mut self, shell: AliasShell, on: bool, cx: &mut Context<Self>) {
+        let Some(form) = self.aliases.form.as_mut() else {
+            return;
+        };
+        form.shells.retain(|other| *other != shell);
+        if on {
+            form.shells.push(shell);
+        }
+        self.refresh_invalid(cx);
+        cx.notify();
+    }
+
     /// Computes the notes of every field of the open form.
     ///
     /// # Arguments
@@ -552,14 +683,34 @@ impl Workspace {
             .active_pane()
             .is_some_and(|pane| pane.read(cx).names_command(&draft.name));
         let previous = form.previous.as_ref().map(|alias| alias.name.as_str());
-        Some(FormNotes {
-            name: name_note(&draft.name, previous, &managed, &shell, names_command),
-            command: value_problem(&draft.value).map(Note::Problem),
-            description: draft
-                .description
-                .as_deref()
-                .and_then(description_problem)
-                .map(Note::Problem),
+        let description = draft
+            .description
+            .as_deref()
+            .and_then(description_problem)
+            .map(Note::Problem);
+        Some(match cx.platform() {
+            Platform::MacOs => FormNotes {
+                name: name_note(&draft.name, previous, &managed, &shell, names_command),
+                command: value_problem(&draft.value).map(Note::Problem),
+                description,
+                shells: None,
+            },
+            Platform::Windows => FormNotes {
+                name: marked_name_note(
+                    &draft,
+                    previous,
+                    &managed,
+                    self.focused_alias_shell(cx),
+                    &shell,
+                    names_command,
+                ),
+                command: value_problem_in(&draft.value, &draft.shells).map(Note::Problem),
+                description,
+                shells: draft
+                    .shells
+                    .is_empty()
+                    .then_some(Note::Problem(Problem::NoShell)),
+            },
         })
     }
 
@@ -577,6 +728,7 @@ impl Workspace {
             name: visible_note(notes.name, form.name_edited || form.tried),
             command: visible_note(notes.command, form.command_edited || form.tried),
             description: notes.description,
+            shells: notes.shells,
         })
     }
 
@@ -706,12 +858,12 @@ impl Workspace {
     /// * `cx` - The view's context.
     fn apply_alias_change(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
         self.aliases.saving = true;
-        let home = app_dirs().settings_home;
+        let dirs = app_dirs();
         let job = change.clone();
         cx.spawn_in(window, async move |this, cx| {
             let (result, rc) = cx
                 .background_executor()
-                .spawn(async move { (run_change(&job, &home), read_user_rc()) })
+                .spawn(async move { (change_aliases(&job, &dirs), read_user_rc()) })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.alias_change_done(change, result, rc, window, cx)
@@ -743,6 +895,7 @@ impl Workspace {
             Ok(aliases) => {
                 let before = AliasBook::aliases(cx);
                 let offer = matches!(change, Change::Save { .. })
+                    && self.aliases.rc.can_change()
                     && should_offer(before.len(), aliases.len(), self.aliases.rc.entries());
                 self.aliases.retired.extend(
                     before
@@ -782,7 +935,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Types an alias into the focused terminal, or into a new session when that one is busy.
+    /// Types an alias into the focused terminal, or into a new session when that one is busy or its shell does not have the alias.
     ///
     /// # Arguments
     /// * `name` - The alias name.
@@ -790,17 +943,29 @@ impl Workspace {
     /// * `cx` - The view's context.
     fn play_alias(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = play_text(name);
+        let managed = AliasBook::aliases(cx);
+        let alias = managed.iter().find(|alias| alias.name == name).cloned();
+        let has_it = move |shell: &ShellProfile| match (&alias, alias_shell(shell)) {
+            (Some(alias), Some(shell)) => alias.works_in(shell),
+            _ => true,
+        };
         if let Some(pane) = self.active_pane().cloned()
+            && has_it(pane.read(cx).shell())
             && pane.update(cx, |pane, cx| pane.type_command(&text, window, cx))
         {
             return;
         }
-        self.new_session(false, window, cx);
-        let type_it = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+        let type_it = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let catalog = shell_catalog(cx);
+            let preferred = catalog.preferred();
+            let other = catalog.shells().iter().find(|shell| has_it(shell)).cloned();
+            let shell = other.filter(|_| !has_it(&preferred)).unwrap_or(preferred);
+            this.open_session(shell, false, window, cx);
             if let Some(pane) = this.active_pane().cloned() {
                 pane.update(cx, |pane, _| pane.type_when_ready(&text));
             }
         };
+        Shells::refresh(cx);
         self.with_shells(type_it, window, cx);
     }
 
@@ -1125,9 +1290,10 @@ impl Workspace {
     pub(super) fn render_aliases(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let query = self.history.query().trim().to_string();
         let managed = AliasBook::aliases(cx);
+        let here = aliases_of(&managed, self.focused_alias_shell(cx));
         let shell = self.focused_shell_aliases(cx);
         let retired = &self.aliases.retired;
-        let unmanaged = shell_matches(&shell, &managed, retired, "").len();
+        let unmanaged = shell_matches(&shell, &here, retired, "").len();
         let banner = self.render_alias_banner(cx);
         if managed.is_empty() && unmanaged == 0 && query.is_empty() {
             return div()
@@ -1144,7 +1310,7 @@ impl Workspace {
             .enumerate()
             .map(|(index, alias)| self.render_alias_row(index, alias, cx))
             .collect();
-        let shell_rows = shell_matches(&shell, &managed, &self.aliases.retired, &query);
+        let shell_rows = shell_matches(&shell, &here, &self.aliases.retired, &query);
         let open = section_open(self.aliases.shell_open, unmanaged, !query.is_empty());
         let shell_elements: Vec<AnyElement> = if open {
             shell_rows
@@ -1205,10 +1371,12 @@ impl Workspace {
     /// # Returns
     /// The row, opening the form on click and the menu on a right click.
     fn render_alias_row(&self, index: usize, alias: &Alias, cx: &Context<Self>) -> AnyElement {
-        let subtitle = alias
-            .description
-            .clone()
-            .unwrap_or_else(|| alias.value.clone());
+        let what = alias.description.as_ref().unwrap_or(&alias.value);
+        let shells = alias.shells.iter();
+        let subtitle = std::iter::once(what.as_str())
+            .chain(shells.map(|shell| shell_label(cx.language(), *shell)))
+            .collect::<Vec<_>>()
+            .join(" · ");
         let (edit, play, menu_row, menu_more) = (
             alias.clone(),
             alias.name.clone(),
@@ -1360,6 +1528,52 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Renders the shells an alias of Windows can be for.
+    ///
+    /// # Arguments
+    /// * `chosen` - The shells switched on.
+    /// * `missing` - True while the alias needs one.
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// A switch per shell under one title, with the error when none is on.
+    fn render_alias_shells(
+        &self,
+        chosen: &[AliasShell],
+        missing: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let title = cx.tr(Text::AliasShells);
+        let small = |color: gpui::Hsla, text: &'static str| {
+            div()
+                .text_size(px(font_size::SM))
+                .text_color(color)
+                .child(text)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::S8))
+            .child(small(theme.text.secondary.hsla(), title))
+            .children(AliasShell::ALL.into_iter().map(|shell| {
+                let label = shell_label(cx.language(), shell);
+                let entity = cx.entity().downgrade();
+                Switch::new(shell.id(), chosen.contains(&shell))
+                    .label(label)
+                    .named(format!("{title}: {label}"))
+                    .on_toggle(move |on, _, cx| {
+                        entity
+                            .update(cx, |this, cx| this.set_alias_shell(shell, *on, cx))
+                            .ok();
+                    })
+            }))
+            .when(missing, |el| {
+                el.child(small(theme.status.error.hsla(), cx.tr(Text::AliasNoShell)))
+            })
+            .into_any_element()
+    }
+
     /// Renders the alias form that replaces the tab's header, search and list.
     ///
     /// # Arguments
@@ -1456,7 +1670,10 @@ impl Workspace {
                     .child(
                         Field::new(cx.tr(Text::Description), form.description.clone())
                             .message(message(&notes.description)),
-                    ),
+                    )
+                    .when(cx.platform() == Platform::Windows, |el| {
+                        el.child(self.render_alias_shells(&form.shells, notes.shells.is_some(), cx))
+                    }),
             )
             .child(
                 div()
@@ -1626,14 +1843,55 @@ mod tests {
             name: Some(Note::HidesCommand),
             command: None,
             description: None,
+            shells: None,
         };
         assert!(notes.can_save());
         let blocked = FormNotes {
             name: None,
             command: Some(Note::Problem(Problem::EmptyValue)),
             description: None,
+            shells: None,
         };
         assert!(!blocked.can_save());
+        let nowhere = FormNotes {
+            shells: Some(Note::Problem(Problem::NoShell)),
+            ..notes
+        };
+        assert!(!nowhere.can_save());
+    }
+
+    #[test]
+    fn a_marked_name_is_checked_in_its_shells_and_hints_at_the_focused_one() {
+        let (powershell, bash) = (AliasShell::PowerShell, AliasShell::GitBash);
+        let marked = |name: &str, shells: &[AliasShell]| alias(name, "x", None).in_shells(shells);
+        let managed = [marked("gs", &[powershell]), marked("ll", &[bash])];
+        let reported = shell(&[("gp", "Get-ItemProperty"), ("ll", "ls")]);
+        let note = |draft: &Alias, previous, command| {
+            marked_name_note(
+                draft,
+                previous,
+                &managed,
+                Some(powershell),
+                &reported,
+                command,
+            )
+        };
+        let problem = |problem| Some(Note::Problem(problem));
+        assert_eq!(
+            note(&marked("if", &[powershell]), None, false),
+            problem(Problem::Unusable(powershell))
+        );
+        assert_eq!(note(&marked("if", &[]), None, false), None);
+        let taken = marked("GS", &[powershell]);
+        assert_eq!(note(&taken, None, false), problem(Problem::Duplicate));
+        assert_eq!(note(&taken, Some("gs"), false), None);
+        assert_eq!(note(&marked("GS", &[bash]), None, true), None);
+        let replaces = Some(Note::ReplacesShellAlias);
+        assert_eq!(note(&marked("GP", &[powershell]), None, false), replaces);
+        assert_eq!(note(&marked("gp", &[bash]), None, true), None);
+        let hides = Some(Note::HidesCommand);
+        assert_eq!(note(&marked("git", &[powershell]), None, true), hides);
+        assert_eq!(note(&marked("git", &[powershell]), None, false), None);
     }
 
     #[test]
@@ -1650,6 +1908,9 @@ mod tests {
             Problem::MultilineValue,
             Problem::DescriptionTooLong,
             Problem::MultilineDescription,
+            Problem::NoShell,
+            Problem::Unusable(AliasShell::CommandPrompt),
+            Problem::Unfinished(AliasShell::GitBash),
         ];
         for language in Language::ALL {
             for problem in &problems {

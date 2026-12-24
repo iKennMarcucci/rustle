@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod alias_file;
 mod disk;
 mod doc;
 mod fs;
@@ -11,6 +12,7 @@ mod theme_file;
 mod update_file;
 mod warp;
 
+pub use alias_file::TomlAliases;
 pub use disk::DiskConfig;
 pub use fs::{ConfigFs, MemoryFs, RealFs};
 pub use keymap_file::{read_keymap, write_keymap};

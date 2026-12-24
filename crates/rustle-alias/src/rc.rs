@@ -12,6 +12,17 @@ const ALIAS_FILE_HINT: &str = "rustle/aliases.sh";
 pub enum RcShell {
     Zsh,
     Bash,
+    PowerShell,
+    WindowsPowerShell,
+    GitBash,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    ReadOnly,
+    Link,
+    Unanswered,
+    Encoding,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +37,7 @@ pub enum RcState {
     Absent,
     Installed,
     Manual,
+    Refused(Refusal),
 }
 
 /// Tells how a startup file loads the alias file.

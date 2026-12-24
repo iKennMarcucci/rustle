@@ -272,7 +272,7 @@ pub fn remove_rc_lines(fs: &dyn AliasFs, home: &Path, zdotdir: Option<&Path>) ->
                 }
             }
             RcState::Manual => report.push(RcRemoval::KeptManual(path)),
-            RcState::Missing | RcState::Absent => {}
+            RcState::Missing | RcState::Absent | RcState::Refused(_) => {}
         }
     }
     report

@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rustle_alias::{AliasFs, Creation, FsErrorKind, MAX_FILE_BYTES};
+use rustle_alias::{
+    AliasFs, Creation, FsErrorKind, MAX_FILE_BYTES, Refusal, StartupError, StartupFs,
+};
 use rustle_store::FileAliasFs;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -74,4 +76,28 @@ fn writes_create_folders_replace_files_and_leave_nothing_else() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "");
     assert_eq!(names(file.parent().unwrap()), ["aliases"]);
     assert_eq!(port.resolve(&file), file);
+}
+
+#[test]
+fn a_startup_file_keeps_its_bytes_and_a_read_only_one_is_left_alone() {
+    let dir = Dir::new();
+    let port = FileAliasFs;
+    let file = dir.0.join("new").join("profile.ps1");
+    assert_eq!(port.read_bytes(&file), Ok(None));
+    for bytes in [&b"\xff\xfea\0\r\0\n\0"[..], b"\xe9\r\n", b""] {
+        port.write_bytes(&file, bytes).unwrap();
+        assert_eq!(port.read_bytes(&file), Ok(Some(bytes.to_vec())));
+    }
+    assert_eq!(names(&dir.0.join("new")), ["profile.ps1"]);
+    let mut permissions = fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions.clone()).unwrap();
+    assert_eq!(
+        port.read_bytes(&file),
+        Err(StartupError::Refused(Refusal::ReadOnly))
+    );
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&file, permissions).unwrap();
+    assert!(matches!(port.read_bytes(&dir.0), Err(StartupError::Fs(_))));
 }

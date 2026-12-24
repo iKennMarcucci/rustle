@@ -1,16 +1,24 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 
 use gpui::{App, Global};
 use rustle_alias::{
-    Alias, AliasFs, FsError, RcState, RcStatus, RcTarget, load, rc_status, rc_targets,
+    Alias, AliasFs, AliasShell, FsError, RcShell, RcState, RcStatus, RcTarget, StartupFs,
+    WindowsAliases, aliases_of, aliases_path, load, rc_status, rc_targets, startup_status,
+    startup_targets,
 };
+use rustle_config::TomlAliases;
+use rustle_core::dirs::AppDirs;
+use rustle_core::platform::Platform;
 use rustle_editor::complete::{CommandEntry, Commands, Kind};
-use rustle_shell::{ShellKind, ShellMetadata};
+use rustle_shell::{ShellKind, ShellMetadata, ShellProfile};
 use rustle_store::FileAliasFs;
 
-use crate::platform::{app_dirs, login_shell};
+use crate::platform::{PLATFORM, app_dirs, login_shell};
+
+static TURN: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Default)]
 pub struct AliasBook {
@@ -32,6 +40,18 @@ impl AliasBook {
         cx.try_global::<Self>()
             .map(|book| Arc::clone(&book.aliases))
             .unwrap_or_default()
+    }
+
+    /// Returns the aliases Rustle gives a shell.
+    ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    /// * `shell` - The shell of a session.
+    ///
+    /// # Returns
+    /// Every alias on macOS, those marked for the shell on Windows.
+    pub fn aliases_in(cx: &App, shell: &ShellProfile) -> Arc<[Alias]> {
+        aliases_of(&Self::aliases(cx), alias_shell(shell)).into()
     }
 
     /// Returns why the alias file could not be read the last time.
@@ -81,18 +101,86 @@ impl AliasBook {
     /// # Arguments
     /// * `cx` - Application context.
     pub fn reload(cx: &mut App) {
-        let home = app_dirs().settings_home;
+        let dirs = app_dirs();
         cx.spawn(async move |cx| {
             let loaded = cx
                 .background_executor()
-                .spawn(async move { load(&FileAliasFs, &home) })
+                .spawn(async move { read_aliases(&dirs) })
                 .await;
             cx.update(|cx| match loaded {
-                Ok(file) => Self::set(cx, file.aliases().into_iter().cloned().collect()),
+                Ok(aliases) => Self::set(cx, aliases),
                 Err(error) => Self::store(cx, None, Some(error)),
             });
         })
         .detach();
+    }
+}
+
+/// Reads the aliases the way this system keeps them.
+///
+/// # Arguments
+/// * `dirs` - Rustle's folders.
+///
+/// # Returns
+/// The aliases of `aliases.sh`, or on Windows those of `aliases.toml`.
+///
+/// # Errors
+/// Returns why a file could not be read or written.
+fn read_aliases(dirs: &AppDirs) -> Result<Vec<Alias>, FsError> {
+    match PLATFORM {
+        Platform::MacOs => {
+            let file = load(&FileAliasFs, &dirs.settings_home)?;
+            Ok(file.aliases().into_iter().cloned().collect())
+        }
+        Platform::Windows => with_windows_aliases(dirs, |book| book.load()),
+    }
+}
+
+/// Works on the alias files of Windows, one caller at a time because a change writes several.
+///
+/// # Arguments
+/// * `dirs` - Rustle's folders.
+/// * `work` - Reads or changes the aliases.
+///
+/// # Returns
+/// What `work` returns.
+pub fn with_windows_aliases<T>(dirs: &AppDirs, work: impl FnOnce(&WindowsAliases) -> T) -> T {
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    work(&WindowsAliases::new(
+        &FileAliasFs,
+        &TomlAliases,
+        &dirs.settings_home,
+        &dirs.state,
+    ))
+}
+
+/// Tells which of the shells an alias can be marked for a session runs.
+///
+/// # Arguments
+/// * `shell` - The session's shell.
+///
+/// # Returns
+/// The shell, or `None` on macOS, where aliases have no marks.
+pub fn alias_shell(shell: &ShellProfile) -> Option<AliasShell> {
+    match PLATFORM {
+        Platform::MacOs => None,
+        Platform::Windows => AliasShell::from_id(&shell.id),
+    }
+}
+
+/// Finds the file a shell loads its aliases from.
+///
+/// # Arguments
+/// * `dirs` - Rustle's folders.
+/// * `shell` - The shell.
+///
+/// # Returns
+/// `aliases.sh`, or on Windows the file generated for that shell.
+pub fn alias_file(dirs: &AppDirs, shell: &ShellProfile) -> PathBuf {
+    match alias_shell(shell) {
+        None => aliases_path(&dirs.settings_home),
+        Some(AliasShell::GitBash) => WindowsAliases::bash_file(&dirs.state),
+        Some(_) => WindowsAliases::powershell_file(&dirs.state),
     }
 }
 
@@ -153,6 +241,61 @@ pub fn read_rc(
             target,
         })
         .collect()
+}
+
+/// Tells which installed shell runs a startup file.
+///
+/// # Arguments
+/// * `shell` - The shell of the file.
+///
+/// # Returns
+/// Its id among the shells of Windows, or `None` for one of macOS.
+pub fn profile_id(shell: RcShell) -> Option<&'static str> {
+    match shell {
+        RcShell::Zsh | RcShell::Bash => None,
+        RcShell::PowerShell => Some("pwsh"),
+        RcShell::WindowsPowerShell => Some("powershell"),
+        RcShell::GitBash => Some("git-bash"),
+    }
+}
+
+/// Reads the startup files of the shells of Windows, all at once because a folder on the network may take long to answer.
+///
+/// # Arguments
+/// * `fs` - The file system.
+/// * `documents` - The user's documents folder.
+/// * `bash_home` - The folder Git Bash takes as home.
+/// * `shells` - The shells of this PC.
+///
+/// # Returns
+/// One entry per shell that is installed, each with its state or its read error.
+pub fn read_startup(
+    fs: &(dyn StartupFs + Sync),
+    documents: &Path,
+    bash_home: &Path,
+    shells: &[ShellProfile],
+) -> Vec<RcEntry> {
+    let installed = |target: &RcTarget| {
+        shells
+            .iter()
+            .any(|shell| Some(shell.id.as_str()) == profile_id(target.shell))
+    };
+    let targets = startup_targets(fs, documents, bash_home).into_iter();
+    thread::scope(|scope| {
+        let reads: Vec<_> = targets
+            .filter(installed)
+            .map(|target| {
+                scope.spawn(move || RcEntry {
+                    status: startup_status(fs, &target),
+                    target,
+                })
+            })
+            .collect();
+        reads
+            .into_iter()
+            .filter_map(|read| read.join().ok())
+            .collect()
+    })
 }
 
 /// Installs the alias snapshot and reads the alias file for the first time.
