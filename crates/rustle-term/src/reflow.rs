@@ -64,8 +64,8 @@ impl Screen {
     ///
     /// # Arguments
     /// * `columns` - The new width.
-    /// * `lines` - The new height, which rows below the cursor's may not exceed.
-    /// * `blocks` - Whether every row stays in its order.
+    /// * `lines` - The new height, which rows below the cursor's may not exceed in a plain pane.
+    /// * `blocks` - Whether every row stays, and in its order.
     /// * `places` - Places on the screen, moved with their cells.
     ///
     /// # Returns
@@ -109,13 +109,15 @@ impl Screen {
                     at += 1;
                 }
                 if at == limit {
-                    turned = !goes_on && !blocks;
+                    turned = !goes_on;
                     break 'rows;
                 }
                 let used = wrapped.rows[at].len();
                 if line == cursor.line && cells.contains(&cursor.column.0) {
                     wrapped.cursor = Point::new(at, Column(used));
-                    limit = at + lines;
+                    if !blocks {
+                        limit = at + lines;
+                    }
                 }
                 for (place, moved) in places.iter().zip(&mut moved) {
                     if place.row == line && cells.contains(&place.column) {

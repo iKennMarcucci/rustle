@@ -317,6 +317,36 @@ fn a_place_that_the_host_repeats_for_an_older_size_moves_nothing_in_a_block() {
 }
 
 #[test]
+fn rows_below_the_cursor_that_find_no_room_stay_in_the_block() {
+    let lines: Vec<String> = (0..10)
+        .map(|line| format!("choice {line}") + &"-abcdefghi"[..line].repeat(3))
+        .collect();
+    for up in [1, 5, 9] {
+        for sizes in [
+            vec![(20, 10)],
+            vec![(20, 10), (40, 10)],
+            vec![(40, 3), (40, 10)],
+            vec![(17, 6), (9, 4), (60, 12)],
+        ] {
+            let mut term = started(40, 10);
+            term.submit("menu");
+            let menu = lines.join("\r\n");
+            term.feed(format!("{}{menu}\x1b[{up}A", begin("menu")).as_bytes());
+            for (columns, rows) in &sizes {
+                term.resize(grid(*columns, *rows));
+            }
+            term.feed(b"\x1b[99B\r\ndone\r\n");
+            term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+            let mut kept = texts(&term.blocks()[0]);
+            assert_eq!(kept.pop(), Some("done"), "{up} {sizes:?}");
+            kept.retain(|line| !line.is_empty());
+            let kept: Vec<_> = kept.into_iter().map(str::trim_end).collect();
+            assert_eq!(kept, lines, "{up} {sizes:?}");
+        }
+    }
+}
+
+#[test]
 fn a_line_cut_by_a_growing_window_is_whole_again_in_its_block() {
     let mut term = started(10, 3);
     term.submit("wide");
@@ -749,6 +779,12 @@ fn random_sizes_lose_repeat_and_mix_no_text_of_a_block() {
             }
             if full {
                 term.feed(b"\x1b[?1049l");
+            }
+        }
+        if below(2) == 0 {
+            term.feed(format!("\r\x1b[{}A", 1 + below(30)).as_bytes());
+            for _ in 0..1 + below(4) {
+                term.resize(grid(2 + below(90), 1 + below(30)));
             }
         }
         term.feed(format!("\r\n{}{}", end("0"), prompt()).as_bytes());
