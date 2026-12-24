@@ -112,7 +112,7 @@ pub(super) fn shape_run(
     metrics: &CellMetrics,
     window: &Window,
 ) -> ShapedLine {
-    let text = SharedString::from(run.text.clone());
+    let text = with_plain_blanks(&run.text);
     let style = GpuiTextRun {
         len: text.len(),
         font: face.font(run.bold, run.italic),
@@ -125,6 +125,27 @@ pub(super) fn shape_run(
     window
         .text_system()
         .shape_line(text, metrics.font_size, &[style], force_width)
+}
+
+/// Puts plain spaces in the place of blanks that a font draws narrower than a cell, which would pull what follows to the left.
+///
+/// # Arguments
+/// * `text` - The text of a run.
+///
+/// # Returns
+/// The text to shape, with as many characters.
+fn with_plain_blanks(text: &str) -> SharedString {
+    let narrow = |character| {
+        matches!(
+            character,
+            '\u{a0}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}'
+        )
+    };
+    if text.contains(narrow) {
+        text.replace(narrow, " ").into()
+    } else {
+        text.to_string().into()
+    }
 }
 
 /// Draws a one-character box-drawing or block run without the font.
@@ -678,5 +699,25 @@ fn paint_cursor(cursor: &CursorPaint, cell_height: Pixels, window: &mut Window, 
             ),
             cursor.color,
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use unicode_width::UnicodeWidthChar;
+
+    use super::with_plain_blanks;
+
+    #[test]
+    fn every_blank_of_one_cell_is_drawn_as_a_plain_space() {
+        assert_eq!(
+            with_plain_blanks("8:26\u{202f}a.\u{202f}m. ñ 漢"),
+            "8:26 a. m. ñ 漢"
+        );
+        for blank in ('\u{80}'..='\u{3000}').filter(|c| c.is_whitespace() && c.width() == Some(1)) {
+            let drawn = with_plain_blanks(&format!("a{blank}b"));
+            let kept = blank == '\u{1680}';
+            assert_eq!(drawn == "a b", !kept, "{blank:?}");
+        }
     }
 }
