@@ -23,6 +23,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_CONTROL, VK_RE
 
 use super::desktop::{Control, Desktop, Shown, capture, click, point_at, strike, wait_for};
 use super::hands::{wheel, write};
+use super::live::{readable, says};
 use super::png;
 use super::processes::{Process, family, left};
 use crate::util::{XResult, io_context};
@@ -225,10 +226,7 @@ impl<'a> Visit<'a> {
         self.picture("question-password-again")?;
         self.keeps_quiet()?;
         self.answer(&self.server.password, &question)?;
-        let user = self.prove("echo %USERNAME%", "gate.txt")?;
-        if !user.eq_ignore_ascii_case(&self.server.user) {
-            return Err(format!("the server says {user}"));
-        }
+        self.prove("echo %USERNAME%", "gate.txt", &self.server.user)?;
         self.keeps_quiet()?;
         thread::sleep(SETTLED);
         self.picture("connected")?;
@@ -241,7 +239,7 @@ impl<'a> Visit<'a> {
     /// Returns an error when it does not log in by itself.
     fn saved_password(&self) -> XResult<()> {
         self.connect(GATE)?;
-        self.prove("echo %USERNAME%", "saved.txt")?;
+        self.prove("echo %USERNAME%", "saved.txt", &self.server.user)?;
         self.keeps_quiet()?;
         self.disconnect()
     }
@@ -277,7 +275,10 @@ impl<'a> Visit<'a> {
         self.shows(&question, REPLY)?;
         self.picture("question-passphrase")?;
         self.answer(&self.server.passphrase, &question)?;
-        self.prove("whoami", "inside.txt")?;
+        let own = Command::new("whoami.exe")
+            .output()
+            .map_err(io_context("ask for this user's name"))?;
+        self.prove("whoami", "inside.txt", readable(&own.stdout).trim())?;
         let clients = self.ours()?;
         let through = clients
             .iter()
@@ -382,7 +383,7 @@ impl<'a> Visit<'a> {
         self.server.forget_host_keys()?;
         self.connect(GATE)?;
         self.trust("question-host-key-before-quitting")?;
-        self.prove("echo %USERNAME%", "quit.txt")?;
+        self.prove("echo %USERNAME%", "quit.txt", &self.server.user)?;
         let clients = self.ours()?.len();
         if clients == 0 {
             return Err("no ssh was live when closing Rustle".to_string());
@@ -420,7 +421,7 @@ impl<'a> Visit<'a> {
         self.press(self.say(Text::TabControl))?;
         self.connect(GATE)?;
         self.trust("question-host-key-again")?;
-        self.prove("echo %USERNAME%", "crash.txt")?;
+        self.prove("echo %USERNAME%", "crash.txt", &self.server.user)?;
         let clients = self.ours()?;
         crash(self.rustle.child.id())?;
         wait_for("ending Rustle by a crash", GONE, || {
@@ -603,18 +604,16 @@ impl<'a> Visit<'a> {
         })
     }
 
-    /// Types a command on the server, again until it answers, because a first login makes the user's folders.
+    /// Types a command on the server, again until it answers, because a first login makes the user's folders, and compares the whole answer.
     ///
     /// # Arguments
     /// * `command` - The command.
     /// * `name` - The file its answer goes to.
-    ///
-    /// # Returns
-    /// The answer.
+    /// * `wanted` - All that it must print.
     ///
     /// # Errors
-    /// Returns an error when nothing answers.
-    fn prove(&self, command: &str, name: &str) -> XResult<String> {
+    /// Returns an error when nothing answers or a letter is wrong.
+    fn prove(&self, command: &str, name: &str, wanted: &str) -> XResult<()> {
         let proof = self.server.proof(name);
         let line = format!(
             "echo {} & {command}>\"{}\"",
@@ -625,15 +624,9 @@ impl<'a> Visit<'a> {
         loop {
             write(&line)?;
             strike(&[VK_RETURN])?;
-            let answer = wait_for("answering on the server", ATTEMPT, || {
-                fs::read_to_string(&proof)
-                    .ok()
-                    .map(|text| text.trim().to_string())
-                    .filter(|text| !text.is_empty())
-            });
-            match answer {
-                Err(_) if start.elapsed() < LOGIN => {}
-                other => return other,
+            match says(&proof, wanted, ATTEMPT) {
+                Err(_) if !proof.exists() && start.elapsed() < LOGIN => {}
+                answer => return answer.map_err(|error| format!("`{command}` {error}")),
             }
         }
     }

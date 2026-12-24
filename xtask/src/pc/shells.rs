@@ -35,10 +35,8 @@ pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
             }
             session.press(&shell.name)?;
         }
-        let proof = session.app.root().join(format!("{}.txt", shell.id));
-        let command = greeting(&shell.id, &proof);
         let started = Instant::now();
-        let said = session.prove(&command, &proof, FIRST_COMMAND)?;
+        let said = greet(&session, &shell.id, &shell.id, FIRST_COMMAND)?;
         println!(
             "shells: {}: \"{said}\" after {} ms",
             shell.name,
@@ -76,33 +74,58 @@ pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
         family.len() - 1
     );
     session.press(label(Text::NewSession))?;
-    let proof = session.app.root().join("last.txt");
-    let command = greeting(&found[0].id, &proof);
-    session.prove(&command, &proof, FIRST_COMMAND)?;
+    greet(&session, &found[0].id, "last", FIRST_COMMAND)?;
     session.enter(ENDLESS)?;
     let ended = session.close()?;
     println!("shells: closing the window ended {ended} programs");
     Ok(())
 }
 
-/// Writes a command that greets on the screen and in a file.
+/// Types a command that makes a shell greet on the screen and in a file, and compares the greeting letter by letter.
 ///
 /// # Arguments
+/// * `session` - The run, with the shell's pane in front.
 /// * `shell` - The shell's id.
-/// * `proof` - The file.
+/// * `name` - The file, without its extension.
+/// * `limit` - How long the shell may take.
 ///
 /// # Returns
-/// The command line.
-pub fn greeting(shell: &str, proof: &Path) -> String {
+/// The greeting.
+///
+/// # Errors
+/// Returns an error when it does not come or a letter is wrong.
+pub fn greet(
+    session: &Session<'_>,
+    shell: &str,
+    name: &str,
+    limit: Duration,
+) -> XResult<&'static str> {
+    let proof = session.app.root().join(format!("{name}.txt"));
     let file = proof.display();
-    match shell {
-        "cmd" => format!("echo Hello from Command Prompt %COMSPEC% > \"{file}\" & type \"{file}\""),
-        "git-bash" => format!(
-            "echo \"Hello from $(uname -o) bash $BASH_VERSION in $PWD\" | tee '{}'",
-            proof.to_string_lossy().replace('\\', "/")
+    let edition = "\"Hello from PowerShell $($PSVersionTable.PSEdition), ñ €\"";
+    let (line, answer) = match shell {
+        "cmd" => (
+            format!(
+                "echo Hello from Command Prompt %CMDEXTVERSION% > \"{file}\" & type \"{file}\""
+            ),
+            "Hello from Command Prompt 2",
         ),
-        _ => format!(
-            "\"Hello from PowerShell $($PSVersionTable.PSVersion), ñ €\" | Tee-Object '{file}'"
+        "git-bash" => (
+            format!(
+                "echo \"Hello from $(uname -o) ${{BASH_VERSION:+bash}}\" | tee '{}'",
+                proof.to_string_lossy().replace('\\', "/")
+            ),
+            "Hello from Msys bash",
         ),
-    }
+        "powershell" => (
+            format!("{edition} | Tee-Object '{file}'"),
+            "Hello from PowerShell Desktop, ñ €",
+        ),
+        _ => (
+            format!("{edition} | Tee-Object '{file}'"),
+            "Hello from PowerShell Core, ñ €",
+        ),
+    };
+    session.prove(&line, &proof, answer, limit)?;
+    Ok(answer)
 }

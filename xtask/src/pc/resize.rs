@@ -5,7 +5,7 @@ use rustle_windows::shells;
 
 use super::desktop::Desktop;
 use super::live::Session;
-use super::shells::greeting;
+use super::shells::greet;
 use crate::util::XResult;
 
 const STARTS: usize = 2;
@@ -33,17 +33,11 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
             let session = Session::open(program, &shell.id, &desktop, folder)?;
             for (step, area) in AREAS.into_iter().enumerate() {
                 session.window.place(area)?;
-                let proof = session.app.root().join(format!("{start}-{step}.txt"));
                 let asked = Instant::now();
-                session
-                    .prove(&greeting(&shell.id, &proof), &proof, LIMIT)
-                    .map_err(|error| {
-                        let _ = session.picture(&format!("stuck-{}", shell.id));
-                        format!(
-                            "{} stopped in start {start}, size {step}: {error}",
-                            shell.name
-                        )
-                    })?;
+                greet(&session, &shell.id, &format!("{start}-{step}"), LIMIT).map_err(|error| {
+                    let _ = session.picture(&format!("stuck-{}", shell.id));
+                    format!("{} in start {start}, size {step}: {error}", shell.name)
+                })?;
                 slowest = slowest.max(asked.elapsed());
             }
             session.close()?;

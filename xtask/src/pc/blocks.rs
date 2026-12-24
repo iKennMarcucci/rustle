@@ -494,11 +494,8 @@ fn early(session: &Session<'_>) -> XResult<()> {
     let proof = session.app.root().join("early.txt");
     session.enter("$first = 'one'")?;
     let line = format!("\"$first, two\" | Tee-Object '{}'", proof.display());
-    let said = session.prove(&line, &proof, LIMIT)?;
-    println!("blocks: two lines typed before the first prompt gave \"{said}\"");
-    if said != "one, two" {
-        return Err("the lines typed early ran out of order".to_string());
-    }
+    session.prove(&line, &proof, "one, two", LIMIT)?;
+    println!("blocks: two lines typed before the first prompt ran in order");
     Ok(())
 }
 
@@ -519,11 +516,8 @@ fn learned(session: &Session<'_>) -> XResult<()> {
     prompt_after(session, before, "running the completed name")?;
     let proof = session.app.root().join("learned.txt");
     let line = format!("$Error[0].TargetObject | Tee-Object '{}'", proof.display());
-    let said = session.prove(&line, &proof, LIMIT)?;
-    println!("blocks: Tab made \"{said}\" of \"{LEARNED_TYPED}\"");
-    if said != LEARNED {
-        return Err("a name learned the last time was not offered".to_string());
-    }
+    session.prove(&line, &proof, LEARNED, LIMIT)?;
+    println!("blocks: Tab made \"{LEARNED}\" of \"{LEARNED_TYPED}\"");
     Ok(())
 }
 
