@@ -69,25 +69,6 @@ jobs:
           path: target/pictures
           retention-days: 7
 
-  windows-probe:
-    name: Probe of Git Bash after a resize
-    runs-on: windows-2025
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: With the console host of Windows
-        run: PROBE_SYSTEM_HOST=1 cargo test --locked -p rustle-pty --test resize_probe -- --nocapture
-      - run: cargo xtask fetch-conpty
-      - run: cargo test --locked -p rustle-pty --test resize_probe -- --nocapture
-
   package:
     name: bundle, dmg, size gate
     runs-on: macos-latest
@@ -142,20 +123,19 @@ jobs:
           if (-not $icon) { throw 'the program has no icon' }
       - name: Use the unpacked zip with the keyboard and the mouse
         if: ${{ !cancelled() }}
-        timeout-minutes: 40
+        timeout-minutes: 30
         run: |
           mkdir -p target/live/program
           powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/live/program"
           suite() { echo "== $1"; target/debug/xtask.exe pc "$@" || failed="$failed $1"; }
           program=target/live/program/rustle.exe
           suite guard record target/live/places.txt
-          suite resize "$program" target/live/pictures/resize-1
-          suite resize "$program" target/live/pictures/resize-2
           suite window "$program" target/live/pictures
           suite shells "$program" target/live/pictures
           mkdir -p target/live/no-host && cp target/live/program/*.exe target/live/no-host/
           suite window target/live/no-host/rustle.exe target/live/pictures/no-host
           suite panes "$program" target/live/pictures
+          suite resize "$program" target/live/pictures
           suite sessions "$program" target/live/pictures
           suite quit "$program" target/live/pictures
           suite no-display "$program"

@@ -11,6 +11,7 @@ use super::desktop::{Desktop, point_at, wait_for};
 use super::hands::{drag, is_in_front, minimize, wheel, write};
 use super::keyboard::{clipboard, stroke};
 use super::live::{Session, label};
+use super::resize::after_resize;
 use crate::util::XResult;
 
 const LIMIT: Duration = Duration::from_secs(30);
@@ -85,7 +86,8 @@ fn size(session: &Session<'_>) -> XResult<()> {
             "stty size > '{0}.part' && mv '{0}.part' '{0}'",
             in_bash(session, name)
         );
-        let said = session.prove(&line, &session.app.root().join(name), LIMIT)?;
+        let proof = session.app.root().join(name);
+        let said = session.prove(&after_resize(&line), &proof, LIMIT)?;
         let pane = session
             .app
             .trace("frames.txt")
