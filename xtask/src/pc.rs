@@ -1,9 +1,14 @@
+mod awake;
 mod desktop;
+mod figures;
+mod frames;
 mod guard;
 mod hands;
 mod keyboard;
 mod live;
+mod load;
 mod measure;
+mod meter;
 mod no_display;
 mod panes;
 mod pictures;
@@ -32,6 +37,9 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   start <rustle.exe>               measures how long the window takes
   idle <rustle.exe>                measures the processor time of a quiet session
   memory <rustle.exe>              measures the memory of a quiet session
+  frames <folder> <rustle.exe>...  compares copies of Rustle at rest, with a key held and while resized
+  awake <rustle.exe> <folder>      hides, covers and leaves the window and checks that it draws again
+  load <file> <seconds> <manner>   runs inside a pane for the suite frames, loud or quiet
   shells <rustle.exe> <folder>     types a command in every shell and closes them
   sessions <rustle.exe> <folder>   splits, closes and reopens a session and changes the default shell
   quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
@@ -51,8 +59,12 @@ these change the PC, so they only run on a CI runner:
 /// # Errors
 /// Returns an error for an unknown suite or when the suite fails.
 pub fn run(args: &[String]) -> XResult<()> {
-    thread::spawn(give_up);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let patience = match words.as_slice() {
+        ["frames", _, programs @ ..] => PATIENCE * (frames::ROUNDS * programs.len()) as u32,
+        _ => PATIENCE,
+    };
+    thread::spawn(move || give_up(patience));
     match words.as_slice() {
         ["guard", "record", file] => guard::record(Path::new(file)),
         ["guard", "compare", file] => guard::compare(Path::new(file)),
@@ -60,6 +72,11 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["start", program] => measure::start(Path::new(program)),
         ["idle", program] => measure::idle(Path::new(program)),
         ["memory", program] => measure::memory(Path::new(program)),
+        ["frames", folder, programs @ ..] if !programs.is_empty() => {
+            frames::check(Path::new(folder), programs)
+        }
+        ["awake", program, folder] => awake::check(Path::new(program), Path::new(folder)),
+        ["load", notes, seconds, manner] => load::run(Path::new(notes), seconds, manner),
         ["shells", program, folder] => {
             shells::check(Path::new(program), Path::new(folder), Profile::None)
         }
@@ -76,9 +93,12 @@ pub fn run(args: &[String]) -> XResult<()> {
 }
 
 /// Ends this suite and everything it started when it takes too long, as it does when Rustle stops answering.
-fn give_up() {
-    thread::sleep(PATIENCE);
-    eprintln!("error: the suite took more than {PATIENCE:?}, so Rustle may have stopped answering");
+///
+/// # Arguments
+/// * `patience` - The longest it may take.
+fn give_up(patience: Duration) {
+    thread::sleep(patience);
+    eprintln!("error: the suite took more than {patience:?}, so Rustle may have stopped answering");
     let own = std::process::id().to_string();
     let _ = Command::new("taskkill.exe")
         .args(["/F", "/T", "/PID", &own])
