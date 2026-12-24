@@ -17,9 +17,6 @@ use windows::Win32::System::WindowsProgramming::QueryProcessCycleTime;
 
 use crate::util::XResult;
 
-const TICK_NANOSECONDS: u64 = 100;
-const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Process {
     pub id: u32,
@@ -34,7 +31,7 @@ impl Drop for Open {
     }
 }
 
-/// Lists a process and everything it started that still runs.
+/// Lists a process and everything it started that still runs; an older process only has a parent whose id was used before.
 ///
 /// # Arguments
 /// * `root` - The process.
@@ -53,9 +50,15 @@ pub fn family(root: u32) -> XResult<Vec<Process>> {
         .collect();
     let mut parents = vec![root];
     while let Some(parent) = parents.pop() {
+        let Ok([parent_start, ..]) = times(parent) else {
+            continue;
+        };
         for (id, (above, _)) in &running {
-            let is_new = *id != root && !found.contains(id);
-            if *above == parent && is_new && was_started_by(*id, parent) {
+            if *above == parent
+                && *id != root
+                && !found.contains(id)
+                && times(*id).is_ok_and(|[start, ..]| start >= parent_start)
+            {
                 found.push(*id);
                 parents.push(*id);
             }
@@ -94,21 +97,6 @@ pub fn left(processes: &[Process]) -> XResult<Vec<Process>> {
         })
         .cloned()
         .collect())
-}
-
-/// Tells whether a process is a parent's own child and not one of an earlier process with the same id.
-///
-/// # Arguments
-/// * `child` - The process.
-/// * `parent` - The parent Windows names, which may have ended.
-///
-/// # Returns
-/// False when the child is older than the parent or may not be looked at.
-fn was_started_by(child: u32, parent: u32) -> bool {
-    match (times(child), times(parent)) {
-        (Ok([child, ..]), Ok([parent, ..])) => child >= parent,
-        (child, _) => child.is_ok(),
-    }
 }
 
 /// Lists every running process.
@@ -168,61 +156,28 @@ fn open(id: u32) -> XResult<Open> {
 /// # Errors
 /// Returns an error when it is gone.
 pub fn processor_time(id: u32) -> XResult<Duration> {
-    let [_, _, kernel, user] = times(id)?;
-    Ok(Duration::from_nanos((kernel + user) * TICK_NANOSECONDS))
+    let [_, kernel, user] = times(id)?;
+    Ok(Duration::from_nanos((kernel + user) * 100))
 }
 
-/// Reads when a process was created, from which Rustle counts the times of its traces.
+/// Reads when a process started and how much processor time it has used.
 ///
 /// # Arguments
 /// * `id` - The process.
 ///
 /// # Returns
-/// The moment.
+/// Its start, its time inside Windows and its time in its own code, in units of 100 ns.
 ///
 /// # Errors
-/// Returns an error when it is gone.
-pub fn created(id: u32) -> XResult<SystemTime> {
-    let [created, ..] = times(id)?;
-    let since_epoch = created.saturating_sub(UNIX_EPOCH_TICKS) * TICK_NANOSECONDS;
-    Ok(SystemTime::UNIX_EPOCH + Duration::from_nanos(since_epoch))
-}
-
-/// Reads the processor cycles a process has used, which are finer than its processor time.
-///
-/// # Arguments
-/// * `id` - The process.
-///
-/// # Returns
-/// The cycles of all its threads.
-///
-/// # Errors
-/// Returns an error when it is gone.
-pub fn cycles(id: u32) -> XResult<u64> {
-    let process = open(id)?;
-    let mut cycles = 0;
-    unsafe { QueryProcessCycleTime(process.0, &mut cycles) }
-        .map_err(|error| format!("could not read the cycles of process {id}: {error}"))?;
-    Ok(cycles)
-}
-
-/// Reads the four times Windows keeps of a process.
-///
-/// # Arguments
-/// * `id` - The process.
-///
-/// # Returns
-/// When it was created, when it ended and its time in and out of the kernel, in ticks.
-///
-/// # Errors
-/// Returns an error when it is gone.
-fn times(id: u32) -> XResult<[u64; 4]> {
+/// Returns an error when it is gone or belongs to the system.
+fn times(id: u32) -> XResult<[u64; 3]> {
     let process = open(id)?;
     let mut times = [FILETIME::default(); 4];
     let [created, ended, kernel, user] = &mut times;
     unsafe { GetProcessTimes(process.0, created, ended, kernel, user) }
         .map_err(|error| format!("could not read the time of process {id}: {error}"))?;
-    Ok(times.map(|time| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)))
+    Ok([*created, *kernel, *user]
+        .map(|time| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)))
 }
 
 /// Reads how much memory belongs to a process alone.
@@ -243,6 +198,41 @@ pub fn private_memory(id: u32) -> XResult<[usize; 2]> {
     unsafe { GetProcessMemoryInfo(process.0, target, size) }
         .map_err(|error| format!("could not read the memory of process {id}: {error}"))?;
     Ok([counters.PrivateWorkingSetSize, counters.PrivateUsage])
+}
+
+/// Reads when a process was created, from which Rustle counts the times of its traces.
+///
+/// # Arguments
+/// * `id` - The process.
+///
+/// # Returns
+/// The moment.
+///
+/// # Errors
+/// Returns an error when it is gone.
+pub fn created(id: u32) -> XResult<SystemTime> {
+    const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+    let [created, ..] = times(id)?;
+    let since_epoch = created.saturating_sub(UNIX_EPOCH_TICKS) * 100;
+    Ok(SystemTime::UNIX_EPOCH + Duration::from_nanos(since_epoch))
+}
+
+/// Reads the processor cycles a process has used, which are finer than its processor time.
+///
+/// # Arguments
+/// * `id` - The process.
+///
+/// # Returns
+/// The cycles of all its threads.
+///
+/// # Errors
+/// Returns an error when it is gone.
+pub fn cycles(id: u32) -> XResult<u64> {
+    let process = open(id)?;
+    let mut cycles = 0;
+    unsafe { QueryProcessCycleTime(process.0, &mut cycles) }
+        .map_err(|error| format!("could not read the cycles of process {id}: {error}"))?;
+    Ok(cycles)
 }
 
 #[cfg(test)]
@@ -268,8 +258,6 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name.to_lowercase(), "ping.exe");
         assert_eq!(left(&found).unwrap(), found);
-        assert!(was_started_by(child.id(), own));
-        assert!(!was_started_by(own, child.id()));
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(left(&found).unwrap().is_empty());
