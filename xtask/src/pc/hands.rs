@@ -125,35 +125,7 @@ pub fn wheel(notches: i32) -> XResult<()> {
 /// # Errors
 /// Returns an error when another program would get the events or Windows does not take them.
 pub fn write(text: &str) -> XResult<()> {
-    for unit in text.encode_utf16() {
-        send(&letter(unit))?;
-        thread::sleep(TYPING);
-    }
-    Ok(())
-}
-
-/// Clicks where the pointer is and types text in the same instant, as programs that fill in text do.
-///
-/// # Arguments
-/// * `text` - The text, without line breaks.
-///
-/// # Errors
-/// Returns an error when another program would get the events or Windows does not take them.
-pub fn click_and_write(text: &str) -> XResult<()> {
-    let mut events = vec![mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)];
-    events.extend(text.encode_utf16().flat_map(letter));
-    send(&events)
-}
-
-/// Describes a character that comes without a key.
-///
-/// # Arguments
-/// * `unit` - The character, or a half of one.
-///
-/// # Returns
-/// The events of its press and its release.
-fn letter(unit: u16) -> [INPUT; 2] {
-    [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP].map(|flags| INPUT {
+    let event = |unit: u16, flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
@@ -162,5 +134,13 @@ fn letter(unit: u16) -> [INPUT; 2] {
                 ..Default::default()
             },
         },
-    })
+    };
+    for unit in text.encode_utf16() {
+        send(&[
+            event(unit, KEYBD_EVENT_FLAGS(0)),
+            event(unit, KEYEVENTF_KEYUP),
+        ])?;
+        thread::sleep(TYPING);
+    }
+    Ok(())
 }

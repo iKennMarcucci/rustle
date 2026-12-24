@@ -3,12 +3,9 @@ use std::time::{Duration, Instant};
 
 use rustle_core::i18n::Text;
 use rustle_windows::shells;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 
 use super::desktop::{Desktop, wait_for};
-use super::hands::click_and_write;
-use super::keyboard::stroke;
-use super::live::{Profile, Session, all_gone, label, says};
+use super::live::{Profile, Session, all_gone, label};
 use super::processes::{Process, of_sessions};
 use crate::util::XResult;
 
@@ -76,14 +73,8 @@ pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
         "shells: closing the tabs ended {} programs",
         family.len() - 1
     );
-    session.aim(label(Text::NewSession))?;
-    let proof = session.app.root().join("last.txt");
-    let (line, answer) = greeting(&found[0].id, &proof);
-    click_and_write(&line)?;
-    stroke(&[VK_RETURN])?;
-    says(&proof, answer, FIRST_COMMAND)
-        .map_err(|error| format!("a line typed with the click that opens its session {error}"))?;
-    println!("shells: a line typed with the click that opens its session arrived whole");
+    session.press(label(Text::NewSession))?;
+    greet(&session, &found[0].id, "last", FIRST_COMMAND)?;
     session.enter(ENDLESS)?;
     let ended = session.close()?;
     println!("shells: closing the window ended {ended} programs");
