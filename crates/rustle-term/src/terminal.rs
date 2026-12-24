@@ -1,3 +1,5 @@
+mod cmd;
+
 use std::ops::Range;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -18,7 +20,7 @@ use crate::blocks::{Block, BlockEngine, BlockId, BlockInfo, Limits, Phase, UNBOU
 use crate::frozen::{self, FrozenLine};
 use crate::input::{self, Key, KeyModes, Modifiers, MouseModes};
 use crate::links::{LinkFinder, LinkKind};
-use crate::markers::{MarkerScanner, Stop};
+use crate::markers::{MarkerScanner, Piece, Stop, Watch};
 use crate::owner::ScreenOwner;
 use crate::palette::{ColorResolver, Palette, to_rgb};
 use crate::snapshot::{
@@ -224,25 +226,31 @@ impl Terminal {
         let mut cleared = false;
         carry.split(bytes, |chunk| match engine {
             Some(engine) => bounded(chunk, engine.limits().chunk, |part| {
-                scan(scanner, part, |piece, stop| {
-                    parser.advance(term, piece);
-                    match stop {
+                scan(scanner, part, |piece| {
+                    parser.advance(term, piece.bytes);
+                    engine.heard(piece.text, term);
+                    match piece.stop {
                         Some(Stop::Marker(marker)) => {
                             refused |= marker.kind == MarkerKind::Refused
                                 && engine.phase() == Phase::Starting;
                             cleared |= marker.kind == MarkerKind::Clear;
                             engine.apply(&marker, term, parser);
+                            let prompt = marker.kind == MarkerKind::PromptEnd;
                             markers.push(marker);
+                            if prompt && engine.editing() {
+                                markers.push(cmd::editor_ready());
+                            }
                         }
                         Some(Stop::Alternate) => engine.before_alternate(term, parser),
+                        Some(Stop::Question) => engine.question_heard(),
                         None => {}
                     }
                 });
                 engine.spill(term);
             }),
-            None => scan(scanner, chunk, |piece, stop| {
-                parser.advance(term, piece);
-                if let Some(Stop::Marker(marker)) = stop {
+            None => scan(scanner, chunk, |piece| {
+                parser.advance(term, piece.bytes);
+                if let Some(Stop::Marker(marker)) = piece.stop {
                     markers.push(marker);
                 }
             }),
@@ -271,18 +279,31 @@ impl Terminal {
         self.live_floor = floor;
     }
 
-    /// Counts the screen rows down to the cursor or the last written row.
+    /// Counts the screen rows down to the cursor or the last written row, without cmd's own lines.
     ///
     /// # Returns
     /// The rows in use.
     fn used_rows(&self) -> usize {
         let grid = self.term.grid();
+        let shown = self.shown_rows().saturating_sub(grid.history_size());
+
         let cursor = usize::try_from(grid.cursor.point.line.0).unwrap_or(0) + 1;
         let written = (0..self.term.screen_lines())
             .rev()
             .find(|row| !grid[Line(i32::try_from(*row).unwrap_or(i32::MAX))].is_clear())
             .map_or(0, |row| row + 1);
-        cursor.max(written)
+        cursor.max(written).min(shown)
+    }
+
+    /// Counts the grid rows down to the first one that holds a line between Rustle and cmd.
+    ///
+    /// # Returns
+    /// Every row of history and screen for other shells and while a command runs.
+    fn shown_rows(&self) -> usize {
+        let rows = self.term.grid().history_size() + self.term.screen_lines();
+        let own = self.engine.as_ref();
+        own.and_then(|engine| engine.own_row(&self.term))
+            .map_or(rows, |row| row.min(rows))
     }
 
     /// Starts recognizing shell integration markers that carry this nonce.
@@ -290,7 +311,10 @@ impl Terminal {
     /// # Arguments
     /// * `nonce` - The nonce given to the shell; markers with any other nonce are ignored.
     pub fn set_marker_nonce(&mut self, nonce: &str) {
-        let watch = self.owner == ScreenOwner::Host;
+        let watch = match self.owner {
+            ScreenOwner::Rustle => Watch::Markers,
+            ScreenOwner::Host => Watch::Host,
+        };
         self.scanner = Some(MarkerScanner::new(Some(nonce), watch));
     }
 
@@ -405,7 +429,7 @@ impl Terminal {
         let history = self.history_limit();
         self.term.grid_mut().update_history(history);
         if self.owner == ScreenOwner::Host && self.scanner.is_none() {
-            self.scanner = Some(MarkerScanner::new(None, true));
+            self.scanner = Some(MarkerScanner::new(None, Watch::Host));
         }
         self.dirty = true;
     }
@@ -610,7 +634,7 @@ impl Terminal {
     /// # Returns
     /// History and screen, without the rows that are already in a block.
     fn live_count(&self) -> usize {
-        (self.term.grid().history_size() + self.term.screen_lines()).saturating_sub(self.recorded())
+        self.shown_rows().saturating_sub(self.recorded())
     }
 
     /// Builds paintable rows of the live grid, links underlined.
@@ -801,6 +825,7 @@ impl Terminal {
                     });
                     self.replies.extend_from_slice(reply.as_bytes());
                 }
+                Event::Title(title) if self.is_own_title(&title) => {}
                 Event::Title(title) => self.notices.push(TerminalEvent::Title(title)),
                 Event::ResetTitle => self.notices.push(TerminalEvent::ResetTitle),
                 Event::Bell => self.notices.push(TerminalEvent::Bell),
@@ -1248,14 +1273,14 @@ fn bounded(mut bytes: &[u8], limit: usize, mut sink: impl FnMut(&[u8])) {
 /// * `scanner` - The marker scanner, if any.
 /// * `bytes` - The output slice.
 /// * `sink` - Receives each piece with what must happen after it.
-fn scan(
-    scanner: &mut Option<MarkerScanner>,
-    bytes: &[u8],
-    mut sink: impl FnMut(&[u8], Option<Stop>),
-) {
+fn scan(scanner: &mut Option<MarkerScanner>, bytes: &[u8], mut sink: impl FnMut(Piece<'_>)) {
     match scanner {
         Some(scanner) => scanner.split(bytes, sink),
-        None => sink(bytes, None),
+        None => sink(Piece {
+            bytes,
+            text: false,
+            stop: None,
+        }),
     }
 }
 
