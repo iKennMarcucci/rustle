@@ -1,0 +1,115 @@
+name: Windows resize product
+
+on:
+  push:
+    branches: [feature/windows-spikes]
+    paths: ["spikes/patches/**", ".github/workflows/windows-resize-product.yml"]
+
+concurrency:
+  group: resize-product-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  product:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: product
+    steps:
+      - name: Keep line ends as they are
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          ref: 289aab9b8f175c4206492eca1478dde79ae4acc5
+          path: product
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: product
+      - name: Add the tests and the probes
+        run: |
+          git apply ../spikes/patches/tests.patch ../spikes/patches/probes.patch
+          cargo xtask fetch-conpty
+          cargo test --locked -p rustle-pty -p rustle-term --no-run
+      - name: Without the edits both tests fail
+        run: |
+          failed=0
+          for run in 1 2 3 4 5; do
+            cargo test --locked -p rustle-pty --test conpty git_bash_runs_every_line || failed=$((failed + 1))
+          done
+          echo "without the edit $failed of 5 runs of the Git Bash test failed"
+          if cargo test --locked -p rustle-term --test host an_echo_that_left; then exit 1; fi
+          [ $failed -gt 0 ]
+      - name: Build the program without the edits
+        run: |
+          cargo build --release --locked -p rustle
+          mkdir -p old new && cp target/release/rustle.exe old/
+      - name: With the edits every test passes
+        run: |
+          git apply ../spikes/patches/{settle-git-bash,drop-early-echo,cmd-wide-prompt,clear-in-place}.patch
+          cargo fmt --all --check
+          cargo clippy --locked -p rustle-pty -p rustle-term -p rustle-shell --all-targets -- -D warnings
+          cargo test --locked -p rustle-pty -p rustle-term -p rustle-shell --no-fail-fast
+      - name: With the edits no line is lost, idle and busy
+        if: ${{ !cancelled() }}
+        run: |
+          repeat() {
+            failed=0
+            for run in $(seq 20); do
+              cargo test --locked -p rustle-pty --test conpty git_bash_runs_every_line >last.txt 2>&1 || { failed=$((failed + 1)); cat last.txt; }
+            done
+            echo "$1: $failed of 20 runs failed, 60 lines each"
+            [ $failed -eq 0 ]
+          }
+          idle=0
+          repeat idle || idle=1
+          for thread in 1 2 3 4; do (while :; do :; done) & done
+          trap 'kill $(jobs -p)' EXIT
+          repeat busy
+          [ $idle -eq 0 ]
+      - name: Build the program with the edits
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --release --locked -p rustle
+          cp target/release/rustle.exe new/
+          cargo xtask fetch-conpty old new
+      - name: Type in the real program without the edits
+        if: ${{ !cancelled() }}
+        run: |
+          for run in 1 2; do cargo xtask pc resize old/rustle.exe target/probe/old-$run; done
+      - name: Type in the real program with the edits
+        if: ${{ !cancelled() }}
+        run: |
+          for run in 1 2; do
+            cargo xtask pc resize new/rustle.exe target/probe/new-$run | tee new.txt
+            grep -q ' 0 of [0-9]* lines' new.txt
+          done
+      - name: Clear the unfinished PowerShell line with Escape, then with Ctrl+C
+        if: ${{ !cancelled() }}
+        run: |
+          export GROW_ONLY=1
+          for run in 1 2 3; do
+            CLEAR_WITH_ESCAPE=1 cargo xtask pc panes old/rustle.exe target/probe/escape-$run && echo "Escape $run: every line ran" || echo "Escape $run: a line did not run"
+          done
+          for run in 1 2 3; do
+            cargo xtask pc panes old/rustle.exe target/probe/interrupt-$run && echo "Ctrl+C $run: every line ran" || echo "Ctrl+C $run: a line did not run"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: product-probe
+          path: product/target/probe
+          retention-days: 3

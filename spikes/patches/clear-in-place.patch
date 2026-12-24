@@ -12,20 +12,20 @@ index 311aad2..9087c0f 100644
      Prompts = [System.Collections.ArrayList]::new()
      Read    = $null
 diff --git a/crates/rustle-shell/src/cmd_launch.rs b/crates/rustle-shell/src/cmd_launch.rs
-index d974ce8..459c7d3 100644
+index 20a1a52..ea1bd34 100644
 --- a/crates/rustle-shell/src/cmd_launch.rs
 +++ b/crates/rustle-shell/src/cmd_launch.rs
 @@ -15,7 +15,7 @@ const LIST_MACROS: &str = "chcp 65001>nul&doskey /macros";
- const READY: &str = "%RUSTLE_R%";
- const START: &str = "%RUSTLE_C%";
- const START_VARIABLE: &str = "RUSTLE_C";
+ const READY: &str = "%=RUSTLE_R%";
+ const START: &str = "%=RUSTLE_C%";
+ const START_VARIABLE: &str = "=RUSTLE_C";
 -const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
 +const CLEAR: &str = "\x1b[H\x1b[J\x1b[3J";
  const RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1l\x1b[?66l\x1b[?25h\x1b[m\x1b[r";
  const CLEAR_COMMAND: &str = "cls";
  const PROMPT_COMMAND: &str = "prompt";
 diff --git a/crates/rustle-term/tests/cmd.rs b/crates/rustle-term/tests/cmd.rs
-index 3006b19..db696dd 100644
+index aa08341..da5c872 100644
 --- a/crates/rustle-term/tests/cmd.rs
 +++ b/crates/rustle-term/tests/cmd.rs
 @@ -13,7 +13,7 @@ use rustle_term::{
