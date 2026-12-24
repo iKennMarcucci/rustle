@@ -102,8 +102,11 @@ pub fn claim(
         match ask(&pipe, &request, older, limit) {
             Reply::Taken => return Ok(Launch::Activated),
             Reply::Later => deadline = Instant::now() + PATIENCE,
-            Reply::Unknown(process) => older = Some(process),
-            Reply::Absent => {}
+            Reply::Unknown(process) if older != Some(process) => {
+                older = Some(process);
+                deadline = Instant::now() + PATIENCE;
+            }
+            Reply::Unknown(_) | Reply::Absent => {}
         }
         if Instant::now() >= deadline.min(limit) {
             return Ok(Launch::Unreachable);
