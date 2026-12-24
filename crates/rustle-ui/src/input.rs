@@ -153,6 +153,7 @@ pub struct TextInput {
     focus: FocusHandle,
     edit: LineEdit,
     placeholder: SharedString,
+    name: Option<SharedString>,
     scroll_x: Pixels,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
@@ -184,6 +185,7 @@ impl TextInput {
             focus: cx.focus_handle().tab_stop(true),
             edit: LineEdit::default(),
             placeholder: placeholder.into(),
+            name: None,
             scroll_x: px(0.0),
             last_layout: None,
             last_bounds: None,
@@ -298,6 +300,16 @@ impl TextInput {
             self.placeholder = placeholder;
             cx.notify();
         }
+    }
+
+    /// Names the field for screen readers, which otherwise say its placeholder.
+    ///
+    /// # Arguments
+    /// * `name` - The name.
+    /// * `cx` - The input's context.
+    pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.name = Some(name.into());
+        cx.notify();
     }
 
     /// Notifies observers and accessibility that the text changed.
@@ -800,7 +812,7 @@ impl Render for TextInput {
         div()
             .id("text-input")
             .role(Role::TextInput)
-            .aria_label(self.placeholder.clone())
+            .aria_label(self.name.as_ref().unwrap_or(&self.placeholder).clone())
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
