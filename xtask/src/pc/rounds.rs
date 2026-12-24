@@ -5,7 +5,7 @@ use rustle_core::i18n::Text;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Accessibility::{UIA_EditControlTypeId, UIA_MenuItemControlTypeId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_W,
+    VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_T, VK_TAB,
 };
 
 use super::desktop::{Control, Shown, point_at, right_click, strike, wait_for};
@@ -25,17 +25,18 @@ const PAGES: [([VIRTUAL_KEY; 2], Text); 3] = [
 ];
 const IDLE_IN_EMPTY_FORMS: [Text; 4] = [Text::Save, Text::MoveUp, Text::MoveDown, Text::RemoveStep];
 
-/// Tells whether a control is one of the window buttons, which Tab leaves out as in other apps.
+/// Tells whether a control is a window button, drawn by the app or hidden by Windows, which Tab leaves out.
 ///
 /// # Arguments
 /// * `window` - Where the window is.
 /// * `control` - The control.
 ///
 /// # Returns
-/// True in the top right corner.
+/// True in the top right corner or without a place.
 fn is_caption(window: RECT, control: &Control) -> bool {
     let [width, height] = CAPTIONS;
-    control.area.left >= window.right - width && control.area.top < window.top + height
+    let drawn = control.area.right > control.area.left;
+    !drawn || control.area.left >= window.right - width && control.area.top < window.top + height
 }
 
 /// Tells whether a control can be seen inside an area.
@@ -197,7 +198,7 @@ impl Tour<'_> {
         }
     }
 
-    /// Opens the menus of two sessions one after the other with the mouse, then one with the keyboard.
+    /// Opens the menus of two sessions one after the other with the mouse, then pins one with the keyboard.
     ///
     /// # Arguments
     /// * `main` - The main window.
@@ -231,6 +232,12 @@ impl Tour<'_> {
         self.row_menu_at(main, button.area.top)?;
         self.picture("row-menu-by-keyboard", main)?;
         strike(&[VK_ESCAPE])?;
+        self.has_keyboard(Text::SessionOptions)?;
+        strike(&[VK_RETURN])?;
+        self.control(main, Text::Pin)?;
+        strike(&[VK_DOWN])?;
+        strike(&[VK_RETURN])?;
+        self.gone(main, Text::Pin)?;
         self.has_keyboard(Text::SessionOptions)
     }
 
@@ -247,7 +254,7 @@ impl Tour<'_> {
             .ok_or_else(|| "nothing has the keyboard".to_string())
     }
 
-    /// Closes a session, so that the history can be deleted, and keeps to the dialog that asks.
+    /// Closes the pinned session, so that there is a history to delete, and keeps to the dialog that asks.
     ///
     /// # Arguments
     /// * `main` - The main window.
@@ -255,8 +262,8 @@ impl Tour<'_> {
     /// # Errors
     /// Returns an error when the dialog loses the keyboard.
     pub fn delete_all(&self, main: Shown) -> XResult<()> {
-        strike(&[VK_ESCAPE])?;
-        strike(&[VK_CONTROL, VK_SHIFT, VK_W])?;
+        self.press(main, Text::CloseSession)?;
+        thread::sleep(NOTICE);
         strike(&SESSIONS)?;
         self.walk(main, &[], None)?;
         self.press(main, Text::DeleteAll)?;
