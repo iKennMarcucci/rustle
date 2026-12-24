@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rustle_jobs::{Outcome, Policy, ResolvedStep, State, StepState};
 use rustle_pty::{ProcessTree, process_alive};
 
-use super::super::{DEFAULT_SIZE, RunSpec, Timings};
+use super::super::{DEFAULT_SIZE, RunNotice, RunSpec, Timings};
 use super::watch::{PATIENCE, Watch, lines, palette, running, summary, wait_until};
 
 const SHELLS: [&str; 2] = ["/bin/zsh", "/bin/bash"];

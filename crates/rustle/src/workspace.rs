@@ -105,7 +105,7 @@ impl SidebarTab {
     /// * `platform` - The system.
     ///
     /// # Returns
-    /// The tabs; the rest reach Windows with jobs, hosts and aliases.
+    /// The tabs; the rest reach Windows with hosts and aliases.
     fn shown(platform: Platform) -> &'static [SidebarTab] {
         match platform {
             Platform::MacOs => &[
@@ -114,7 +114,7 @@ impl SidebarTab {
                 SidebarTab::Control,
                 SidebarTab::Alias,
             ],
-            Platform::Windows => &[SidebarTab::Sessions],
+            Platform::Windows => &[SidebarTab::Sessions, SidebarTab::Jobs],
         }
     }
 

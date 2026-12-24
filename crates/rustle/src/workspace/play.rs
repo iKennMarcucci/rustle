@@ -6,7 +6,7 @@ use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, spacing};
 use rustle_core::platform::Platform;
-use rustle_core::secret::Secret;
+use rustle_core::secret::{Secret, SecretProblem, saved_secret_problem};
 use rustle_jobs::{Job, MIN_MASKED_CHARS, Trigger, ValueProblem, Variable, value_problem};
 use rustle_ui::button::{Button, ButtonVariant};
 use rustle_ui::input::{InputEvent, TextInput};
@@ -169,7 +169,33 @@ impl PlayDialog {
     /// # Returns
     /// True when every value may be used.
     fn ready(&self, cx: &App) -> bool {
-        values_ready(self.fields.iter().map(|field| field.input.read(cx).text()))
+        let typed = |field: &PlayField| field.input.read(cx).text();
+        values_ready(self.fields.iter().map(typed))
+            && self
+                .fields
+                .iter()
+                .all(|field| self.secret_problem(field, cx).is_none())
+    }
+
+    /// Finds what keeps a typed secret from being used or remembered.
+    ///
+    /// # Arguments
+    /// * `field` - The field.
+    /// * `cx` - Application context.
+    ///
+    /// # Returns
+    /// The problem in the display language; `None` for plain and usable values.
+    fn secret_problem(&self, field: &PlayField, cx: &App) -> Option<String> {
+        let value = field.input.read(cx).text();
+        if !field.secret || value.is_empty() {
+            return None;
+        }
+        if let Some(problem) = self.job.secret_problem(&field.name, value) {
+            return Some(problem.message(cx.language()));
+        }
+        saved_secret_problem(PLATFORM, value.as_bytes())
+            .filter(|problem| field.remember && *problem == SecretProblem::TooLongForWindows)
+            .map(|problem| problem.message(cx.language()))
     }
 
     /// Lists the typed secrets to keep in the Keychain once the run starts.
@@ -373,7 +399,12 @@ impl Workspace {
             let typed = field.input.read(cx).text();
             let note = match (&field.failure, typed.is_empty()) {
                 (Some(failure), true) => Some(FieldNote::Error(failure.clone())),
-                _ => field_note(PLATFORM, language, typed, field.secret, field.remember),
+                _ => dialog
+                    .secret_problem(field, cx)
+                    .map(FieldNote::Error)
+                    .or_else(|| {
+                        field_note(PLATFORM, language, typed, field.secret, field.remember)
+                    }),
             };
             let (line, color) = match note {
                 Some(FieldNote::Error(line)) => (Some(line), theme.status.error),
