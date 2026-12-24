@@ -32,6 +32,15 @@ pub trait ConfigFs {
     /// Its text, or why it could not be read.
     fn read(&self, path: &Path, limit: usize) -> ConfigRead;
 
+    /// Names the accounts that keep ssh from trusting a config file.
+    ///
+    /// # Arguments
+    /// * `path` - The file.
+    ///
+    /// # Returns
+    /// Whoever else may change it, empty when ssh accepts it.
+    fn writers(&self, path: &Path) -> Vec<String>;
+
     /// Lists the files of a folder.
     ///
     /// # Arguments
@@ -202,6 +211,10 @@ impl Reader<'_> {
                 return true;
             }
         };
+        let writers = self.fs.writers(path);
+        if !writers.is_empty() {
+            self.problem(path, ReadProblemKind::Exposed(writers.join(", ")));
+        }
         let mut current = scope;
         for (index, raw) in text.lines().enumerate() {
             let Some((keyword, args)) = split_line(raw) else {
@@ -544,6 +557,7 @@ mod tests {
     #[derive(Default)]
     struct FakeFs {
         files: BTreeMap<PathBuf, ConfigRead>,
+        writers: BTreeMap<PathBuf, Vec<String>>,
     }
 
     impl FakeFs {
@@ -557,6 +571,12 @@ mod tests {
             self.files.insert(PathBuf::from(path), read);
             self
         }
+
+        fn shared(mut self, path: &str, writers: &[&str]) -> Self {
+            let writers = writers.iter().map(|name| name.to_string()).collect();
+            self.writers.insert(PathBuf::from(path), writers);
+            self
+        }
     }
 
     impl ConfigFs for FakeFs {
@@ -566,6 +586,10 @@ mod tests {
                 Some(read) => read.clone(),
                 None => ConfigRead::Missing,
             }
+        }
+
+        fn writers(&self, path: &Path) -> Vec<String> {
+            self.writers.get(path).cloned().unwrap_or_default()
         }
 
         fn list(&self, dir: &Path) -> Vec<PathBuf> {
@@ -659,6 +683,33 @@ mod tests {
             PathBuf::from("/home/ana/.ssh/config.d/a.conf")
         );
         assert!(hosts.problems.is_empty());
+    }
+
+    #[test]
+    fn every_file_that_others_can_change_is_reported_once_and_still_listed() {
+        let fs = FakeFs::default()
+            .with(
+                ROOT,
+                "Include /work /private /missing\nInclude /work\nHost root\n",
+            )
+            .with("/work", "Host work\nInclude /deeper\n")
+            .with("/deeper", "Host deeper\n")
+            .with("/private", "Host private\n")
+            .shared("/work", &["Users", "Ana"])
+            .shared("/deeper", &["Users"])
+            .shared("/missing", &["Users"]);
+        let hosts = read(&fs);
+        assert_eq!(aliases(&hosts), vec!["work", "deeper", "private", "root"]);
+        let exposed = |file: &str, accounts: &str| ReadProblem {
+            file: PathBuf::from(file),
+            kind: ReadProblemKind::Exposed(accounts.into()),
+        };
+        assert_eq!(
+            hosts.problems,
+            [exposed("/work", "Users, Ana"), exposed("/deeper", "Users")]
+        );
+        let root = read(&FakeFs::default().with(ROOT, "").shared(ROOT, &["Users"]));
+        assert_eq!(root.problems, [exposed(ROOT, "Users")]);
     }
 
     #[test]

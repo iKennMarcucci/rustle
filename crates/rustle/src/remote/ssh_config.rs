@@ -4,9 +4,7 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use rustle_core::path_style;
-use rustle_remote::{
-    ConfigFs, ConfigHost, ConfigHosts, ConfigRead, ReadProblem, ReadProblemKind, read_config,
-};
+use rustle_remote::{ConfigFs, ConfigHost, ConfigHosts, ConfigRead, read_config};
 
 use crate::SSH_CONFIG_VARIABLE;
 use crate::platform::{PLATFORM, config_writers, home_dir};
@@ -29,6 +27,10 @@ impl ConfigFs for DiskConfig {
             return ConfigRead::TooLarge;
         }
         ConfigRead::Text(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn writers(&self, path: &Path) -> Vec<String> {
+        config_writers(path)
     }
 
     fn list(&self, dir: &Path) -> Vec<PathBuf> {
@@ -62,19 +64,11 @@ pub fn config_root(variable: Option<OsString>, home: &Path) -> PathBuf {
 /// Reads the user's ssh config from disk, following its includes.
 ///
 /// # Returns
-/// The listed aliases, what could not be read and who keeps ssh from accepting the file.
+/// The listed aliases, what could not be read and who keeps ssh from accepting a file.
 pub fn read_ssh_config() -> ConfigHosts {
     let home = home_dir();
     let root = config_root(std::env::var_os(SSH_CONFIG_VARIABLE), &home);
-    let mut config = read_config(PLATFORM, &root, &home, &DiskConfig);
-    let writers = config_writers(&root);
-    if !writers.is_empty() {
-        config.problems.push(ReadProblem {
-            file: root,
-            kind: ReadProblemKind::Exposed(writers.join(", ")),
-        });
-    }
-    config
+    read_config(PLATFORM, &root, &home, &DiskConfig)
 }
 
 /// Writes a config entry's second line: the parts of `user@hostname:port` the file sets.
@@ -118,6 +112,9 @@ mod tests {
 
     use super::*;
     use std::fs;
+
+    #[cfg(windows)]
+    mod windows_tests;
 
     fn entry(alias: &str) -> ConfigHost {
         ConfigHost {
