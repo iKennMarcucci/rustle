@@ -336,6 +336,7 @@ pub struct Workspace {
     schedules: Schedules,
     toasts: Entity<ToastStack>,
     menu: Option<Entity<MenuButton>>,
+    console_warned: bool,
     window_state: WindowState,
     window_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -455,6 +456,7 @@ impl Workspace {
             toasts: toast_stack(cx),
             menu: (cx.platform() == Platform::Windows)
                 .then(|| cx.new(|cx| MenuButton::new(window, cx))),
+            console_warned: false,
             window_state,
             window_save: None,
             _subscriptions: subscriptions,
@@ -871,6 +873,7 @@ impl Workspace {
                     this.sync_record(session, cx)
                 }
                 PaneEvent::BlocksFinished => this.record_blocks(session, key, &view, cx),
+                PaneEvent::ForeignConsole => this.warn_of_console(cx),
                 PaneEvent::StatusChanged => {}
             }
             cx.notify();
@@ -879,6 +882,16 @@ impl Workspace {
             key,
             view,
             _subscription: subscription,
+        }
+    }
+
+    /// Says once that shells run on the console host of Windows instead of Rustle's.
+    ///
+    /// # Arguments
+    /// * `cx` - The view's context.
+    fn warn_of_console(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.console_warned, true) {
+            self.toast(ToastKind::Error, cx.tr(Text::ForeignConsole), cx);
         }
     }
 

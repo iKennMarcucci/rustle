@@ -44,7 +44,9 @@ use rustle_ui::state::{ToHsla, UiExt, UiState};
 use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
 use crate::logs;
-use crate::platform::{PLATFORM, Preferences, app_dirs, home_dir, session_environment};
+use crate::platform::{
+    PLATFORM, Preferences, app_dirs, has_own_console, home_dir, session_environment,
+};
 use crate::remote::connection::ConnectionHandle;
 use crate::trace;
 use crate::{HOOK_VARIABLES, TEST_SHELL_VARIABLE};
@@ -119,6 +121,7 @@ pub enum PaneEvent {
     StatusChanged,
     Focused,
     BlocksFinished,
+    ForeignConsole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1122,6 +1125,10 @@ impl TerminalPane {
     fn launched(&mut self, started: io::Result<PtyHandle>, size: GridSize, cx: &mut Context<Self>) {
         match started {
             Ok(pty) => {
+                if !has_own_console(&pty) {
+                    logs::note("Rustle's console host is missing or was blocked");
+                    cx.emit(PaneEvent::ForeignConsole);
+                }
                 let channel = Channel::Pty(pty);
                 channel.write(std::mem::take(&mut self.typed_early));
                 if let Some(current) = self.resize.applied.filter(|current| *current != size) {

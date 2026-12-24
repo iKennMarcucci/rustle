@@ -63,6 +63,17 @@ mod system {
         AppDirs::macos(&rustle_pty::home_dir())
     }
 
+    /// Tells whether a shell runs on the terminal device Rustle expects.
+    ///
+    /// # Arguments
+    /// * `_shell` - The shell.
+    ///
+    /// # Returns
+    /// True: macOS has one kind.
+    pub fn has_own_console(_shell: &PtyHandle) -> bool {
+        true
+    }
+
     /// Lists the shells a session can run.
     ///
     /// # Returns
@@ -148,7 +159,7 @@ mod system {
     use rustle_core::platform::Platform;
     use rustle_core::ports::SystemPreferences;
     use rustle_jobs::BaseEnvironment;
-    use rustle_pty::PtyHandle;
+    use rustle_pty::{ConsoleHost, PtyHandle};
     use rustle_remote::Members;
     use rustle_shell::ShellProfile;
     use rustle_windows::{Instance, Launch};
@@ -169,6 +180,17 @@ mod system {
         name: "Git Bash",
         url: "https://git-scm.com/downloads/win",
     };
+
+    /// Tells whether a shell runs on the console host that comes with Rustle.
+    ///
+    /// # Arguments
+    /// * `shell` - The shell.
+    ///
+    /// # Returns
+    /// False when that host was missing or blocked and Windows used its own.
+    pub fn has_own_console(shell: &PtyHandle) -> bool {
+        shell.console_host() == ConsoleHost::Bundled
+    }
 
     /// Tells what the user could install to have one more shell.
     ///
