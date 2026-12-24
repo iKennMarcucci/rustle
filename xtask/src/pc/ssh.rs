@@ -39,10 +39,13 @@ const LOGIN: Duration = Duration::from_secs(90);
 const ATTEMPT: Duration = Duration::from_secs(6);
 const SETTLED: Duration = Duration::from_secs(12);
 const GONE: Duration = Duration::from_secs(12);
+const UNREACHABLE: Duration = Duration::from_secs(5);
+const LIVELY: Duration = Duration::from_secs(2);
 const GATE: &str = "Gate";
 const INSIDE: &str = "Inside";
 const CHANGED_KEY: &str = "REMOTE HOST IDENTIFICATION HAS CHANGED";
 const CRASH_CODE: &str = "0xC0000005";
+const EVERY_USER: &str = "Users";
 const OURS: [&str; 2] = ["ssh.exe", "rustle-helper.exe"];
 
 struct Rustle {
@@ -92,7 +95,7 @@ pub fn check(program: &Path, folder: &Path, language: &str) -> XResult<()> {
     let desktop = Desktop::connect()?;
     let server = Server::start()?;
     let mut visit = Visit::start(program, &server, &desktop, folder, language)?;
-    let done = visit.run().and_then(|()| visit.leave());
+    let done = visit.run().and_then(|()| visit.quit_while_connected());
     let done = done.and_then(|()| visit.crash(program));
     if done.is_err() && visit.window.is_open() {
         visit.picture("failed")?;
@@ -184,6 +187,7 @@ impl<'a> Visit<'a> {
         self.close_while_connected()?;
         self.changed_host_key()?;
         self.exposed_key()?;
+        self.far_key()?;
         self.missing_client()
     }
 
@@ -195,6 +199,7 @@ impl<'a> Visit<'a> {
         self.press(self.say(Text::NewHost))?;
         self.fill(Text::Name, GATE)?;
         self.fill(Text::HostAddress, "127.0.0.1")?;
+        self.shows(self.say(Text::AgentOff), REPLY)?;
         self.picture("form-agent-off")?;
         self.fill(Text::HostUser, &self.server.user)?;
         self.fill(Text::HostPort, &self.server.ports[0].to_string())?;
@@ -314,14 +319,50 @@ impl<'a> Visit<'a> {
     /// Opens the form of a host whose key other users of the PC can read.
     ///
     /// # Errors
-    /// Returns an error when the form does not open.
+    /// Returns an error when the form does not say who.
     fn exposed_key(&self) -> XResult<()> {
         self.server.expose_key()?;
         let row = self.row(INSIDE)?;
         self.press_in(&row, Text::EditHost)?;
-        self.shows(self.say(Text::IdentityFile), REPLY)?;
+        self.shows(&format::key_exposed(self.language, EVERY_USER), REPLY)?;
         self.picture("form-key-exposed")?;
         self.press(self.say(Text::Cancel))
+    }
+
+    /// Names a key on a computer that does not answer and checks that the window goes on meanwhile.
+    ///
+    /// # Errors
+    /// Returns an error when the window waits too, or when that computer answers and nothing is proved.
+    fn far_key(&self) -> XResult<()> {
+        let key = self.server.far_key()?;
+        self.press(self.say(Text::NewHost))?;
+        self.pick(UIA_RadioButtonControlTypeId, self.say(Text::AuthKey))?;
+        self.fill(Text::IdentityFile, &key.to_string_lossy())?;
+        let look = thread::spawn(move || {
+            let start = Instant::now();
+            (key.exists(), start.elapsed())
+        });
+        self.fill(Text::Name, INSIDE)?;
+        self.picture("form-far-key")?;
+        let mut slowest = Duration::ZERO;
+        while !look.is_finished() {
+            let start = Instant::now();
+            self.desktop.controls(self.window)?;
+            slowest = slowest.max(start.elapsed());
+        }
+        let (found, wait) = look.join().map_err(|_| "the look at a far key broke")?;
+        if found || wait < UNREACHABLE {
+            return Err(format!(
+                "a far key answered in {wait:?}, which proves nothing"
+            ));
+        }
+        if slowest > LIVELY {
+            return Err(format!("the window stopped {slowest:?} for a far key"));
+        }
+        println!("ssh: a far key took {wait:?}, the window at most {slowest:?}");
+        self.shows(self.say(Text::IdentityMissing), REPLY)?;
+        self.press(self.say(Text::Cancel))?;
+        self.press(self.say(Text::Discard))
     }
 
     /// Connects on a PC without the ssh client of Windows.
@@ -333,22 +374,35 @@ impl<'a> Visit<'a> {
         self.fails(GATE, "missing-ssh")
     }
 
-    /// Closes Rustle and looks for the secrets in everything it saved.
+    /// Closes Rustle while a connection is live and looks for the secrets in everything it saved.
     ///
     /// # Errors
-    /// Returns an error when a program stays, a secret was written or the output was not saved.
-    fn leave(&mut self) -> XResult<()> {
+    /// Returns an error when it does not ask, a program stays, a secret was written or the output was not saved.
+    fn quit_while_connected(&mut self) -> XResult<()> {
+        self.server.forget_host_keys()?;
+        self.connect(GATE)?;
+        self.trust("question-host-key-before-quitting")?;
+        self.prove("echo %USERNAME%", "quit.txt")?;
+        let clients = self.ours()?.len();
+        if clients == 0 {
+            return Err("no ssh was live when closing Rustle".to_string());
+        }
         let started = family(self.rustle.child.id())?;
         let close = self.first(self.say(Text::Close))?;
         aim(close.area)?;
         click()?;
+        self.shows(self.say(Text::QuitBusyTitle), REPLY)?;
+        self.picture("question-quit")?;
+        self.press(self.say(Text::StopAndQuit))?;
         wait_for("ending Rustle", GONE, || {
             self.rustle.child.try_wait().ok().flatten()
         })?;
         self.gone(&started)?;
+        println!("ssh: closing Rustle ended {clients} programs of a live connection");
         let missing = self.say(Text::SshMissing);
         let missing = missing.split('.').next().unwrap_or(missing);
-        for saved in [&self.marker("gate.txt"), CHANGED_KEY, missing] {
+        let markers = ["gate.txt", "quit.txt"].map(|name| self.marker(name));
+        for saved in [&markers[0], &markers[1], CHANGED_KEY, missing] {
             if files_with(&self.rustle.root, saved)?.is_empty() {
                 return Err(format!("the saved output does not hold \"{saved}\""));
             }

@@ -1,5 +1,6 @@
 use std::fs;
 use std::net::{TcpListener, TcpStream};
+use std::os::windows::fs::symlink_dir;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
@@ -11,6 +12,7 @@ use crate::pc::desktop::wait_for;
 use crate::util::{XResult, io_context, output};
 
 const START: Duration = Duration::from_secs(20);
+const NOBODY: &str = r"\\192.0.2.1\keys";
 const START_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 New-LocalUser $env:SUITE_USER -Password (ConvertTo-SecureString $env:SUITE_PASSWORD -AsPlainText -Force) | Out-Null
@@ -126,6 +128,19 @@ impl Server {
     /// The file.
     pub fn key(&self) -> PathBuf {
         self.root.join("id_suite")
+    }
+
+    /// Makes a folder that looks local but is on a computer that never answers, as a network drive can be.
+    ///
+    /// # Returns
+    /// A key in it.
+    ///
+    /// # Errors
+    /// Returns an error when Windows does not allow it.
+    pub fn far_key(&self) -> XResult<PathBuf> {
+        let folder = self.root.join("far");
+        symlink_dir(NOBODY, &folder).map_err(io_context("link a far folder"))?;
+        Ok(folder.join("id_far"))
     }
 
     /// Returns a file every user may write.
