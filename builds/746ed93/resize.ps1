@@ -41,6 +41,6 @@
     $output = $process.StandardOutput.ReadToEndAsync()
     if (-not $process.WaitForExit($left)) { $process.Kill(); 'stopped, the five minutes are over' }
     [IO.File]::WriteAllText("$folder\check-$number.txt", $output.Result)
-    $output.Result -split "`r?`n" | Select-String 'FAIL|rounds failed|round \d+ failed|waiting (in|before|at)|with nothing sent|events until|the line ran|times: |that worked|not installed' | Select-Object -First 30
+    $output.Result -split "`r?`n" | Select-String -CaseSensitive 'FAIL|rounds failed|round \d+ failed|waiting (in|before|at)|with nothing sent|events until|the line ran|times: |that worked|not installed' | Select-Object -Last 30
   }
 }
