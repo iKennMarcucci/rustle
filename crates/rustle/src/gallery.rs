@@ -15,6 +15,7 @@ use rustle_core::settings::{
 };
 use rustle_core::theme::{Theme, ThemeMode};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
+use rustle_ui::caption::CaptionButtons;
 use rustle_ui::field::{Field, FieldMessage};
 use rustle_ui::icon::Icon;
 use rustle_ui::input::TextInput;
@@ -36,8 +37,7 @@ use rustle_ui::swatch::ColorSwatch;
 use rustle_ui::switch::Switch;
 
 use crate::actions::{CloseWindow, Minimize, use_click_sound, use_language, use_mode};
-use crate::chrome::{TITLEBAR_HEIGHT, drag_area, traffic_light_position};
-use crate::platform::TITLE_INSETS;
+use crate::chrome::{TITLEBAR_HEIGHT, drag_area, title_insets, traffic_light_position};
 use crate::settings::SettingsCenter;
 
 const SPLIT_DRAG: &str = "gallery-split";
@@ -269,12 +269,14 @@ impl Gallery {
     /// Renders the header with the appearance, language and sound controls.
     ///
     /// # Arguments
+    /// * `window` - The gallery window.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// The header row.
-    fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let insets = title_insets(window);
         let mode_index = match cx.theme_mode() {
             ThemeMode::System => 0,
             ThemeMode::Dark => 1,
@@ -291,8 +293,8 @@ impl Gallery {
             .items_center()
             .gap(px(spacing::S12))
             .h(px(TITLEBAR_HEIGHT))
-            .pl(px(TITLE_INSETS.left))
-            .pr(px(spacing::S16 + TITLE_INSETS.right))
+            .pl(px(insets.left.max(spacing::S16)))
+            .pr(px(spacing::S16 + insets.right))
             .border_b_1()
             .border_color(theme.border.subtle.hsla())
             .child(
@@ -1245,7 +1247,7 @@ fn section(title: &'static str, theme: &Theme, content: impl IntoElement) -> imp
 }
 
 impl Render for Gallery {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let body = div()
             .flex()
@@ -1366,7 +1368,7 @@ impl Render for Gallery {
             .bg(theme.background.hsla())
             .text_color(theme.text.primary.hsla())
             .text_size(px(font_size::BASE))
-            .child(self.render_header(cx))
+            .child(self.render_header(window, cx))
             .child(div().flex_1().min_h_0().child(ScrollArea::new(
                 "gallery-page",
                 self.page_scroll.clone(),
@@ -1375,5 +1377,6 @@ impl Render for Gallery {
             .children(menu)
             .children(modal)
             .child(self.toasts.clone())
+            .child(CaptionButtons)
     }
 }

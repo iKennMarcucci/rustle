@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate};
-use rustle_core::keymap::{Keymap, Shortcut};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, SharedString};
+use rustle_core::keymap::{COMMANDS, Keymap, Shortcut};
 use rustle_ui::input;
 
 use crate::actions::{
@@ -127,15 +127,38 @@ fn command_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
         .collect()
 }
 
+/// Writes the shortcut that runs an action, as the user has it now.
+///
+/// # Arguments
+/// * `cx` - Application context.
+/// * `action` - The action.
+///
+/// # Returns
+/// The label, or `None` when no shortcut runs it.
+pub fn action_label(cx: &App, action: &dyn Action) -> Option<SharedString> {
+    let command = COMMANDS
+        .iter()
+        .find(|command| command_action(command.id).is_some_and(|(own, _)| own.partial_eq(action)));
+    if let Some(command) = command {
+        return SettingsCenter::shortcut_label(cx, command.id);
+    }
+    terminal::editing_keys()
+        .into_iter()
+        .find(|(_, own)| own.partial_eq(action))
+        .and_then(|(keys, _)| Shortcut::parse(keys).ok())
+        .map(|shortcut| shortcut.symbols().into())
+}
+
 /// Binds the fixed keys and the keymap's shortcuts again, then rebuilds the menus and redraws the labels.
 ///
 /// # Arguments
 /// * `cx` - Application context.
 pub fn rebind(cx: &mut App) {
     let commands = command_bindings(SettingsCenter::keymap(cx), cx);
+    let terminal = terminal::bindings(cx);
     cx.clear_key_bindings();
     cx.bind_keys(input::bindings());
-    cx.bind_keys(terminal::bindings());
+    cx.bind_keys(terminal);
     cx.bind_keys(commands);
     cx.bind_keys(actions::bindings());
     cx.bind_keys(workspace::bindings());
@@ -146,8 +169,6 @@ pub fn rebind(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use rustle_core::keymap::COMMANDS;
-
     use super::*;
 
     const SHIPPED: [(&str, &str, Option<&str>); 29] = [

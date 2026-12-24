@@ -23,6 +23,7 @@ use rustle_core::path_style;
 use rustle_core::settings::{CursorStyle, SettingChange};
 use rustle_core::theme::{Appearance, ThemeMode};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
+use rustle_ui::caption::CaptionButtons;
 use rustle_ui::icon::Icon;
 use rustle_ui::layout::{Banner, BannerTone, ScrollArea, SettingRow};
 use rustle_ui::list::{NavRow, Segmented};
@@ -34,8 +35,8 @@ use rustle_ui::switch::Switch;
 use crate::actions::{
     ClosePane, CloseWindow, Minimize, ResetAllData, use_click_sound, use_language, use_mode,
 };
-use crate::chrome::{TITLEBAR_HEIGHT, drag_area, traffic_light_position};
-use crate::platform::{PLATFORM, TITLE_INSETS, home_dir};
+use crate::chrome::{TITLEBAR_HEIGHT, drag_area, title_insets, traffic_light_position};
+use crate::platform::{PLATFORM, home_dir};
 use crate::settings::SettingsCenter;
 use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
@@ -394,19 +395,21 @@ impl SettingsView {
     /// Renders the title bar.
     ///
     /// # Arguments
+    /// * `window` - The Settings window.
     /// * `cx` - The view's context.
     ///
     /// # Returns
     /// A bar that moves the window and names it.
-    fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let insets = title_insets(window);
         div()
             .flex()
             .flex_none()
             .items_center()
             .h(px(TITLEBAR_HEIGHT))
-            .pl(px(TITLE_INSETS.left))
-            .pr(px(spacing::S16 + TITLE_INSETS.right))
+            .pl(px(insets.left.max(spacing::S16)))
+            .pr(px(spacing::S16 + insets.right))
             .border_b_1()
             .border_color(theme.border.subtle.hsla())
             .child(
@@ -687,7 +690,7 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         div()
             .id("settings")
@@ -698,13 +701,14 @@ impl Render for SettingsView {
             .on_action(|_: &ClosePane, window, _| window.remove_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .bg(theme.background.hsla())
             .text_color(theme.text.primary.hsla())
             .text_size(px(font_size::BASE))
-            .child(self.render_titlebar(cx))
+            .child(self.render_titlebar(window, cx))
             .child(
                 div()
                     .flex()
@@ -716,5 +720,6 @@ impl Render for SettingsView {
             .children(self.render_delete_theme(cx))
             .children(self.render_reset_keys(cx))
             .children(self.render_lowering(cx))
+            .child(CaptionButtons)
     }
 }

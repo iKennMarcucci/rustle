@@ -14,7 +14,9 @@ mod sample;
 mod shell;
 mod wake;
 
-use gpui::{App, Global, KeyBinding, SharedString, actions};
+use std::rc::Rc;
+
+use gpui::{Action, App, Global, KeyBinding, KeyBindingContextPredicate, SharedString, actions};
 use rustle_core::metrics::terminal_font;
 use rustle_core::settings::{
     CursorSettings, CursorStyle, FONT_SIZE_MAX, FONT_SIZE_MIN, SettingChange, Settings,
@@ -197,18 +199,36 @@ pub fn init(cx: &mut App, settings: &Settings) {
     });
 }
 
+/// Lists the keys that edit text in the terminal, whatever the keymap says.
+///
+/// # Returns
+/// Each shortcut with its action, the one menus show first.
+pub fn editing_keys() -> Vec<(&'static str, Box<dyn Action>)> {
+    vec![
+        ("cmd-c", Box::new(text_input::Copy)),
+        ("cmd-v", Box::new(text_input::Paste)),
+        ("cmd-a", Box::new(text_input::SelectAll)),
+        ("cmd-x", Box::new(text_input::Cut)),
+        ("cmd-z", Box::new(text_input::Undo)),
+        ("cmd-shift-z", Box::new(text_input::Redo)),
+    ]
+}
+
 /// Gives the terminal's fixed keys: copy, paste and the other editing keys.
+///
+/// # Arguments
+/// * `cx` - Application context, for the keyboard layout.
 ///
 /// # Returns
 /// The bindings, active while a terminal has focus.
-pub fn bindings() -> Vec<KeyBinding> {
-    let context = Some("Terminal");
-    vec![
-        KeyBinding::new("cmd-c", text_input::Copy, context),
-        KeyBinding::new("cmd-v", text_input::Paste, context),
-        KeyBinding::new("cmd-a", text_input::SelectAll, context),
-        KeyBinding::new("cmd-x", text_input::Cut, context),
-        KeyBinding::new("cmd-z", text_input::Undo, context),
-        KeyBinding::new("cmd-shift-z", text_input::Redo, context),
-    ]
+pub fn bindings(cx: &App) -> Vec<KeyBinding> {
+    let context = KeyBindingContextPredicate::parse("Terminal")
+        .ok()
+        .map(Rc::new);
+    editing_keys()
+        .into_iter()
+        .filter_map(|(keys, action)| {
+            KeyBinding::load(keys, action, context.clone(), false, None, cx).ok()
+        })
+        .collect()
 }

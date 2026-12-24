@@ -7,6 +7,7 @@ mod jobs;
 mod keymap;
 mod limits;
 mod logs;
+mod menu;
 mod platform;
 mod purge;
 mod recorder;
@@ -35,7 +36,7 @@ use rustle_core::theme::ThemeBase;
 use rustle_ui::state::{UiConfig, appearance_of};
 
 use crate::jobs::center::JobCenter;
-use crate::platform::{AskpassEndpoint, ClickPlayer, Preferences, SecretVault, app_dirs};
+use crate::platform::{AskpassEndpoint, ClickPlayer, PLATFORM, Preferences, SecretVault, app_dirs};
 use crate::recorder::Recorder;
 use crate::remote::center::Keychain;
 use crate::settings::SettingsCenter;
@@ -88,7 +89,7 @@ fn main_window_options(cx: &App, focus: bool, saved: &WindowState) -> WindowOpti
             appears_transparent: true,
             traffic_light_position: Some(chrome::traffic_light_position()),
         }),
-        window_min_size: Some(size(px(560.0), px(360.0))),
+        window_min_size: Some(size(px(chrome::minimum_width(PLATFORM)), px(360.0))),
         inactive_frame_interval: None,
         ..Default::default()
     }
@@ -151,6 +152,7 @@ fn ui_config(settings: &Settings, [dark, light]: [ThemeBase; 2]) -> UiConfig {
     let player =
         ClickPlayer::new(&click_wav()).map(|player| Box::new(player) as Box<dyn UiSoundPlayer>);
     UiConfig {
+        platform: PLATFORM,
         theme_mode: settings.appearance.mode,
         dark_theme: dark,
         light_theme: light,
