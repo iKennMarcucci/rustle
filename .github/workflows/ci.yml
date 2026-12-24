@@ -369,6 +369,7 @@ jobs:
           retention-days: 7
       - name: Gather what a try on another PC needs
         run: |
+          rm -rf target/trial
           mkdir -p "target/trial/feed/v$NEWER"
           cp target/debug/xtask.exe target/trial/
           cp -r target/files target/trial/files
