@@ -305,10 +305,7 @@ impl<'a> Prompt<'a> {
     /// # Errors
     /// Returns an error when the menu does not open.
     fn in_spanish(&mut self) -> XResult<()> {
-        for key in [Text::AppMenu, Text::LanguageMenu] {
-            self.session.press(self.said(key))?;
-        }
-        self.session.press(Language::Es.native_name())?;
+        self.session.in_spanish()?;
         self.language = Language::Es;
         Ok(())
     }

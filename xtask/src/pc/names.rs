@@ -1,0 +1,563 @@
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::Duration;
+
+use rustle_core::i18n::Language;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP,
+};
+
+use super::blocks::{prompt_after, prompt_count};
+use super::desktop::{Desktop, wait_for};
+use super::hands::write;
+use super::keyboard::stroke;
+use super::live::{Session, readable};
+use super::runner::only_on_a_runner;
+use crate::util::{XResult, io_context};
+
+const CMD: &str = "cmd";
+const COPY: &str = "got.exe";
+const LIMIT: Duration = Duration::from_secs(60);
+const SHOWN: Duration = Duration::from_millis(150);
+const BRANCHES: Duration = Duration::from_millis(1_500);
+const FRAMES: &str = "frames.txt";
+const FRAME_MS: f64 = 1_000.0 / 60.0;
+const BIG: &str = "Big Tools & 100%";
+const IN_WORK: &str = "here-work.txt";
+const IN_BIG: &str = "here-big.txt";
+const IN_DRIVE: &str = "here-drive.txt";
+const NOTHING: &str = "he";
+const LONG: usize = 100_000;
+const SILENT: &str = r"\\192.0.2.1\tools\x";
+const NAMES: [(&str, &str); 23] = [
+    ("01", "01 my file.txt"),
+    ("02", "02 a&b.txt"),
+    ("03", "03 100%.txt"),
+    ("04", "04 %PATH%.txt"),
+    ("05", "05 it's.txt"),
+    ("06", "06 [x].txt"),
+    ("07", "07 (y).txt"),
+    ("08", "08 a^b.txt"),
+    ("09", "09 a`b.txt"),
+    ("10", "10 $cash $HOME.txt"),
+    ("11", "11 ñandú é.txt"),
+    ("12", "12 😀.txt"),
+    ("13", "13 a;b,c=d.txt"),
+    ("14", "14 {b} @at #h.txt"),
+    ("15", "15 a!b ~c.txt"),
+    ("16", "16_a&b.txt"),
+    ("17", "17_a^b.txt"),
+    ("18", "18_%TEMP%.txt"),
+    ("19", "19_(y).txt"),
+    ("20", "20_$HOME.txt"),
+    ("21", "21_it's[1].txt"),
+    ("[z", "[z] `first`.txt"),
+    ("ña", "ñañ 漢字.txt"),
+];
+const TOGETHER: usize = 6;
+
+struct Drive(char);
+
+struct Typist<'a> {
+    session: Session<'a>,
+    cmd: bool,
+    work: PathBuf,
+    runs: usize,
+}
+
+impl Drive {
+    /// Gives a folder a drive letter until this is dropped.
+    ///
+    /// # Arguments
+    /// * `folder` - The folder.
+    ///
+    /// # Errors
+    /// Returns an error when no letter is free.
+    fn of(folder: &Path) -> XResult<Self> {
+        ('G'..='Z')
+            .rev()
+            .find(|letter| {
+                let mut subst = Command::new("subst.exe");
+                subst.arg(format!("{letter}:")).arg(folder);
+                subst.output().is_ok_and(|output| output.status.success())
+            })
+            .map(Self)
+            .ok_or_else(|| "no drive letter is free".to_string())
+    }
+}
+
+impl Drop for Drive {
+    fn drop(&mut self) {
+        let _ = Command::new("subst.exe")
+            .args([&format!("{}:", self.0), "/D"])
+            .status();
+    }
+}
+
+/// Notes the arguments a shell gave to this program, one on each line, beside the program.
+///
+/// # Arguments
+/// * `name` - The name of the note.
+/// * `args` - What came after it.
+///
+/// # Errors
+/// Returns an error when the note cannot be written.
+pub fn got(name: &str, args: &[&str]) -> XResult<()> {
+    let own = std::env::current_exe().map_err(io_context("find this program"))?;
+    let note = own.with_file_name(format!("{name}.part"));
+    fs::write(&note, args.join("\n")).map_err(io_context("write the arguments"))?;
+    fs::rename(&note, note.with_extension("args")).map_err(io_context("name the arguments"))
+}
+
+/// Types parts of names, takes the suggestions with Tab and the arrow keys and checks what the programs got.
+///
+/// # Arguments
+/// * `program` - The program.
+/// * `folder` - Where the pictures go.
+/// * `shell` - `pwsh`, `powershell` or `cmd`.
+///
+/// # Errors
+/// Returns the first thing that did not work.
+pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
+    let desktop = Desktop::connect()?;
+    let folder = folder.join(format!("names-{shell}"));
+    let mut typist = Typist::open(program, shell, &desktop, &folder)?;
+    let drive = Drive::of(&typist.work.join("drive"))?;
+    typist.names()?;
+    typist.picked()?;
+    typist.paths(&drive)?;
+    typist.places(&drive)?;
+    typist.programs()?;
+    typist.branches()?;
+    typist.session.in_spanish()?;
+    typist.shown("spanish")?;
+    typist.session.finish(Language::Es)?;
+    println!("names: {shell}: everything worked");
+    Ok(())
+}
+
+/// Types in a folder of a hundred thousand files and the name of a server that does not answer, and compares how long the keys take.
+///
+/// # Arguments
+/// * `program` - The program.
+/// * `folder` - Where the pictures go.
+///
+/// # Errors
+/// Returns an error when keys take a frame more than in a short folder.
+pub fn long(program: &Path, folder: &Path) -> XResult<()> {
+    only_on_a_runner()?;
+    let desktop = Desktop::connect()?;
+    let folder = folder.join("names-long");
+    let mut typist = Typist::open(program, CMD, &desktop, &folder)?;
+    let many = typist.work.join("many");
+    fs::create_dir_all(&many).map_err(io_context("create the long folder"))?;
+    for file in 0..LONG {
+        File::create(many.join(format!("photo-{file:06}.jpg")))
+            .map_err(io_context("fill the long folder"))?;
+    }
+    let short = typist.keys("type here-work.txt here-work.txt")?;
+    typist.run("cd many")?;
+    let first = typist.keys("type photo-0999 photo-012345")?;
+    typist.session.picture("01-long")?;
+    let again = typist.keys("type photo-0999 photo-012345")?;
+    let proved = typist.take(&["photo-09999", "photo-00000"])?;
+    let wanted = ["photo-099990.jpg", "photo-000000.jpg"];
+    if proved != wanted {
+        return Err(format!("the long folder gave {proved:?}"));
+    }
+    let server = typist.keys(&format!("type {SILENT}"))?;
+    write(&format!("type {SILENT}"))?;
+    stroke(&[VK_TAB])?;
+    let asked = typist.keys(" photo-0999")?;
+    typist.session.picture("02-silent-server")?;
+    let waits = [short, first, again, server, asked];
+    println!("names-long: from a key to its frame, median and worst in ms:");
+    let kinds = ["short", "long", "long again", "server", "server after Tab"];
+    for (kind, (median, worst)) in kinds.iter().zip(waits) {
+        println!("names-long: {kind}: {median:.1} and {worst:.1}");
+    }
+    if waits.iter().any(|wait| wait.0 > short.0 + FRAME_MS) {
+        return Err("a folder held up the keys by more than a frame".to_string());
+    }
+    typist.session.finish(Language::En)?;
+    println!("names-long: everything worked");
+    Ok(())
+}
+
+impl<'a> Typist<'a> {
+    /// Opens Rustle in a folder with the files whose names are typed.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    /// * `shell` - The id of the shell.
+    /// * `desktop` - The connection to UI Automation.
+    /// * `folder` - Where the pictures go.
+    ///
+    /// # Returns
+    /// The run, in the work folder.
+    ///
+    /// # Errors
+    /// Returns an error when the shell does not get there.
+    fn open(program: &Path, shell: &str, desktop: &'a Desktop, folder: &'a Path) -> XResult<Self> {
+        let session = Session::open(program, shell, desktop, folder)?;
+        let root = session.app.root().to_path_buf();
+        let work = root.join("work");
+        for inside in [BIG, "drive", "repository"] {
+            fs::create_dir_all(work.join(inside)).map_err(io_context("create the folders"))?;
+        }
+        let places = [
+            IN_WORK.to_string(),
+            "pick-1.txt".to_string(),
+            "pick-2.txt".to_string(),
+            format!("{BIG}/{IN_BIG}"),
+            format!("{BIG}/in side.txt"),
+            format!("drive/{IN_DRIVE}"),
+        ];
+        let names = NAMES.iter().map(|(_, name)| (*name).to_string());
+        for name in names.chain(places) {
+            fs::write(work.join(name), "x\r\n").map_err(io_context("write a file"))?;
+        }
+        let own = std::env::current_exe().map_err(io_context("find this program"))?;
+        let copy = root.join(COPY);
+        fs::copy(own, &copy).map_err(io_context("copy this program"))?;
+        prompt_after(&session, 0, "the first prompt")?;
+        let cmd = shell == CMD;
+        let typist = Self {
+            session,
+            cmd,
+            work,
+            runs: 0,
+        };
+        let (place, copy) = (typist.work.display(), copy.display());
+        typist.run(&match cmd {
+            true => format!("cd /d \"{place}\"& set \"got={copy}\""),
+            false => format!("cd '{place}'; $got = '{copy}'"),
+        })?;
+        Ok(typist)
+    }
+
+    /// Runs a command and waits for its end.
+    ///
+    /// # Arguments
+    /// * `line` - The command.
+    ///
+    /// # Errors
+    /// Returns an error when it does not end.
+    fn run(&self, line: &str) -> XResult<()> {
+        let before = prompt_count(&self.session);
+        write(line)?;
+        stroke(&[VK_RETURN])?;
+        prompt_after(&self.session, before, &format!("ending `{line}`"))
+    }
+
+    /// Types the start of a line that notes its arguments.
+    ///
+    /// # Returns
+    /// The name of the note.
+    ///
+    /// # Errors
+    /// Returns an error when Windows does not take the keys.
+    fn begin(&mut self) -> XResult<String> {
+        self.runs += 1;
+        let note = format!("run-{}", self.runs);
+        let program = if self.cmd { "\"%got%\"" } else { "& $got" };
+        write(&format!("{program} pc got {note} "))?;
+        Ok(note)
+    }
+
+    /// Runs the line and reads what the program got.
+    ///
+    /// # Arguments
+    /// * `note` - The name of the note.
+    ///
+    /// # Returns
+    /// The arguments.
+    ///
+    /// # Errors
+    /// Returns an error when the program leaves no note.
+    fn proved(&self, note: &str) -> XResult<Vec<String>> {
+        let before = prompt_count(&self.session);
+        stroke(&[VK_RETURN])?;
+        prompt_after(&self.session, before, &format!("ending {note}"))?;
+        let file = self.session.app.root().join(format!("{note}.args"));
+        let text = wait_for(&format!("reading {note}"), LIMIT, || {
+            fs::read_to_string(&file).ok()
+        })?;
+        Ok(text.split('\n').map(str::to_string).collect())
+    }
+
+    /// Types a part of a name and presses keys on its suggestions.
+    ///
+    /// # Arguments
+    /// * `typed` - The part.
+    /// * `keys` - The keys, one after another.
+    ///
+    /// # Errors
+    /// Returns an error when Windows does not take the keys.
+    fn pick(&self, typed: &str, keys: &[VIRTUAL_KEY]) -> XResult<()> {
+        write(typed)?;
+        thread::sleep(SHOWN);
+        keys.iter().try_for_each(|key| stroke(&[*key]))
+    }
+
+    /// Completes parts of names with Tab in one line and runs it.
+    ///
+    /// # Arguments
+    /// * `parts` - The parts.
+    ///
+    /// # Returns
+    /// The arguments the program got.
+    ///
+    /// # Errors
+    /// Returns an error when the program does not run.
+    fn take(&mut self, parts: &[&str]) -> XResult<Vec<String>> {
+        let note = self.begin()?;
+        for part in parts {
+            self.pick(part, &[VK_TAB])?;
+        }
+        self.proved(&note)
+    }
+
+    /// Completes parts of names and compares what the program got.
+    ///
+    /// # Arguments
+    /// * `cases` - The parts and the arguments they must become.
+    ///
+    /// # Errors
+    /// Returns an error when an argument is another one.
+    fn completes(&mut self, cases: &[(&str, String)]) -> XResult<()> {
+        let parts: Vec<&str> = cases.iter().map(|(part, _)| *part).collect();
+        let wanted: Vec<&str> = cases.iter().map(|(_, wanted)| wanted.as_str()).collect();
+        let found = self.take(&parts)?;
+        if found == wanted {
+            return Ok(());
+        }
+        self.session.picture("wrong")?;
+        Err(format!("{parts:?} became {found:?} and not {wanted:?}"))
+    }
+
+    /// Clears the line being typed.
+    ///
+    /// # Errors
+    /// Returns an error when Windows does not take the keys.
+    fn forget(&self) -> XResult<()> {
+        stroke(&[VK_ESCAPE])?;
+        stroke(&[VK_CONTROL, VK_C])
+    }
+
+    /// Completes every hard name with Tab.
+    ///
+    /// # Errors
+    /// Returns an error when an argument is another one.
+    fn names(&mut self) -> XResult<()> {
+        for names in NAMES.chunks(TOGETHER) {
+            let cases: Vec<(&str, String)> = names
+                .iter()
+                .map(|(part, name)| (*part, (*name).to_string()))
+                .collect();
+            self.completes(&cases)?;
+        }
+        self.session.picture("01-names").map(|_| ())
+    }
+
+    /// Picks suggestions with the arrow keys; there are two, so either direction leads to the other one.
+    ///
+    /// # Errors
+    /// Returns an error when an argument is another one.
+    fn picked(&mut self) -> XResult<()> {
+        self.shown("english")?;
+        let note = self.begin()?;
+        self.pick("pick", &[VK_DOWN, VK_TAB])?;
+        self.pick("pick", &[VK_UP, VK_TAB])?;
+        self.pick("pick", &[VK_DOWN, VK_DOWN, VK_TAB])?;
+        let found = self.proved(&note)?;
+        if found != ["pick-2.txt", "pick-2.txt", "pick-1.txt"] {
+            return Err(format!("the arrow keys picked {found:?}"));
+        }
+        Ok(())
+    }
+
+    /// Keeps pictures of the suggestions for a file, a folder and a command.
+    ///
+    /// # Arguments
+    /// * `language` - The language, for their names.
+    ///
+    /// # Errors
+    /// Returns an error when Windows does not take the keys.
+    fn shown(&mut self, language: &str) -> XResult<()> {
+        self.begin()?;
+        self.pick("1", &[VK_DOWN])?;
+        self.session.picture(&format!("{language}-files"))?;
+        self.forget()?;
+        self.pick("cd ", &[VK_TAB])?;
+        self.session.picture(&format!("{language}-folders"))?;
+        self.forget()?;
+        self.pick("git ch", &[])?;
+        self.session.picture(&format!("{language}-options"))?;
+        self.forget()
+    }
+
+    /// Completes paths with folders, drives, both separators and variables.
+    ///
+    /// # Arguments
+    /// * `drive` - A drive letter of the work folder.
+    ///
+    /// # Errors
+    /// Returns an error when an argument is another one.
+    fn paths(&mut self, drive: &Drive) -> XResult<()> {
+        let letter = drive.0;
+        let system = std::env::var("SystemRoot").map_err(|_| "SystemRoot is not set")?;
+        let (up, variable) = match self.cmd {
+            true => ("..\\", "%SystemRoot%\\explo"),
+            false => ("../", "$env:SystemRoot\\explo"),
+        };
+        let root = format!("{letter}:\\he");
+        self.completes(&[
+            ("Big", format!("{BIG}\\")),
+            (" ../work/01", format!("{up}work{}01 my file.txt", &up[2..])),
+            (".\\05", ".\\05 it's.txt".to_string()),
+            (&root, format!("{letter}:\\{IN_DRIVE}")),
+            (variable, format!("{system}\\explorer.exe")),
+        ])?;
+        let note = self.begin()?;
+        self.pick("Big", &[VK_TAB])?;
+        self.pick("in", &[VK_TAB])?;
+        self.session.picture("02-inside")?;
+        let found = self.proved(&note)?;
+        if found != [format!("{BIG}\\in side.txt")] {
+            return Err(format!("going on after a folder gave {found:?}"));
+        }
+        Ok(())
+    }
+
+    /// Changes the folder in every way the shell has and checks whose files are offered.
+    ///
+    /// # Arguments
+    /// * `drive` - A drive letter of a folder of its own.
+    ///
+    /// # Errors
+    /// Returns an error when the files of another folder are offered.
+    fn places(&mut self, drive: &Drive) -> XResult<()> {
+        let letter = drive.0;
+        let work = self.work.display().to_string();
+        let own = &work[..2];
+        let (to_letter, to_root) = (format!("{letter}:"), format!("cd /d {letter}:\\"));
+        let back = format!("cd /d \"{work}\"");
+        let there = format!("Set-Location '{work}'");
+        let quoted = format!("pushd \"{BIG}\"");
+        let ways: Vec<(&str, &str)> = match self.cmd {
+            true => vec![
+                ("cd ..", IN_WORK),
+                (&quoted, IN_BIG),
+                ("popd", IN_WORK),
+                (&to_letter, IN_DRIVE),
+                (own, IN_WORK),
+                (&to_root, IN_DRIVE),
+                (&back, IN_WORK),
+            ],
+            false => vec![
+                ("Set-Location ..", IN_WORK),
+                (&quoted, IN_BIG),
+                ("popd", IN_WORK),
+                (&to_letter, IN_DRIVE),
+                (own, IN_WORK),
+                ("cd HKLM:\\Software", NOTHING),
+                ("Set-Location Env:", NOTHING),
+                (&there, IN_WORK),
+            ],
+        };
+        self.pick("cd Big", &[VK_TAB])?;
+        self.run("")?;
+        self.completes(&[("he", IN_BIG.to_string())])?;
+        for (way, wanted) in ways {
+            self.run(way)?;
+            self.completes(&[("he", wanted.to_string())])
+                .map_err(|error| format!("after `{way}`: {error}"))?;
+        }
+        Ok(())
+    }
+
+    /// Completes the name of a program and runs it.
+    ///
+    /// # Errors
+    /// Returns an error when it does not run.
+    fn programs(&self) -> XResult<()> {
+        self.pick("finds", &[VK_TAB])?;
+        self.run("/n x here-work.txt > found.txt")?;
+        let found = fs::read(self.work.join("found.txt")).map_err(io_context("read the output"))?;
+        let found = readable(&found);
+        if found.trim() != "1:x" {
+            return Err(format!("the completed program printed {found:?}"));
+        }
+        Ok(())
+    }
+
+    /// Completes a branch, which Rustle asks Git for.
+    ///
+    /// # Errors
+    /// Returns an error when Git ends on another branch.
+    fn branches(&self) -> XResult<()> {
+        let place = self.work.join("repository");
+        let git = |words: &str| {
+            Command::new("git")
+                .args(words.split(' '))
+                .current_dir(&place)
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        let ready = git("init -q")
+            && git(
+                "-c user.name=x -c user.email=x -c commit.gpgsign=false commit -q --allow-empty -m x",
+            )
+            && git("branch feature/names");
+        if !ready {
+            println!("names: branches: not run, Git is not installed");
+            return Ok(());
+        }
+        self.run("cd repository")?;
+        write("git switch fea")?;
+        thread::sleep(BRANCHES);
+        self.session.picture("03-branches")?;
+        self.pick("", &[VK_TAB])?;
+        self.run("")?;
+        let head = fs::read_to_string(place.join(".git").join("HEAD"))
+            .map_err(io_context("read the branch"))?;
+        if head.trim() != "ref: refs/heads/feature/names" {
+            return Err(format!("the completed branch left {head:?}"));
+        }
+        self.run("cd ..")
+    }
+
+    /// Types a line slowly and measures how long each key waits for its frame.
+    ///
+    /// # Arguments
+    /// * `line` - The line, which is not run.
+    ///
+    /// # Returns
+    /// The median and the longest wait in milliseconds.
+    ///
+    /// # Errors
+    /// Returns an error when no key was drawn.
+    fn keys(&self, line: &str) -> XResult<(f64, f64)> {
+        let before = self.session.app.trace(FRAMES).len();
+        write(line)?;
+        thread::sleep(BRANCHES);
+        let mut pressed = None;
+        let mut waits = Vec::new();
+        for (time, event) in self.session.app.trace(FRAMES).into_iter().skip(before) {
+            if event == "key" {
+                pressed = pressed.or(Some(time));
+            } else if event.starts_with("frame") {
+                waits.extend(pressed.take().map(|pressed| time - pressed));
+            }
+        }
+        waits.sort_by(f64::total_cmp);
+        self.forget()?;
+        match (waits.get(waits.len() / 2), waits.last()) {
+            (Some(median), Some(worst)) => Ok((*median, *worst)),
+            _ => Err(format!("no key of `{line}` was drawn")),
+        }
+    }
+}

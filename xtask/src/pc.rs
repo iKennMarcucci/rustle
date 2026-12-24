@@ -13,6 +13,7 @@ mod live;
 mod load;
 mod measure;
 mod meter;
+mod names;
 mod no_display;
 mod panes;
 mod pictures;
@@ -55,6 +56,8 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   blocks <rustle.exe> <folder> <shell>  uses the pwsh or powershell of this PC through the command editor
   cmd <rustle.exe> <folder> <language>  uses Command Prompt through the command editor, with exit codes in en and without in es
   cmd-prompts <rustle.exe> <folder> <on|off>  runs a thousand commands in a row, with exit codes or without
+  names <rustle.exe> <folder> <shell>  completes names in pwsh, powershell or cmd and checks what programs get
+  got <note> <argument>...         runs inside a pane for the suite names and notes its arguments
   plain <rustle.exe> <folder>      turns blocks off in Settings and types in plain terminals
   no-host <rustle.exe> <folder>    types in each shell of a copy without its conpty folder
   limited <rustle.exe> <folder>    types in each PowerShell while a policy limits it
@@ -70,6 +73,7 @@ these change the PC or delete everything of a copy, so they only run on a CI run
   quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
   as-user <rustle.exe> <folder>    does what shells does with the user's own profile and history
   cmd-macros <rustle.exe> <folder> uses doskey macros that an AutoRun of the user defines
+  names-long <rustle.exe> <folder> types in a folder of 100,000 files and the name of a dead server
   broken <rustle.exe> <folder>     takes Git Bash away and puts a dead server on the search path
   ssh <rustle.exe> <folder> <language>  adds hosts and logs in with a password, a passphrase and a jump host";
 
@@ -120,6 +124,11 @@ pub fn run(args: &[String]) -> XResult<()> {
             cmd::prompts(Path::new(program), Path::new(folder), codes)
         }
         ["cmd-macros", program, folder] => cmd::macros(Path::new(program), Path::new(folder)),
+        ["names", program, folder, shell] => {
+            names::check(Path::new(program), Path::new(folder), shell)
+        }
+        ["names-long", program, folder] => names::long(Path::new(program), Path::new(folder)),
+        ["got", note, args @ ..] => names::got(note, args),
         ["plain", program, folder] => plain::chosen(Path::new(program), Path::new(folder)),
         ["no-host", program, folder] => plain::without_host(Path::new(program), Path::new(folder)),
         ["limited", program, folder] => plain::limited(Path::new(program), Path::new(folder)),
