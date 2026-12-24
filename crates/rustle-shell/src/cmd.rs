@@ -13,6 +13,7 @@ const COMPARISONS: &[&str] = &["equ", "neq", "lss", "leq", "gtr", "geq"];
 const TESTS: &[&str] = &["exist", "defined", "errorlevel", "cmdextversion"];
 const FILE_TEST: &str = "exist";
 const VARIABLE_PARTS: &str = "fdpnxsatz";
+const MAX_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -90,6 +91,7 @@ struct Lexer<'a> {
     unescaped: bool,
     variables: Vec<(char, bool)>,
     typed: Option<Vec<TypedWord>>,
+    depth: usize,
 }
 
 /// Reads cmd input the way the interactive prompt does.
@@ -142,6 +144,7 @@ impl<'a> Lexer<'a> {
             unescaped: false,
             variables: Vec::new(),
             typed: Some(Vec::new()),
+            depth: 0,
         }
     }
 
@@ -294,7 +297,7 @@ impl<'a> Lexer<'a> {
         while let Some(character) = self.peek() {
             match character {
                 '\n' => return,
-                '^' => {
+                '^' if !self.unescaped => {
                     self.escaped();
                 }
                 _ if stop(character) => return,
@@ -608,7 +611,7 @@ impl<'a> Lexer<'a> {
         false
     }
 
-    /// Reads the command line that `for /f` runs, where a caret only protects it from this cmd.
+    /// Reads the command line that `for /f` runs, where a caret only protects it from this cmd; one nested beyond reason stays text.
     ///
     /// # Arguments
     /// * `quote` - The quote around it.
@@ -619,8 +622,12 @@ impl<'a> Lexer<'a> {
             quoted ^= character == '"';
             character == ')' && !quoted
         });
-        let inside = self.text[start..self.pos].trim_end_matches(is_blank);
-        let Some(command) = inside.strip_suffix(quote) else {
+        let inside = self.text[start..self.pos]
+            .trim_end_matches(|character| is_blank(character) || self.dropped(character));
+        let command = inside
+            .strip_suffix(quote)
+            .filter(|_| self.depth < MAX_DEPTH);
+        let Some(command) = command else {
             self.pos = start - 1;
             return;
         };
@@ -628,6 +635,7 @@ impl<'a> Lexer<'a> {
         let mut inner = Lexer::new(&self.text[..end], start);
         inner.unescaped = true;
         inner.variables = self.variables.clone();
+        inner.depth = self.depth + 1;
         inner.run();
         self.push(SpanKind::Operator, start - 1..start);
         self.spans.append(&mut inner.spans);
@@ -844,11 +852,22 @@ impl<'a> Lexer<'a> {
     /// Skips blanks and the separators `,`, `;` and `=` between words.
     fn skip_gap(&mut self) {
         while let Some(character) = self.peek() {
-            if !is_blank(character) && !is_separator(character) {
+            if !is_blank(character) && !is_separator(character) && !self.dropped(character) {
                 return;
             }
             self.pos += character.len_utf8();
         }
+    }
+
+    /// Tells whether the cmd around this command line already took a character out of it.
+    ///
+    /// # Arguments
+    /// * `character` - The character.
+    ///
+    /// # Returns
+    /// True for a caret in the command line of `for /f`.
+    fn dropped(&self, character: char) -> bool {
+        self.unescaped && character == '^'
     }
 
     /// Finds the end of a line.

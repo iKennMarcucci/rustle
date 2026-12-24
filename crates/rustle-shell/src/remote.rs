@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use crate::language::{Language, analyze};
 use crate::syntax::Dialect;
 use crate::{ShellKind, program_name};
@@ -61,7 +63,6 @@ const LOCAL_PARAMETERS: &[&str] = &[
     "-wa",
 ];
 const LOCAL_SWITCHES: &[&str] = &["-nonewscope", "-verbose", "-debug"];
-const JOINED_LINES: &str = "`\n";
 const ALIAS_DEPTH: usize = 4;
 const POSIX: [Language; 2] = [
     Language::Posix(Dialect {
@@ -121,13 +122,18 @@ fn remote_within(
         ShellKind::Zsh | ShellKind::Bash | ShellKind::Other => &POSIX,
     };
     let posix = languages == POSIX;
+    let searched = Cell::new(0);
+    let starts_remote = |name: &str, rest: &str| {
+        let longest = searched.get().max(rest.len());
+        launches(name) && searched.replace(longest) < rest.len() && mentions_remote(rest)
+    };
     let runs = |name: &str, rest: &str| {
         remote_name(kind, name, alias, depth)
             || match kind {
                 ShellKind::Zsh | ShellKind::Other => false,
-                ShellKind::Bash => !is_prefix(name) && launches(name) && mentions_remote(rest),
+                ShellKind::Bash => !is_prefix(name) && starts_remote(name, rest),
                 ShellKind::PowerShell | ShellKind::Cmd => {
-                    remoting(name, rest) || (launches(name) && mentions_remote(rest))
+                    remoting(name, rest) || starts_remote(name, rest)
                 }
             }
     };
@@ -215,10 +221,10 @@ fn remoting(name: &str, rest: &str) -> bool {
 /// # Returns
 /// True when a script block and parameters that name no computer are all it gets.
 fn invokes_here(rest: &str) -> bool {
-    let rest = rest.replace(JOINED_LINES, " ");
     let mut value = false;
-    arguments(&rest).into_iter().all(|word| {
-        if std::mem::replace(&mut value, word.ends_with(',')) || is_block(word) {
+    arguments(rest).into_iter().all(|word| {
+        let given = std::mem::replace(&mut value, word.ends_with(','));
+        if (given && !word.starts_with('-')) || is_block(word) {
             return true;
         }
         let (name, attached) = word.split_once(':').unwrap_or((word, ""));
@@ -255,15 +261,18 @@ fn arguments(rest: &str) -> Vec<&str> {
     let mut quote = None;
     let mut depth = 0usize;
     let mut escaped = false;
-    for (at, character) in rest.char_indices() {
+    let mut characters = rest.char_indices().peekable();
+    while let Some((at, character)) = characters.next() {
         let protected = std::mem::take(&mut escaped);
         let bare = quote.is_none() && !protected;
         let ends = "\n;|&)}".contains(character);
-        if bare && depth == 0 && (ends || character.is_whitespace()) {
+        let joins = character == '`' && characters.peek().is_some_and(|(_, next)| *next == '\n');
+        if bare && depth == 0 && (ends || joins || character.is_whitespace()) {
             found.extend(start.take().map(|from| &rest[from..at]));
             if ends {
                 return found;
             }
+            characters.next_if(|_| joins);
             continue;
         }
         start.get_or_insert(at);

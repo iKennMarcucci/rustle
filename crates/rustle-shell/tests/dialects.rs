@@ -174,11 +174,59 @@ fn any_input_gives_ordered_spans_on_character_boundaries() {
     }
 }
 
+fn on_a_small_stack(read: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new().stack_size(1024 * 1024);
+    thread.spawn(read).unwrap().join().unwrap();
+}
+
+#[test]
+fn commands_nested_in_for_loops_are_read_to_a_depth() {
+    let text = "for /f %a in ('for /f %b in ^('foo %a'^) do bar') do baz";
+    let names: Vec<String> = analyze(text, Language::Cmd)
+        .commands
+        .into_iter()
+        .filter_map(|word| word.name)
+        .collect();
+    assert_eq!(names, ["foo", "bar", "baz"]);
+    on_a_small_stack(|| {
+        for depth in [100, 2_000, 10_000] {
+            let open = "for /f %a in ('".repeat(depth);
+            let close = "'".repeat(depth);
+            assert!(!analyze(&open, Language::Cmd).complete);
+            analyze(&format!("{open}x{close})"), Language::Cmd);
+        }
+    });
+}
+
 #[test]
 fn deep_and_long_input_ends() {
+    on_a_small_stack(read_deep_and_long_input);
+}
+
+fn read_deep_and_long_input() {
     for piece in [
-        "(", "{", "$(", "\"$(", "@{a=", "$x=", "[", "$x[", "if(", "&", "^", "-not ", "a,", "call ",
-        "else ", "if a==b ", "return ", "[a(", "!",
+        "(",
+        "{",
+        "$(",
+        "\"$(",
+        "@{a=",
+        "$x=",
+        "[",
+        "$x[",
+        "if(",
+        "&",
+        "^",
+        "-not ",
+        "a,",
+        "call ",
+        "else ",
+        "if a==b ",
+        "return ",
+        "[a(",
+        "!",
+        "1-",
+        "1..",
+        "for /f %a in ('",
     ] {
         let text = piece.repeat(20_000);
         analyze(&text, Language::PowerShell);

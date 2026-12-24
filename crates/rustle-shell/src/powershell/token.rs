@@ -341,25 +341,24 @@ pub(super) fn number_length(text: &str) -> usize {
     if !body.starts_with(|first: char| first.is_ascii_digit() || first == '.') {
         return 0;
     }
-    let token = body
-        .find(|c: char| !(c.is_ascii_alphanumeric() || ".+-".contains(c)))
-        .unwrap_or(body.len());
-    let lower = body[..token].to_ascii_lowercase();
-    let digits = |from: usize, test: fn(&char) -> bool| {
-        lower[from.min(lower.len())..]
-            .chars()
-            .take_while(test)
-            .count()
+    let bytes = body.as_bytes();
+    let digits = |from: usize, test: fn(&u8) -> bool| {
+        let rest = bytes.get(from..).unwrap_or_default();
+        rest.iter().take_while(|byte| test(byte)).count()
     };
-    let mut length = if lower.starts_with("0x") {
-        2 + digits(2, char::is_ascii_hexdigit)
-    } else if lower.starts_with("0b") {
-        2 + digits(2, char::is_ascii_digit)
+    let word = |from: usize, name: &str| {
+        let found = bytes.get(from..from + name.len());
+        found.is_some_and(|found| found.eq_ignore_ascii_case(name.as_bytes()))
+    };
+    let mut length = if word(0, "0x") {
+        2 + digits(2, u8::is_ascii_hexdigit)
+    } else if word(0, "0b") {
+        2 + digits(2, u8::is_ascii_digit)
     } else {
-        let whole = digits(0, char::is_ascii_digit);
+        let whole = digits(0, u8::is_ascii_digit);
         let mut end = whole;
-        if lower[end..].starts_with('.') && !lower[end..].starts_with("..") {
-            let fraction = digits(end + 1, char::is_ascii_digit);
+        if word(end, ".") && !word(end, "..") {
+            let fraction = digits(end + 1, u8::is_ascii_digit);
             if whole + fraction == 0 {
                 return 0;
             }
@@ -368,9 +367,9 @@ pub(super) fn number_length(text: &str) -> usize {
         if end == 0 {
             return 0;
         }
-        if lower[end..].starts_with('e') {
-            let signed = usize::from(lower[end + 1..].starts_with(['+', '-']));
-            let exponent = digits(end + 1 + signed, char::is_ascii_digit);
+        if word(end, "e") {
+            let signed = usize::from(word(end + 1, "+") || word(end + 1, "-"));
+            let exponent = digits(end + 1 + signed, u8::is_ascii_digit);
             end += if exponent > 0 {
                 1 + signed + exponent
             } else {
@@ -379,16 +378,12 @@ pub(super) fn number_length(text: &str) -> usize {
         }
         end
     };
-    let suffix = |character: char| NUMBER_TYPES.contains(character);
-    length += lower[length..]
+    length += body[length..]
         .chars()
-        .take_while(|c| suffix(*c))
+        .take_while(|c| NUMBER_TYPES.contains(*c))
         .take(2)
         .count();
-    if MULTIPLIERS
-        .iter()
-        .any(|unit| lower[length..].starts_with(unit))
-    {
+    if MULTIPLIERS.iter().any(|unit| word(length, unit)) {
         length += 2;
     }
     let ends = body[length..].chars().next().is_none_or(|next| {
