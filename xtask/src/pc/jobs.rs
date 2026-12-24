@@ -574,7 +574,7 @@ impl<'a> Board<'a> {
 ///
 /// # Errors
 /// Returns an error when the pointer cannot be moved.
-fn center(control: &Control) -> XResult<()> {
+pub fn center(control: &Control) -> XResult<()> {
     let area = control.area;
     point_at(
         i32::midpoint(area.left, area.right),

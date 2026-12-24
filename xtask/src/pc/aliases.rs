@@ -14,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 use super::desktop::{Desktop, click, point_at, strike, wait_for};
 use super::hands::write;
-use super::jobs::Board;
+use super::jobs::{Board, center};
 use super::keyboard::stroke;
 use super::live::label;
 use super::runner::only_on_a_runner;
@@ -91,11 +91,11 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     strike(&[VK_TAB])?;
     write("echo 'pushed")?;
     board.session.picture("aliases-problems")?;
-    write("'")?;
-    board.fill(Text::AliasNamePlaceholder, "gp")?;
     board
         .session
         .press(&format!("{}: Git Bash", label(Text::AliasShells)))?;
+    board.fill(Text::AliasCommandPlaceholder, "echo 'pushed'")?;
+    board.fill(Text::AliasNamePlaceholder, "gp")?;
     board.session.picture("aliases-form")?;
     board.press(Text::Save)?;
     board.shows("gp")?;
@@ -129,7 +129,8 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
         board.press(Text::TabAlias)?;
         board.open_row(name)?;
         board.press(Text::Delete)?;
-        board.press(Text::Delete)?;
+        board.confirm(Text::Delete)?;
+        board.named(Text::NewAlias)?;
         wait_for(&format!("deleting {name}"), REPLY, || {
             board.find(name).ok()?.is_empty().then_some(())
         })?;
@@ -514,6 +515,22 @@ impl Board<'_> {
     fn open_row(&self, name: &str) -> XResult<()> {
         self.press_named(name)?;
         self.named(Text::Save)
+    }
+
+    /// Clicks the button of the dialog in front, which has the same text as the one of the form below it.
+    ///
+    /// # Arguments
+    /// * `key` - The text.
+    ///
+    /// # Errors
+    /// Returns an error when the dialog does not open.
+    fn confirm(&self, key: Text) -> XResult<()> {
+        let name = text(Platform::Windows, self.language, key);
+        let found = wait_for("asking first", REPLY, || {
+            self.find(name).ok().filter(|found| found.len() > 1)
+        })?;
+        center(&found[0])?;
+        click()
     }
 
     /// Replaces the text of a field of the form.
