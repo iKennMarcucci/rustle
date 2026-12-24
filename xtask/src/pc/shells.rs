@@ -5,7 +5,7 @@ use rustle_core::i18n::Text;
 use rustle_windows::shells;
 
 use super::desktop::{Desktop, wait_for};
-use super::live::{Session, all_gone, label};
+use super::live::{Profile, Session, all_gone, label};
 use super::processes::Process;
 use crate::util::XResult;
 
@@ -19,12 +19,13 @@ const ENDLESS_PROGRAM: &str = "PING.EXE";
 /// # Arguments
 /// * `program` - The program.
 /// * `folder` - Where the pictures go.
+/// * `profile` - Whether the shells read and write the user's own files.
 ///
 /// # Errors
 /// Returns the first thing that did not work.
-pub fn check(program: &Path, folder: &Path) -> XResult<()> {
+pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let session = Session::open(program, "", &desktop, folder)?;
+    let session = Session::open_with(program, "", profile, &desktop, folder)?;
     let found = shells();
     for (index, shell) in found.iter().enumerate() {
         if index > 0 {
@@ -91,7 +92,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
 ///
 /// # Returns
 /// The command line.
-fn greeting(shell: &str, proof: &Path) -> String {
+pub fn greeting(shell: &str, proof: &Path) -> String {
     let file = proof.display();
     match shell {
         "cmd" => format!("echo Hello from Command Prompt %COMSPEC% > \"{file}\" & type \"{file}\""),

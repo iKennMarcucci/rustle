@@ -3,6 +3,7 @@
 use std::thread;
 use std::time::Duration;
 
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -10,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, SW_MINIMIZE, ShowWindow, WHEEL_DELTA,
+    GetForegroundWindow, PostMessageW, SW_MINIMIZE, ShowWindow, WHEEL_DELTA, WM_CLOSE,
 };
 
 use super::desktop::{Shown, point_at, send};
@@ -50,6 +51,14 @@ pub fn scale(window: Shown) -> u32 {
 pub fn minimize(window: Shown) {
     let _ = unsafe { ShowWindow(window.handle(), SW_MINIMIZE) };
     thread::sleep(SETTLE);
+}
+
+/// Asks a window to close, as Alt+F4 does.
+///
+/// # Arguments
+/// * `window` - The window.
+pub fn ask_to_close(window: Shown) {
+    let _ = unsafe { PostMessageW(Some(window.handle()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
 /// Describes one event of the mouse.

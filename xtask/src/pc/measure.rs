@@ -6,7 +6,7 @@ use rustle_core::i18n::Text;
 
 use super::desktop::{Desktop, wait_for};
 use super::hands::scale;
-use super::live::{App, Session, label};
+use super::live::{App, Profile, Session, label};
 use super::processes::{Process, private_memory, processor_time};
 use crate::util::XResult;
 
@@ -60,7 +60,7 @@ pub fn window(program: &Path, folder: &Path) -> XResult<()> {
 pub fn start(program: &Path) -> XResult<()> {
     let mut times = Vec::new();
     for _ in 0..STARTS {
-        let app = App::start(program, SHELL)?;
+        let app = App::start(program, SHELL, Profile::None)?;
         let shown = wait_for("the first frame", LIMIT, || {
             app.trace("starts.txt")
                 .into_iter()
