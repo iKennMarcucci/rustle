@@ -7,9 +7,6 @@ mod folders;
 mod generators;
 mod glyphs;
 mod input;
-#[path = "../../../../vendor/gpui_platform_windows/src/key_record.rs"]
-#[allow(dead_code, missing_docs, clippy::all)]
-pub mod key_record;
 mod keys;
 mod macros;
 mod metrics;
