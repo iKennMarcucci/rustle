@@ -2,11 +2,11 @@
   $end = (Get-Date).AddSeconds(285)
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
-  $folder = 'C:\rustle-pruebas\746ed93-resize'
+  $folder = 'C:\rustle-pruebas\1ed18c7-resize'
   New-Item -ItemType Directory -Force "$folder\tmp" | Out-Null
-  curl.exe -sSfL --max-time 60 -o "$folder\check.zip" 'https://raw.githubusercontent.com/iKennMarcucci/rustle/944884e76c8c4b252075c9fc6bc29ffebf0ecbaa/builds/746ed93/rustle-check-746ed93.zip'
+  curl.exe -sSfL --max-time 60 -o "$folder\check.zip" 'https://raw.githubusercontent.com/iKennMarcucci/rustle/5c417b3da9276926eca6ccee3cb82800b82574b6/builds/1ed18c7/rustle-check-1ed18c7.zip'
   if ($LASTEXITCODE) { throw 'the download failed' }
-  if ((Get-FileHash "$folder\check.zip" -Algorithm SHA256).Hash -ne 'bf45f3e2c4dfc304886b37ce7db90c4e27622d30f98ee73997aa7a0e853e2c0e') { throw 'wrong hash, stop here' }
+  if ((Get-FileHash "$folder\check.zip" -Algorithm SHA256).Hash -ne '80975dd44f6c54a3d8407f45cf1f24e651b9007ab69b6c5cd5581b31f842e99c') { throw 'wrong hash, stop here' }
   Expand-Archive -Force "$folder\check.zip" $folder
   "Git Bash runtime $(& 'C:\Program Files\Git\usr\bin\uname.exe' -r), $env:NUMBER_OF_PROCESSORS processors"
   $bash = 'resize --shell bash --count 9999 --layer'
