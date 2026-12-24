@@ -9,23 +9,29 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
 use std::ptr;
+use std::sync::Arc;
 
 use crate::{Capture, PtySize, SpawnSpec};
 
 const FALLBACK_SHELL: &str = "/bin/zsh";
 const SIGNAL_EXIT_BASE: i32 = 128;
 const PASSWD_BUFFER: usize = 4096;
+const ENDING_SIGNALS: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGTERM, libc::SIGKILL];
 const SIGNAL_COUNT: libc::c_int = 32;
 const MAX_DESCRIPTOR_SCAN: libc::rlim_t = 65_536;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ProcessTree {
     group: libc::pid_t,
+    terminal: Option<Arc<OwnedFd>>,
 }
 
 pub(crate) struct Console(OwnedFd);
 
-pub(crate) struct Child(std::process::Child);
+pub(crate) struct Child {
+    process: std::process::Child,
+    terminal: Option<OwnedFd>,
+}
 
 pub(crate) struct Spawned {
     pub(crate) console: Console,
@@ -52,7 +58,10 @@ impl ProcessTree {
     /// Returns an error when the id does not fit the system's type.
     pub fn of_leader(pid: u32) -> io::Result<Self> {
         let group = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
-        Ok(Self { group })
+        Ok(Self {
+            group,
+            terminal: None,
+        })
     }
 
     /// Stops every process of the tree until it is resumed.
@@ -122,9 +131,21 @@ impl ProcessTree {
     /// # Errors
     /// Returns the OS error; a group that is gone or holds no process it may signal is not an error.
     fn signal(&self, signal: libc::c_int) -> io::Result<()> {
+        if ENDING_SIGNALS.contains(&signal) {
+            self.release_output();
+        }
         match signal_group(self.group, signal) {
             Err(error) if matches!(error.raw_os_error(), Some(libc::ESRCH | libc::EPERM)) => Ok(()),
             other => other,
+        }
+    }
+}
+
+impl ProcessTree {
+    /// Lets go of output stopped with Control-S, which would keep a program that ends waiting for ever.
+    fn release_output(&self) {
+        if let Some(terminal) = &self.terminal {
+            unsafe { libc::ioctl(terminal.as_raw_fd(), libc::TIOCSTART.into()) };
         }
     }
 }
@@ -151,7 +172,9 @@ impl Child {
     /// # Returns
     /// Its exit code, 128 plus the signal that ended it, or -1 when neither is known.
     pub(crate) fn wait(&mut self) -> i32 {
-        self.0.wait().map_or(-1, exit_code)
+        let code = self.process.wait().map_or(-1, exit_code);
+        self.terminal = None;
+        code
     }
 
     /// Looks whether the program has ended, without waiting.
@@ -162,7 +185,7 @@ impl Child {
     /// # Errors
     /// Returns the OS error from `waitpid`.
     pub(crate) fn try_wait(&mut self) -> io::Result<Option<i32>> {
-        Ok(self.0.try_wait()?.map(exit_code))
+        Ok(self.process.try_wait()?.map(exit_code))
     }
 }
 
@@ -180,7 +203,7 @@ fn exit_code(status: ExitStatus) -> i32 {
         .unwrap_or(-1)
 }
 
-/// Starts a program on a new PTY as the leader of its own session.
+/// Starts a program on a new PTY as the leader of its own session, whose last output waits to be read.
 ///
 /// # Arguments
 /// * `spec` - Program, arguments, environment, working directory and initial size.
@@ -192,15 +215,22 @@ fn exit_code(status: ExitStatus) -> i32 {
 /// Returns the OS error when the PTY cannot be opened or the program cannot start.
 pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
     let (master, slave) = open_pty(spec.size)?;
-    let child = build_command(spec, slave)?.spawn()?;
-    let pid = child.id();
+    let held = slave.try_clone()?;
+    let process = build_command(spec, slave)?.spawn()?;
+    let pid = process.id();
     Ok(Spawned {
         reader: File::from(master.try_clone()?),
         writer: File::from(master.try_clone()?),
+        tree: ProcessTree {
+            terminal: Some(Arc::new(master.try_clone()?)),
+            ..ProcessTree::of_leader(pid)?
+        },
         console: Console(master),
-        child: Child(child),
+        child: Child {
+            process,
+            terminal: Some(held),
+        },
         pid,
-        tree: ProcessTree::of_leader(pid)?,
     })
 }
 
@@ -236,7 +266,10 @@ pub(crate) fn spawn_hidden(request: &Capture<'_>) -> io::Result<Hidden> {
     Ok(Hidden {
         output: File::from(OwnedFd::from(output)),
         tree: ProcessTree::of_leader(child.id())?,
-        child: Child(child),
+        child: Child {
+            process: child,
+            terminal: None,
+        },
     })
 }
 

@@ -8,11 +8,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustle_pty::{
-    Capture, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, capture, home_dir, login_argv0,
-    process_alive, user_shell,
+    Capture, ProcessTree, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, capture, home_dir,
+    login_argv0, process_alive, user_shell,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const LATE: Duration = Duration::from_millis(1500);
+const WRITES_TWICE: &str =
+    r#"$| = 1; print "first\n"; select undef, undef, undef, 0.2; print "last\n""#;
 const SIGTERM: i32 = 15;
 const SIGHUP: i32 = 1;
 
@@ -381,4 +384,56 @@ fn a_cleared_environment_holds_only_what_the_spec_gives() {
     session.closed.recv_timeout(TIMEOUT).unwrap();
     let text = session.text();
     assert_eq!(text.trim(), "ONLY_THIS=yes", "{text:?}");
+}
+
+#[test]
+fn the_last_words_of_a_program_wait_for_a_reader_that_is_late() {
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&output);
+    let (closed_tx, closed) = mpsc::channel();
+    let spec = SpawnSpec {
+        purpose: Purpose::Pane,
+        program: "/usr/bin/perl".into(),
+        argv0: None,
+        args: vec!["-e".into(), WRITES_TWICE.into()],
+        cwd: home_dir(),
+        env: vec![],
+        env_remove: vec![],
+        clear_env: false,
+        size: size(80, 24),
+    };
+    let callbacks = PtyCallbacks {
+        output: Box::new(move |bytes, _| {
+            let mut kept = sink.lock().unwrap();
+            if kept.is_empty() {
+                thread::sleep(LATE);
+            }
+            kept.extend_from_slice(bytes);
+        }),
+        closed: Box::new(move || {
+            let _ = closed_tx.send(());
+        }),
+        exited: Box::new(|_| {}),
+    };
+    let _handle = PtyHandle::spawn(spec, callbacks).unwrap();
+    closed.recv_timeout(TIMEOUT).unwrap();
+    let text = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert_eq!(text, "first\r\nlast\r\n");
+}
+
+#[test]
+fn output_held_back_with_control_s_never_keeps_a_program_that_is_hung_up() {
+    for ends in [
+        ProcessTree::hang_up,
+        ProcessTree::terminate,
+        ProcessTree::kill,
+    ] {
+        let script = "echo ready; read line; echo held; exec sleep 30";
+        let session = spawn("/bin/sh", &["-c", script], size(80, 24));
+        session.wait_for("ready");
+        assert!(session.handle.write(b"\n\x13".to_vec()));
+        thread::sleep(Duration::from_millis(200));
+        ends(session.handle.tree()).unwrap();
+        session.exited.recv_timeout(LATE).expect("still there");
+    }
 }
