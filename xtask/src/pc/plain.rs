@@ -17,18 +17,36 @@ const LIMIT: Duration = Duration::from_secs(45);
 const SETTINGS_AREA: [i32; 4] = [120, 80, 800, 600];
 const PROMPTS: &str = "starts.txt";
 const OTHER: &str = "cmd";
+const WITH_BLOCKS: [ShellKind; 2] = [ShellKind::PowerShell, ShellKind::Cmd];
 const EARLY: &str = "typed early";
 const REFUSED: &str = "may not run its integration";
 const FOREIGN: &str = "console host is missing or was blocked";
 
-/// Finds the PowerShells of this PC.
+/// Finds the shells of some kinds on this PC.
+///
+/// # Arguments
+/// * `kinds` - The kinds.
 ///
 /// # Returns
 /// The shells.
-fn powershells() -> Vec<ShellProfile> {
+fn of_kinds(kinds: &[ShellKind]) -> Vec<ShellProfile> {
     let mut found = shells();
-    found.retain(|shell| shell.kind == ShellKind::PowerShell);
+    found.retain(|shell| kinds.contains(&shell.kind));
     found
+}
+
+/// Waits until the command editor has had some prompts.
+///
+/// # Arguments
+/// * `session` - The run.
+/// * `count` - How many.
+///
+/// # Errors
+/// Returns an error when they do not come.
+fn prompts(session: &Session<'_>, count: usize) -> XResult<()> {
+    wait_for(&format!("{count} prompts"), LIMIT, || {
+        (prompt_count(session) >= count).then_some(())
+    })
 }
 
 /// Counts the prompts of the command editor.
@@ -43,7 +61,7 @@ fn prompt_count(session: &Session<'_>) -> usize {
     events.iter().filter(|(_, event)| event == "prompt").count()
 }
 
-/// Turns the blocks of each PowerShell off in Settings and uses it as a plain terminal, also one that had blocks and is started again.
+/// Turns the blocks of each shell off in Settings and uses it as a plain terminal, also one that had blocks and is started again.
 ///
 /// # Arguments
 /// * `program` - The program.
@@ -54,11 +72,11 @@ fn prompt_count(session: &Session<'_>) -> usize {
 pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
     let mut session = Session::open(program, OTHER, &desktop, folder)?;
-    let first = powershells().into_iter().next().ok_or("no PowerShell")?;
-    open(&session, &first)?;
-    wait_for("the first prompt", LIMIT, || {
-        (prompt_count(&session) > 0).then_some(())
-    })?;
+    let found = of_kinds(&WITH_BLOCKS);
+    let first = found.first().ok_or("no shell with blocks")?;
+    prompts(&session, 1)?;
+    open(&session, first)?;
+    prompts(&session, 2)?;
     session.enter("exit")?;
     session.named(label(Text::Restart))?;
     let main = session.window;
@@ -67,7 +85,7 @@ pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
         .app
         .window_titled(label(Text::SettingsWindowTitle))?;
     session.window.place(SETTINGS_AREA)?;
-    for shell in powershells() {
+    for shell in &found {
         session.press(&format::shell_blocks(Language::En, &shell.name))?;
     }
     session.picture("plain-settings")?;
@@ -75,12 +93,12 @@ pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
     session.window = main;
     let before = prompt_count(&session);
     session.press(label(Text::Restart))?;
-    use_one(&session, "restarted", &first)?;
-    use_each(&session, "plain")?;
+    use_one(&session, "restarted", first)?;
+    use_each(&session, "plain", &found)?;
     no_editor(&session, before)
 }
 
-/// Uses each PowerShell in a copy of Rustle without its console host, which must show plain terminals.
+/// Uses each shell in a copy of Rustle without its console host, which must show plain terminals.
 ///
 /// # Arguments
 /// * `program` - The program.
@@ -91,12 +109,13 @@ pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
 pub fn without_host(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
     let session = Session::open(program, OTHER, &desktop, folder)?;
-    use_each(&session, "no-host")?;
+    let found = of_kinds(&WITH_BLOCKS);
+    use_each(&session, "no-host", &found)?;
     no_editor(&session, 0)?;
-    told(&session, FOREIGN)
+    told(&session, FOREIGN, found.len() + 1)
 }
 
-/// Uses each PowerShell where a policy limits it, which must show plain terminals.
+/// Uses each PowerShell where a policy limits it, which must show plain terminals while Command Prompt keeps its blocks.
 ///
 /// # Arguments
 /// * `program` - The program.
@@ -107,20 +126,23 @@ pub fn without_host(program: &Path, folder: &Path) -> XResult<()> {
 pub fn limited(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
     let session = Session::open(program, OTHER, &desktop, folder)?;
-    use_each(&session, "limited")?;
-    no_editor(&session, 0)?;
-    told(&session, REFUSED)
+    prompts(&session, 1)?;
+    let found = of_kinds(&[ShellKind::PowerShell]);
+    use_each(&session, "limited", &found)?;
+    no_editor(&session, 1)?;
+    told(&session, REFUSED, found.len())
 }
 
-/// Checks that each PowerShell noted why it is a plain terminal.
+/// Checks that each session noted why it is a plain terminal.
 ///
 /// # Arguments
 /// * `session` - The run.
 /// * `reason` - What Rustle's log must say.
+/// * `wanted` - How often, at least.
 ///
 /// # Errors
 /// Returns an error when the log says it less often.
-fn told(session: &Session<'_>, reason: &str) -> XResult<()> {
+fn told(session: &Session<'_>, reason: &str, wanted: usize) -> XResult<()> {
     let logs = fs::read_dir(session.app.root().join("logs"))
         .into_iter()
         .flatten()
@@ -128,7 +150,7 @@ fn told(session: &Session<'_>, reason: &str) -> XResult<()> {
         .filter_map(|file| fs::read_to_string(file.path()).ok());
     let told: usize = logs.map(|text| text.matches(reason).count()).sum();
     println!("plain: {told} times \"{reason}\"");
-    if told < powershells().len() {
+    if told < wanted {
         return Err("a session did not say why it is plain".to_string());
     }
     Ok(())
@@ -162,18 +184,19 @@ fn open(session: &Session<'_>, shell: &ShellProfile) -> XResult<()> {
     session.press(&shell.name)
 }
 
-/// Opens a session of each PowerShell and types in it.
+/// Opens a session of each shell and types in it.
 ///
 /// # Arguments
 /// * `session` - The run.
 /// * `name` - The start of the pictures' names.
+/// * `shells` - The shells.
 ///
 /// # Errors
 /// Returns an error when a command does not run.
-fn use_each(session: &Session<'_>, name: &str) -> XResult<()> {
-    for shell in powershells() {
-        open(session, &shell)?;
-        use_one(session, name, &shell)?;
+fn use_each(session: &Session<'_>, name: &str, shells: &[ShellProfile]) -> XResult<()> {
+    for shell in shells {
+        open(session, shell)?;
+        use_one(session, name, shell)?;
     }
     Ok(())
 }
@@ -189,12 +212,21 @@ fn use_each(session: &Session<'_>, name: &str) -> XResult<()> {
 /// Returns an error when they do not run in order.
 fn use_one(session: &Session<'_>, name: &str, shell: &ShellProfile) -> XResult<()> {
     let proof = session.app.root().join(format!("{name}-{}.txt", shell.id));
-    session.enter(&format!("$early = '{EARLY}'"))?;
-    let line = format!(
-        "\"$($ExecutionContext.SessionState.LanguageMode) {}, $early\" | Tee-Object '{}'",
-        shell.name,
-        proof.display()
-    );
+    let file = proof.display();
+    let (first, line) = match shell.kind {
+        ShellKind::Cmd => (
+            format!("set EARLY={EARLY}"),
+            format!("echo {}, %EARLY%> \"{file}\" & type \"{file}\"", shell.name),
+        ),
+        _ => (
+            format!("$early = '{EARLY}'"),
+            format!(
+                "\"$($ExecutionContext.SessionState.LanguageMode) {}, $early\" | Tee-Object '{file}'",
+                shell.name
+            ),
+        ),
+    };
+    session.enter(&first)?;
     let said = session.prove(&line, &proof, LIMIT)?;
     println!("plain: {name}: \"{said}\"");
     session.picture(&format!("{name}-{}", shell.id))?;
