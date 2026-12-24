@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::StationsAndDesktops::{
     CreateDesktopW, CreateWindowStationW, DESKTOP_CONTROL_FLAGS, EnumDesktopWindows, HDESK,
     SetProcessWindowStation, SetThreadDesktop,
@@ -73,8 +74,13 @@ pub fn check(program: &Path) -> XResult<()> {
 /// # Errors
 /// Returns the Windows error.
 fn hidden_desktop() -> windows::core::Result<HDESK> {
+    let inherited = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        bInheritHandle: true.into(),
+        ..Default::default()
+    };
     unsafe {
-        let station = CreateWindowStationW(PCWSTR::null(), 0, EVERYTHING, None)?;
+        let station = CreateWindowStationW(PCWSTR::null(), 0, EVERYTHING, Some(&inherited))?;
         SetProcessWindowStation(station)?;
         let desktop = CreateDesktopW(
             w!("rustle-suite"),
@@ -82,7 +88,7 @@ fn hidden_desktop() -> windows::core::Result<HDESK> {
             None,
             DESKTOP_CONTROL_FLAGS(0),
             EVERYTHING,
-            None,
+            Some(&inherited),
         )?;
         SetThreadDesktop(desktop)?;
         Ok(desktop)

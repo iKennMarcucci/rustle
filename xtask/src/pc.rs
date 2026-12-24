@@ -1,6 +1,7 @@
-mod app;
 mod desktop;
 mod guard;
+mod hands;
+mod keyboard;
 mod live;
 mod measure;
 mod no_display;

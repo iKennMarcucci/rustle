@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use rustle_core::i18n::Text;
 
 use super::desktop::{Desktop, wait_for};
+use super::hands::scale;
 use super::live::{App, Session, label};
 use super::processes::{Process, private_memory, processor_time};
 use crate::util::XResult;
@@ -33,7 +34,7 @@ pub fn window(program: &Path, folder: &Path) -> XResult<()> {
         "window: {} x {} pixels at {} % scale",
         area.right - area.left,
         area.bottom - area.top,
-        session.window.scale()
+        scale(session.window)
     );
     session.press(label(Text::MaximizeWindow))?;
     wait_for("maximising", LIMIT, || {
@@ -156,10 +157,11 @@ pub fn memory(program: &Path) -> XResult<()> {
     let session = Session::open(program, SHELL, &desktop, &folder)?;
     thread::sleep(QUIET);
     for process in session.app.family()? {
+        let [private, reserved] =
+            private_memory(process.id)?.map(|bytes| bytes as f64 / 1_000_000.0);
         println!(
-            "memory: {} {:.1} MB",
-            process.name,
-            private_memory(process.id)? as f64 / 1_000_000.0
+            "memory: {} {private:.1} MB in memory of its own, {reserved:.1} MB reserved",
+            process.name
         );
     }
     session.close().map(|_| ())

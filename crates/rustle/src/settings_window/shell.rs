@@ -27,12 +27,12 @@ impl SettingsView {
         let picker = div()
             .w(px(PICKER_WIDTH))
             .child(
-                Picker::new("settings-shell", self.shells.preferred().name).on_click(cx.listener(
-                    |this, _, _, cx| {
+                Picker::new("settings-shell", self.shells.preferred().name)
+                    .named(cx.tr(Text::DefaultShell))
+                    .on_click(cx.listener(|this, _, _, cx| {
                         this.shell_menu = !this.shell_menu;
                         cx.notify();
-                    },
-                )),
+                    })),
             )
             .children(self.shell_menu.then(|| self.render_shell_menu(cx)));
         Some(

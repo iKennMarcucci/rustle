@@ -7,7 +7,9 @@ use rustle_core::i18n::Text;
 use rustle_windows::shells;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VK_V};
 
-use super::desktop::{Desktop, clipboard, drag, point_at, strike, wait_for, wheel, write};
+use super::desktop::{Desktop, point_at, wait_for};
+use super::hands::{drag, is_in_front, minimize, wheel, write};
+use super::keyboard::{clipboard, stroke};
 use super::live::{Session, label};
 use crate::util::XResult;
 
@@ -37,6 +39,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     less(&session)?;
     session.enter("clear")?;
     session.enter(COLOURS)?;
+    thread::sleep(PAUSE);
     session.picture("colours")?;
     println!("panes: colours: see the picture");
     scroll(&session)?;
@@ -115,7 +118,7 @@ fn vim(session: &Session<'_>) -> XResult<()> {
     session.picture("vim-opened")?;
     write("iwritten in vim, ñ á €")?;
     session.picture("vim")?;
-    strike(&[VK_ESCAPE])?;
+    stroke(&[VK_ESCAPE])?;
     session.enter(":wq")?;
     let text = wait_for("saving in vim", REPLY, || fs::read_to_string(&file).ok())?;
     println!("panes: vim wrote \"{}\"", text.trim_end());
@@ -135,6 +138,7 @@ fn vim(session: &Session<'_>) -> XResult<()> {
 /// Returns an error when less does not leave.
 fn less(session: &Session<'_>) -> XResult<()> {
     session.enter("seq -f 'line %g of a long text' 1 500 | less")?;
+    thread::sleep(PAUSE * 2);
     write(" ")?;
     session.picture("less")?;
     write("q")?;
@@ -202,7 +206,7 @@ fn copy(session: &Session<'_>) -> XResult<()> {
     let left = area.left + (area.right - area.left) * 45 / 100;
     drag((left, middle), (area.right - 60, middle))?;
     session.picture("selected")?;
-    strike(&[VK_CONTROL, VK_C])?;
+    stroke(&[VK_CONTROL, VK_C])?;
     thread::sleep(PAUSE);
     let copied = clipboard()?.trim().to_string();
     println!("panes: copied \"{copied}\"");
@@ -212,7 +216,7 @@ fn copy(session: &Session<'_>) -> XResult<()> {
     session.enter("clear")?;
     let proof = session.app.root().join("pasted.txt");
     write("echo '")?;
-    strike(&[VK_CONTROL, VK_SHIFT, VK_V])?;
+    stroke(&[VK_CONTROL, VK_SHIFT, VK_V])?;
     let rest = format!("' > '{}'", in_bash(session, "pasted.txt"));
     let pasted = session.prove(&rest, &proof, REPLY)?;
     println!("panes: pasted \"{pasted}\"");
@@ -232,7 +236,7 @@ fn copy(session: &Session<'_>) -> XResult<()> {
 fn interrupt(session: &Session<'_>) -> XResult<()> {
     session.enter("clear; sleep 600")?;
     thread::sleep(PAUSE);
-    strike(&[VK_CONTROL, VK_C])?;
+    stroke(&[VK_CONTROL, VK_C])?;
     let proof = session.app.root().join("interrupted.txt");
     let line = format!("echo $? > '{}'", in_bash(session, "interrupted.txt"));
     let code = session.prove(&line, &proof, REPLY)?;
@@ -270,7 +274,7 @@ fn grow(session: &Session<'_>) -> XResult<()> {
         session.prove(&line, &proof, LIMIT)?;
         write("unfinished line")?;
         session.picture(&format!("grow-{step}"))?;
-        strike(&[VK_ESCAPE])?;
+        stroke(&[VK_ESCAPE])?;
     }
     println!("panes: PowerShell typed after the window grew and shrank, see the pictures");
     Ok(())
@@ -285,10 +289,10 @@ fn grow(session: &Session<'_>) -> XResult<()> {
 /// # Errors
 /// Returns an error when the copy stays or the first window does not come forward.
 fn second_copy(session: &Session<'_>, program: &Path) -> XResult<()> {
-    session.window.minimize();
+    minimize(session.window);
     let code = session.app.start_again(program)?;
     wait_for("bringing the first window forward", REPLY, || {
-        session.window.is_in_front().then_some(())
+        is_in_front(session.window).then_some(())
     })?;
     session.picture("second-start")?;
     println!("panes: a second start ended with {code} and the first window came forward");

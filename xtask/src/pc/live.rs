@@ -10,7 +10,9 @@ use rustle_core::platform::Platform;
 use rustle_core::secret::KEYCHAIN_VARIABLE;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 
-use super::desktop::{Control, Desktop, Shown, capture, click, point_at, strike, wait_for, write};
+use super::desktop::{Control, Desktop, Shown, capture, click, point_at, wait_for};
+use super::hands::write;
+use super::keyboard::stroke;
 use super::png;
 use super::processes::{Process, family, left};
 use crate::util::{XResult, io_context};
@@ -278,7 +280,7 @@ impl<'a> Session<'a> {
     /// Returns an error when Windows does not take the keys.
     pub fn enter(&self, line: &str) -> XResult<()> {
         write(line)?;
-        strike(&[VK_RETURN])?;
+        stroke(&[VK_RETURN])?;
         thread::sleep(ENTERED);
         Ok(())
     }

@@ -100,9 +100,11 @@ impl SettingsView {
             SettingRow::new(cx.tr(Text::UpdateCheckLabel))
                 .description(cx.tr(Text::UpdateCheckDescription))
                 .control(
-                    Switch::new("settings-update-check", settings.check).on_toggle(|on, _, cx| {
-                        SettingsCenter::change(cx, SettingChange::UpdateCheck(*on))
-                    }),
+                    Switch::new("settings-update-check", settings.check)
+                        .named(cx.tr(Text::UpdateCheckLabel))
+                        .on_toggle(|on, _, cx| {
+                            SettingsCenter::change(cx, SettingChange::UpdateCheck(*on))
+                        }),
                 )
                 .into_any_element(),
         );
@@ -119,6 +121,7 @@ impl SettingsView {
                         ],
                         selected,
                     )
+                    .named(cx.tr(Text::UpdateChannelLabel))
                     .on_select(move |index, _, cx| {
                         SettingsCenter::change(cx, SettingChange::UpdateChannel(channels[*index]))
                     }),

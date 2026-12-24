@@ -536,6 +536,7 @@ impl SettingsView {
                     ],
                     selected,
                 )
+                .named(cx.tr(Text::LanguageMenu))
                 .on_select(move |index, _, cx| use_language(cx, languages[*index])),
             )
             .into_any_element();
@@ -543,6 +544,7 @@ impl SettingsView {
             .description(cx.tr(Text::ClickSoundDescription))
             .control(
                 Switch::new("settings-click-sound", general.click_sound)
+                    .named(cx.tr(Text::ClickSound))
                     .on_toggle(|on, _, cx| use_click_sound(cx, *on)),
             )
             .into_any_element();
@@ -579,6 +581,7 @@ impl SettingsView {
                         ],
                         selected,
                     )
+                    .named(cx.tr(Text::AppearanceMode))
                     .on_select(move |index, _, cx| use_mode(cx, modes[*index])),
                 )
                 .into_any_element(),
@@ -587,35 +590,45 @@ impl SettingsView {
             SettingRow::new(cx.tr(Text::CompactBlocks))
                 .description(cx.tr(Text::CompactBlocksDescription))
                 .control(
-                    Switch::new("settings-compact", settings.appearance.compact_blocks).on_toggle(
-                        |on, _, cx| SettingsCenter::change(cx, SettingChange::CompactBlocks(*on)),
-                    ),
+                    Switch::new("settings-compact", settings.appearance.compact_blocks)
+                        .named(cx.tr(Text::CompactBlocks))
+                        .on_toggle(|on, _, cx| {
+                            SettingsCenter::change(cx, SettingChange::CompactBlocks(*on))
+                        }),
                 )
                 .into_any_element(),
             SettingRow::new(cx.tr(Text::TerminalCursor))
                 .description(cx.tr(Text::TerminalCursorDescription))
-                .control(cursor_choice(
-                    "settings-terminal-cursor",
-                    cursor.terminal,
-                    SettingChange::TerminalCursor,
-                    cx,
-                ))
+                .control(
+                    cursor_choice(
+                        "settings-terminal-cursor",
+                        cursor.terminal,
+                        SettingChange::TerminalCursor,
+                        cx,
+                    )
+                    .named(cx.tr(Text::TerminalCursor)),
+                )
                 .into_any_element(),
             SettingRow::new(cx.tr(Text::EditorCursor))
                 .description(cx.tr(Text::EditorCursorDescription))
-                .control(cursor_choice(
-                    "settings-editor-cursor",
-                    cursor.editor,
-                    SettingChange::EditorCursor,
-                    cx,
-                ))
+                .control(
+                    cursor_choice(
+                        "settings-editor-cursor",
+                        cursor.editor,
+                        SettingChange::EditorCursor,
+                        cx,
+                    )
+                    .named(cx.tr(Text::EditorCursor)),
+                )
                 .into_any_element(),
             SettingRow::new(cx.tr(Text::CursorBlink))
                 .description(cx.tr(Text::CursorBlinkDescription))
                 .control(
-                    Switch::new("settings-cursor-blink", cursor.blink).on_toggle(|on, _, cx| {
-                        SettingsCenter::change(cx, SettingChange::CursorBlink(*on))
-                    }),
+                    Switch::new("settings-cursor-blink", cursor.blink)
+                        .named(cx.tr(Text::CursorBlink))
+                        .on_toggle(|on, _, cx| {
+                            SettingsCenter::change(cx, SettingChange::CursorBlink(*on))
+                        }),
                 )
                 .into_any_element(),
         ];

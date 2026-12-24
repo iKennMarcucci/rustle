@@ -18,8 +18,9 @@ use std::time::Duration;
 use futures::channel::oneshot;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext, Axis, Context, DragMoveEvent, Entity,
-    FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, ParentElement, Pixels, Render,
-    SharedString, Styled, Subscription, Task, Window, WindowBounds, div, prelude::*, px, relative,
+    FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, KeyDownEvent, ParentElement,
+    Pixels, Render, SharedString, Styled, Subscription, Task, Window, WindowBounds, div,
+    prelude::*, px, relative,
 };
 use rustle_alias::Alias;
 use rustle_core::config::{Frame, SavedWindow, WindowState};
@@ -57,6 +58,7 @@ use crate::actions::{
 use crate::aliases::AliasBook;
 use crate::chrome::{
     TITLEBAR_HEIGHT, administrator_mark, drag_area, sidebar_beside_captions, title_insets,
+    title_text,
 };
 use crate::jobs::center::JobCenter;
 use crate::menu::MenuButton;
@@ -463,8 +465,7 @@ impl Workspace {
             links: Links::new(cx.focus_handle()),
             schedules: Schedules::default(),
             toasts: toast_stack(cx),
-            menu: (cx.platform() == Platform::Windows)
-                .then(|| cx.new(|cx| MenuButton::new(window, cx))),
+            menu: (cx.platform() == Platform::Windows).then(|| cx.new(|_| MenuButton::new())),
             console_warned: false,
             elevated: is_elevated(),
             window_state,
@@ -1253,6 +1254,43 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Shows a tab as its shortcut asks; on Windows the keyboard goes to the sidebar too.
+    ///
+    /// # Arguments
+    /// * `tab` - The tab to show.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn show_tab_by_key(&mut self, tab: SidebarTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(tab, cx);
+        if cx.platform() == Platform::Windows {
+            self.search.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// Walks the sidebar with Tab and goes back to the terminal with Escape, on Windows.
+    ///
+    /// # Arguments
+    /// * `event` - A key that nothing inside the window took.
+    /// * `window` - The main window.
+    /// * `cx` - The view's context.
+    fn walk(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let held = event.keystroke.modifiers;
+        if cx.platform() != Platform::Windows || held.control || held.alt || held.platform {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "tab" if held.shift => window.focus_prev(cx),
+            "tab" => window.focus_next(cx),
+            "escape" if self.search.focus_handle(cx).is_focused(window) => {
+                if let Some(pane) = self.active_pane() {
+                    pane.focus_handle(cx).focus(window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
     /// Runs the create action of the visible tab.
     ///
     /// # Arguments
@@ -1720,7 +1758,7 @@ impl Workspace {
                             .text_size(px(font_size::SM))
                             .text_color(theme.text.tertiary.hsla())
                             .children(self.elevated.then(|| administrator_mark(cx)))
-                            .child(div().truncate().child(title)),
+                            .child(title_text(title)),
                     )
                     .when(collapsed, |el| el.child(div().w(px(size::CONTROL_SM))))
                     .relative()
@@ -1768,18 +1806,19 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .press_keeps_focus()
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(
-                cx.listener(|this, _: &ShowSessions, _, cx| {
-                    this.show_tab(SidebarTab::Sessions, cx)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &ShowJobs, _, cx| this.show_tab(SidebarTab::Jobs, cx)))
-            .on_action(
-                cx.listener(|this, _: &ShowControl, _, cx| this.show_tab(SidebarTab::Control, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &ShowAlias, _, cx| this.show_tab(SidebarTab::Alias, cx)),
-            )
+            .on_key_down(cx.listener(Self::walk))
+            .on_action(cx.listener(|this, _: &ShowSessions, window, cx| {
+                this.show_tab_by_key(SidebarTab::Sessions, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowJobs, window, cx| {
+                this.show_tab_by_key(SidebarTab::Jobs, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowControl, window, cx| {
+                this.show_tab_by_key(SidebarTab::Control, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowAlias, window, cx| {
+                this.show_tab_by_key(SidebarTab::Alias, window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &NewSession, window, cx| this.new_session(false, window, cx)),
             )
@@ -1817,7 +1856,7 @@ impl Render for Workspace {
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &OpenAppMenu, window, cx| {
                 if let Some(menu) = &this.menu {
-                    menu.update(cx, |menu, cx| menu.show(true, window, cx));
+                    menu.update(cx, |menu, cx| menu.show(window, cx));
                 }
             }))
             .on_drag_move(cx.listener(Self::on_resize))

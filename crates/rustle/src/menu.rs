@@ -1,28 +1,19 @@
 use gpui::{
-    Action, ClickEvent, Context, FocusHandle, IntoElement, OwnedMenu, OwnedMenuItem, ParentElement,
-    Render, SharedString, Styled, Subscription, Window, div, prelude::*, px,
+    Action, ClickEvent, Context, IntoElement, OwnedMenu, OwnedMenuItem, ParentElement, Render,
+    SharedString, Styled, Window, div, prelude::*, px,
 };
 use rustle_core::i18n::Text;
 use rustle_core::metrics::size;
 use rustle_ui::button::{ButtonSize, IconButton};
 use rustle_ui::icon::Icon;
-use rustle_ui::menu::MenuCursor;
 use rustle_ui::overlay::{MenuAction, MenuEntry, PopoverMenu};
 use rustle_ui::state::UiExt;
 
 use crate::keymap;
 
-struct OpenMenu {
-    entries: Vec<MenuEntry>,
-    cursor: MenuCursor,
-    previous: Option<FocusHandle>,
-}
-
 pub struct MenuButton {
-    focus: FocusHandle,
-    open: Option<OpenMenu>,
+    open: Option<Vec<MenuEntry>>,
     pressed_open: bool,
-    _blur: Subscription,
 }
 
 /// Arranges the application menus in one menu with a single level of submenus.
@@ -85,23 +76,12 @@ fn arrange(
 impl MenuButton {
     /// Creates the button, with its menu closed.
     ///
-    /// # Arguments
-    /// * `window` - The window it is drawn in.
-    /// * `cx` - The button's context.
-    ///
     /// # Returns
     /// The button.
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        let blur = cx.on_blur(&focus, window, |this: &mut Self, _, cx| {
-            this.open = None;
-            cx.notify();
-        });
+    pub fn new() -> Self {
         Self {
-            focus,
             open: None,
             pressed_open: false,
-            _blur: blur,
         }
     }
 
@@ -113,21 +93,19 @@ impl MenuButton {
     /// * `cx` - The button's context.
     fn toggle(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.pressed_open) || event.is_keyboard() {
-            self.show(event.is_keyboard(), window, cx);
+            self.show(window, cx);
         }
     }
 
-    /// Opens the menu and gives it the keyboard, or closes it when it is open.
+    /// Opens the menu, unless it is open, with what can be done where the keyboard is now.
     ///
     /// # Arguments
-    /// * `by_key` - True to highlight the first entry, as keyboard users need.
     /// * `window` - The window.
     /// * `cx` - The button's context.
-    pub fn show(&mut self, by_key: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open.is_some() {
-            return self.close(window, cx);
+            return;
         }
-        let previous = window.focused(cx);
         let item = |name: String, action: Box<dyn Action>, checked: bool| {
             let usable = window.is_action_available(action.as_ref(), cx);
             let shortcut = keymap::action_label(cx, action.as_ref());
@@ -140,27 +118,7 @@ impl MenuButton {
                 .disabled(!usable),
             )
         };
-        self.open = Some(OpenMenu {
-            entries: arrange(cx.get_menus().unwrap_or_default(), &item),
-            cursor: MenuCursor {
-                entry: by_key.then_some(0),
-                ..MenuCursor::default()
-            },
-            previous,
-        });
-        self.focus.focus(window, cx);
-        cx.notify();
-    }
-
-    /// Closes the menu and gives the keyboard back to what had it.
-    ///
-    /// # Arguments
-    /// * `window` - The window.
-    /// * `cx` - The button's context.
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(previous) = self.open.take().and_then(|open| open.previous) {
-            previous.focus(window, cx);
-        }
+        self.open = Some(arrange(cx.get_menus().unwrap_or_default(), &item));
         cx.notify();
     }
 }
@@ -168,24 +126,16 @@ impl MenuButton {
 impl Render for MenuButton {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let label = SharedString::from(cx.tr(Text::AppMenu));
-        let menu = self.open.as_ref().map(|open| {
-            let close = cx.listener(|this, _: &(), window, cx| this.close(window, cx));
-            let follow = cx.listener(|this, cursor: &MenuCursor, _, cx| {
-                if let Some(open) = &mut this.open {
-                    open.cursor = *cursor;
-                    cx.notify();
-                }
+        let menu = self.open.clone().map(|entries| {
+            let close = cx.listener(|this, _: &(), _, cx| {
+                this.open = None;
+                cx.notify();
             });
             div().absolute().top(px(size::CONTROL_SM)).left_0().child(
-                PopoverMenu::new("app-menu", open.entries.clone(), move |window, cx| {
+                PopoverMenu::new("app-menu", entries, move |window, cx| {
                     close(&(), window, cx)
                 })
-                .label(label.clone())
-                .navigate(
-                    self.focus.clone(),
-                    open.cursor,
-                    move |cursor, window, cx| follow(&cursor, window, cx),
-                ),
+                .label(label.clone()),
             )
         });
         div()

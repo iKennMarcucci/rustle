@@ -143,6 +143,7 @@ impl SettingsView {
         let picker = div()
             .child(
                 Picker::new("settings-font-family", family_label)
+                    .named(cx.tr(Text::FontFamily))
                     .invalid(missing)
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.font_menu.is_some() {
@@ -184,9 +185,13 @@ impl SettingsView {
                 .into_any_element(),
             SettingRow::new(cx.tr(Text::Ligatures))
                 .description(cx.tr(Text::LigaturesDescription))
-                .control(Switch::new("settings-ligatures", font.ligatures).on_toggle(
-                    |on, _, cx| SettingsCenter::change(cx, SettingChange::Ligatures(*on)),
-                ))
+                .control(
+                    Switch::new("settings-ligatures", font.ligatures)
+                        .named(cx.tr(Text::Ligatures))
+                        .on_toggle(|on, _, cx| {
+                            SettingsCenter::change(cx, SettingChange::Ligatures(*on))
+                        }),
+                )
                 .into_any_element(),
             self.render_preview(cx),
         ]

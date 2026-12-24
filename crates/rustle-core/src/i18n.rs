@@ -662,6 +662,7 @@ pub fn text(platform: Platform, language: Language, key: Text) -> &'static str {
 fn windows(language: Language, key: Text) -> Option<&'static str> {
     let (en, es) = match key {
         Text::MenuView => ("View", "Ver"),
+        Text::ToggleSidebar => ("Toggle Sidebar", "Alternar barra lateral"),
         Text::IncognitoBody => (
             "Rustle deletes what it saved for this session and stops saving it. Windows may keep restore points that still contain it, usually for about 3 days and up to 60 days with System Restore.",
             "Rustle borra lo que guardó de esta sesión y deja de guardarla. Windows puede conservar puntos de restauración que aún lo contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
@@ -2051,8 +2052,9 @@ mod tests {
         "CategoryTerminal",
     ];
 
-    const WINDOWS_TEXTS: [Text; 28] = [
+    const WINDOWS_TEXTS: [Text; 29] = [
         Text::MenuView,
+        Text::ToggleSidebar,
         Text::IncognitoBody,
         Text::DeleteSessionBody,
         Text::ResetBody,

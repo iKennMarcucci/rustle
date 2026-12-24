@@ -158,24 +158,24 @@ pub fn processor_time(id: u32) -> XResult<Duration> {
     Ok(Duration::from_nanos((ticks(kernel) + ticks(user)) * 100))
 }
 
-/// Reads how much memory belongs to a process alone, the figure Task Manager shows.
+/// Reads how much memory belongs to a process alone.
 ///
 /// # Arguments
 /// * `id` - The process.
 ///
 /// # Returns
-/// The bytes.
+/// The bytes in memory, the figure Task Manager shows, and the bytes it asked for.
 ///
 /// # Errors
 /// Returns an error when it is gone.
-pub fn private_memory(id: u32) -> XResult<usize> {
+pub fn private_memory(id: u32) -> XResult<[usize; 2]> {
     let process = open(id)?;
     let mut counters = PROCESS_MEMORY_COUNTERS_EX2::default();
     let size = size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
     let target = (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>();
     unsafe { GetProcessMemoryInfo(process.0, target, size) }
         .map_err(|error| format!("could not read the memory of process {id}: {error}"))?;
-    Ok(counters.PrivateWorkingSetSize)
+    Ok([counters.PrivateWorkingSetSize, counters.PrivateUsage])
 }
 
 #[cfg(test)]
@@ -205,7 +205,12 @@ mod tests {
         child.wait().unwrap();
         assert!(left(&found).unwrap().is_empty());
         assert!(processor_time(own).unwrap() > Duration::ZERO);
-        assert!(private_memory(own).unwrap() > 100_000);
+        assert!(
+            private_memory(own)
+                .unwrap()
+                .iter()
+                .all(|bytes| *bytes > 100_000)
+        );
         assert!(super::family(child.id()).unwrap().is_empty());
     }
 }

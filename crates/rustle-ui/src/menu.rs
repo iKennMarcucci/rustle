@@ -1,19 +1,19 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnchoredPositionMode, Animation, AnimationExt, AnyElement, App, Div, ElementId,
-    FocusHandle, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, RenderOnce, Role,
-    SharedString, Stateful, Styled, Toggled, Window, anchored, deferred, div, prelude::*, px,
+    Anchor, AnchoredPositionMode, Animation, AnimationExt, AnyElement, App, Context, Div,
+    ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, ParentElement, Pixels, Point,
+    RenderOnce, Role, SharedString, Stateful, Styled, Toggled, Window, anchored, deferred, div,
+    prelude::*, px,
 };
 use rustle_core::metrics::{CubicBezier, Motion, font_size, radius, size, spacing};
+use rustle_core::platform::Platform;
 
 use crate::icon::{Icon, IconView};
 use crate::overlay::ActionHandler;
 use crate::state::{ToHsla, UiExt, play_click};
 
 const MARK: f32 = 14.0;
-
-pub type CursorHandler = Rc<dyn Fn(MenuCursor, &mut Window, &mut App) + 'static>;
 
 #[derive(Clone)]
 pub struct MenuAction {
@@ -141,10 +141,10 @@ impl MenuEntry {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct MenuCursor {
-    pub entry: Option<usize>,
-    pub open: bool,
-    pub child: Option<usize>,
+struct MenuCursor {
+    entry: Option<usize>,
+    open: bool,
+    child: Option<usize>,
 }
 
 impl MenuCursor {
@@ -296,11 +296,60 @@ fn submenu_top(entries: &[MenuEntry], entry: usize) -> f32 {
     entries.iter().take(entry).map(MenuEntry::height).sum()
 }
 
+struct MenuState {
+    focus: FocusHandle,
+    previous: Option<FocusHandle>,
+    cursor: MenuCursor,
+    focused: bool,
+}
+
+impl MenuState {
+    /// Remembers what has the keyboard and takes it once the menu is on screen.
+    ///
+    /// # Arguments
+    /// * `window` - The window.
+    /// * `cx` - The state's context.
+    ///
+    /// # Returns
+    /// The state of a menu that opens with nothing highlighted.
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let state = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            state
+                .update(cx, |state, cx| {
+                    state.focus.focus(window, cx);
+                    state.focused = true;
+                })
+                .ok();
+        });
+        Self {
+            focus: cx.focus_handle(),
+            previous: window.focused(cx),
+            cursor: MenuCursor::default(),
+            focused: false,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct MenuNav {
     focus: FocusHandle,
     cursor: MenuCursor,
-    on_move: CursorHandler,
+    state: Entity<MenuState>,
+}
+
+impl MenuNav {
+    /// Highlights another entry.
+    ///
+    /// # Arguments
+    /// * `cursor` - The entry.
+    /// * `cx` - Application context.
+    fn show(&self, cursor: MenuCursor, cx: &mut App) {
+        self.state.update(cx, |state, cx| {
+            state.cursor = cursor;
+            cx.notify();
+        });
+    }
 }
 
 #[derive(IntoElement)]
@@ -309,7 +358,6 @@ pub struct PopoverMenu {
     label: Option<SharedString>,
     entries: Vec<MenuEntry>,
     position: Option<Point<Pixels>>,
-    nav: Option<MenuNav>,
     on_dismiss: ActionHandler,
 }
 
@@ -333,7 +381,6 @@ impl PopoverMenu {
             label: None,
             entries,
             position: None,
-            nav: None,
             on_dismiss: Rc::new(on_dismiss),
         }
     }
@@ -359,29 +406,6 @@ impl PopoverMenu {
     /// The menu.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
-        self
-    }
-
-    /// Lets the keyboard move through the menu and submenus open.
-    ///
-    /// # Arguments
-    /// * `focus` - A handle the owner focuses when it opens the menu.
-    /// * `cursor` - The highlighted entry.
-    /// * `on_move` - Called with the new cursor when the pointer or a key moves it.
-    ///
-    /// # Returns
-    /// The menu.
-    pub fn navigate(
-        mut self,
-        focus: FocusHandle,
-        cursor: MenuCursor,
-        on_move: impl Fn(MenuCursor, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.nav = Some(MenuNav {
-            focus,
-            cursor,
-            on_move: Rc::new(on_move),
-        });
         self
     }
 }
@@ -451,7 +475,7 @@ impl Panel<'_> {
         let hover = cx.theme().overlay.hover.hsla();
         let moved = self
             .nav
-            .map(|nav| (nav.on_move.clone(), nav.cursor, self.cursor_at(place, open)));
+            .map(|nav| (nav.clone(), self.cursor_at(place, open)));
         div()
             .id(("menu-item", place))
             .role(Role::MenuItem)
@@ -470,11 +494,12 @@ impl Panel<'_> {
             .when(self.is_highlighted(place), |el| {
                 el.bg(hover).aria_active_descendant()
             })
-            .when_some(moved, |el, (on_move, now, next)| {
-                el.on_hover(move |hovered, window, cx| {
+            .when_some(moved, |el, (nav, next)| {
+                el.on_hover(move |hovered, _, cx| {
+                    let now = nav.cursor;
                     let same_submenu = now.entry == next.entry && now.open && next.child.is_none();
                     if *hovered && !same_submenu {
-                        on_move(next, window, cx);
+                        nav.show(next, cx);
                     }
                 })
             })
@@ -545,12 +570,12 @@ impl Panel<'_> {
         let open = self.nav.is_some_and(|nav| nav.cursor.open) && self.is_highlighted(place);
         let show = self
             .nav
-            .map(|nav| (nav.on_move.clone(), self.cursor_at(place, true)));
+            .map(|nav| (nav.clone(), self.cursor_at(place, true)));
         self.row(place, label, true, true, cx)
             .text_color(theme.text.primary.hsla())
             .aria_expanded(open)
-            .when_some(show, |el, (on_move, cursor)| {
-                el.on_click(move |_, window, cx| on_move(cursor, window, cx))
+            .when_some(show, |el, (nav, cursor)| {
+                el.on_click(move |_, _, cx| nav.show(cursor, cx))
             })
             .child(div().flex_1().child(label.clone()))
             .child(IconView::new(Icon::ChevronRight, theme.text.tertiary.hsla()).size(MARK))
@@ -603,7 +628,7 @@ impl Panel<'_> {
 ///
 /// # Arguments
 /// * `entries` - The menu's entries.
-/// * `nav` - The cursor and who follows it.
+/// * `nav` - The cursor and the state it belongs to.
 /// * `dismiss` - Closes the menu.
 /// * `event` - The key that went down.
 /// * `window` - The window.
@@ -621,7 +646,7 @@ fn press(
     }
     cx.stop_propagation();
     match menu_step(entries, nav.cursor, &event.keystroke.key) {
-        Some(MenuStep::Show(cursor)) => (nav.on_move)(cursor, window, cx),
+        Some(MenuStep::Show(cursor)) => nav.show(cursor, cx),
         Some(MenuStep::Choose) => {
             if let Some(action) = chosen_action(entries, nav.cursor) {
                 play_click(cx);
@@ -672,21 +697,72 @@ fn beside(
         }))
 }
 
+/// Gives a menu the keyboard on Windows, where menus answer to it; it closes once something else takes it.
+///
+/// # Arguments
+/// * `id` - The menu's element id.
+/// * `dismiss` - Closes the menu.
+/// * `window` - The window.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The cursor and what closes the menu and gives the keyboard back, or `None` on macOS.
+fn keyboard(
+    id: &ElementId,
+    dismiss: &ActionHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<(MenuNav, ActionHandler)> {
+    if cx.platform() == Platform::MacOs {
+        return None;
+    }
+    let state = window.use_keyed_state(id.clone(), cx, MenuState::new);
+    let (focus, cursor, focused) = {
+        let state = state.read(cx);
+        (state.focus.clone(), state.cursor, state.focused)
+    };
+    if focused && !focus.is_focused(window) {
+        let dismiss = dismiss.clone();
+        window.defer(cx, move |window, cx| dismiss(window, cx));
+    }
+    let close: ActionHandler = Rc::new({
+        let state = state.clone();
+        let dismiss = dismiss.clone();
+        move |window, cx| {
+            if let Some(previous) = state.read(cx).previous.clone() {
+                previous.focus(window, cx);
+            }
+            dismiss(window, cx);
+        }
+    });
+    let nav = MenuNav {
+        focus,
+        cursor,
+        state,
+    };
+    Some((nav, close))
+}
+
 impl RenderOnce for PopoverMenu {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let outside = self.on_dismiss.clone();
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let keyboard = keyboard(&self.id, &self.on_dismiss, window, cx);
+        let (nav, dismiss) = match keyboard {
+            Some((nav, close)) => (Some(nav), close),
+            None => (None, self.on_dismiss),
+        };
+        let outside = dismiss.clone();
         let panel = Panel {
             id: self.id,
             label: self.label,
             entries: &self.entries,
             parent: None,
-            nav: self.nav.as_ref(),
-            on_dismiss: &self.on_dismiss,
+            nav: nav.as_ref(),
+            on_dismiss: &dismiss,
         }
         .render(cx);
         let fade = Animation::new(Motion::Medium.duration(false))
             .with_easing(|t| CubicBezier::STANDARD.ease(t));
-        let menu = match self.nav {
+        let menu = match nav {
             None => panel
                 .on_mouse_down_out(move |_, window, cx| outside(window, cx))
                 .with_animation("menu-fade", fade, |el, delta| el.opacity(delta))
@@ -701,13 +777,12 @@ impl RenderOnce for PopoverMenu {
                             entries,
                             parent: Some(parent),
                             nav: Some(&nav),
-                            on_dismiss: &self.on_dismiss,
+                            on_dismiss: &dismiss,
                         };
                         (panel.render(cx), submenu_top(&self.entries, parent))
                     });
-                let group = beside(panel, submenu, &self.on_dismiss);
+                let group = beside(panel, submenu, &dismiss);
                 let entries = self.entries;
-                let dismiss = self.on_dismiss;
                 group
                     .track_focus(&nav.focus)
                     .on_mouse_down_out(move |_, window, cx| outside(window, cx))
