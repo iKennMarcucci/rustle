@@ -4,23 +4,27 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustle_core::i18n::Text;
+use rustle_core::metrics::size::SIDEBAR_DEFAULT;
 use rustle_windows::shells;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VK_V};
 
 use super::desktop::{Desktop, point_at, wait_for};
 use super::front::{keyboard_is_ours, pointer_is_ours};
-use super::hands::{drag, is_in_front, minimize, wheel, write};
+use super::hands::{drag, is_in_front, minimize, scale, wheel, write};
 use super::keyboard::{clipboard, stroke};
 use super::live::{Session, label};
 use super::resize::after_resize;
-use crate::util::XResult;
+use crate::util::{XResult, io_context};
 
 const LIMIT: Duration = Duration::from_secs(30);
 const REPLY: Duration = Duration::from_secs(5);
 const PAUSE: Duration = Duration::from_secs(1);
 const WIDE: [i32; 4] = [10, 10, 820, 560];
-const COLOURS: &str = "for i in 1 2 3 4 5 6; do printf \"\\e[3${i}mcolour $i \\e[4${i};30m on $i \\e[0m \"; done; echo; printf '\\e[38;2;255;120;0mtrue colour\\e[0m \\e[1mbold\\e[0m \\e[3mitalic\\e[0m \\e[4munderlined\\e[0m\\n'; ls --color=always /etc | head -20";
+const COLOURS: &str = "for i in 1 2 3 4 5 6; do printf \"\\e[3${i}mcolour $i \\e[4${i};30m on $i \\e[0m \"; done; echo; printf '\\e[38;2;255;120;0mtrue colour\\e[0m \\e[1mbold\\e[0m \\e[3mitalic\\e[0m \\e[4munderlined\\e[0m\\n'; ls --color=always /etc | tail -6";
 const GIT_BASH: &str = "git-bash";
+const INSIDE: f32 = 60.0;
+const BLANK_ROWS: usize = 12;
+const MOVED_TEXT: usize = 1_000;
 
 /// Uses a Git Bash pane as people do: full-screen programs, resizes, scrolling, copying and interrupting.
 ///
@@ -44,6 +48,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     thread::sleep(PAUSE);
     session.picture("colours")?;
     println!("panes: colours: see the picture");
+    blanks(&session)?;
     scroll(&session)?;
     copy(&session)?;
     interrupt(&session)?;
@@ -176,6 +181,61 @@ fn print(session: &Session<'_>, line: &str, name: &str) -> XResult<()> {
     Ok(())
 }
 
+/// Finds where the pane can be used with the mouse, whatever the scale of the screen.
+///
+/// # Arguments
+/// * `session` - The run, with the side bar as wide as in a new Rustle.
+///
+/// # Returns
+/// A point near its left edge, one near its right edge and the middle of its height.
+///
+/// # Errors
+/// Returns an error when the window is gone.
+fn pane(session: &Session<'_>) -> XResult<[i32; 3]> {
+    let area = session.window.area()?;
+    let start = SIDEBAR_DEFAULT + INSIDE;
+    let start = start as i32 * scale(session.window) as i32 / 100;
+    Ok([
+        area.left + start,
+        area.right - INSIDE as i32,
+        (area.top + area.bottom) / 2,
+    ])
+}
+
+/// Checks that the narrow blanks Windows writes in its dates take a whole cell, as plain spaces do.
+///
+/// # Arguments
+/// * `session` - The run.
+///
+/// # Errors
+/// Returns an error when the text after them moves.
+fn blanks(session: &Session<'_>) -> XResult<()> {
+    let row = "8:26 a. m. and the next column\n";
+    let mut pictures = Vec::new();
+    for (name, text) in [
+        ("blanks-plain", row.to_string()),
+        (
+            "blanks-narrow",
+            row.replace(". m", ".\u{202f}m")
+                .replace("6 a", "6\u{202f}a"),
+        ),
+    ] {
+        let file = format!("{name}.txt");
+        fs::write(session.app.root().join(&file), text.repeat(BLANK_ROWS))
+            .map_err(io_context("write dates"))?;
+        let line = format!("cat '{}'", in_bash(session, &file));
+        print(session, &line, &format!("{name}-shown.txt"))?;
+        pictures.push(session.picture(name)?);
+    }
+    let changed = differing(&pictures[0], &pictures[1]);
+    println!("panes: narrow blanks instead of plain ones changed {changed} pixels");
+    if changed < MOVED_TEXT {
+        Ok(())
+    } else {
+        Err("the text after a narrow blank moved".to_string())
+    }
+}
+
 /// Scrolls back with the wheel.
 ///
 /// # Arguments
@@ -186,8 +246,8 @@ fn print(session: &Session<'_>, line: &str, name: &str) -> XResult<()> {
 fn scroll(session: &Session<'_>) -> XResult<()> {
     print(session, "seq -f 'row %g' 1 300", "rows.txt")?;
     let bottom = session.picture("scroll-bottom")?;
-    let area = session.window.area()?;
-    point_at((area.left + area.right) / 2, (area.top + area.bottom) / 2)?;
+    let [left, right, middle] = pane(session)?;
+    point_at((left + right) / 2, middle)?;
     wheel(20)?;
     let above = session.picture("scroll-up")?;
     wheel(-40)?;
@@ -228,10 +288,8 @@ fn differing(one: &[u8], other: &[u8]) -> usize {
 fn copy(session: &Session<'_>) -> XResult<()> {
     let row = "copied from a pane with the mouse ñ €";
     print(session, &format!("yes '{row}' | head -100"), "lines.txt")?;
-    let area = session.window.area()?;
-    let middle = (area.top + area.bottom) / 2;
-    let left = area.left + (area.right - area.left) * 45 / 100;
-    drag((left, middle), (area.right - 60, middle))?;
+    let [left, right, middle] = pane(session)?;
+    drag((left, middle), (right, middle))?;
     session.picture("selected")?;
     stroke(&[VK_CONTROL, VK_C])?;
     thread::sleep(PAUSE);
