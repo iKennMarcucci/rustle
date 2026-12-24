@@ -3981,6 +3981,7 @@ name = "rustle-editor"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide 0.9.1",
+ "rustle-core",
  "rustle-shell",
  "serde_json",
  "unicode-segmentation",

@@ -1,5 +1,7 @@
 mod commands;
 mod generate;
+mod listing;
+mod paths;
 mod walk;
 mod windows;
 mod words;
@@ -7,16 +9,18 @@ mod words;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::ops::Range;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 pub use commands::{CommandEntry, Commands};
 pub use generate::{MAKE_TARGETS, SSH_HOSTS, package_files};
+pub use listing::Listing;
 pub use words::Quote;
 
 use rustle_shell::ShellKind;
 
 use crate::specs::{Arg, Generator, Opt, Spec, Suggestion};
+use paths::{Place, Written, is_path};
 use walk::{Context, SpecContext};
 use words::Word;
 
@@ -111,6 +115,36 @@ pub trait Sources {
     /// Its entries, empty when it cannot be read.
     fn files(&self, folder: &Path) -> Vec<FileEntry>;
 
+    /// Lists a folder in the order suggestions are searched.
+    ///
+    /// # Arguments
+    /// * `folder` - An absolute folder.
+    ///
+    /// # Returns
+    /// Its entries, and which of them the system hides.
+    fn listing(&self, folder: &Path) -> Arc<Listing> {
+        Arc::new(Listing::new(self.files(folder), Vec::new()))
+    }
+
+    /// Reads a variable of the environment, as a path may start with one.
+    ///
+    /// # Arguments
+    /// * `name` - The name.
+    ///
+    /// # Returns
+    /// The value, or `None` when it is not known here.
+    fn variable(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    /// Tells where Git Bash keeps the files it shows under `/`.
+    ///
+    /// # Returns
+    /// The folder of Windows, or `None` for a shell whose paths are those of the system.
+    fn git_bash_root(&self) -> Option<&str> {
+        None
+    }
+
     /// Returns the latest output of a generator run in the pane's folder.
     ///
     /// # Arguments
@@ -123,12 +157,21 @@ pub trait Sources {
     }
 }
 
+struct Scene<'a> {
+    kind: ShellKind,
+    request: &'a Request<'a>,
+    sources: &'a dyn Sources,
+    raw: &'a str,
+    program: bool,
+}
+
 struct Candidate {
     kind: Kind,
     names: Vec<String>,
     label: Option<String>,
     detail: Option<String>,
     insert: Option<String>,
+    written: Written,
     priority: u8,
     order: usize,
     suffix: &'static str,
@@ -153,6 +196,7 @@ impl Candidate {
             label: None,
             detail,
             insert: None,
+            written: Written::Typed,
             priority: DEFAULT_PRIORITY,
             order: 0,
             suffix,
@@ -196,43 +240,51 @@ pub fn complete_in(
         }
     }?;
     let mut current = line.current;
+    let commands = sources.commands();
     let wildcards = kind == ShellKind::PowerShell
-        && (current.redirect || windows::reads_wildcards(&line.words, sources.commands()));
+        && (current.redirect || windows::reads_wildcards(&line.words, commands));
     if wildcards {
         current.text = windows::literal_path(&current.text);
     }
     let mut range = current.range.clone();
     let mut query = current.text.clone();
     let mut generators = Vec::new();
-    let context = walk::context(&line.words, &current, sources);
+    let context = walk::context(kind, &line.words, &current, sources);
     let command = matches!(context, Context::Command);
+    let on_windows = matches!(kind, ShellKind::PowerShell | ShellKind::Cmd);
+    let mut scene = Scene {
+        kind,
+        request,
+        sources,
+        raw: request.text.get(range.clone())?,
+        program: on_windows
+            && !current.redirect
+            && windows::is_program(kind, &line.words, commands),
+    };
     let candidates = match context {
-        Context::Command => command_candidates(&query, request, sources),
-        Context::Files => path_candidates(&query, request, sources, false),
+        Context::Command => command_candidates(&query, &scene),
+        Context::Files => {
+            let folders =
+                on_windows && !current.redirect && windows::takes_folders(&line.words, commands);
+            path_candidates(&query, &scene, folders)
+        }
         Context::Spec(context) => {
             let mut found = Vec::new();
             if let Some((offset, option, value)) = inline_value(&context, request.text, &current) {
                 range.start += offset;
+                scene.raw = &scene.raw[offset..];
                 query = value;
                 if let Some(arg) = option.args.first() {
                     let root = context.node.root();
-                    found = value_candidates(
-                        arg,
-                        root,
-                        false,
-                        &query,
-                        request,
-                        sources,
-                        &mut generators,
-                    );
+                    found = value_candidates(arg, root, false, &query, &scene, &mut generators);
                 }
             } else {
-                found = spec_candidates(&context, &query, request, sources, &mut generators);
+                found = spec_candidates(&context, &query, &scene, &mut generators);
             }
             found
         }
     };
-    let mut items = rank(kind, candidates, &query, current.quote, wildcards);
+    let mut items = rank(&scene, candidates, &query, current.quote, wildcards);
     if command && kind == ShellKind::PowerShell {
         for item in &mut items {
             let insert = std::mem::take(&mut item.insert);
@@ -279,24 +331,23 @@ fn inline_value(context: &SpecContext, text: &str, current: &Word) -> Option<(us
 ///
 /// # Arguments
 /// * `query` - The typed word.
-/// * `request` - The request, for path-like words.
-/// * `sources` - The command set.
+/// * `scene` - The command set, and the folders for path-like words.
 ///
 /// # Returns
 /// The candidates.
-fn command_candidates(query: &str, request: &Request<'_>, sources: &dyn Sources) -> Vec<Candidate> {
-    if query.contains('/') {
-        return path_candidates(query, request, sources, false);
+fn command_candidates(query: &str, scene: &Scene<'_>) -> Vec<Candidate> {
+    if is_path(scene.kind, query) {
+        return path_candidates(query, scene, false);
     }
     let lower = query.to_lowercase();
-    sources
-        .commands()
+    let commands = scene.sources.commands();
+    let mut found: Vec<Candidate> = commands
         .entries()
         .iter()
-        .filter(|entry| entry.name.to_lowercase().starts_with(&lower))
+        .filter(|entry| continues(&entry.name, &lower))
         .map(|entry| {
             let described = match &entry.detail {
-                None if entry.kind == Kind::Command => sources.describe(&entry.name),
+                None if entry.kind == Kind::Command => describe(scene, &entry.name),
                 _ => None,
             };
             let known = described.is_some();
@@ -307,7 +358,49 @@ fn command_candidates(query: &str, request: &Request<'_>, sources: &dyn Sources)
             }
             candidate
         })
-        .collect()
+        .collect();
+    if scene.kind == ShellKind::Cmd {
+        found.extend(
+            path_candidates(query, scene, false)
+                .into_iter()
+                .filter(|candidate| {
+                    candidate.kind == Kind::File && commands.runs(&candidate.names[0])
+                }),
+        );
+    }
+    found
+}
+
+/// Describes a program, unless Windows has another one by that name.
+///
+/// # Arguments
+/// * `scene` - The shell and its specs.
+/// * `name` - The name.
+///
+/// # Returns
+/// The description, or `None`.
+fn describe(scene: &Scene<'_>, name: &str) -> Option<String> {
+    match scene.kind {
+        ShellKind::PowerShell | ShellKind::Cmd if windows::means_something_else(name) => None,
+        ShellKind::PowerShell | ShellKind::Cmd => scene
+            .sources
+            .describe(name)
+            .or_else(|| scene.sources.describe(&name.to_lowercase())),
+        _ => scene.sources.describe(name),
+    }
+}
+
+/// Tells whether a name goes on from typed text, whatever the case.
+///
+/// # Arguments
+/// * `name` - The name.
+/// * `lower` - The typed text in lower case.
+///
+/// # Returns
+/// True when it starts with the text.
+fn continues(name: &str, lower: &str) -> bool {
+    let mut letters = name.chars().flat_map(char::to_lowercase);
+    lower.chars().all(|letter| letters.next() == Some(letter))
 }
 
 /// Lists the subcommands, options and argument values a spec allows here.
@@ -315,8 +408,7 @@ fn command_candidates(query: &str, request: &Request<'_>, sources: &dyn Sources)
 /// # Arguments
 /// * `context` - Where the walk ended.
 /// * `query` - The typed word.
-/// * `request` - The request, for paths.
-/// * `sources` - Commands and files.
+/// * `scene` - Commands and files.
 /// * `generators` - Collects the generators to run.
 ///
 /// # Returns
@@ -324,20 +416,12 @@ fn command_candidates(query: &str, request: &Request<'_>, sources: &dyn Sources)
 fn spec_candidates(
     context: &SpecContext,
     query: &str,
-    request: &Request<'_>,
-    sources: &dyn Sources,
+    scene: &Scene<'_>,
     generators: &mut Vec<Generator>,
 ) -> Vec<Candidate> {
     if let Some(arg) = &context.pending {
-        return value_candidates(
-            arg,
-            context.node.root(),
-            false,
-            query,
-            request,
-            sources,
-            generators,
-        );
+        let root = context.node.root();
+        return value_candidates(arg, root, false, query, scene, generators);
     }
     if context.options_allowed && query.starts_with('-') {
         return option_candidates(&context.options);
@@ -367,15 +451,8 @@ fn spec_candidates(
         }
     }
     if let Some(arg) = &context.arg {
-        found.extend(value_candidates(
-            arg,
-            context.node.root(),
-            true,
-            query,
-            request,
-            sources,
-            generators,
-        ));
+        let root = context.node.root();
+        found.extend(value_candidates(arg, root, true, query, scene, generators));
     }
     if found.is_empty() && context.options_allowed && query.is_empty() {
         return option_candidates(&context.options);
@@ -445,8 +522,7 @@ fn suggestion_candidate(suggestion: &Suggestion) -> Option<Candidate> {
 /// * `root` - The command's spec, for the generators Rustle provides itself.
 /// * `positional` - Whether the argument is a positional one rather than an option's value.
 /// * `query` - The typed value.
-/// * `request` - The request, for paths.
-/// * `sources` - Commands, files and generator output.
+/// * `scene` - Commands, files and generator output.
 /// * `generators` - Collects the argument's runnable generators.
 ///
 /// # Returns
@@ -456,8 +532,7 @@ fn value_candidates(
     root: &Spec,
     positional: bool,
     query: &str,
-    request: &Request<'_>,
-    sources: &dyn Sources,
+    scene: &Scene<'_>,
     generators: &mut Vec<Generator>,
 ) -> Vec<Candidate> {
     let mut found: Vec<Candidate> = arg
@@ -466,7 +541,7 @@ fn value_candidates(
         .filter_map(suggestion_candidate)
         .collect();
     if arg.command {
-        found.extend(command_candidates(query, request, sources));
+        found.extend(command_candidates(query, scene));
     }
     let mut templates = arg.templates;
     let known = generate::builtin_templates(root, arg);
@@ -484,7 +559,7 @@ fn value_candidates(
         if !generate::runnable(generator) {
             continue;
         }
-        if let Some(output) = sources.output(&generator.script) {
+        if let Some(output) = scene.sources.output(&generator.script) {
             let values =
                 generate::parse(generator, &output, arg.name.as_deref().unwrap_or_default());
             found.extend(values.into_iter().enumerate().map(|(order, value)| {
@@ -497,22 +572,11 @@ fn value_candidates(
         generators.push(generator.clone());
     }
     if templates.files || templates.folders {
-        found.extend(path_candidates(query, request, sources, !templates.files));
-    } else if looks_like_path(query) || (positional && !computed && has_no_values(arg)) {
-        found.extend(path_candidates(query, request, sources, false));
+        found.extend(path_candidates(query, scene, !templates.files));
+    } else if is_path(scene.kind, query) || (positional && !computed && has_no_values(arg)) {
+        found.extend(path_candidates(query, scene, false));
     }
     found
-}
-
-/// Tells whether a typed word is plainly a path.
-///
-/// # Arguments
-/// * `query` - The typed word.
-///
-/// # Returns
-/// True when it holds a `/`, as a path from the root, the home folder or a relative folder does.
-fn looks_like_path(query: &str) -> bool {
-    query.contains('/')
 }
 
 /// Tells whether an argument names no values of its own, as when its spec lists them in code Rustle cannot run.
@@ -530,77 +594,44 @@ fn has_no_values(arg: &Arg) -> bool {
 ///
 /// # Arguments
 /// * `query` - The typed path.
-/// * `request` - The pane's folders.
-/// * `sources` - Lists folders.
+/// * `scene` - The shell, its folders and what lists them.
 /// * `folders_only` - Whether files are left out.
 ///
 /// # Returns
-/// The candidates, matched and inserted with the typed folder part.
-fn path_candidates(
-    query: &str,
-    request: &Request<'_>,
-    sources: &dyn Sources,
-    folders_only: bool,
-) -> Vec<Candidate> {
-    let split = query.rfind('/').map_or(0, |at| at + 1);
-    let (folder_part, prefix) = query.split_at(split);
-    let folder = resolve(folder_part, request);
-    let hidden = prefix.starts_with('.');
-    sources
-        .files(&folder)
+/// The best candidates, matched and inserted with the typed folder part.
+fn path_candidates(query: &str, scene: &Scene<'_>, folders_only: bool) -> Vec<Candidate> {
+    if scene.kind == ShellKind::Cmd && query.starts_with('/') {
+        return Vec::new();
+    }
+    let place = Place::new(scene, query);
+    let Some(folder) = &place.folder else {
+        return Vec::new();
+    };
+    let listing = scene.sources.listing(folder);
+    let dots = !matches!(scene.kind, ShellKind::PowerShell | ShellKind::Cmd);
+    listing
+        .best(place.prefix, !query.is_empty(), dots, folders_only)
         .into_iter()
-        .filter(|entry| (hidden || !entry.name.starts_with('.')) && (entry.folder || !folders_only))
         .map(|entry| {
-            let kind = if entry.folder {
-                Kind::Folder
+            let (kind, suffix) = if entry.folder {
+                (Kind::Folder, place.separator)
             } else {
-                Kind::File
+                (Kind::File, " ")
             };
-            let suffix = if entry.folder { "/" } else { " " };
             let label = if entry.folder {
-                format!("{}/", entry.name)
+                format!("{}{}", entry.name, place.separator)
             } else {
                 entry.name.clone()
             };
-            let mut candidate = Candidate::new(
-                kind,
-                vec![format!("{folder_part}{}", entry.name)],
-                None,
-                suffix,
-            );
+            let name = format!("{}{}", place.typed, entry.name);
+            let mut candidate = Candidate::new(kind, vec![name], None, suffix);
             candidate.label = Some(label);
+            candidate.written = match &place.written {
+                Written::Path(folder) => Written::Path(format!("{folder}{}", entry.name)),
+                written => written.clone(),
+            };
             candidate
         })
-        .collect()
-}
-
-/// Resolves the folder part of a typed path.
-///
-/// # Arguments
-/// * `folder_part` - The typed text up to and including the last `/`.
-/// * `request` - The pane's folders.
-///
-/// # Returns
-/// The absolute folder to list.
-fn resolve(folder_part: &str, request: &Request<'_>) -> PathBuf {
-    if folder_part.is_empty() {
-        return request.cwd.to_path_buf();
-    }
-    if folder_part.starts_with('/') && folder_part.trim_matches('/').is_empty() {
-        return PathBuf::from("/");
-    }
-    let trimmed = folder_part.trim_end_matches('/');
-    if let Some(rest) = trimmed.strip_prefix("~/") {
-        return request.home.join(rest);
-    }
-    if trimmed == "~" {
-        return request.home.to_path_buf();
-    }
-    request
-        .cwd
-        .join(trimmed)
-        .components()
-        .filter(|part| *part != Component::CurDir)
         .collect()
 }
 
@@ -666,20 +697,80 @@ pub fn quote(kind: ShellKind, value: &str, style: Option<Quote>, close: bool) ->
     }
 }
 
+/// Writes a suggested file or folder so that the shell reads it back as it is on disk.
+///
+/// # Arguments
+/// * `scene` - The shell and the word as typed.
+/// * `candidate` - The file or folder.
+/// * `name` - Its path as the typed word names it.
+/// * `style` - The quote the word opened with, if any.
+/// * `wildcards` - Whether brackets would be read as wildcards.
+///
+/// # Returns
+/// The shell text; a folder goes on with its separator.
+fn path_insert(
+    scene: &Scene<'_>,
+    candidate: &Candidate,
+    name: &str,
+    style: Option<Quote>,
+    wildcards: bool,
+) -> String {
+    let kind = scene.kind;
+    let folder = candidate.kind == Kind::Folder;
+    let separator = if folder { candidate.suffix } else { "" };
+    let literal = |path: &str| match wildcards {
+        true => windows::without_wildcards(path),
+        false => path.to_string(),
+    };
+    let word = match &candidate.written {
+        Written::Raw(start) => {
+            let last = name.rfind(['/', '\\']).map_or(0, |at| at + 1);
+            let rest = literal(&name[last..]);
+            match kind {
+                ShellKind::Cmd => {
+                    let rest = format!("{rest}{separator}");
+                    windows::after_variable(kind, start, &rest, style, !folder)
+                }
+                ShellKind::PowerShell => {
+                    windows::after_variable(kind, start, &rest, style, !folder) + separator
+                }
+                _ => {
+                    let quoted = escape(&rest, style.map(|_| Quote::Double), !folder);
+                    let opening = usize::from(style.is_some());
+                    format!("{start}{}{separator}", &quoted[opening..])
+                }
+            }
+        }
+        Written::Path(path) if kind == ShellKind::Cmd => {
+            quote(kind, &format!("{path}{separator}"), style, !folder)
+        }
+        Written::Path(path) => quote(kind, &literal(path), style, !folder) + separator,
+        Written::Typed => quote(kind, &literal(name), style, !folder) + separator,
+    };
+    if !folder {
+        return word + candidate.suffix;
+    }
+    if kind == ShellKind::Cmd && !scene.program {
+        return windows::for_own_commands(word);
+    }
+    word
+}
+
 /// Tells whether a name matches the typed word.
 ///
 /// # Arguments
 /// * `name` - The candidate name.
 /// * `query` - The typed word.
+/// * `lower` - The typed word in lower case.
 /// * `exact_case` - Whether case must match.
 ///
 /// # Returns
 /// `Some(true)` for a match with the same case, `Some(false)` for a case-insensitive one, `None` otherwise.
-fn matches(name: &str, query: &str, exact_case: bool) -> Option<bool> {
+fn matches(name: &str, query: &str, lower: &str, exact_case: bool) -> Option<bool> {
     if name.starts_with(query) {
         return Some(true);
     }
-    (!exact_case && name.to_lowercase().starts_with(&query.to_lowercase())).then_some(false)
+    (!exact_case && continues(name, lower)).then_some(false)
 }
 
 type Ranking = (
@@ -695,7 +786,7 @@ type Ranking = (
 /// Filters, orders and trims the candidates, then builds their inserts.
 ///
 /// # Arguments
-/// * `kind` - The shell family.
+/// * `scene` - The shell and the word as typed.
 /// * `candidates` - Everything the context allows.
 /// * `query` - The typed word.
 /// * `style` - The word's quoting.
@@ -704,18 +795,19 @@ type Ranking = (
 /// # Returns
 /// At most [`MAX_ITEMS`] items, best first, without duplicate inserts.
 fn rank(
-    kind: ShellKind,
+    scene: &Scene<'_>,
     candidates: Vec<Candidate>,
     query: &str,
     style: Option<Quote>,
     wildcards: bool,
 ) -> Vec<Item> {
     let typed = !query.is_empty();
+    let lower = query.to_lowercase();
     let mut scored: Vec<(Ranking, Candidate, String)> = candidates
         .into_iter()
         .filter_map(|candidate| {
             let (name, same_case) = candidate.names.iter().find_map(|name| {
-                matches(name, query, candidate.exact_case).map(|case| (name.clone(), case))
+                matches(name, query, &lower, candidate.exact_case).map(|case| (name.clone(), case))
             })?;
             let ranking = (
                 Reverse(name == query),
@@ -738,21 +830,13 @@ fn rank(
                 Some(at) => (value.replacen(CURSOR_MARK, "", 1), Some(at)),
                 None => (value.clone(), None),
             },
+            None if matches!(candidate.kind, Kind::File | Kind::Folder) => (
+                path_insert(scene, &candidate, &name, style, wildcards),
+                None,
+            ),
             None => {
-                let folder = candidate.suffix == "/";
-                let path = matches!(candidate.kind, Kind::File | Kind::Folder);
-                let value = if wildcards && path {
-                    windows::without_wildcards(&name)
-                } else {
-                    name.clone()
-                };
-                let insert = if folder && kind == ShellKind::Cmd {
-                    quote(kind, &format!("{value}/"), style, false)
-                } else {
-                    let word = quote(kind, &value, style, !folder);
-                    format!("{word}{}", candidate.suffix)
-                };
-                (insert, None)
+                let word = quote(scene.kind, &name, style, true);
+                (format!("{word}{}", candidate.suffix), None)
             }
         };
         if !seen.insert(insert.clone()) {

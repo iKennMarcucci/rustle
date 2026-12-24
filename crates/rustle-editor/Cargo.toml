@@ -9,6 +9,7 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+rustle-core.workspace = true
 rustle-shell.workspace = true
 miniz_oxide.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }

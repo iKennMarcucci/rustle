@@ -24,7 +24,7 @@ pub use cmd_launch::{
     CLINK_VARIABLE, CMD_LINE_LIMIT, CmdSubmission, ask_exit_code, cmd_submissions,
     expand_first_word, list_macros, parse_macros,
 };
-pub use commands::{CommandIndex, PathScanner};
+pub use commands::{CommandIndex, PathScanner, search_folders};
 pub use history::{history_tail, parse_history};
 pub use language::{Language, TypedWord, analyze, typed_words};
 pub use metadata::ShellMetadata;

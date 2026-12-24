@@ -142,6 +142,29 @@ pub fn native(platform: Platform, path: &str) -> String {
     }
 }
 
+/// Turns a path of Git Bash into the one Windows opens.
+///
+/// # Arguments
+/// * `path` - The path, such as `/c/Users` or `/usr/bin`.
+/// * `root` - The folder Git Bash shows as `/`.
+///
+/// # Returns
+/// A path of a drive or inside the root; one that does not start with `/` unchanged.
+pub fn from_git_bash(path: &str, root: &str) -> String {
+    let drive = native(Platform::Windows, path);
+    if drive != path || path.starts_with("//") {
+        return drive;
+    }
+    let Some(inside) = path.strip_prefix('/') else {
+        return drive;
+    };
+    let inside = match inside.strip_prefix("bin") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("usr/bin{rest}"),
+        _ => inside.to_string(),
+    };
+    join(Platform::Windows, root, &inside.replace('/', "\\"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::Platform::{MacOs, Windows};
@@ -208,5 +231,23 @@ mod tests {
             assert_eq!(native(Windows, path), path);
         }
         assert_eq!(native(MacOs, "/c/Users"), "/c/Users");
+    }
+
+    #[test]
+    fn git_bash_paths_become_paths_of_windows() {
+        let root = r"C:\Program Files\Git";
+        for (path, opened) in [
+            ("/c/Users/Ana", r"C:\Users\Ana"),
+            ("/d", r"D:\"),
+            ("/", r"C:\Program Files\Git\"),
+            ("/usr/bin", r"C:\Program Files\Git\usr\bin"),
+            ("/bin/x", r"C:\Program Files\Git\usr\bin\x"),
+            ("/binary", r"C:\Program Files\Git\binary"),
+            ("//server/share", "//server/share"),
+            ("C:/Users", "C:/Users"),
+            ("src/lib", "src/lib"),
+        ] {
+            assert_eq!(from_git_bash(path, root), opened, "{path}");
+        }
     }
 }

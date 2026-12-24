@@ -274,13 +274,13 @@ fn an_accepted_folder_leaves_a_line_that_runs_and_can_go_on() {
     for (kind, folder, file) in [
         (
             ShellKind::PowerShell,
-            "git status Big` Tools/",
-            "git status 'Big Tools/run me.cmd' ",
+            "git status Big` Tools\\",
+            "git status 'Big Tools\\run me.cmd' ",
         ),
         (
             ShellKind::Cmd,
-            "git status \"Big Tools/\"",
-            "git status \"Big Tools/run me.cmd\" ",
+            "git status \"Big Tools\\\\\"",
+            "git status \"Big Tools\\run me.cmd\" ",
         ),
     ] {
         assert_eq!(applied(kind, "git status B"), [folder]);
@@ -297,7 +297,7 @@ fn an_accepted_folder_leaves_a_line_that_runs_and_can_go_on() {
     for kind in [ShellKind::PowerShell, ShellKind::Cmd] {
         assert_eq!(
             applied(kind, "git status \"B"),
-            ["git status \"Big Tools/"],
+            ["git status \"Big Tools\\"],
             "the user's own quote stays open"
         );
     }
@@ -308,22 +308,23 @@ fn cmdlets_get_brackets_that_are_no_wildcards() {
     let powershell = |text: &str| applied(ShellKind::PowerShell, text);
     for (typed, done) in [
         ("cd [1", "cd '`[1`].txt' "),
-        ("get-item [i", "get-item ``[id``]/"),
+        ("get-item [i", "get-item ``[id``]\\"),
+        ("get-item ``[id``]\\p", "get-item '`[id`]\\page.tsx' "),
         ("cd ``[id``]/p", "cd '`[id`]/page.tsx' "),
         ("cd '`[id`]/p", "cd '`[id`]/page.tsx' "),
         ("cd \"[1", "cd \"``[1``].txt\" "),
         ("cd \"``[id``]/a", "cd \"``[id``]/a b.tsx\" "),
         ("cd -LiteralPath [1", "cd -LiteralPath [1].txt "),
         ("git status [1", "git status [1].txt "),
-        ("st [i", "st [id]/"),
+        ("st [i", "st [id]\\"),
         ("cd > [1", "cd > '`[1`].txt' "),
         ("git status > [1", "git status > '`[1`].txt' "),
-        ("git status > [i", "git status > ``[id``]/"),
+        ("git status > [i", "git status > ``[id``]\\"),
         ("cd pl", "cd plain.txt "),
     ] {
         assert_eq!(powershell(typed), [done], "{typed}");
     }
-    assert_eq!(applied(ShellKind::Cmd, "cd [i"), ["cd [id]/"]);
+    assert_eq!(applied(ShellKind::Cmd, "cd [i"), ["cd [id]\\"]);
 }
 
 #[test]
@@ -352,7 +353,7 @@ fn a_quoted_powershell_command_gets_the_call_operator_once() {
         applied(ShellKind::PowerShell, "ls && ./it"),
         ["ls && & './it''s.txt' "]
     );
-    assert_eq!(applied(ShellKind::Cmd, "\"./it"), ["\"./it's.txt\" "]);
+    assert_eq!(applied(ShellKind::Cmd, "\"./it"), ["\".\\it's.txt\" "]);
 }
 
 #[test]

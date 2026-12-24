@@ -1,7 +1,7 @@
-use rustle_shell::{ShellKind, typed_words};
+use rustle_shell::{CMD_BUILTINS, ShellKind, typed_words};
 
 use super::words::{Line, Quote, Word};
-use super::{Commands, Kind};
+use super::{CommandEntry, Commands, Kind};
 
 const POWERSHELL_SPECIAL: &str =
     "'\"`$,;(){}|&<>\u{2018}\u{2019}\u{201a}\u{201b}\u{201c}\u{201d}\u{201e}";
@@ -11,6 +11,31 @@ const POWERSHELL_DOUBLE: &str = "\"`$\u{201c}\u{201d}\u{201e}";
 const CMD_SPECIAL: &str = "&|<>()^,;=\"";
 const HOME: [&str; 2] = ["~/", "~\\"];
 const LITERAL_PATHS: [&str; 2] = ["-LiteralPath", "-lp"];
+const HOME_VARIABLE: &str = "HOME";
+const ENVIRONMENT: &str = "env:";
+const ENDINGS: [&str; 5] = [".exe", ".com", ".cmd", ".bat", ".ps1"];
+const RUN_PROGRAMS: [&str; 2] = ["call", "start"];
+const FOLDER_COMMANDS: [&str; 9] = [
+    "cd",
+    "chdir",
+    "md",
+    "mkdir",
+    "push-location",
+    "pushd",
+    "rd",
+    "rmdir",
+    "set-location",
+];
+const DIFFERENT_ON_WINDOWS: [&str; 10] = [
+    "find", "format", "hostname", "more", "mount", "ping", "sort", "time", "tree", "where",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expanded {
+    Plain,
+    Known(String),
+    Unknown,
+}
 
 /// Splits the PowerShell or cmd command being typed into words, up to the cursor.
 ///
@@ -86,6 +111,239 @@ fn unquote(kind: ShellKind, raw: &str) -> (String, Option<Quote>) {
     (text, open)
 }
 
+/// Replaces the variables cmd knows in a path; it leaves any other `%NAME%` as it is.
+///
+/// # Arguments
+/// * `path` - The path.
+/// * `value` - Reads a variable.
+///
+/// # Returns
+/// The path cmd will see.
+pub fn with_variables(path: &str, value: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = path;
+    while let Some((before, after)) = rest.split_once('%') {
+        out.push_str(before);
+        let known = after
+            .split_once('%')
+            .and_then(|(name, after)| Some((value(name).filter(|_| !name.is_empty())?, after)));
+        match known {
+            Some((value, after)) => {
+                out.push_str(&value);
+                rest = after;
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out + rest
+}
+
+/// Replaces the variables of a word typed in PowerShell and reads it without its quotes.
+///
+/// # Arguments
+/// * `raw` - The word as typed.
+/// * `home` - What `$HOME` holds.
+/// * `value` - Reads a variable of the environment.
+///
+/// # Returns
+/// The text PowerShell will see, `Unknown` when it holds a variable or an expression that only the shell can work out.
+pub fn with_powershell_variables(
+    raw: &str,
+    home: &str,
+    value: &dyn Fn(&str) -> Option<String>,
+) -> Expanded {
+    let mut out = String::new();
+    let mut open = None;
+    let mut found = false;
+    let mut rest = raw;
+    while let Some(character) = rest.chars().next() {
+        rest = &rest[character.len_utf8()..];
+        let read = open != Some('\'');
+        if character == '$' && read {
+            if rest.starts_with('(') {
+                return Expanded::Unknown;
+            }
+            if let Some((name, length)) = variable(rest) {
+                let Some(known) = known(name, home, value) else {
+                    return Expanded::Unknown;
+                };
+                out.extend(known.chars().flat_map(|letter| ['`', letter]));
+                rest = &rest[length..];
+                found = true;
+                continue;
+            }
+        }
+        out.push(character);
+        if character == '`' && read {
+            let escaped = rest.chars().next();
+            out.extend(escaped);
+            rest = &rest[escaped.map_or(0, char::len_utf8)..];
+        } else if matches!(character, '\'' | '"') {
+            if open.is_none() {
+                open = Some(character);
+            } else if open == Some(character) {
+                open = None;
+            }
+        }
+    }
+    if found {
+        Expanded::Known(unquote(ShellKind::PowerShell, &out).0)
+    } else {
+        Expanded::Plain
+    }
+}
+
+/// Reads a variable of PowerShell that Rustle knows too.
+///
+/// # Arguments
+/// * `name` - The name, with its drive if it has one.
+/// * `home` - What `$HOME` holds.
+/// * `value` - Reads a variable of the environment.
+///
+/// # Returns
+/// The value, or `None` for a variable of the session.
+fn known(name: &str, home: &str, value: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if name.eq_ignore_ascii_case(HOME_VARIABLE) {
+        return Some(home.to_string());
+    }
+    let (drive, name) = name.split_at_checked(ENVIRONMENT.len())?;
+    drive
+        .eq_ignore_ascii_case(ENVIRONMENT)
+        .then(|| value(name))
+        .flatten()
+}
+
+/// Reads the name of a variable after its `$`.
+///
+/// # Arguments
+/// * `rest` - The text after the `$`.
+///
+/// # Returns
+/// The name with its drive, and how many bytes it takes with its braces; `None` for a `$` that stands for itself.
+fn variable(rest: &str) -> Option<(&str, usize)> {
+    if let Some(braced) = rest.strip_prefix('{') {
+        let name = braced.split_once('}')?.0;
+        return Some((name, name.len() + 2));
+    }
+    let end = rest
+        .find(|letter: char| !(letter.is_alphanumeric() || letter == '_' || letter == ':'))
+        .unwrap_or(rest.len());
+    (end > 0).then(|| (&rest[..end], end))
+}
+
+/// Finds what the first word of a command runs, following an alias of PowerShell.
+///
+/// # Arguments
+/// * `words` - The finished words of the command.
+/// * `commands` - The names the shell can run.
+///
+/// # Returns
+/// The entry, or `None` for a name the shell did not report.
+fn command<'a>(words: &[Word], commands: &'a Commands) -> Option<&'a CommandEntry> {
+    let word = words.iter().find(|word| !word.redirect)?;
+    let command = commands.named(&word.text)?;
+    match (command.kind, command.detail.as_deref()) {
+        (Kind::Alias, Some(value)) => commands.named(value),
+        _ => Some(command),
+    }
+}
+
+/// Tells whether the command being typed is a program, which gets its words without the shell's help.
+///
+/// # Arguments
+/// * `kind` - PowerShell or cmd.
+/// * `words` - The finished words of the command.
+/// * `commands` - The names the shell can run.
+///
+/// # Returns
+/// False for what the shell runs itself.
+pub fn is_program(kind: ShellKind, words: &[Word], commands: &Commands) -> bool {
+    if kind == ShellKind::Cmd {
+        let own = |name: &str| {
+            CMD_BUILTINS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(name))
+                && !RUN_PROGRAMS
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(name))
+        };
+        return words
+            .iter()
+            .find(|word| !word.redirect)
+            .is_some_and(|word| !own(&word.text));
+    }
+    command(words, commands).is_none_or(|entry| entry.kind == Kind::Command)
+}
+
+/// Tells whether the command being typed only takes folders.
+///
+/// # Arguments
+/// * `words` - The finished words of the command.
+/// * `commands` - The names the shell can run.
+///
+/// # Returns
+/// True for the commands that change the folder, make one or remove one.
+pub fn takes_folders(words: &[Word], commands: &Commands) -> bool {
+    let typed = words.iter().find(|word| !word.redirect);
+    let name = match command(words, commands) {
+        Some(entry) if entry.kind == Kind::Builtin => Some(&entry.name),
+        _ => typed.map(|word| &word.text),
+    };
+    name.is_some_and(|name| {
+        FOLDER_COMMANDS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(name))
+    })
+}
+
+/// Picks the spec name of a command word, unless Windows means something else by it.
+///
+/// # Arguments
+/// * `word` - The command word, possibly a path.
+/// * `commands` - The names the shell can run.
+///
+/// # Returns
+/// The program's name without folder and ending, or `None` for what the shell runs itself and for the programs of Windows that only share their name.
+pub fn spec_name(word: &str, commands: &Commands) -> Option<String> {
+    let target = match commands.named(word) {
+        Some(entry) if entry.kind == Kind::Alias => entry.detail.as_deref().filter(|value| {
+            commands
+                .named(value)
+                .is_some_and(|entry| entry.kind == Kind::Command)
+        })?,
+        Some(entry) if entry.kind != Kind::Command => return None,
+        _ => word,
+    };
+    let file = target.rsplit(['/', '\\']).next().unwrap_or(target);
+    let stem = file
+        .len()
+        .checked_sub(ENDINGS[0].len())
+        .and_then(|at| file.split_at_checked(at))
+        .filter(|(_, ending)| {
+            ENDINGS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(ending))
+        })
+        .map_or(file, |(stem, _)| stem);
+    (!stem.is_empty() && !means_something_else(stem)).then(|| stem.to_string())
+}
+
+/// Tells whether a program of Windows shares its name with another one of Unix.
+///
+/// # Arguments
+/// * `name` - The name without its ending.
+///
+/// # Returns
+/// True for the ones whose options differ.
+pub fn means_something_else(name: &str) -> bool {
+    DIFFERENT_ON_WINDOWS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(name))
+}
+
 /// Tells whether the command being typed reads brackets in a path as wildcards, as PowerShell's own cmdlets do.
 ///
 /// # Arguments
@@ -95,26 +353,12 @@ fn unquote(kind: ShellKind, raw: &str) -> (String, Option<Quote>) {
 /// # Returns
 /// True for a cmdlet and an alias of one, except after `-LiteralPath`.
 pub fn reads_wildcards(words: &[Word], commands: &Commands) -> bool {
-    let find = |name: &str| {
-        commands
-            .entries()
-            .iter()
-            .find(|entry| entry.name.eq_ignore_ascii_case(name))
-    };
-    let command = words
-        .iter()
-        .find(|word| !word.redirect)
-        .and_then(|word| find(&word.text));
-    let target = match command.map(|entry| (entry.kind, entry.detail.as_deref())) {
-        Some((Kind::Alias, Some(value))) => find(value),
-        _ => command,
-    };
     let literal = words.last().is_some_and(|word| {
         LITERAL_PATHS
             .iter()
             .any(|name| word.text.eq_ignore_ascii_case(name))
     });
-    !literal && target.is_some_and(|entry| entry.kind == Kind::Builtin)
+    !literal && command(words, commands).is_some_and(|entry| entry.kind == Kind::Builtin)
 }
 
 /// Protects the brackets of a path from a cmdlet that reads them as wildcards.
@@ -148,7 +392,7 @@ pub fn literal_path(path: &str) -> String {
 /// * `close` - Whether the word ends here; if not, only the user's own quote stays open.
 ///
 /// # Returns
-/// The shell text; cmd still replaces a `%NAME%` in it, which nothing prevents on its command line.
+/// The shell text.
 pub fn quote(kind: ShellKind, value: &str, style: Option<Quote>, close: bool) -> String {
     match kind {
         ShellKind::PowerShell => powershell(value, style, close),
@@ -207,17 +451,100 @@ fn powershell(value: &str, style: Option<Quote>, close: bool) -> String {
 /// # Returns
 /// The cmd text, whose quotes a word that goes on may follow; a last `\` is doubled so that programs do not take the closing quote for text.
 fn cmd(value: &str, style: Option<Quote>, close: bool) -> String {
-    let special = value
-        .chars()
-        .any(|c| c.is_whitespace() || CMD_SPECIAL.contains(c));
-    if style.is_none() && !special {
+    if value.matches('%').count() > 1 {
+        return value
+            .split('%')
+            .map(|part| cmd(part, None, true))
+            .collect::<Vec<_>>()
+            .join("^%");
+    }
+    if style.is_none() && !needs_quotes(value) {
         return value.to_string();
     }
-    let mut out = format!("\"{}", value.replace('"', "\"\""));
+    let out = format!("\"{}", value.replace('"', "\"\""));
     if close || style.is_none() {
-        out.push_str(if value.ends_with('\\') { "\\\"" } else { "\"" });
+        closed(out)
+    } else {
+        out
     }
-    out
+}
+
+/// Tells whether cmd or the program it starts would split a value or read something else in it.
+///
+/// # Arguments
+/// * `value` - The value.
+///
+/// # Returns
+/// True when it needs quotes.
+pub fn needs_quotes(value: &str) -> bool {
+    value
+        .chars()
+        .any(|c| c.is_whitespace() || CMD_SPECIAL.contains(c))
+}
+
+/// Closes the quote of a cmd word.
+///
+/// # Arguments
+/// * `word` - The word with its opening quote.
+///
+/// # Returns
+/// The word, with a last `\` doubled.
+fn closed(word: String) -> String {
+    if word.ends_with('\\') {
+        word + "\\\""
+    } else {
+        word + "\""
+    }
+}
+
+/// Goes on after a folder the user wrote with a variable, which stays as it is.
+///
+/// # Arguments
+/// * `kind` - PowerShell or cmd.
+/// * `folder` - The folder as it goes into the line, perhaps with an open quote.
+/// * `name` - The rest of the path.
+/// * `style` - The quote the user left open, if any.
+/// * `close` - Whether the word ends here.
+///
+/// # Returns
+/// The word.
+pub fn after_variable(
+    kind: ShellKind,
+    folder: &str,
+    name: &str,
+    style: Option<Quote>,
+    close: bool,
+) -> String {
+    if kind == ShellKind::PowerShell {
+        let rest = powershell(name, style, close && style.is_some());
+        return match style {
+            Some(_) => format!("{folder}{}", &rest[1..]),
+            None => format!("{folder}{rest}"),
+        };
+    }
+    let word = match folder.starts_with('"') || !needs_quotes(name) {
+        true => format!("{folder}{name}"),
+        false => format!("\"{folder}{name}"),
+    };
+    if word.starts_with('"') && (close || style.is_none()) {
+        closed(word)
+    } else {
+        word
+    }
+}
+
+/// Ends a folder the way the commands of cmd itself read it, which take each `\` as it is.
+///
+/// # Arguments
+/// * `folder` - The quoted folder, whose last `\` is doubled for programs.
+///
+/// # Returns
+/// The folder with one `\` before the closing quote.
+pub fn for_own_commands(folder: String) -> String {
+    match folder.strip_suffix("\\\\\"") {
+        Some(before) => format!("{before}\\\""),
+        None => folder,
+    }
 }
 
 /// Adds the call operator PowerShell needs in front of a quoted command.

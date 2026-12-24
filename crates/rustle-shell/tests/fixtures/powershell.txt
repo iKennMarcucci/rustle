@@ -58,6 +58,9 @@
 > & $exe --version
 + P:& E:$exe O:--version
 = $exe=>
+> & $env:TOOLS\run.exe a
++ P:& E:$env:TOOLS C:\run.exe A:a
+= $env:TOOLS\run.exe=>
 > & git status
 + P:& C:git A:status
 = git

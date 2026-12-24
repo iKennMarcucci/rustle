@@ -107,12 +107,7 @@ impl CommandIndex {
             .chain(builtins.iter().copied())
             .map(str::to_lowercase)
             .collect();
-        let mut seen = HashSet::new();
-        let executables = metadata
-            .path
-            .split(';')
-            .map(|directory| directory.trim().trim_matches('"'))
-            .filter(|directory| rooted(directory) && seen.insert(directory.to_lowercase()))
+        let executables = search_folders(&metadata.path)
             .flat_map(|directory| scanner.executables(Path::new(directory)))
             .flat_map(|file| {
                 let command = endings.command(&file).map(str::to_lowercase);
@@ -209,6 +204,20 @@ impl CommandIndex {
             || (self.auto_cd
                 && (name == "~" || cwd.is_some_and(|cwd| scanner.is_directory(&cwd.join(name)))))
     }
+}
+
+/// Lists the folders of a `PATH` of Windows that say where they are.
+///
+/// # Arguments
+/// * `path` - The value, split by `;`.
+///
+/// # Returns
+/// Each folder once, without quotes; relative ones depend on the current folder and are left out.
+pub fn search_folders(path: &str) -> impl Iterator<Item = &str> {
+    let mut seen = HashSet::new();
+    path.split(';')
+        .map(|directory| directory.trim().trim_matches('"'))
+        .filter(move |directory| rooted(directory) && seen.insert(directory.to_lowercase()))
 }
 
 /// Tells whether a `PATH` entry of Windows names a folder from its root.
