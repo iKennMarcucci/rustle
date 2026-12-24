@@ -335,6 +335,19 @@ fn cls_removes_the_blocks_and_its_own() {
 }
 
 #[test]
+fn a_shell_that_refuses_the_integration_goes_on_as_a_classic_terminal() {
+    let refused = mark(MarkerKind::Refused, "");
+    let mut term = hosted(40, 4);
+    term.feed(format!("{}{refused}PS C:\\> ", print(0..9)).as_bytes());
+    assert_eq!(term.phase(), None);
+    assert_eq!(term.row_text(3), "PS C:\\>");
+    assert_eq!(term.take_markers().len(), 1);
+    let mut term = started(40, 4);
+    term.feed(refused.as_bytes());
+    assert_eq!(term.phase(), Some(Phase::Idle));
+}
+
+#[test]
 fn every_read_size_gives_the_same_blocks() {
     let mut bytes = format!("{}{}", ready(), prompt());
     for (index, code) in [0, 1, -1_073_741_510].into_iter().enumerate() {

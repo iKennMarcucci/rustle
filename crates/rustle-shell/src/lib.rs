@@ -8,6 +8,7 @@ mod language;
 mod metadata;
 mod pathext;
 mod powershell;
+mod powershell_launch;
 mod remote;
 mod submission;
 mod syntax;
@@ -23,6 +24,7 @@ pub use history::{history_tail, parse_history};
 pub use language::{Language, TypedWord, analyze, typed_words};
 pub use metadata::ShellMetadata;
 pub use pathext::PathExt;
+pub use powershell_launch::list_commands;
 pub use remote::{runs_remote, runs_remote_in};
 pub use submission::{BASH_KEYS_LIMIT, Delivery, deliver, run_file, sanitize};
 pub use syntax::{Analysis, CommandWord, Dialect, RESERVED_WORDS, Span, SpanKind};
@@ -39,7 +41,7 @@ pub struct IntegrationFile {
     pub contents: &'static str,
 }
 
-pub const INTEGRATION_FILES: [IntegrationFile; 2] = [
+pub const INTEGRATION_FILES: [IntegrationFile; 3] = [
     IntegrationFile {
         path: "zsh/.zshenv",
         contents: include_str!("../scripts/zshenv.zsh"),
@@ -47,6 +49,10 @@ pub const INTEGRATION_FILES: [IntegrationFile; 2] = [
     IntegrationFile {
         path: BASH_RC,
         contents: include_str!("../scripts/rustle.bash"),
+    },
+    IntegrationFile {
+        path: powershell_launch::SCRIPT,
+        contents: include_str!("../scripts/rustle.ps1"),
     },
 ];
 
@@ -80,19 +86,21 @@ impl ShellKind {
     /// Tells whether Rustle ships an integration for this shell.
     ///
     /// # Returns
-    /// True for zsh and bash.
+    /// True for zsh, bash and PowerShell.
     pub fn integrated(self) -> bool {
-        matches!(self, Self::Zsh | Self::Bash)
+        matches!(self, Self::Zsh | Self::Bash | Self::PowerShell)
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct LaunchRequest<'a> {
     pub program: &'a Path,
+    pub args: &'a [String],
     pub integration_dir: &'a Path,
     pub nonce: &'a str,
     pub inherited_zdotdir: Option<&'a str>,
     pub aliases: Option<&'a Path>,
+    pub run_file: Option<&'a Path>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,10 +115,10 @@ pub struct Launch {
 /// Builds the argv and environment that start a shell with Rustle's integration.
 ///
 /// # Arguments
-/// * `request` - The shell, the integration folder, the nonce, the inherited `ZDOTDIR` and the alias file.
+/// * `request` - The shell and its own arguments, the integration folder, the nonce, the inherited `ZDOTDIR`, the alias file and the file PowerShell takes submissions from.
 ///
 /// # Returns
-/// The launch for zsh or bash, or a plain login shell for other shells.
+/// The launch for zsh, bash or PowerShell, or a plain login shell for other shells.
 pub fn launch(request: LaunchRequest<'_>) -> Launch {
     let kind = ShellKind::detect(request.program);
     let name = request
@@ -138,15 +146,20 @@ pub fn launch(request: LaunchRequest<'_>) -> Launch {
                 "-i".to_string(),
             ],
         ),
-        ShellKind::PowerShell | ShellKind::Cmd | ShellKind::Other => {
-            (format!("-{name}"), Vec::new())
-        }
+        ShellKind::PowerShell => (name, powershell_launch::arguments(&request)),
+        ShellKind::Cmd | ShellKind::Other => (format!("-{name}"), Vec::new()),
     };
     if kind.integrated() {
         env.push((NONCE_VARIABLE.to_string(), request.nonce.to_string()));
-        if let Some(aliases) = request.aliases {
+    }
+    match (kind, request.aliases, request.run_file) {
+        (ShellKind::PowerShell, _, Some(file)) => {
+            env.push((powershell_launch::RUN_VARIABLE.to_string(), path_text(file)));
+        }
+        (ShellKind::Zsh | ShellKind::Bash, Some(aliases), _) => {
             env.push((ALIASES_VARIABLE.to_string(), path_text(aliases)));
         }
+        _ => {}
     }
     let env_remove = [USER_ZDOTDIR_VARIABLE, ALIASES_VARIABLE, NONCE_VARIABLE]
         .into_iter()
@@ -197,10 +210,12 @@ mod tests {
     fn request<'a>(program: &'a Path, zdotdir: Option<&'a str>) -> LaunchRequest<'a> {
         LaunchRequest {
             program,
+            args: &[],
             integration_dir: Path::new("/state/shell"),
             nonce: "abc123",
             inherited_zdotdir: zdotdir,
             aliases: None,
+            run_file: None,
         }
     }
 
@@ -219,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn detects_windows_shells_without_an_integration_yet() {
+    fn detects_windows_shells_and_which_of_them_have_an_integration() {
         for (program, kind) in [
             (
                 r"C:\Program Files\PowerShell\7\pwsh.exe",
@@ -234,7 +249,7 @@ mod tests {
             ("CMD", ShellKind::Cmd),
         ] {
             assert_eq!(ShellKind::detect(Path::new(program)), kind, "{program}");
-            assert!(!kind.integrated());
+            assert_eq!(kind.integrated(), kind == ShellKind::PowerShell);
         }
         assert_eq!(
             ShellKind::detect(Path::new(r"C:\Program Files\Git\bin\bash.exe")),
@@ -290,11 +305,32 @@ mod tests {
     }
 
     #[test]
+    fn powershell_gets_its_run_file_and_no_aliases() {
+        let mut request = request(Path::new(r"C:\Program Files\PowerShell\7\pwsh.exe"), None);
+        request.aliases = Some(Path::new("/a/aliases.sh"));
+        request.run_file = Some(Path::new("/state/run/abc"));
+        let launch = launch(request);
+        assert_eq!(launch.kind, ShellKind::PowerShell);
+        assert_eq!(
+            launch.env,
+            [
+                ("RUSTLE_NONCE".to_string(), "abc123".to_string()),
+                ("RUSTLE_RUN".to_string(), "/state/run/abc".to_string()),
+            ]
+        );
+        assert_eq!(
+            launch.env_remove,
+            vec!["RUSTLE_USER_ZDOTDIR", "RUSTLE_ALIASES"]
+        );
+    }
+
+    #[test]
     fn scripts_print_the_shared_marker_code() {
         for file in INTEGRATION_FILES {
             assert!(file.contents.contains(rustle_core::shell::MARKER_CODE));
             assert!(file.contents.contains(NONCE_VARIABLE));
-            assert!(file.contents.contains(ALIASES_VARIABLE));
+            let posix = file.path != powershell_launch::SCRIPT;
+            assert_eq!(file.contents.contains(ALIASES_VARIABLE), posix);
         }
     }
 }

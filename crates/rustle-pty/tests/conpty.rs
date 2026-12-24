@@ -5,12 +5,16 @@
 #[allow(unsafe_code)]
 mod probe;
 
+#[path = "support/console_host.rs"]
+mod console_host;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use console_host::bring_console_host;
 use rustle_core::color::Rgba;
 use rustle_pty::{
     Capture, ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, capture,
@@ -137,29 +141,6 @@ fn terminal(size: PtySize) -> Terminal {
         cell_height: size.cell_height,
     };
     Terminal::new(grid, palette, 10_000)
-}
-
-fn bring_console_host() {
-    static HOST: Once = Once::new();
-    HOST.call_once(|| {
-        let tests = std::env::current_exe().unwrap();
-        let host = tests
-            .ancestors()
-            .skip(2)
-            .map(|folder| folder.join("conpty"))
-            .find(|folder| folder.is_dir())
-            .expect("run `cargo xtask fetch-conpty` first");
-        for version in std::fs::read_dir(host).unwrap().flatten() {
-            let place = tests.with_file_name("conpty").join(version.file_name());
-            std::fs::create_dir_all(&place).unwrap();
-            for file in std::fs::read_dir(version.path()).unwrap().flatten() {
-                let copy = place.join(file.file_name());
-                if !copy.is_file() {
-                    std::fs::copy(file.path(), copy).unwrap();
-                }
-            }
-        }
-    });
 }
 
 fn probe_spec(words: &str) -> SpawnSpec {

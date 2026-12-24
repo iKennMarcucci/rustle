@@ -1162,10 +1162,12 @@ impl TerminalPane {
         let aliases = aliases_path(&app_dirs().settings_home);
         let launch = launch(LaunchRequest {
             program: &spec.program,
+            args: &spec.args,
             integration_dir: &folder,
             nonce: &nonce,
             inherited_zdotdir: zdotdir.as_deref(),
             aliases: Some(&aliases),
+            run_file: None,
         });
         spec.argv0 = Some(launch.argv0);
         spec.args = launch.args;
@@ -1274,7 +1276,7 @@ impl TerminalPane {
                     self.load_history(cx);
                     rescan = true;
                 }
-                MarkerKind::State | MarkerKind::Clear => {}
+                MarkerKind::State | MarkerKind::Clear | MarkerKind::Refused => {}
             }
         }
         if ready && let Some(text) = self.typed_later.take() {
@@ -1798,7 +1800,10 @@ impl TerminalPane {
         let (bytes, file) = match deliver(text, self.command.kind()) {
             Delivery::Keys(bytes) => (bytes, None),
             Delivery::File(body) => match write_run_file(&app_dirs().state, &body) {
-                Ok(path) => (run_file(&path.to_string_lossy()), Some(path)),
+                Ok(path) => (
+                    run_file(&path.to_string_lossy(), self.command.kind()),
+                    Some(path),
+                ),
                 Err(_) => return false,
             },
         };

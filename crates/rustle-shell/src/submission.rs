@@ -1,4 +1,5 @@
 use crate::ShellKind;
+use crate::powershell_launch;
 
 pub const BASH_KEYS_LIMIT: usize = 4096;
 
@@ -34,7 +35,7 @@ pub fn sanitize(text: &str) -> String {
 /// * `kind` - The shell family.
 ///
 /// # Returns
-/// The keys, or for long bash input the text to hand over through a file and `run_file`.
+/// The keys, or for PowerShell and long bash input the text to hand over through a file and `run_file`.
 pub fn deliver(text: &str, kind: ShellKind) -> Delivery {
     let text = sanitize(text);
     match kind {
@@ -47,20 +48,23 @@ pub fn deliver(text: &str, kind: ShellKind) -> Delivery {
                 Delivery::Keys(bash_keys(&body))
             }
         }
-        ShellKind::PowerShell | ShellKind::Cmd | ShellKind::Other => {
-            Delivery::Keys(format!("{text}\r").into_bytes())
-        }
+        ShellKind::PowerShell => Delivery::File(text),
+        ShellKind::Cmd | ShellKind::Other => Delivery::Keys(format!("{text}\r").into_bytes()),
     }
 }
 
-/// Encodes the bash command that runs a submission saved to a file.
+/// Encodes the keys that make a shell run a submission saved to a file, which it deletes.
 ///
 /// # Arguments
-/// * `path` - The file holding the text; the shell deletes it.
+/// * `path` - The file holding the text.
+/// * `kind` - The shell family.
 ///
 /// # Returns
-/// The keys for `__rustle_run '<path>'`.
-pub fn run_file(path: &str) -> Vec<u8> {
+/// For bash the keys for `__rustle_run '<path>'`; for PowerShell the one key of its integration, which knows the file.
+pub fn run_file(path: &str, kind: ShellKind) -> Vec<u8> {
+    if kind == ShellKind::PowerShell {
+        return powershell_launch::SUBMIT.to_vec();
+    }
     let quoted = path.replace('\'', "'\\''");
     bash_keys(&format!("__rustle_run '{quoted}'"))
 }
@@ -157,7 +161,7 @@ mod tests {
             format!("FILE:{text}")
         );
         assert_eq!(
-            String::from_utf8(run_file("/tmp/it's")).unwrap_or_default(),
+            String::from_utf8(run_file("/tmp/it's", ShellKind::Bash)).unwrap_or_default(),
             "\x18\x1d\x1b[5998~__rustle_run '/tmp/it'\\''s'\n"
         );
     }

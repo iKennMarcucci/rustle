@@ -259,10 +259,12 @@ fn session(program: &str, home: &Path, integration: &Path, script: &[Step]) -> V
     let program = PathBuf::from(program);
     let launch = launch(LaunchRequest {
         program: &program,
+        args: &[],
         integration_dir: integration,
         nonce: NONCE,
         inherited_zdotdir: None,
         aliases: None,
+        run_file: None,
     });
     let mut env = launch.env.clone();
     env.extend(

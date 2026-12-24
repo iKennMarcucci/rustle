@@ -105,6 +105,7 @@ impl Shell {
         let program = PathBuf::from(options.program);
         let launch = launch(LaunchRequest {
             program: &program,
+            args: &[],
             integration_dir: &integration,
             nonce: NONCE,
             inherited_zdotdir: user_zdotdir.as_deref(),
@@ -112,6 +113,7 @@ impl Shell {
                 .aliases
                 .then(|| home.join(".config/rustle/aliases.sh"))
                 .as_deref(),
+            run_file: None,
         });
         let mut env = launch.env.clone();
         env.extend([
@@ -251,7 +253,7 @@ impl Shell {
                 let path = self.path(&format!("run-{}", NEXT_DIR.fetch_add(1, Ordering::SeqCst)));
                 fs::write(&path, body).unwrap();
                 fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
-                run_file(path.to_str().unwrap())
+                run_file(path.to_str().unwrap(), kind)
             }
         };
         self.pty.write(keys);

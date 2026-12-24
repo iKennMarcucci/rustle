@@ -553,7 +553,7 @@ impl Runner {
             let mut terminal = self.terminal.lock();
             terminal.begin_process_block(&title, &cwd.to_string_lossy());
             if let Some(notice) = self.spec.notice.as_ref().filter(|_| !self.noticed) {
-                terminal.feed(format!("\x1b[2m{notice}\x1b[0m\r\n").as_bytes());
+                terminal.note(notice);
             }
         }
         self.noticed = true;

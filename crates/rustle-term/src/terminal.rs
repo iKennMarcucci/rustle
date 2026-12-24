@@ -12,7 +12,7 @@ use alacritty_terminal::vte::ansi::{
 };
 use rustle_core::color::Rgba;
 use rustle_core::platform::Platform;
-use rustle_core::shell::ShellMarker;
+use rustle_core::shell::{MarkerKind, ShellMarker};
 
 use crate::blocks::{Block, BlockEngine, BlockId, BlockInfo, Limits, Phase, UNBOUNDED_HISTORY};
 use crate::frozen::{self, FrozenLine};
@@ -220,12 +220,15 @@ impl Terminal {
             engine,
             ..
         } = self;
+        let mut refused = false;
         carry.split(bytes, |chunk| match engine {
             Some(engine) => bounded(chunk, engine.limits().chunk, |part| {
                 scan(scanner, part, |piece, stop| {
                     parser.advance(term, piece);
                     match stop {
                         Some(Stop::Marker(marker)) => {
+                            refused |= marker.kind == MarkerKind::Refused
+                                && engine.phase() == Phase::Starting;
                             engine.apply(&marker, term, parser);
                             markers.push(marker);
                         }
@@ -242,6 +245,9 @@ impl Terminal {
                 }
             }),
         });
+        if refused {
+            self.stop_blocks();
+        }
         self.dirty |= self.parser.sync_bytes_count() < bytes.len();
         self.answer(self.owner == ScreenOwner::Host && arrived.elapsed() > ANSWER_LIMIT);
         self.raise_live_floor();
@@ -389,6 +395,12 @@ impl Terminal {
             self.scanner = Some(MarkerScanner::new(None, true));
         }
         self.dirty = true;
+    }
+
+    /// Goes on as a classic terminal, for a shell that cannot run its integration.
+    fn stop_blocks(&mut self) {
+        self.engine = None;
+        self.term.grid_mut().update_history(self.history);
     }
 
     /// Writes a dim line of Rustle's own into the output.

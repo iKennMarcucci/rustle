@@ -251,7 +251,7 @@ impl BlockEngine {
                 }
             }
             MarkerKind::Clear => self.clear_blocks(true),
-            MarkerKind::Metadata => {}
+            MarkerKind::Metadata | MarkerKind::Refused => {}
         }
     }
 
