@@ -9,8 +9,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_OEM_4, VK_OEM_7, VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE,
 };
 
-use super::app::App;
-use super::desktop::{Desktop, Layout, Shown, click, clipboard, point_at, strike, wait_for};
+use super::desktop::{Desktop, Shown, click, point_at, wait_for};
+use super::keyboard::{Layout, clipboard, stroke};
+use super::pictures::App;
 use crate::util::{XResult, io_context};
 
 const AREA: [i32; 4] = [10, 10, 980, 700];
@@ -131,11 +132,11 @@ impl Typist {
     /// Returns an error when a key cannot be sent.
     fn run(&self, line: &str) -> XResult<()> {
         let layout = Layout::load(PLAIN)?;
-        self.window.use_layout(&layout)?;
+        layout.use_in(self.window)?;
         for character in line.chars() {
-            strike(&layout.keys(character)?)?;
+            stroke(&layout.keys(character)?)?;
         }
-        strike(&[VK_RETURN])
+        stroke(&[VK_RETURN])
     }
 
     /// Runs a command that says when it started, and waits for that.
@@ -191,22 +192,22 @@ impl Typist {
             answer.display()
         ))?;
         let layout = Layout::load(layouts.id)?;
-        self.window.use_layout(&layout)?;
+        layout.use_in(self.window)?;
         let mut expected = String::new();
         for character in layouts.printed.chars() {
-            strike(&layout.keys(character)?)?;
+            stroke(&layout.keys(character)?)?;
             expected.push(character);
         }
         for (keys, character) in layouts.pressed {
-            strike(keys)?;
+            stroke(keys)?;
             expected.push(*character);
         }
         for (dead, base, character) in layouts.composed {
-            strike(dead)?;
-            strike(&[*base])?;
+            stroke(dead)?;
+            stroke(&[*base])?;
             expected.push(*character);
         }
-        strike(&[VK_RETURN])?;
+        stroke(&[VK_RETURN])?;
         let typed = self.answer("line")?;
         println!("{}: {typed}", layouts.id);
         if typed == expected {
@@ -236,7 +237,7 @@ impl Typist {
                 "$k = [Console]::ReadKey($true); Set-Content '{}' \"$($k.Modifiers) $($k.Key)\"",
                 answer.display()
             ))?;
-            strike(keys)?;
+            stroke(keys)?;
             let seen = self.answer("key")?;
             println!("{seen}");
             if seen != expected {
@@ -252,8 +253,8 @@ impl Typist {
     /// Returns an error when the first interrupts or the second does not.
     fn copy_or_interrupt(&self) -> XResult<()> {
         self.run_and_wait("Start-Sleep 300; Set-Content never 1")?;
-        strike(&[VK_CONTROL, VK_SHIFT, letter(b'A')])?;
-        strike(&[VK_CONTROL, VK_C])?;
+        stroke(&[VK_CONTROL, VK_SHIFT, letter(b'A')])?;
+        stroke(&[VK_CONTROL, VK_C])?;
         let copied = clipboard()?;
         if !copied.contains("Start-Sleep 300") {
             return Err(format!("Ctrl+C with a selection copied {copied:?}"));
@@ -264,7 +265,7 @@ impl Typist {
         if early.is_file() {
             return Err("Ctrl+C with a selection interrupted the program".to_string());
         }
-        strike(&[VK_CONTROL, VK_C])?;
+        stroke(&[VK_CONTROL, VK_C])?;
         thread::sleep(PAUSE);
         self.run(&format!("Set-Content '{}' 1", self.file("late").display()))?;
         self.answer("late").map(|_| ())

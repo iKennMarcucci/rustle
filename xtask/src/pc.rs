@@ -1,6 +1,6 @@
-mod app;
 mod desktop;
 mod guard;
+mod keyboard;
 mod pictures;
 mod png;
 mod typing;
