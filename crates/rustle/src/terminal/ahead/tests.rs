@@ -1,17 +1,20 @@
-#[cfg(windows)]
 #[path = "../../../../rustle-pty/tests/support/console_host.rs"]
 mod console_host;
 mod rig;
+#[cfg(unix)]
+mod unix_tests;
 
 use std::fs;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
+use rustle_core::platform::Platform;
 use rustle_shell::ShellKind;
 
 use super::*;
-use rig::{Ran, Rig, SHELLS, Start, say, wait_for_gate};
+use crate::platform::PLATFORM;
+use rig::{Ran, Rig, Start, say, shells, wait_for_gate};
 
 const SLOW: Duration = Duration::from_secs(40);
 const BEAT: Duration = Duration::from_millis(30);
@@ -21,7 +24,7 @@ const SECRET: &str = "hunter2";
 
 fn everywhere(check: impl Fn(Start) + Sync) {
     thread::scope(|scope| {
-        for start in SHELLS {
+        for start in shells() {
             let check = &check;
             scope.spawn(move || check(start));
         }
@@ -148,10 +151,32 @@ fn assert_unseen(rig: &mut Rig, secret: &str) {
     assert!(!mentions(rig.folder(), secret));
 }
 
-fn assert_blocks(rig: &Rig, expected: &[Ran], what: &str) {
+fn typed_blocks(rig: &Rig) -> Vec<Ran> {
     let blocks = rig.blocks();
+    let echoed = |(command, lines): &Ran| {
+        let text = lines.concat();
+        let typed = |(command, _): &Ran| command.contains(&text);
+        PLATFORM == Platform::MacOs && command.is_empty() && blocks.iter().any(typed)
+    };
+    blocks
+        .iter()
+        .filter(|block| !echoed(block))
+        .cloned()
+        .collect()
+}
+
+fn commands(blocks: &[Ran]) -> usize {
+    blocks
+        .iter()
+        .filter(|(command, _)| !command.is_empty())
+        .count()
+}
+
+fn assert_blocks(rig: &mut Rig, expected: &[Ran], what: &str) {
+    finished(rig, commands(expected));
+    let blocks = typed_blocks(rig);
     let fits = |(right, block): (&Ran, &Ran)| {
-        let echoed = cfg!(unix) && !right.0.starts_with("echo");
+        let echoed = PLATFORM == Platform::MacOs && !right.0.starts_with("echo");
         right == block || (echoed && right.0 == block.0 && block.1.starts_with(&right.1))
     };
     assert!(
@@ -164,7 +189,7 @@ fn assert_blocks(rig: &Rig, expected: &[Ran], what: &str) {
 
 fn finished(rig: &mut Rig, count: usize) {
     rig.settle(SLOW, |rig| {
-        rig.terminal().editing() && rig.blocks().len() >= count
+        rig.terminal().editing() && commands(&rig.blocks()) >= count
     });
 }
 
@@ -188,8 +213,11 @@ fn lines_typed_across_the_prompt_run_once_whole_and_in_order() {
                 expected.push(ran(&line, &[&output]));
                 let (at, pace) = (turn % (line.chars().count() + 2), turn / 3);
                 type_across(&mut rig, &line, at, pace);
-                finished(&mut rig, expected.len());
-                assert_blocks(&rig, &expected, &format!("{start:?} at {at}, pace {pace}"));
+                assert_blocks(
+                    &mut rig,
+                    &expected,
+                    &format!("{start:?} at {at}, pace {pace}"),
+                );
                 assert_eq!(rig.command.buffer().text(), "");
                 turn += 1;
             }
@@ -217,8 +245,7 @@ fn whole_lines_finished_before_the_prompt_run_in_order() {
                 }
                 type_across(&mut rig, "echo four", 5, round);
                 expected.push(ran("echo four", &["four"]));
-                finished(&mut rig, expected.len());
-                assert_blocks(&rig, &expected, &format!("{start:?} round {round}"));
+                assert_blocks(&mut rig, &expected, &format!("{start:?} round {round}"));
             }
         }
     });
@@ -239,14 +266,14 @@ fn a_program_gets_what_was_typed_for_it_and_the_rest_comes_back() {
         rig.until("the text that is left", |rig| {
             rig.command.buffer().text() == "echo left"
         });
-        let blocks = rig.blocks();
+        let blocks = typed_blocks(&rig);
         assert_eq!(blocks.len(), 3, "{start:?} {blocks:#?}");
         assert_eq!(blocks[1].0, question);
         assert!(blocks[1].1.concat().contains("<for the program>"));
         assert_eq!(blocks[2], ran("echo after", &["after"]));
         rig.press("\r");
         finished(&mut rig, 4);
-        assert_eq!(rig.blocks()[3], ran("echo left", &["left"]));
+        assert_eq!(typed_blocks(&rig)[3], ran("echo left", &["left"]));
         assert!(!rig.history().concat().contains("for the program"));
     });
 }
@@ -259,7 +286,7 @@ fn a_password_is_never_shown_or_kept() {
         rig.enter_line(&question);
         rig.until("the question", |rig| rig.runs(&question));
         thread::sleep(BEAT * 10);
-        assert_eq!(rig.hides_input(), cfg!(unix));
+        assert_eq!(rig.hides_input(), PLATFORM == Platform::MacOs);
         rig.enter_line(SECRET);
         rig.until("the end of the question", |rig| !rig.hides_input());
         rig.press("echo ");
@@ -323,29 +350,16 @@ fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
         }
         rig.enter_line("echo again");
         rig.until("the output", |rig| {
-            rig.blocks().last() == Some(&ran("echo again", &["again"]))
+            typed_blocks(rig).last() == Some(&ran("echo again", &["again"]))
         });
-        let count = rig.blocks().len();
+        let count = typed_blocks(&rig).len();
         busy(&mut rig);
         rig.press("\x1b[A");
         rig.press("\x1b[A");
         rig.press("\r");
         rig.open_gate();
         finished(&mut rig, count + 2);
-        assert_eq!(rig.blocks()[count + 1], ran("echo again", &["again"]));
-    });
-}
-
-#[test]
-#[cfg(unix)]
-fn a_bracketed_paste_stays_one_command() {
-    everywhere(|start| {
-        let mut rig = open(start, "");
-        busy(&mut rig);
-        rig.send(b"\x1b[200~echo one\recho two\x1b[201~\r");
-        rig.open_gate();
-        finished(&mut rig, 2);
-        assert_eq!(rig.blocks()[1], ran("echo one\necho two", &["one", "two"]));
+        assert_eq!(typed_blocks(&rig)[count + 1], ran("echo again", &["again"]));
     });
 }
 
@@ -358,7 +372,7 @@ fn vi_mode_a_changed_prompt_and_own_keys_work_as_before() {
                 busy(&mut rig);
                 type_across(&mut rig, "echo hi", at, round);
                 finished(&mut rig, 2 * round + 2);
-                let blocks = rig.blocks();
+                let blocks = typed_blocks(&rig);
                 assert_eq!(
                     blocks.len(),
                     2 * round + 2,

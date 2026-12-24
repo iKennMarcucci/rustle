@@ -5,24 +5,20 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustle_core::platform::Platform;
 use rustle_core::shell::{MarkerKind, UNREAD_END};
 use rustle_core::theme::{Appearance, Theme};
 use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_shell::{Delivery, LaunchRequest, ShellKind, deliver, launch, run_file, sanitize};
 use rustle_term::{GridSize, OutputFeed, Phase, SharedTerminal, Terminal};
 
-use crate::platform::SCREEN_OWNER;
+use crate::platform::{PLATFORM, SCREEN_OWNER};
 use crate::terminal::ahead::Typed;
 use crate::terminal::blocks;
 use crate::terminal::command::CommandLine;
 use crate::terminal::keys::EditKey;
 use crate::terminal::pane::palette;
 use crate::terminal::shell::{install_integration, write_run_file};
-
-#[cfg(unix)]
-pub const SHELLS: [Start; 2] = [Start::Zsh, Start::Bash];
-#[cfg(windows)]
-pub const SHELLS: [Start; 2] = [Start::PowerShell, Start::WindowsPowerShell];
 
 const NONCE: &str = "5ca1ab1e0ddba11c0ffee00d15ea5e01";
 const COLUMNS: u16 = 100;
@@ -32,7 +28,6 @@ const LIMIT: Duration = Duration::from_secs(40);
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum Start {
     Zsh,
     Bash,
@@ -48,6 +43,13 @@ pub struct Rig {
     pty: PtyHandle,
     terminal: SharedTerminal,
     folder: PathBuf,
+}
+
+pub fn shells() -> [Start; 2] {
+    match PLATFORM {
+        Platform::MacOs => [Start::Zsh, Start::Bash],
+        Platform::Windows => [Start::PowerShell, Start::WindowsPowerShell],
+    }
 }
 
 impl Start {
@@ -99,8 +101,9 @@ impl Rig {
     }
 
     pub fn open(start: Start, profile: impl Fn(&Path) -> String, answers: bool) -> Self {
-        #[cfg(windows)]
-        super::console_host::bring_console_host();
+        if PLATFORM == Platform::Windows {
+            super::console_host::bring_console_host();
+        }
         let number = FOLDERS.fetch_add(1, Ordering::Relaxed);
         let folder =
             std::env::temp_dir().join(format!("rustle-ahead-{}-{number}", std::process::id()));
@@ -135,7 +138,7 @@ impl Rig {
                 .as_deref(),
         });
         let mut env = launch.env;
-        if cfg!(unix) {
+        if PLATFORM == Platform::MacOs {
             env.push(("HOME".into(), folder.to_string_lossy().into_owned()));
             env.push(("LANG".into(), "en_US.UTF-8".into()));
             env.push(("BASH_SILENCE_DEPRECATION_WARNING".into(), "1".into()));
