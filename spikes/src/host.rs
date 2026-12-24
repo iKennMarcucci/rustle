@@ -22,7 +22,7 @@ use windows_sys::Win32::System::ProcessStatus::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetProcessTimes, InitializeProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetProcessId, GetProcessTimes, InitializeProcThreadAttributeList,
     LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_JOB_LIST,
     PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_TERMINATE, QueryFullProcessImageNameW, STARTF_USESTDHANDLES, STARTUPINFOEXW,
@@ -221,6 +221,22 @@ impl Pty {
         }
         let process = unsafe { OwnedHandle::from_raw_handle(handle) };
         Ok(Some((image(&process)?, private_bytes(&process))))
+    }
+
+    /// Finds the process id of the console host that serves this program.
+    ///
+    /// # Returns
+    /// The id, or `None` when the library or Windows does not tell.
+    pub fn host_id(&self) -> Option<u32> {
+        let mut handle: HANDLE = std::ptr::null_mut();
+        let code = unsafe {
+            (self.library.host?)(self.console, PROCESS_QUERY_LIMITED_INFORMATION, &mut handle)
+        };
+        if code < 0 {
+            return None;
+        }
+        let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+        Some(unsafe { GetProcessId(process.as_raw_handle()) }).filter(|id| *id != 0)
     }
 
     /// Tells whether the program belongs to the job object it was started in.

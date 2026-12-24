@@ -16,6 +16,7 @@ use crate::shells::{self, Launch, Program, Request};
 pub const LIMIT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_millis(5);
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
+const STORM: Duration = Duration::from_secs(1);
 const QUIET_KEYS: Duration = Duration::from_millis(100);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static PANES: AtomicU32 = AtomicU32::new(0);
@@ -53,6 +54,8 @@ pub struct Pane {
     pub mute: bool,
     pub answer_after: Duration,
     pub repaired: bool,
+    pub sizes_wait_for_keys: bool,
+    pub storm: bool,
     pub cursor_questions: usize,
     pub size: (u16, u16),
     pub closed: bool,
@@ -64,6 +67,7 @@ pub struct Pane {
     answers: VecDeque<(Instant, String)>,
     later: Option<(u16, u16)>,
     settling: Option<Settling>,
+    resized: Instant,
     input: Vec<u8>,
     last_input: Instant,
     last_output: Instant,
@@ -165,6 +169,8 @@ impl<'a> Start<'a> {
             mute: false,
             answer_after: Duration::ZERO,
             repaired: true,
+            sizes_wait_for_keys: self.program.shell() == Family::PowerShell,
+            storm: false,
             cursor_questions: 0,
             size: self.size,
             closed: false,
@@ -176,6 +182,7 @@ impl<'a> Start<'a> {
             answers: VecDeque::new(),
             later: None,
             settling: None,
+            resized: Instant::now(),
             input: Vec::new(),
             last_input: Instant::now(),
             last_output: Instant::now(),
@@ -224,6 +231,9 @@ impl Pane {
             }
         }
         while let Some((_, reply)) = self.answers.pop_front_if(|(due, _)| *due <= Instant::now()) {
+            if self.storm && self.resized.elapsed() < STORM {
+                self.nudge();
+            }
             self.write(reply.as_bytes());
             self.screen.question_answered();
             if let Some(settling) = self.settling.as_mut() {
@@ -261,19 +271,23 @@ impl Pane {
     fn settle(&mut self) {
         let now = Instant::now();
         match self.settling.as_mut().map(|settling| settling.step(now)) {
-            Some(Step::Nudge) => {
-                let (columns, rows) = self.size;
-                self.pty.resize((columns, rows + 1));
-                self.pty.resize((columns, rows));
-                self.trace.push((now, Event::Nudged));
-            }
+            Some(Step::Nudge) => self.nudge(),
             Some(Step::Finished) => self.settling = None,
             Some(Step::Wait) | None => {}
         }
         if self.settling.is_none() && !self.input.is_empty() {
             let input = std::mem::take(&mut self.input);
             self.write(&input);
+            self.last_input = now;
         }
+    }
+
+    /// Adds a row and takes it away, which gives the program two events and no new size.
+    fn nudge(&mut self) {
+        let (columns, rows) = self.size;
+        self.trace.push((Instant::now(), Event::Nudged));
+        self.pty.resize((columns, rows + 1));
+        self.pty.resize((columns, rows));
     }
 
     /// Writes bytes to the console host at once and notes how long the pipe took.
@@ -411,7 +425,7 @@ impl Pane {
 
     /// Changes the size on both sides, Rustle's first, once nothing is on its way.
     fn apply_size(&mut self) {
-        let typing = self.screen.shell == Family::PowerShell
+        let typing = self.sizes_wait_for_keys
             && self.last_input.elapsed() < LONGEST_HOLD
             && self.last_input.max(self.last_output).elapsed() < QUIET_KEYS;
         if self.repaired && (typing || self.screen.holds_keys()) {
@@ -422,6 +436,7 @@ impl Pane {
         };
         self.screen.resize(size);
         let begun = Instant::now();
+        self.resized = begun;
         self.pty.resize(size);
         let resized = Event::Resized(size, begun.elapsed());
         self.trace.push((begun, resized));

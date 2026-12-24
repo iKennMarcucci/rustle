@@ -32,6 +32,11 @@ const PATIENCE: Duration = Duration::from_secs(4);
 const BUSY_PATIENCE: Duration = Duration::from_secs(12);
 const POKE: Duration = Duration::from_secs(2);
 const GRACE: Duration = Duration::from_secs(10);
+const RECORD_WAIT: Duration = Duration::from_millis(100);
+const BUSY_RECORD_WAIT: Duration = Duration::from_secs(1);
+const MOST_RECORDS: u16 = 600;
+const PRINTED_LINES: u64 = 40;
+const DEBUGGER: &str = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe";
 const ANOTHER_ORDER: &str = "every key came, in another order";
 const BASH_PROMPT: &str = "~$ ";
 const BASH_ERROR: &str = "bash: ";
@@ -60,6 +65,10 @@ pub struct Options<'a> {
     pub steps: Option<usize>,
     pub pause: Option<u64>,
     pub late: bool,
+    pub still: bool,
+    pub storm: bool,
+    pub stacks: bool,
+    pub sizes_wait: bool,
     pub repaired: bool,
 }
 
@@ -75,8 +84,6 @@ struct Round {
 
 #[derive(Default)]
 struct Printed(String);
-
-type Poke = (&'static str, fn(&mut Pane));
 
 impl Perform for Printed {
     fn print(&mut self, c: char) {
@@ -128,7 +135,11 @@ impl Round {
         } else {
             2 + random.below(7)
         };
-        let steps = options.steps.unwrap_or(steps);
+        let steps = if options.still {
+            0
+        } else {
+            options.steps.unwrap_or(steps)
+        };
         let mut sizes = Vec::new();
         let mut last = current;
         for _ in 0..steps {
@@ -158,10 +169,10 @@ impl Round {
             } else {
                 "at the prompt"
             },
-            if self.sizes.len() == 1 {
-                "one step"
-            } else {
-                "burst"
+            match self.sizes.len() {
+                0 => "no new size",
+                1 => "one step",
+                _ => "burst",
             },
             match self.delay {
                 0..=3 => "0-3 ms",
@@ -184,7 +195,7 @@ impl Round {
 /// Returns the system error, or what was on screen when a shell does not start.
 pub fn run(options: &Options<'_>) -> Result<i32> {
     let mut report = Report::new(&format!(
-        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, repaired {}",
+        "S7 input after a resize, {:?}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, still {}, storm {}, sizes wait {}, repaired {}",
         options.program,
         options.layer,
         name(options.host),
@@ -195,6 +206,9 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
         options.steps,
         options.pause,
         options.late,
+        options.still,
+        options.storm,
+        options.sizes_wait,
         options.repaired
     ));
     under_load(options.load, || rounds(&mut report, options))?;
@@ -346,6 +360,13 @@ impl<'a> Bench<'a> {
             start.launch()?
         };
         pane.repaired = options.repaired;
+        pane.storm = options.storm;
+        pane.sizes_wait_for_keys = options.sizes_wait
+            && match options.program.shell() {
+                Family::PowerShell => true,
+                Family::Bash => options.layer != Layer::Blocks,
+                Family::Cmd => false,
+            };
         if options.layer == Layer::Blocks {
             return Ok(pane);
         }
@@ -405,10 +426,10 @@ impl<'a> Bench<'a> {
         let shell = self.options.program.shell();
         let printing = round.printing && matches!(self.options.layer, Layer::Blocks | Layer::Plain);
         let before = pane.screen.blocks.len();
-        let finish = format!("line {:05}", 40);
+        let finish = format!("line {PRINTED_LINES:05}");
         let late = self.options.late;
         if printing {
-            let text = self.printer(shell);
+            let text = self.printer(shell, round);
             if blocks {
                 pane.submit(&text);
             } else {
@@ -427,7 +448,7 @@ impl<'a> Bench<'a> {
                 return Some("the program before did not end".to_string());
             }
         }
-        if printing && !late {
+        if printing && !late && !self.options.still {
             let size = if pane.size == SIZES[0] {
                 SIZES[1]
             } else {
@@ -515,15 +536,19 @@ impl<'a> Bench<'a> {
     ///
     /// # Arguments
     /// * `shell` - The shell family.
+    /// * `round` - The round; the program lasts as long as its sizes.
     ///
     /// # Returns
     /// The line.
-    fn printer(&self, shell: Family) -> String {
+    fn printer(&self, shell: Family, round: &Round) -> String {
+        let sizes = u64::try_from(round.sizes.len()).unwrap_or(0) * round.step_pause;
+        let pause = (sizes / PRINTED_LINES).max(2);
+        let lines = format!("emit lines 1 {PRINTED_LINES} {pause}");
         let exe = &self.exe;
         match shell {
-            Family::PowerShell => format!("& '{exe}' emit lines 1 40 2"),
-            Family::Cmd => format!("\"{exe}\" emit lines 1 40 2"),
-            Family::Bash => format!("'{}' emit lines 1 40 2", exe.replace('\\', "/")),
+            Family::PowerShell => format!("& '{exe}' {lines}"),
+            Family::Cmd => format!("\"{exe}\" {lines}"),
+            Family::Bash => format!("'{}' {lines}", exe.replace('\\', "/")),
         }
     }
 
@@ -559,87 +584,103 @@ impl<'a> Bench<'a> {
         }
     }
 
-    /// Looks at a pane that lost its input, then tries what brings it back.
+    /// Looks at a pane that lost its input: first with nothing sent, then counting the events it takes to go on.
     ///
     /// # Arguments
     /// * `pane` - The pane.
     /// * `round` - The round that failed.
-    /// * `failures` - How many there were, to change the order of the attempts.
+    /// * `failures` - How many there were; only the first ones show the stacks of the processes.
     ///
     /// # Returns
     /// A short description, the same for the same kind of failure.
     fn examine(&self, pane: &mut Pane, round: &Round, failures: usize) -> String {
-        let log = |what: &str, detail: &str| crate::log::line(&format!("note    {what}: {detail}"));
         let input = pane.waiting_input();
         let mode = pane.host_view(false).map(|view| view.input_mode);
-        log("waiting in the console", input.trim_end());
-        log("input mode", &format!("{mode:x?}"));
+        note("waiting in the console", input.trim_end());
+        note("input mode", &format!("{mode:x?}"));
         let programs = pane.programs();
-        let used = |programs: &[u32]| -> Vec<Duration> {
+        let used = || -> Vec<Duration> {
             programs
                 .iter()
                 .map(|pid| host::processor_time(*pid).unwrap_or_default())
                 .collect()
         };
-        let before = used(&programs);
-        pane.idle(Duration::from_millis(500));
-        let spent: Vec<Duration> = used(&programs)
+        let before = used();
+        let seen = pane.trace.len();
+        let begun = Instant::now();
+        let slow = self.arrives(pane, round, GRACE);
+        let spent: Vec<Duration> = used()
             .iter()
             .zip(before)
             .map(|(after, before)| after.saturating_sub(before))
             .collect();
-        log(
-            "processor time in 500 ms",
-            &format!("{programs:?} {spent:?}"),
+        note(
+            "with nothing sent",
+            &format!(
+                "came back {slow} after {:?}, processor time {programs:?} {spent:?}, printed {}",
+                begun.elapsed(),
+                shown(&received(pane, seen))
+            ),
         );
-        let queued = input.starts_with("0 events");
-        let mut pokes: [Poke; 2] = [
-            ("one more size", |pane| {
-                let (columns, rows) = pane.size;
-                pane.resize((columns, rows + 1));
-            }),
-            ("one more key", |pane| pane.send(b"z")),
-        ];
-        if failures.is_multiple_of(2) {
-            pokes.reverse();
+        if slow {
+            return "it was only slow".to_string();
         }
-        let mut back = "nothing brings it back".to_string();
-        for (what, poke) in pokes {
+        if self.options.stacks && failures <= SHOWN_FAILURES {
+            for pid in programs.iter().copied().chain(pane.pty.host_id()) {
+                show_stacks(pid);
+            }
+        }
+        note(
+            "waiting before more events",
+            pane.waiting_input().trim_end(),
+        );
+        pane.repaired = false;
+        pane.storm = false;
+        let (records, printed) = self.feed_events(pane);
+        note(
+            "events until it printed",
+            &format!("{records}, then {}", shown(&printed)),
+        );
+        let ran = self.arrives(pane, round, POKE);
+        note("the line ran after that", &ran.to_string());
+        note("waiting at the end", pane.waiting_input().trim_end());
+        let needed = match records {
+            1 => "one event",
+            _ => "several events",
+        };
+        match (printed.is_empty(), ran) {
+            (true, _) => format!("{records} events do not bring it back"),
+            (false, true) => format!("it took {needed} and then ran the line"),
+            (false, false) => format!("it takes {needed} and the line is gone"),
+        }
+    }
+
+    /// Gives a silent program one size event after another until it prints something.
+    ///
+    /// # Arguments
+    /// * `pane` - The pane, without a repair.
+    ///
+    /// # Returns
+    /// How many events it had got, and what it printed.
+    fn feed_events(&self, pane: &mut Pane) -> (u16, Vec<u8>) {
+        let (columns, rows) = pane.size;
+        let wait = if self.options.load == 0 {
+            RECORD_WAIT
+        } else {
+            BUSY_RECORD_WAIT
+        };
+        let mut events = 0;
+        let mut printed = Vec::new();
+        while printed.is_empty() && events < MOST_RECORDS {
             let seen = pane.trace.len();
-            poke(pane);
-            let holds = self.arrives(pane, round, POKE);
-            let got: Vec<u8> = pane.trace[seen..]
-                .iter()
-                .filter_map(|(_, event)| match event {
-                    Event::Received(bytes) => Some(bytes.as_slice()),
-                    _ => None,
-                })
-                .flatten()
-                .copied()
-                .collect();
-            log(what, &format!("came back {holds}, then {}", shown(&got)));
-            if holds {
-                back = format!("{what} brings it back");
-                break;
+            for _ in 0..=events / 4 {
+                events += 1;
+                pane.resize((columns, rows + events % 2));
             }
+            pane.idle(wait);
+            printed = received(pane, seen);
         }
-        log("waiting after that", pane.waiting_input().trim_end());
-        if back.starts_with("nothing") {
-            let slow = self.arrives(pane, round, GRACE);
-            log("ten seconds more", &format!("came back {slow}"));
-            log("waiting at the end", pane.waiting_input().trim_end());
-            if slow {
-                back = "it was only slow".to_string();
-            }
-        }
-        format!(
-            "{}, mode {mode:x?}, {back}",
-            if queued {
-                "the console holds nothing"
-            } else {
-                "the console still holds input"
-            }
-        )
+        (events, printed)
     }
 
     /// Waits a little for the result that did not come.
@@ -657,6 +698,54 @@ impl<'a> Bench<'a> {
         }
         let wanted = self.wanted(self.options.program.shell(), round);
         appears(pane, &wanted, limit)
+    }
+}
+
+/// Writes a line about a failed round.
+///
+/// # Arguments
+/// * `what` - What was looked at.
+/// * `detail` - What was seen.
+fn note(what: &str, detail: &str) {
+    crate::log::line(&format!("note    {what}: {detail}"));
+}
+
+/// Joins what a pane printed since a place in its trace.
+///
+/// # Arguments
+/// * `pane` - The pane.
+/// * `from` - The first event.
+///
+/// # Returns
+/// The bytes.
+fn received(pane: &Pane, from: usize) -> Vec<u8> {
+    pane.trace[from..]
+        .iter()
+        .filter_map(|(_, event)| match event {
+            Event::Received(bytes) => Some(bytes.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// Shows where every thread of a process stands, when the debugger of the Windows SDK is there.
+///
+/// # Arguments
+/// * `pid` - The process.
+fn show_stacks(pid: u32) {
+    let Ok(output) = std::process::Command::new(DEBUGGER)
+        .args(["-pv", "-p", &pid.to_string(), "-c", "lm1m; ~*kc 14; q"])
+        .output()
+    else {
+        note("stacks", "no debugger");
+        return;
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let from = text.find("Reading initial command").unwrap_or(0);
+    for line in text[from..].lines().filter(|line| !line.trim().is_empty()) {
+        note(&format!("stacks of {pid}"), line.trim_end());
     }
 }
 
@@ -831,6 +920,7 @@ fn timeline(pane: &Pane) -> Vec<String> {
         .iter()
         .rev()
         .find(|(_, event)| matches!(event, Event::Resized(..)))
+        .or(events.first())
         .map(|(at, _)| *at);
     let Some(zero) = zero else {
         return Vec::new();
