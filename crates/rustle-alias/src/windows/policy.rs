@@ -1,4 +1,4 @@
-const QUESTION: &str = "[Console]::Write(((Get-ExecutionPolicy), (Get-ExecutionPolicy -Scope MachinePolicy), (Get-ExecutionPolicy -Scope UserPolicy)) -join ' ')";
+const QUESTION: &str = r"if ($PSEdition -eq 'Core') { Import-Module $PSHOME\Microsoft.PowerShell.Security.dll }; ((Get-ExecutionPolicy), (Get-ExecutionPolicy -Scope MachinePolicy), (Get-ExecutionPolicy -Scope UserPolicy)) -join ' '";
 const BLOCKING: [&str; 3] = ["Restricted", "AllSigned", "Undefined"];
 const UNSET: &str = "Undefined";
 
@@ -35,7 +35,7 @@ impl ScriptPolicy {
 /// Builds the arguments that make a hidden PowerShell tell its execution policy, which it only reads.
 ///
 /// # Returns
-/// The arguments; the user's profile is not loaded.
+/// The arguments; no profile is loaded and PowerShell 7 reads no file of its own that the policy may block.
 pub fn policy_question() -> [String; 5] {
     [
         "-NoLogo",

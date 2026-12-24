@@ -171,6 +171,8 @@ fn new_segments_are_deflate_and_a_mac_segment_reads_as_damaged() {
 fn a_profile_gets_back_its_bytes_and_its_access_rights() {
     let root = Root::new();
     fs::create_dir_all(&root.0).unwrap();
+    let inherits = Command::new("icacls").arg(&root.0).arg("/reset").output();
+    assert!(inherits.unwrap().status.success());
     let text = "function prompt { 'é> ' }\r\nSet-Alias g git";
     let wide = text.encode_utf16().flat_map(u16::to_le_bytes);
     let narrow = text

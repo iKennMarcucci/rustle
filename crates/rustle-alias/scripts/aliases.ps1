@@ -29,17 +29,12 @@
     $name, $text = $alias
     $old = Get-Alias -Name $name -Scope Global -ErrorAction Ignore
     $made = @{ Name = $name; Text = $text; Function = "__Rustle-Alias-$name"; Old = $old }
-    $bodies = @(
-      "if (`$MyInvocation.ExpectingInput) { `$input | $text @args`n} else { $text @args`n}"
-      $text
-      "Invoke-Expression `$Global:__RustleAliases['$name'].Text"
-    )
-    foreach ($body in $bodies) {
-      try {
-        Set-Item -LiteralPath "function:global:$($made.Function)" -Value "$body`n`$Global:__RustleFailed = -not `$?" -Force -ErrorAction Stop
-        break
-      } catch { }
-    }
+    $body = "Invoke-Expression `$Global:__RustleAliases['$name'].Text"
+    try {
+      $body = "$([scriptblock]::Create($text))"
+      $body = "$([scriptblock]::Create("if (`$MyInvocation.ExpectingInput) { `$input | $text @args`n} else { $text @args`n}"))"
+    } catch { }
+    Set-Item -LiteralPath "function:global:$($made.Function)" -Value "$body`n`$Global:__RustleFailed = -not `$?" -Force -ErrorAction Ignore
     $option = if ("$($old.Options)" -match 'AllScope') { 'AllScope' } else { 'None' }
     Set-Alias -Name $name -Value $made.Function -Option $option -Scope Global -Force -ErrorAction Ignore
     $Global:__RustleAliases[$name] = $made

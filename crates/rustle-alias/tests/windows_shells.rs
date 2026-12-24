@@ -98,7 +98,7 @@ fn aliases_win_over_the_ones_of_powershell_and_are_undone_with_scripts_blocked()
     let list = aliases(&[
         ("gp", "show push"),
         ("cd", "show go"),
-        ("ls", "show list 'it’s é'"),
+        ("ls", "show list \"it’s é\""),
         ("mine", "show mine"),
     ]);
     let folder = Folder::new();
@@ -169,6 +169,7 @@ fn every_kind_of_command_works_as_an_alias() {
         ("two", "show a; show b"),
         ("note", "show n # a note"),
         ("bad", "1 +* 2"),
+        ("open", "show 'it’s é'"),
         ("cond", "if ($true) { show yes }"),
         (
             "pick",
@@ -185,6 +186,7 @@ fn every_kind_of_command_works_as_an_alias() {
     let script = format!(
         "{SHOW}Set-Location '{}'; {}1, 3, 2 | sort; ls *.txt; git hi; root; two c; note; cond; 1, 2, 3 | pick; \
          bad 2>&1 | ForEach-Object {{ $_.FullyQualifiedErrorId }}; \
+         open 2>&1 | ForEach-Object {{ $_.FullyQualifiedErrorId }}; \
          foreach ($line in 'fail', 'fine', 'miss', 'fail; 1', '1; fail') {{ \
            $__RustleFailed = $false; $null = Invoke-Expression $line; __Rustle-AliasFailed $line }}; \
          $LASTEXITCODE; (gm).Substring(0, 11)",
@@ -210,6 +212,7 @@ fn every_kind_of_command_works_as_an_alias() {
                 "4",
                 "6",
                 "ExpectedValueExpression,Microsoft.PowerShell.Commands.InvokeExpressionCommand",
+                "TerminatorExpectedAtEndOfString,Microsoft.PowerShell.Commands.InvokeExpressionCommand",
                 "True",
                 "False",
                 "True",
@@ -236,7 +239,7 @@ fn a_name_rustle_accepts_runs_and_one_it_refuses_does_not() {
         let mut wrong = Vec::new();
         for name in names {
             let made = format!(
-                "{SHOW}{}$before = $Error.Count; {name}",
+                "{SHOW}{}Invoke-Expression '{name}'",
                 load(
                     &folder.write(
                         &format!("{program}.ps1"),
@@ -308,6 +311,7 @@ fn git_bash_reads_back_every_value_and_loads_them_from_its_startup_file() {
         .unwrap()
         .with_line(&line, RcShell::GitBash);
     folder.write(".bashrc", &bashrc);
+    folder.write(".bash_profile", b". ~/.bashrc\n");
     let bash = |script: &str| {
         Command::new(git_bash())
             .args(["--login", "-i", "-c", script])

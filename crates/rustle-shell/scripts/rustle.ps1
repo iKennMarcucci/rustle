@@ -112,8 +112,9 @@ if ($env:RUSTLE_NONCE) {
     }
     $names = [System.Text.StringBuilder]::new()
     $drives = $ExecutionContext.InvokeProvider.ChildItem
+    $ours = @($Global:__RustleAliases.Keys)
     foreach ($alias in $drives.Get('alias:', $false)) {
-      if (-not "$($alias.Definition)".StartsWith('__Rustle-')) {
+      if ($ours -notcontains $alias.Name) {
         [void]$names.Append('a').Append($us).Append($alias.Name).Append($us).Append($alias.Definition).Append($rs)
       }
     }
