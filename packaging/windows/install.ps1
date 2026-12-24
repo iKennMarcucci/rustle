@@ -6,6 +6,7 @@
     $pin = '9e58a450856c7aa2ea5099bdf171bbb2b0161c558ff392d190fd5f182056ad11'
     $architecture = 'AMD64'
     $build = 26100
+    $mutex = 'Local\io.github.ikennmarcucci.Rustle'
 
     function Get-Text([string] $english, [string] $spanish, [string] $value) {
         $text = if ($PSUICulture -like 'es*') { [regex]::Unescape($spanish) } else { $english }
@@ -33,6 +34,13 @@
             $message.SignerInfos.Count -eq 1 -and (Get-Hash $message.SignerInfos[0].Certificate.RawData) -eq $pin
         }
         catch { $false }
+    }
+
+    function Test-Running {
+        $open = $null
+        try { [Threading.Mutex]::TryOpenExisting($mutex, [ref] $open) }
+        catch [UnauthorizedAccessException] { $true }
+        finally { if ($open) { $open.Dispose() } }
     }
 
     function Find-Release($releases, [string] $version) {
@@ -71,6 +79,9 @@
     $machine = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
     if ($machine -ne $architecture) {
         Stop-Install 'Rustle needs a PC with an x64 processor.' 'Rustle necesita un PC con procesador x64.'
+    }
+    if (Test-Running) {
+        Stop-Install 'Rustle is open. Close it and run this command in another terminal, such as Windows PowerShell. Nothing was installed.' 'Rustle est\u00e1 abierto. Ci\u00e9rralo y ejecuta este comando en otra terminal, como Windows PowerShell. No se ha instalado nada.'
     }
 
     $downloads = "$page/download"

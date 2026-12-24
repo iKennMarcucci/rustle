@@ -81,7 +81,7 @@ $env:RUSTLE_VERSION = 'v0.6.0-rc.1'
 irm https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/windows/install.ps1 | iex
 ```
 
-Cierra Rustle y ejecuta el mismo comando para actualizar. Se conservan tus ajustes, tu historial y las opciones que elegiste.
+Para actualizar, cierra Rustle y ejecuta el mismo comando en otra terminal, como Windows PowerShell. Se conservan tus ajustes, tu historial y las opciones que elegiste.
 
 ### Instalación manual y el aviso de Windows
 

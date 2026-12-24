@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 
-use rustle_windows::{sha256, signature_of};
+use rustle_windows::{Launch, claim, sha256, signature_of};
 use serde_json::{Value, json};
 
 use super::product::Product;
@@ -30,6 +30,7 @@ struct Case {
     releases: Option<Value>,
     downloads: Vec<(String, Arc<Vec<u8>>)>,
     setup: &'static str,
+    open: bool,
     english: &'static str,
     spanish: &'static str,
 }
@@ -229,6 +230,7 @@ fn cases(material: &Material) -> Vec<Case> {
         releases: Some(one(NEWEST)),
         downloads: good(),
         setup: "",
+        open: false,
         english,
         spanish,
     };
@@ -286,6 +288,15 @@ fn cases(material: &Material) -> Vec<Case> {
                 "old-windows",
                 "needs Windows 11 version 24H2",
                 "necesita Windows 11 versión 24H2",
+            )
+        },
+        Case {
+            open: true,
+            releases: None,
+            ..base(
+                "rustle-open",
+                "Rustle is open. Close it",
+                "Rustle está abierto. Ciérralo",
             )
         },
         Case {
@@ -407,11 +418,22 @@ fn run(
     );
     let file = folder.join("session.ps1");
     fs::write(&file, session).map_err(io_context("write the session"))?;
+    let rustle = case
+        .open
+        .then(|| claim(&folder.join("open"), || {}).map_err(io_context("stand in for Rustle")))
+        .transpose()?;
+    if rustle
+        .as_ref()
+        .is_some_and(|launch| !matches!(launch, Launch::First(_)))
+    {
+        return Err("another Rustle is open".to_string());
+    }
     let output = Command::new(shell)
         .args(["-NoProfile", "-NonInteractive", "-File"])
         .arg(&file)
         .output()
         .map_err(io_context(format!("start {}", shell.display())))?;
+    drop(rustle);
     let said = String::from_utf8_lossy(&output.stdout).replace('\r', "");
     let complain = |problem: &str| {
         let errors = String::from_utf8_lossy(&output.stderr);
