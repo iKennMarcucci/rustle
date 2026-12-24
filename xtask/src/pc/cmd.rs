@@ -35,8 +35,7 @@ const SETTINGS_AREA: [i32; 4] = [120, 10, 800, 740];
 const QUIET_WAIT: &str = "ping -n 3 127.0.0.1 >nul";
 const SEVERAL: &str = "echo first\nif 1==1 (\n\techo inside\n)\necho last";
 const AUTO_RUN_KEY: &str = r"HKCU\Software\Microsoft\Command Processor";
-const AUTO_RUN: &str =
-    "doskey swap=echo $2-$1$Techo $*&doskey lists=dir /b $*&doskey wipe=cls&prompt mine$G";
+const AUTO_RUN: &str = "doskey swap=echo $2-$1$Techo $*&doskey lists=dir /b $*&doskey wipe=cls&prompt mine$G&ping -n 3 127.0.0.1>nul";
 const SWAPPED: [Case; 4] = [
     ("swap a  b", Code::Is(0), Output::Lines("b-a\na  b")),
     ("lists sub", Code::Is(0), Output::Lines("words.txt")),
@@ -67,7 +66,7 @@ struct Prompt<'a> {
 struct AutoRun;
 
 impl AutoRun {
-    /// Makes every cmd of the user define macros and change its prompt, until this is dropped.
+    /// Makes every cmd of the user define macros, change its prompt and start slowly, until this is dropped.
     ///
     /// # Errors
     /// Returns an error when the registry does not take the value.
@@ -194,7 +193,7 @@ pub fn prompts(program: &Path, folder: &Path, codes: &str) -> XResult<()> {
     Ok(())
 }
 
-/// Uses the macros that the user's own `AutoRun` defines, which also changes the prompt.
+/// Uses the macros that the user's own `AutoRun` defines, which also changes the prompt and is slow enough to type before it ends.
 ///
 /// # Arguments
 /// * `program` - The program.
@@ -215,6 +214,7 @@ pub fn macros(program: &Path, folder: &Path) -> XResult<()> {
     prompt.clears("wipe")?;
     prompt.run("echo wiped", Code::Is(0), Output::Lines("wiped"))?;
     prompt.session.picture("wiped")?;
+    prompt.too_long_early()?;
     prompt.close()?;
     println!("cmd-macros: the macros of AutoRun ran and left the blocks of what was typed");
     Ok(())
@@ -707,7 +707,7 @@ impl<'a> Prompt<'a> {
     /// Types a line longer than cmd takes and another one as soon as a session opens: none may run.
     ///
     /// # Errors
-    /// Returns an error when the second line ran without the first.
+    /// Returns an error when the second line ran without the first, or the prompt came too soon to tell.
     fn too_long_early(&self) -> XResult<()> {
         let loose = self.session.app.root().join("loose.txt");
         self.copy(&format!("echo {}", "x".repeat(TOO_LONG)))?;
@@ -715,18 +715,20 @@ impl<'a> Prompt<'a> {
         self.session.press(self.said(Text::NewSession))?;
         stroke(&[VK_CONTROL, VK_V])?;
         stroke(&[VK_RETURN])?;
-        let early = prompt_count(&self.session) == before;
         write(&format!("echo loose>\"{}\"", loose.display()))?;
         stroke(&[VK_RETURN])?;
+        if prompt_count(&self.session) != before {
+            return Err("the first prompt came before the lines were typed".to_string());
+        }
         prompt_after(&self.session, before, "a prompt after the long line")?;
         thread::sleep(LONGER_THAN_ANY_WAIT);
-        self.session.picture("36-too-long-early")?;
+        self.session.picture("too-long-early")?;
         stroke(&[VK_CONTROL, VK_C])?;
         if loose.exists() {
             return Err("a line ran although the one before it was given back".to_string());
         }
         println!(
-            "cmd: a line too long, typed before the first prompt: {early}, and the next one stayed in the editor"
+            "cmd: a line too long, typed before the first prompt, took the next one to the editor"
         );
         Ok(())
     }
@@ -869,7 +871,6 @@ impl<'a> Prompt<'a> {
         stroke(&[VK_RETURN])?;
         prompt_after(&self.session, ready, "a command from the history")?;
         self.session.picture("35-continued")?;
-        self.too_long_early()?;
         self.session.finish(self.language)?;
         let after = blocks(self.session.app.root())?.blocks;
         let last = |blocks: &[Block]| blocks.last().map(|block| block.info.command.clone());
