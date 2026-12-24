@@ -72,10 +72,11 @@ pub fn shield_user_files(
 /// # Arguments
 /// * `title` - The title a program set.
 /// * `shell` - The pane's shell.
+/// * `name` - What the shell is called in the display language.
 ///
 /// # Returns
 /// The title, with the shell's name in place of such a path.
-pub fn readable_title(title: &str, shell: &ShellProfile) -> String {
+pub fn readable_title(title: &str, shell: &ShellProfile, name: &str) -> String {
     let (program, rest) = match title.split_once(TITLE_SEPARATOR) {
         Some((program, rest)) => (program, Some(rest)),
         None => (title, None),
@@ -87,8 +88,8 @@ pub fn readable_title(title: &str, shell: &ShellProfile) -> String {
         .is_some_and(|(_, name)| name.eq_ignore_ascii_case(own));
     match rest {
         _ if !is_own => title.to_string(),
-        Some(rest) => format!("{}{TITLE_SEPARATOR}{rest}", shell.name),
-        None => shell.name.clone(),
+        Some(rest) => format!("{name}{TITLE_SEPARATOR}{rest}"),
+        None => name.to_string(),
     }
 }
 
@@ -244,10 +245,10 @@ mod tests {
             ("cmd.exe", "cmd.exe"),
             ("my build - step 2", "my build - step 2"),
         ] {
-            assert_eq!(readable_title(title, &cmd), shown);
+            assert_eq!(readable_title(title, &cmd, "Command Prompt"), shown);
         }
         let zsh = ShellProfile::login(PathBuf::from("/bin/zsh"));
-        assert_eq!(readable_title("/bin/zsh - x", &zsh), "/bin/zsh - x");
+        assert_eq!(readable_title("/bin/zsh - x", &zsh, "zsh"), "/bin/zsh - x");
     }
 
     #[test]

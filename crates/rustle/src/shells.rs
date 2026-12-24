@@ -115,10 +115,26 @@ impl Shells {
 pub fn shell_catalog(cx: &App) -> ShellCatalog {
     let preferred = &SettingsCenter::get(cx).shell.default;
     let mut found = cx.global::<Shells>().found.clone().unwrap_or_default();
-    for shell in found.iter_mut().filter(|shell| shell.id == COMMAND_PROMPT) {
-        shell.name = cx.tr(Text::CommandPrompt).to_string();
+    for shell in &mut found {
+        shell.name = shell_name(shell, cx);
     }
     ShellCatalog::new(found, preferred)
+}
+
+/// Names a shell in the display language.
+///
+/// # Arguments
+/// * `shell` - The shell.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// Its name; only the one of cmd is translated.
+pub fn shell_name(shell: &ShellProfile, cx: &App) -> String {
+    if shell.id == COMMAND_PROMPT {
+        cx.tr(Text::CommandPrompt).to_string()
+    } else {
+        shell.name.clone()
+    }
 }
 
 /// Tells whether new sessions of a shell get blocks and the command editor.

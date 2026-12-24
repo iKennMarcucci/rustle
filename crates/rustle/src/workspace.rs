@@ -205,7 +205,7 @@ impl Session {
     fn display_title(&self, cx: &App) -> String {
         self.name.clone().unwrap_or_else(|| {
             self.focused_pane()
-                .map(|pane| pane.read(cx).title())
+                .map(|pane| pane.read(cx).title(cx))
                 .unwrap_or_default()
         })
     }
@@ -238,7 +238,7 @@ impl Session {
             (Some(_), Some(name)) => name.clone(),
             _ => self
                 .focused_pane()
-                .map(|pane| pane.read(cx).title())
+                .map(|pane| pane.read(cx).title(cx))
                 .unwrap_or_default(),
         };
         Snapshot {
@@ -1807,7 +1807,7 @@ impl Workspace {
         let pane = self.active_pane().cloned();
         let title = pane
             .as_ref()
-            .map(|pane| pane.read(cx).title())
+            .map(|pane| pane.read(cx).title(cx))
             .unwrap_or_else(|| cx.tr(Text::AppName).to_string());
         div()
             .flex_1()

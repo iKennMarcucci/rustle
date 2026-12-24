@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    HighlightStyle, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollEvent, Size, Styled,
-    StyledText, Subscription, Task, UTF16Selection, UnderlineStyle, Window, div, point, prelude::*,
-    px,
+    AnyElement, App, Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
+    FontWeight, HighlightStyle, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    ScrollEvent, Size, Styled, StyledText, Subscription, Task, UTF16Selection, UnderlineStyle,
+    Window, div, point, prelude::*, px,
 };
 use rustle_core::format;
 use rustle_core::i18n::Text;
@@ -50,7 +50,7 @@ use crate::platform::{
     PLATFORM, Preferences, SCREEN_OWNER, app_dirs, has_own_console, home_dir, session_environment,
 };
 use crate::remote::connection::ConnectionHandle;
-use crate::shells::wants_blocks;
+use crate::shells::{shell_name, wants_blocks};
 use crate::trace;
 use crate::{HOOK_VARIABLES, TEST_SHELL_VARIABLE};
 
@@ -808,16 +808,17 @@ impl TerminalPane {
 
     /// Returns the title for the session list and the titlebar.
     ///
+    /// # Arguments
+    /// * `cx` - Application context.
+    ///
     /// # Returns
     /// The program-set title, or the shell name.
-    pub fn title(&self) -> String {
-        self.title
-            .as_deref()
-            .filter(|title| !title.trim().is_empty())
-            .map_or_else(
-                || self.shell.name.clone(),
-                |title| readable_title(title, &self.shell),
-            )
+    pub fn title(&self, cx: &App) -> String {
+        let name = shell_name(&self.shell, cx);
+        match self.title.as_deref() {
+            Some(title) if !title.trim().is_empty() => readable_title(title, &self.shell, &name),
+            _ => name,
+        }
     }
 
     /// Returns the shell's lifecycle state.
