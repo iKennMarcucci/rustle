@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, Global, Task};
 use rustle_core::format;
 use rustle_core::i18n::Text;
+use rustle_core::platform::Platform;
 use rustle_ui::overlay::ToastKind;
 use rustle_ui::state::UiExt;
 use rustle_update::{
@@ -16,7 +17,7 @@ use rustle_update::{
 };
 
 use crate::logs;
-use crate::platform::{self, Relaunch, app_dirs};
+use crate::platform::{self, PLATFORM, app_dirs};
 use crate::settings::writer::Writer;
 use crate::settings::{SettingsCenter, disk_config};
 use crate::version::VERSION;
@@ -130,18 +131,14 @@ impl UpdateCenter {
         let dirs = app_dirs();
         let updates_dir = dirs.cache.join(UPDATES_DIR);
         let running = Version::parse(VERSION).unwrap_or_default();
-        let origin = origin_from(std::env::var(FEED_VARIABLE).ok());
-        let relaunch = if crate::starts_in_background() {
-            Relaunch::Direct
-        } else {
-            Relaunch::Open
-        };
+        let origin = origin_from(std::env::var(FEED_VARIABLE).ok()).on(PLATFORM);
+        let installer = platform::installer(&running, crate::starts_in_background());
         let ports = Arc::new(Ports {
             feed: Box::new(platform::Feed::new(&origin.feed_url, VERSION, &updates_dir)),
             downloader: Box::new(platform::Download),
             verifier: platform::Verify::new(PIN, &updates_dir.join(MOUNTS_DIR))
                 .map(|verifier| Box::new(verifier) as Box<dyn Verifier>),
-            installer: Box::new(platform::Install::new(relaunch)),
+            installer: Box::new(installer),
             memory: Box::new(disk_config(&dirs)),
             probe: Box::new(platform::Probe::current(PIN)),
         });
@@ -180,8 +177,10 @@ impl UpdateCenter {
                 verifier.sweep();
             }
             let install = decide(&ports.probe.facts());
+            let mut called_off = None;
             let restored = match &install {
-                Install::Allowed { staging, .. } => {
+                Install::Allowed { bundle, staging } => {
+                    called_off = ports.installer.settle(staging, bundle);
                     let staged = remembered
                         .and_then(|_| ports.verifier.as_ref()?.staged(staging))
                         .filter(|version| *version > running);
@@ -192,10 +191,10 @@ impl UpdateCenter {
                 }
                 Install::Refused(_) => None,
             };
-            (install, restored)
+            (install, restored, called_off)
         });
         cx.spawn(async move |cx| {
-            let (install, restored) = found.await;
+            let (install, restored, called_off) = found.await;
             cx.update(|cx| {
                 let center = cx.global_mut::<Self>();
                 center.install = Some(install);
@@ -204,6 +203,10 @@ impl UpdateCenter {
                     Some(version) => Self::handle(cx, Event::Restored(version)),
                     None if had => Self::run(cx, Effect::StagedVersion(None)),
                     None => {}
+                }
+                if let Some(problem) = called_off {
+                    logs::note(format_args!("update called off: {problem:?}"));
+                    Self::announce(cx, Notice::Problem(Stage::Install, problem));
                 }
                 Self::start_ticker(cx);
             });
@@ -612,15 +615,15 @@ impl UpdateCenter {
             (center.state.ready_version(), &center.install)
         {
             let ports = center.ports.clone();
-            let restart = center.restart;
-            if ports.installer.swap(staging, bundle).is_ok() {
+            let swapped = ports.installer.swap(staging, bundle);
+            if swapped.is_ok() {
                 ports.installer.discard(staging);
                 let mut memory = center.memory.clone();
                 memory.staged = None;
                 let _ = ports.memory.save(&memory);
-                if restart {
-                    let _ = ports.installer.relaunch(bundle, staging);
-                }
+            }
+            if center.restart && (swapped.is_ok() || PLATFORM == Platform::Windows) {
+                let _ = ports.installer.relaunch(bundle, staging);
             }
         }
         downloading.then(|| cx.background_executor().timer(QUIT_GRACE))

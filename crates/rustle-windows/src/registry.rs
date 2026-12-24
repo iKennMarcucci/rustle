@@ -1,12 +1,14 @@
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
+use std::io;
 use std::ptr;
 
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
-    RegCloseKey, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD, REG_ROUTINE_FLAGS, REG_SZ, REG_VALUE_TYPE,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW,
+    RegSetKeyValueW,
 };
 
 use crate::text::{from_wide, wide};
@@ -65,10 +67,41 @@ pub fn text(hive: HKEY, key: &str, value: &str) -> Option<String> {
 ///
 /// # Returns
 /// The number, or `None` when it is missing or not a number.
-fn number(hive: HKEY, key: &str, value: &str) -> Option<u32> {
+pub fn number(hive: HKEY, key: &str, value: &str) -> Option<u32> {
     let mut number = 0u32;
     let data = ptr::from_mut(&mut number).cast();
     read(hive, key, value, RRF_RT_REG_DWORD, data, u32::BITS / 8).then_some(number)
+}
+
+/// Writes a text value.
+///
+/// # Arguments
+/// * `hive` - The root key.
+/// * `key` - The key's path.
+/// * `value` - The value's name.
+/// * `text` - The text.
+///
+/// # Errors
+/// Returns the Windows error.
+pub fn set_text(hive: HKEY, key: &str, value: &str, text: &str) -> io::Result<()> {
+    let text = wide(text);
+    let data = text.as_ptr().cast();
+    write(hive, key, value, REG_SZ, data, size_of_val(text.as_slice()))
+}
+
+/// Writes a number value.
+///
+/// # Arguments
+/// * `hive` - The root key.
+/// * `key` - The key's path.
+/// * `value` - The value's name.
+/// * `number` - The number.
+///
+/// # Errors
+/// Returns the Windows error.
+pub fn set_number(hive: HKEY, key: &str, value: &str, number: u32) -> io::Result<()> {
+    let data = ptr::from_ref(&number).cast();
+    write(hive, key, value, REG_DWORD, data, size_of_val(&number))
 }
 
 /// Tells when a value of a key last changed.
@@ -141,6 +174,53 @@ fn read(
         )
     };
     status == 0
+}
+
+/// Writes a value of one type.
+///
+/// # Arguments
+/// * `hive` - The root key.
+/// * `key` - The key's path.
+/// * `value` - The value's name.
+/// * `kind` - Its type.
+/// * `data` - The bytes, which must stay valid during the call.
+/// * `size` - How many there are.
+///
+/// # Errors
+/// Returns the Windows error.
+fn write(
+    hive: HKEY,
+    key: &str,
+    value: &str,
+    kind: REG_VALUE_TYPE,
+    data: *const c_void,
+    size: usize,
+) -> io::Result<()> {
+    let (key, value) = (wide(key), wide(value));
+    let size = u32::try_from(size).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let status = unsafe { RegSetKeyValueW(hive, key.as_ptr(), value.as_ptr(), kind, data, size) };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(status.cast_signed()))
+    }
+}
+
+/// Removes a key of a test with its values.
+///
+/// # Arguments
+/// * `hive` - The root key.
+/// * `key` - The key's path.
+///
+/// # Errors
+/// Returns the Windows error.
+#[cfg(test)]
+pub fn remove(hive: HKEY, key: &str) -> io::Result<()> {
+    use windows_sys::Win32::System::Registry::RegDeleteKeyW;
+    match unsafe { RegDeleteKeyW(hive, wide(key).as_ptr()) } {
+        0 => Ok(()),
+        status => Err(io::Error::from_raw_os_error(status.cast_signed())),
+    }
 }
 
 #[cfg(test)]

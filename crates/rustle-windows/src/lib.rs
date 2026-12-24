@@ -53,7 +53,7 @@ pub use shells::shells;
 pub use signature::{SIGNATURE_SUFFIX, SIGNING_CERTIFICATE, sha256, signed_by};
 pub use ssh::{Access, agent_is_running, distrusted, ssh_program};
 pub use time::{LocalClock, process_started};
-pub use update::{Download, Feed, INSTALL_COMMAND, Install, Probe, Relaunch, Verify, signature_of};
+pub use update::{Download, Feed, INSTALL_COMMAND, Install, Probe, Verify, signature_of};
 
 pub const TITLE_INSETS: TitleInsets = TitleInsets {
     left: 0.0,

@@ -15,7 +15,7 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  probe:
+  adapters:
     runs-on: windows-2025
     timeout-minutes: 20
     defaults:
@@ -27,4 +27,4 @@ jobs:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo test --locked -p rustle-windows --test swap_probe -- --nocapture
+      - run: cargo test --locked -p rustle-windows -p rustle-update update
