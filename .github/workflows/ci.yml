@@ -163,6 +163,11 @@ jobs:
           suite cmd-prompts "$program" target/live/pictures off
           suite plain "$program" target/live/pictures
           suite no-host target/live/no-host/rustle.exe target/live/pictures
+          for language in en es; do
+            for part in shells quick odd; do
+              suite open-folder "$program" target/live/pictures/open-folder $language $part
+            done
+          done
           export MSYS2_ARG_CONV_EXCL="*"
           machine='HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
           reg add "$machine" /v __PSLockdownPolicy /d 4 /f
@@ -252,6 +257,12 @@ jobs:
           suite versions "$rustle" "$pictures\versions"
           suite pages "$rustle" "$pictures\pages" en
           suite pages "$rustle" "$pictures\pages" es
+          for language in en es; do
+            for part in shells quick odd; do
+              suite open-folder "$rustle" "$pictures\open-folder" $language $part
+            done
+          done
+          suite reset "$test_copy" "$pictures\reset"
           suite beside "$rustle" "$test_copy" "$pictures\beside"
           suite script "$rustle" "$folder\install.ps1" "$folder\certificate.der" "$pictures\script" powershell
           suite script "$rustle" "$folder\install.ps1" "$folder\certificate.der" "$pictures\script" pwsh
