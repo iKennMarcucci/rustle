@@ -18,10 +18,9 @@ const CAPTIONS: [i32; 2] = [150, 45];
 const MENU_REACH: i32 = 80;
 const NOTICE: Duration = Duration::from_secs(1);
 const SESSIONS: [VIRTUAL_KEY; 2] = [VK_CONTROL, letter(b'1')];
-const PAGES: [([VIRTUAL_KEY; 2], Text); 3] = [
+const PAGES: [([VIRTUAL_KEY; 2], Text); 2] = [
     ([VK_CONTROL, letter(b'2')], Text::NewJob),
     ([VK_CONTROL, letter(b'3')], Text::NewHost),
-    ([VK_CONTROL, letter(b'4')], Text::NewAlias),
 ];
 const IDLE_IN_EMPTY_FORMS: [Text; 4] = [Text::Save, Text::MoveUp, Text::MoveDown, Text::RemoveStep];
 

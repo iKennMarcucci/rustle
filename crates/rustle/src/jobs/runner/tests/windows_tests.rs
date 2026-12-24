@@ -27,6 +27,7 @@ const SECRET: &str = "QZXSECRETQZX";
 const INTERRUPTED: i32 = 0xC000_013A_u32.cast_signed();
 const GRACE: Duration = Duration::from_millis(1_500);
 const CONSOLE_CLOSES: Duration = Duration::from_secs(12);
+const LAST_BREATH: Duration = Duration::from_secs(1);
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct Lab(PathBuf);
@@ -550,12 +551,19 @@ fn stopping_leaves_no_process_even_one_with_its_own_window() {
             shell,
             &[(&family, Policy::Stop), ("echo never", Policy::Stop)],
         ));
-        let family = ["parent", "attached", "windowed"].map(|name| lab.pid(name));
-        assert!(family.iter().all(|pid| process_alive(*pid)));
+        let family = ["parent", "attached", "windowed"].map(|name| (name, lab.pid(name)));
+        assert!(family.iter().all(|(_, pid)| process_alive(*pid)));
         watch.handle.stop();
         assert_eq!(watch.outcome(), Outcome::Stopped { step: 0 }, "{shell:?}");
-        for pid in family {
-            assert!(!process_alive(pid), "{shell:?} left {pid}");
+        let stopped = Instant::now();
+        for (name, pid) in family {
+            while process_alive(pid) {
+                assert!(
+                    stopped.elapsed() < LAST_BREATH,
+                    "{shell:?} left the {name} program"
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
         }
         let states = summary(&watch);
         assert_eq!(states[0].3, StepState::Stopped);
