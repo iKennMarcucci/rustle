@@ -13,9 +13,7 @@ mod system {
     use std::io;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
-    use std::time::Duration;
 
-    use gpui::{BackgroundExecutor, Task};
     use rustle_core::dirs::AppDirs;
     use rustle_core::platform::Platform;
     use rustle_pty::PtyHandle;
@@ -53,18 +51,6 @@ mod system {
     /// A place nobody disputes.
     pub fn sole_instance(_state: &Path, _show: impl Fn() + Send + 'static) -> Option<Instance> {
         Some(Instance)
-    }
-
-    /// Waits for a few milliseconds away from the main thread.
-    ///
-    /// # Arguments
-    /// * `time` - How long.
-    /// * `executor` - Runs the wait.
-    ///
-    /// # Returns
-    /// The wait, which ends in time because macOS timers are exact.
-    pub fn pause(time: Duration, executor: &BackgroundExecutor) -> Task<()> {
-        executor.timer(time)
     }
 
     /// Lets a purge go on: on macOS it has never looked whether Rustle is open.
@@ -204,10 +190,7 @@ mod system {
     use std::io;
     use std::path::Path;
     use std::sync::Arc;
-    use std::thread;
-    use std::time::Duration;
 
-    use gpui::{BackgroundExecutor, Task};
     use rustle_core::format;
     use rustle_core::i18n::{LanguagePreference, Text, text};
     use rustle_core::platform::Platform;
@@ -234,18 +217,6 @@ mod system {
         name: "Git Bash",
         url: "https://git-scm.com/downloads/win",
     };
-
-    /// Waits for a few milliseconds away from the main thread.
-    ///
-    /// # Arguments
-    /// * `time` - How long.
-    /// * `executor` - Runs the wait.
-    ///
-    /// # Returns
-    /// The wait, which sleeps because a timer of Windows lasts at least one tick of 15.6 ms.
-    pub fn pause(time: Duration, executor: &BackgroundExecutor) -> Task<()> {
-        executor.spawn(async move { thread::sleep(time) })
-    }
 
     /// Tells whether a shell runs on the console host that comes with Rustle.
     ///

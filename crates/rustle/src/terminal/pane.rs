@@ -45,7 +45,7 @@ use crate::aliases::{AliasBook, described, with_managed};
 use crate::jobs::runner::RunHandle;
 use crate::logs;
 use crate::platform::{
-    PLATFORM, Preferences, app_dirs, has_own_console, home_dir, pause, session_environment,
+    PLATFORM, Preferences, app_dirs, has_own_console, home_dir, session_environment,
 };
 use crate::remote::connection::ConnectionHandle;
 use crate::trace;
@@ -1105,7 +1105,9 @@ impl TerminalPane {
             while let Some(first) = receiver.next().await {
                 let elapsed = last.elapsed();
                 if elapsed < MIN_FRAME_INTERVAL {
-                    pause(MIN_FRAME_INTERVAL - elapsed, cx.background_executor()).await;
+                    cx.background_executor()
+                        .timer(MIN_FRAME_INTERVAL - elapsed)
+                        .await;
                 }
                 let wakes = receiver.drain(first);
                 last = Instant::now();
