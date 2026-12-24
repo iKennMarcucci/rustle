@@ -72,7 +72,7 @@ jobs:
   windows-probe:
     name: Probe of Git Bash after a resize
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 50
     defaults:
       run:
         shell: bash
@@ -80,16 +80,27 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo xtask fetch-conpty
-      - run: cargo test --locked -p rustle-pty --test resize_probe -- --nocapture
-      - name: With the console host of Windows
+      - run: |
+          cargo build --release --locked -p rustle
+          mkdir -p new old && cp target/release/rustle.exe new/
+          git worktree add ../old-source 1089f28
+          (cd ../old-source && CARGO_TARGET_DIR="$OLDPWD/target" cargo build --release --locked -p rustle)
+          cp target/release/rustle.exe old/
+          cargo xtask fetch-conpty new old
+      - run: |
+          for round in 1 2; do
+            for build in old new; do echo "== $build"; cargo xtask pc resize $build/rustle.exe target/probe/$build-$round; done
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
-        run: |
-          mkdir -p alone && cp target/debug/deps/resize_probe-*.exe alone/probe.exe
-          PROBE_SYSTEM_HOST=1 alone/probe.exe --nocapture
+        with:
+          name: probe
+          path: target/probe
+          retention-days: 3
 
   package:
     name: bundle, dmg, size gate

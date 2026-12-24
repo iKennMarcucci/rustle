@@ -340,6 +340,7 @@ impl Channel {
     fn write(&self, bytes: Vec<u8>) {
         match self {
             Channel::Pty(pty) => {
+                trace::frame(format_args!("> {:?}", String::from_utf8_lossy(&bytes)));
                 pty.write(bytes);
             }
             Channel::Run(run) => run.write(bytes),
@@ -1069,11 +1070,18 @@ impl TerminalPane {
         let closed_sender = sender.clone();
         let callbacks = PtyCallbacks {
             output: Box::new(move |bytes, writer| {
+                trace::frame(format_args!("< {:?}", String::from_utf8_lossy(bytes)));
                 let replies = {
                     let mut terminal = output_terminal.lock();
                     terminal.feed(bytes);
                     terminal.take_replies()
                 };
+                if !replies.is_empty() {
+                    trace::frame(format_args!(
+                        "reply {:?}",
+                        String::from_utf8_lossy(&replies)
+                    ));
+                }
                 writer.write(replies);
                 output_sender.output();
             }),
