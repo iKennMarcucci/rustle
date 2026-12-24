@@ -1,0 +1,51 @@
+name: Git Bash, quick
+
+on:
+  push:
+    branches: ["feature/windows-git-bash"]
+
+concurrency:
+  group: w9-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  script:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Say which bash there is
+        run: |
+          echo "$BASH_VERSION"; uname -a; git --version; type clear pwd; pwd -W
+          "/c/Program Files/Git/bin/bash.exe" -c 'echo $BASH_VERSION'
+          ls /c/msys64/usr/bin/bash.exe && /c/msys64/usr/bin/bash.exe -c 'echo msys64 $BASH_VERSION' || true
+          cat /etc/profile.d/bash_profile.sh /etc/profile.d/git-prompt.sh /etc/bash.bashrc || true
+      - run: cargo xtask fetch-conpty
+      - run: cargo test --locked -p rustle-pty --test git_bash --no-fail-fast -- --nocapture --test-threads=4
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - run: cargo test --locked -p rustle --no-fail-fast ahead -- --nocapture
