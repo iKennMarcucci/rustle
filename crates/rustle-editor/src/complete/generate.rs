@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -6,6 +7,8 @@ use crate::specs::{Arg, Generator, Spec, Templates};
 
 pub const SSH_HOSTS: &str = "rustle:ssh-hosts";
 pub const MAKE_TARGETS: &str = "rustle:make-targets";
+const PACKAGE_FILE: &str = "package.json";
+const PACKAGE_READER: &str = "cat package.json";
 const FOLDER_COMMANDS: [&str; 3] = ["cd", "pushd", "rmdir"];
 const MAX_GENERATED: usize = 2_000;
 
@@ -91,6 +94,25 @@ pub fn builtin(root: &Spec, arg: &Arg) -> Option<Generator> {
         templates: Templates::default(),
         post: true,
     })
+}
+
+/// Lists where the `package.json` a generator looks for may be, so that no shell has to run.
+///
+/// # Arguments
+/// * `script` - The generator's command line.
+/// * `cwd` - The pane's folder.
+///
+/// # Returns
+/// The file in the folder and in each one above it, nearest first; `None` for any other generator.
+pub fn package_files<'a>(
+    script: &[String],
+    cwd: &'a Path,
+) -> Option<impl Iterator<Item = PathBuf> + use<'a>> {
+    let [bash, option, body] = script else {
+        return None;
+    };
+    (bash == "bash" && option == "-c" && body.ends_with(PACKAGE_READER))
+        .then(|| cwd.ancestors().map(|folder| folder.join(PACKAGE_FILE)))
 }
 
 /// Turns a generator's output into values.
@@ -182,7 +204,7 @@ fn parser(generator: &Generator) -> Option<Parser> {
             _ => return None,
         },
         ["docker" | "podman", ..] if script.contains(&"{{ json . }}") => Parser::JsonLines,
-        ["bash", "-c", body] if body.ends_with("cat package.json") => Parser::PackageScripts,
+        ["bash", "-c", body] if body.ends_with(PACKAGE_READER) => Parser::PackageScripts,
         ["cargo", "metadata", ..] => Parser::CargoMetadata,
         ["cargo", "read-manifest"] => Parser::CargoFeatures,
         ["rustc", "--print", "target-list"] => Parser::Lines,
