@@ -10,6 +10,7 @@ use windows_sys::Win32::UI::Shell::{
     FOLDERID_System, SHGetKnownFolderPath,
 };
 
+use crate::edition::{TEST_COPY, TEST_COPY_NAME};
 use crate::text::from_wide;
 
 const STATE: &str = "Rustle";
@@ -27,11 +28,16 @@ pub enum Folder {
 /// Places Rustle's folders where programs of this user keep them.
 ///
 /// # Returns
-/// The settings in the profile, everything else in this PC's own application data.
+/// The settings in the profile and the rest in this PC's own application data, or all in the test copy's folder.
 pub fn app_dirs() -> AppDirs {
     let home = known_folder(Folder::Profile).unwrap_or_default();
     let local = known_folder(Folder::LocalData).unwrap_or_else(|| home.join(LOCAL_DATA));
-    placed(&home, &local)
+    let dirs = placed(&home, &local);
+    if TEST_COPY {
+        dirs.moved_to(&local.join(TEST_COPY_NAME))
+    } else {
+        dirs
+    }
 }
 
 /// Places Rustle's folders in a profile.

@@ -5,6 +5,7 @@ mod click;
 mod console;
 mod crash;
 mod dirs;
+mod edition;
 mod elevation;
 mod environment;
 mod file_dialog;
@@ -17,6 +18,7 @@ mod random;
 mod registry;
 mod secrets;
 mod shells;
+mod signature;
 mod text;
 mod time;
 mod update;
@@ -42,8 +44,9 @@ pub use random::random_bytes;
 pub use registry::system_name;
 pub use secrets::SecretVault;
 pub use shells::shells;
+pub use signature::{SIGNATURE_SUFFIX, SIGNING_CERTIFICATE, sha256, signed_by};
 pub use time::{LocalClock, process_started};
-pub use update::{Download, Feed, INSTALL_COMMAND, Install, Probe, Relaunch, Verify};
+pub use update::{Download, Feed, INSTALL_COMMAND, Install, Probe, Relaunch, Verify, signature_of};
 
 pub const TITLE_INSETS: TitleInsets = TitleInsets {
     left: 0.0,

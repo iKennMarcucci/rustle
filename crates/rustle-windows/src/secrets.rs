@@ -15,6 +15,7 @@ use windows_sys::Win32::Security::Credentials::{
     CredReadW, CredWriteW,
 };
 
+use crate::edition::{TEST_COPY, TEST_COPY_NAME};
 use crate::text::{from_wide, wide};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +31,7 @@ struct CredentialList {
 }
 
 impl SecretVault {
-    /// Opens Credential Manager, with the name prefix `RUSTLE_KEYCHAIN` gives when it is set.
+    /// Opens Credential Manager, with the name prefix `RUSTLE_KEYCHAIN` gives when it is set or the test copy's own.
     ///
     /// # Returns
     /// The store; nothing is touched until the first call.
@@ -38,8 +39,17 @@ impl SecretVault {
         Self {
             prefix: std::env::var(KEYCHAIN_VARIABLE)
                 .ok()
-                .filter(|prefix| !prefix.is_empty()),
+                .filter(|prefix| !prefix.is_empty())
+                .or_else(|| TEST_COPY.then(|| format!("{TEST_COPY_NAME}/"))),
         }
+    }
+
+    /// Tells whether these credentials are apart from the user's own.
+    ///
+    /// # Returns
+    /// True when their names have a prefix.
+    pub fn is_separate(&self) -> bool {
+        self.prefix.is_some()
     }
 
     /// Keeps credentials apart under a name prefix and only until the user signs out.
