@@ -1,6 +1,7 @@
 mod commands;
 mod generate;
 mod walk;
+mod windows;
 mod words;
 
 use std::cmp::Reverse;
@@ -10,8 +11,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 pub use commands::{CommandEntry, Commands};
-pub use generate::{MAKE_TARGETS, SSH_HOSTS};
+pub use generate::{MAKE_TARGETS, SSH_HOSTS, package_files};
 pub use words::Quote;
+
+use rustle_shell::ShellKind;
 
 use crate::specs::{Arg, Generator, Opt, Spec, Suggestion};
 use walk::{Context, SpecContext};
@@ -158,7 +161,7 @@ impl Candidate {
     }
 }
 
-/// Computes the suggestions for the word under the cursor.
+/// Computes the suggestions for the word under the cursor in zsh or bash.
 ///
 /// # Arguments
 /// * `request` - The editor text, caret and the pane's folders.
@@ -167,12 +170,43 @@ impl Candidate {
 /// # Returns
 /// The replacement range and ranked items, or `None` inside a comment or a heredoc body.
 pub fn complete(request: &Request<'_>, sources: &dyn Sources) -> Option<Completion> {
-    let line = words::split(request.text, request.cursor, request.comments)?;
-    let current = line.current;
+    complete_in(ShellKind::Other, request, sources)
+}
+
+/// Computes the suggestions for the word under the cursor, split and quoted as a shell does it.
+///
+/// # Arguments
+/// * `kind` - The shell family.
+/// * `request` - The editor text, caret and the pane's folders.
+/// * `sources` - Commands, specs and files.
+///
+/// # Returns
+/// The replacement range and ranked items, or `None` where no command is being typed.
+pub fn complete_in(
+    kind: ShellKind,
+    request: &Request<'_>,
+    sources: &dyn Sources,
+) -> Option<Completion> {
+    let line = match kind {
+        ShellKind::PowerShell | ShellKind::Cmd => {
+            windows::split(kind, request.text, request.cursor)
+        }
+        ShellKind::Zsh | ShellKind::Bash | ShellKind::Other => {
+            words::split(request.text, request.cursor, request.comments)
+        }
+    }?;
+    let mut current = line.current;
+    let wildcards = kind == ShellKind::PowerShell
+        && (current.redirect || windows::reads_wildcards(&line.words, sources.commands()));
+    if wildcards {
+        current.text = windows::literal_path(&current.text);
+    }
     let mut range = current.range.clone();
     let mut query = current.text.clone();
     let mut generators = Vec::new();
-    let candidates = match walk::context(&line.words, &current, sources) {
+    let context = walk::context(&line.words, &current, sources);
+    let command = matches!(context, Context::Command);
+    let candidates = match context {
         Context::Command => command_candidates(&query, request, sources),
         Context::Files => path_candidates(&query, request, sources, false),
         Context::Spec(context) => {
@@ -198,7 +232,13 @@ pub fn complete(request: &Request<'_>, sources: &dyn Sources) -> Option<Completi
             found
         }
     };
-    let items = rank(candidates, &query, current.quote);
+    let mut items = rank(kind, candidates, &query, current.quote, wildcards);
+    if command && kind == ShellKind::PowerShell {
+        for item in &mut items {
+            let insert = std::mem::take(&mut item.insert);
+            item.insert = windows::invoked(&request.text[..range.start], insert);
+        }
+    }
     Some(Completion {
         range,
         query,
@@ -609,6 +649,23 @@ pub fn escape(value: &str, style: Option<Quote>, close: bool) -> String {
     }
 }
 
+/// Writes a value the way a shell reads it back, in the word's quoting style.
+///
+/// # Arguments
+/// * `kind` - The shell family.
+/// * `value` - The value.
+/// * `style` - The quote the word opened with, if any.
+/// * `close` - Whether the word ends here; if not, a quote the user typed stays open.
+///
+/// # Returns
+/// The shell text.
+pub fn quote(kind: ShellKind, value: &str, style: Option<Quote>, close: bool) -> String {
+    match kind {
+        ShellKind::PowerShell | ShellKind::Cmd => windows::quote(kind, value, style, close),
+        ShellKind::Zsh | ShellKind::Bash | ShellKind::Other => escape(value, style, close),
+    }
+}
+
 /// Tells whether a name matches the typed word.
 ///
 /// # Arguments
@@ -638,13 +695,21 @@ type Ranking = (
 /// Filters, orders and trims the candidates, then builds their inserts.
 ///
 /// # Arguments
+/// * `kind` - The shell family.
 /// * `candidates` - Everything the context allows.
 /// * `query` - The typed word.
 /// * `style` - The word's quoting.
+/// * `wildcards` - Whether brackets in a path would be read as wildcards.
 ///
 /// # Returns
 /// At most [`MAX_ITEMS`] items, best first, without duplicate inserts.
-fn rank(candidates: Vec<Candidate>, query: &str, style: Option<Quote>) -> Vec<Item> {
+fn rank(
+    kind: ShellKind,
+    candidates: Vec<Candidate>,
+    query: &str,
+    style: Option<Quote>,
+    wildcards: bool,
+) -> Vec<Item> {
     let typed = !query.is_empty();
     let mut scored: Vec<(Ranking, Candidate, String)> = candidates
         .into_iter()
@@ -674,11 +739,20 @@ fn rank(candidates: Vec<Candidate>, query: &str, style: Option<Quote>) -> Vec<It
                 None => (value.clone(), None),
             },
             None => {
-                let close = candidate.suffix != "/";
-                (
-                    format!("{}{}", escape(&name, style, close), candidate.suffix),
-                    None,
-                )
+                let folder = candidate.suffix == "/";
+                let path = matches!(candidate.kind, Kind::File | Kind::Folder);
+                let value = if wildcards && path {
+                    windows::without_wildcards(&name)
+                } else {
+                    name.clone()
+                };
+                let insert = if folder && kind == ShellKind::Cmd {
+                    quote(kind, &format!("{value}/"), style, false)
+                } else {
+                    let word = quote(kind, &value, style, !folder);
+                    format!("{word}{}", candidate.suffix)
+                };
+                (insert, None)
             }
         };
         if !seen.insert(insert.clone()) {

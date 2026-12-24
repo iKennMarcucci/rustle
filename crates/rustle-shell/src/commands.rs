@@ -2,7 +2,10 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 
+use crate::ShellKind;
+use crate::cmd::CMD_BUILTINS;
 use crate::metadata::ShellMetadata;
+use crate::pathext::PathExt;
 use crate::syntax::CommandWord;
 
 pub trait PathScanner {
@@ -31,6 +34,7 @@ pub struct CommandIndex {
     executables: HashSet<String>,
     suffixes: HashSet<String>,
     auto_cd: bool,
+    windows: Option<(ShellKind, PathExt)>,
 }
 
 impl CommandIndex {
@@ -65,6 +69,64 @@ impl CommandIndex {
             executables,
             suffixes: metadata.suffix_aliases.iter().cloned().collect(),
             auto_cd: metadata.option("autocd"),
+            windows: None,
+        }
+    }
+
+    /// Collects every name PowerShell or cmd can run, in lower case because neither looks at case.
+    ///
+    /// # Arguments
+    /// * `kind` - PowerShell or cmd, whose own commands are added.
+    /// * `metadata` - The latest metadata from the shell, with a `PATH` split by `;`.
+    /// * `endings` - The endings `PATHEXT` lists.
+    /// * `scanner` - Lists every file of the `PATH` directories.
+    ///
+    /// # Returns
+    /// The index, where a command file is known without its ending too, and any other one by its whole name, which opens it; cmd only does so when it has an ending.
+    pub fn windows(
+        kind: ShellKind,
+        metadata: &ShellMetadata,
+        endings: PathExt,
+        scanner: &dyn PathScanner,
+    ) -> Self {
+        let endings = match kind {
+            ShellKind::PowerShell => endings.with_powershell_scripts(),
+            _ => endings,
+        };
+        let builtins = match kind {
+            ShellKind::Cmd => CMD_BUILTINS,
+            _ => &[],
+        };
+        let defined = metadata
+            .aliases
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .chain(metadata.functions.iter().map(String::as_str))
+            .chain(metadata.builtins.iter().map(String::as_str))
+            .chain(metadata.reserved.iter().map(String::as_str))
+            .chain(builtins.iter().copied())
+            .map(str::to_lowercase)
+            .collect();
+        let mut seen = HashSet::new();
+        let executables = metadata
+            .path
+            .split(';')
+            .map(|directory| directory.trim().trim_matches('"'))
+            .filter(|directory| rooted(directory) && seen.insert(directory.to_lowercase()))
+            .flat_map(|directory| scanner.executables(Path::new(directory)))
+            .flat_map(|file| {
+                let command = endings.command(&file).map(str::to_lowercase);
+                let whole = kind == ShellKind::PowerShell || file.contains('.');
+                [whole.then(|| file.to_lowercase()), command]
+            })
+            .flatten()
+            .collect();
+        Self {
+            defined,
+            executables,
+            suffixes: HashSet::new(),
+            auto_cd: false,
+            windows: Some((kind, endings)),
         }
     }
 
@@ -74,8 +136,15 @@ impl CommandIndex {
     /// * `name` - The unquoted command word.
     ///
     /// # Returns
-    /// True for a defined name, a `PATH` executable (case-insensitive, as macOS volumes are) or a zsh suffix alias.
+    /// True for a defined name, a `PATH` executable (case-insensitive, as macOS volumes are), a zsh suffix alias, or what PowerShell finds by adding `Get-`.
     pub fn knows(&self, name: &str) -> bool {
+        if let Some((kind, _)) = &self.windows {
+            let name = name.to_lowercase();
+            return self.defined.contains(&name)
+                || self.executables.contains(&name)
+                || (*kind == ShellKind::PowerShell
+                    && self.defined.contains(&format!("get-{name}")));
+        }
         self.defined.contains(name)
             || self.executables.contains(&name.to_lowercase())
             || name
@@ -120,11 +189,41 @@ impl CommandIndex {
     /// * `scanner` - Checks directories for `autocd`.
     ///
     /// # Returns
-    /// True for paths, known names and, with `autocd`, directories.
+    /// True for paths, known names, directories with `autocd`, and in cmd the files of its own folder.
     fn runs(&self, name: &str, cwd: Option<&Path>, scanner: &dyn PathScanner) -> bool {
+        if let Some((kind, endings)) = &self.windows {
+            let here = |folder: &Path| {
+                scanner.executables(folder).iter().any(|file| {
+                    (file.contains('.') && file.eq_ignore_ascii_case(name))
+                        || endings
+                            .command(file)
+                            .is_some_and(|command| command.eq_ignore_ascii_case(name))
+                })
+            };
+            return name.contains(['/', '\\', ':'])
+                || self.knows(name)
+                || (*kind == ShellKind::Cmd && cwd.is_some_and(here));
+        }
         name.contains('/')
             || self.knows(name)
             || (self.auto_cd
                 && (name == "~" || cwd.is_some_and(|cwd| scanner.is_directory(&cwd.join(name)))))
     }
+}
+
+/// Tells whether a `PATH` entry of Windows names a folder from its root.
+///
+/// # Arguments
+/// * `directory` - The entry.
+///
+/// # Returns
+/// True for a drive with a folder and for a network path.
+fn rooted(directory: &str) -> bool {
+    let mut characters = directory.chars();
+    directory.starts_with("\\\\")
+        || (characters
+            .next()
+            .is_some_and(|drive| drive.is_ascii_alphabetic())
+            && characters.next() == Some(':')
+            && matches!(characters.next(), Some('\\' | '/')))
 }

@@ -47,7 +47,9 @@ pub fn deliver(text: &str, kind: ShellKind) -> Delivery {
                 Delivery::Keys(bash_keys(&body))
             }
         }
-        ShellKind::Other => Delivery::Keys(format!("{text}\r").into_bytes()),
+        ShellKind::PowerShell | ShellKind::Cmd | ShellKind::Other => {
+            Delivery::Keys(format!("{text}\r").into_bytes())
+        }
     }
 }
 
