@@ -20,6 +20,7 @@ use rustle_core::config_text::{file_name, file_problem};
 use rustle_core::i18n::{Language, LanguagePreference, Text};
 use rustle_core::metrics::{font_size, font_weight, spacing};
 use rustle_core::path_style;
+use rustle_core::platform::Platform;
 use rustle_core::settings::{CursorStyle, SettingChange};
 use rustle_core::theme::{Appearance, ThemeMode};
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant};
@@ -42,6 +43,7 @@ use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
 
 const CONTEXT: &str = "Settings";
+const OUTSIDE_DIALOGS: &str = "Settings && !Dialog";
 
 actions!(settings_window, [NextControl, PreviousControl]);
 
@@ -116,14 +118,14 @@ impl Section {
     }
 }
 
-/// Gives Tab and Shift-Tab to move between the Settings controls.
+/// Gives Tab and Shift-Tab to move between the Settings controls, unless a dialog keeps them.
 ///
 /// # Returns
 /// The bindings.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new("tab", NextControl, Some(CONTEXT)),
-        KeyBinding::new("shift-tab", PreviousControl, Some(CONTEXT)),
+        KeyBinding::new("tab", NextControl, Some(OUTSIDE_DIALOGS)),
+        KeyBinding::new("shift-tab", PreviousControl, Some(OUTSIDE_DIALOGS)),
     ]
 }
 
@@ -325,7 +327,7 @@ impl SettingsView {
     /// # Returns
     /// The view, showing General.
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 set_system_appearance(cx, appearance_of(window.appearance()));
             }),
@@ -349,6 +351,10 @@ impl SettingsView {
             cx.observe_global::<UpdateCenter>(|_, cx| cx.notify()),
             cx.on_release(|_, cx| set_theme_preview(cx, None)),
         ];
+        if cx.platform() == Platform::Windows {
+            subscriptions
+                .push(cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx)));
+        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
@@ -735,5 +741,28 @@ impl Render for SettingsView {
             .children(self.render_reset_keys(cx))
             .children(self.render_lowering(cx))
             .child(CaptionButtons)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::KeyContext;
+    use rustle_ui::overlay::DIALOG_CONTEXT;
+
+    use super::*;
+
+    #[test]
+    fn a_dialog_keeps_tab_from_the_controls_it_covers() {
+        let stack = |names: &[&'static str]| -> Vec<KeyContext> {
+            names
+                .iter()
+                .map(|name| KeyContext::parse(name).unwrap())
+                .collect()
+        };
+        for binding in bindings() {
+            let predicate = binding.predicate().unwrap();
+            assert!(predicate.eval(&stack(&[CONTEXT])));
+            assert!(!predicate.eval(&stack(&[CONTEXT, DIALOG_CONTEXT])));
+        }
     }
 }

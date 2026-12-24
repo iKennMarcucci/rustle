@@ -18,6 +18,7 @@ pub use crate::menu::{MenuAction, MenuEntry, PopoverMenu};
 use crate::state::{ToHsla, UiExt};
 
 const MAX_TAB_STOPS: usize = 1_000;
+pub const DIALOG_CONTEXT: &str = "Dialog";
 
 pub type ActionHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 
@@ -97,6 +98,20 @@ impl Modal {
     }
 }
 
+/// Tells whether an open dialog has the keyboard, on Windows, where dialogs name their key context.
+///
+/// # Arguments
+/// * `window` - The window.
+///
+/// # Returns
+/// True while the focus is on a dialog or inside it.
+pub fn dialog_has_keyboard(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(DIALOG_CONTEXT))
+}
+
 /// Moves the keyboard to the next control of a dialog, skipping those it covers.
 ///
 /// # Arguments
@@ -111,7 +126,7 @@ fn focus_inside(dialog: &FocusHandle, back: bool, window: &mut Window, cx: &mut 
         } else {
             window.focus_next(cx);
         }
-        if dialog.contains_focused(window, cx) {
+        if dialog_has_keyboard(window) {
             return;
         }
     }
@@ -124,6 +139,7 @@ impl RenderOnce for Modal {
         let viewport = window.viewport_size();
         let dismiss_click = self.on_dismiss.clone();
         let dismiss_key = self.on_dismiss.clone();
+        let on_windows = cx.platform() == Platform::Windows;
         let dialog = div()
             .id("modal-dialog")
             .role(Role::Dialog)
@@ -174,10 +190,11 @@ impl RenderOnce for Modal {
             .bg(theme.scrim.hsla())
             .when_some(self.focus, |el, focus| {
                 el.track_focus(&focus)
+                    .when(on_windows, |el| el.key_context(DIALOG_CONTEXT))
                     .on_key_down(
                         move |event, window, cx| match event.keystroke.key.as_str() {
                             "escape" => dismiss_key(window, cx),
-                            "tab" if cx.platform() == Platform::Windows => {
+                            "tab" if on_windows => {
                                 focus_inside(&focus, event.keystroke.modifiers.shift, window, cx);
                                 cx.stop_propagation();
                             }
@@ -185,7 +202,7 @@ impl RenderOnce for Modal {
                         },
                     )
             })
-            .when(cx.platform() == Platform::Windows, |el| {
+            .when(on_windows, |el| {
                 el.child(
                     div()
                         .absolute()
