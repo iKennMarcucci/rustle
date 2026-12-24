@@ -15,7 +15,7 @@ use rustle_core::ports::SystemPreferences;
 use rustle_jobs::civil_utc;
 use rustle_session::Redactor;
 
-use crate::platform::{Preferences, alert, create_private_folder, system_name};
+use crate::platform::{Preferences, alert, create_private_folder, on_native_crash, system_name};
 use crate::version::VERSION;
 
 const LOG_FILE: &str = "rustle.log";
@@ -47,15 +47,25 @@ pub fn start(folder: &Path) {
         system_line()
     ));
     let crashes = folder.to_path_buf();
+    on_native_crash(move |place, message| report_crash(&crashes, &Crash::here(place, message)));
+    let crashes = folder.to_path_buf();
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
-        let crash = Crash::from_panic(info);
-        write_crash(&crashes, &crash, SystemTime::now()).ok();
-        if STARTING.load(Ordering::SeqCst) {
-            explain_failed_start(&crash.message, &crashes);
-        }
+        report_crash(&crashes, &Crash::from_panic(info));
         previous(info);
     }));
+}
+
+/// Leaves the crash file, and tells the user when no window has opened yet.
+///
+/// # Arguments
+/// * `folder` - The logs folder.
+/// * `crash` - The crash.
+fn report_crash(folder: &Path, crash: &Crash) {
+    write_crash(folder, crash, SystemTime::now()).ok();
+    if STARTING.load(Ordering::SeqCst) {
+        explain_failed_start(&crash.message, folder);
+    }
 }
 
 /// Says whether the app is still starting, when a crash would otherwise look as if nothing had happened.
@@ -147,10 +157,24 @@ impl Crash {
     /// # Returns
     /// The thread, the place, the message without secrets and the addresses of the stack.
     fn from_panic(info: &PanicHookInfo<'_>) -> Self {
+        let place = info.location().map(ToString::to_string).unwrap_or_default();
+        let message = Redactor::default().text(info.payload_as_str().unwrap_or(NO_MESSAGE));
+        Self::here(&place, &message)
+    }
+
+    /// Describes a crash of the current thread.
+    ///
+    /// # Arguments
+    /// * `place` - Where it happened.
+    /// * `message` - What happened.
+    ///
+    /// # Returns
+    /// Both with the thread and the addresses of its stack.
+    fn here(place: &str, message: &str) -> Self {
         Self {
             thread: thread::current().name().unwrap_or("unnamed").to_string(),
-            place: info.location().map(ToString::to_string).unwrap_or_default(),
-            message: Redactor::default().text(info.payload_as_str().unwrap_or(NO_MESSAGE)),
+            place: place.to_string(),
+            message: message.to_string(),
             addresses: format!("{:#}", Backtrace::force_capture()),
         }
     }

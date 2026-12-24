@@ -49,6 +49,12 @@ mod system {
     /// Does nothing: programs started from a terminal already print to it.
     pub fn attach_console() {}
 
+    /// Does nothing: macOS writes its own report of a crash that is not a panic.
+    ///
+    /// # Arguments
+    /// * `_report` - Never called.
+    pub fn on_native_crash(_report: impl Fn(&str, &str) + Send + Sync + 'static) {}
+
     /// Does nothing: macOS tells the user when an app could not start.
     ///
     /// # Arguments
@@ -170,8 +176,8 @@ mod system {
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
         Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, app_dirs as system_dirs,
         askpass_helper, base_environment, choose_file, command_name, create_private_file,
-        create_private_folder, family_installed, host_name, monospaced_families, process_started,
-        random_bytes, run_as_helper, shells, system_name,
+        create_private_folder, family_installed, host_name, monospaced_families, on_native_crash,
+        process_started, random_bytes, run_as_helper, shells, system_name,
     };
 
     pub const PLATFORM: Platform = Platform::Windows;
