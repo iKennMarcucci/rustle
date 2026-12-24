@@ -160,7 +160,7 @@ fn the_integration_adds_little_to_the_first_prompt() {
             times[STARTS / 2]
         });
         println!("{edition:?}: first prompt {integrated:?}, without the integration {plain:?}");
-        assert!(integrated < plain + Duration::from_secs(1));
+        assert!(integrated < plain + Duration::from_millis(300));
     }
 }
 
