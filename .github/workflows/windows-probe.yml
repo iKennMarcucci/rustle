@@ -63,67 +63,91 @@ jobs:
             "  names ConptyCreatePseudoConsole: $($names.Contains('ConptyCreatePseudoConsole'))"
             "  names ConptyDuplicateHostProcessHandle: $($names.Contains('ConptyDuplicateHostProcessHandle'))"
           }
-      - name: Private escape sequence first, load 0
+      - name: Records of each key
         if: always()
         continue-on-error: true
-        env:
-          PROBE_KEYS: escape
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 0 --repair no --count 400 --seconds 240
+          target/release/rustle-check.exe resize --shell bash --layer host --count 1
           exit $LASTEXITCODE
-      - name: Private escape sequence first, load 3
+      - name: A letter first, load 0
         if: always()
         continue-on-error: true
         env:
-          PROBE_KEYS: escape
+          PROBE_FIRST: none
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 3 --repair no --count 400 --seconds 240
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 0 --repair no --count 500 --seconds 200
           exit $LASTEXITCODE
-      - name: Ctrl+X Ctrl+] first, load 0
+      - name: A letter first, load 3
         if: always()
         continue-on-error: true
         env:
-          PROBE_KEYS: control
+          PROBE_FIRST: none
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 0 --repair no --count 400 --seconds 240
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 3 --repair no --count 500 --seconds 200
           exit $LASTEXITCODE
-      - name: Ctrl+X Ctrl+] first, load 3
+      - name: Ctrl+X first, load 0
         if: always()
         continue-on-error: true
         env:
-          PROBE_KEYS: control
+          PROBE_FIRST: x
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 3 --repair no --count 400 --seconds 240
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 0 --repair no --count 500 --seconds 200
           exit $LASTEXITCODE
-      - name: No key first, load 0
+      - name: Ctrl+X first, load 3
         if: always()
         continue-on-error: true
         env:
-          PROBE_KEYS: none
+          PROBE_FIRST: x
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 0 --repair no --count 400 --seconds 240
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 3 --repair no --count 500 --seconds 200
           exit $LASTEXITCODE
-      - name: No key first, load 3
+      - name: Ctrl+A first, load 0
         if: always()
         continue-on-error: true
         env:
-          PROBE_KEYS: none
+          PROBE_FIRST: a
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 3 --repair no --count 400 --seconds 240
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 0 --repair no --count 500 --seconds 200
           exit $LASTEXITCODE
-      - name: Kill line first, load 0
+      - name: Ctrl+A first, load 3
         if: always()
         continue-on-error: true
         env:
-          PROBE_KEYS: kill
+          PROBE_FIRST: a
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 0 --repair no --count 400 --seconds 240
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 3 --repair no --count 500 --seconds 200
           exit $LASTEXITCODE
-      - name: Kill line first, load 3
+      - name: Ctrl+] first, load 0
         if: always()
         continue-on-error: true
         env:
-          PROBE_KEYS: kill
+          PROBE_FIRST: bracket
         run: |
-          target/release/rustle-check.exe resize --shell bash --layer blocks --after program --delay 0 --seed 2 --load 3 --repair no --count 400 --seconds 240
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 0 --repair no --count 500 --seconds 200
+          exit $LASTEXITCODE
+      - name: Ctrl+] first, load 3
+        if: always()
+        continue-on-error: true
+        env:
+          PROBE_FIRST: bracket
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --seed 2 --load 3 --repair no --count 500 --seconds 200
+          exit $LASTEXITCODE
+      - name: No change of size, load 4
+        if: always()
+        continue-on-error: true
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --steps 0 --load 4 --repair no --count 3000 --seconds 420
+          exit $LASTEXITCODE
+      - name: No change of size, load 8
+        if: always()
+        continue-on-error: true
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer program --delay 0 --steps 0 --load 8 --repair no --count 3000 --seconds 420
+          exit $LASTEXITCODE
+      - name: No change of size, helper still, load 8
+        if: always()
+        continue-on-error: true
+        run: |
+          target/release/rustle-check.exe resize --shell bash --layer alone --delay 0 --steps 0 --load 8 --repair no --count 3000 --seconds 420
           exit $LASTEXITCODE

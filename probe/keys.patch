@@ -1,57 +1,316 @@
-diff --git a/spikes/shells/rustle.bash b/spikes/shells/rustle.bash
-index 207066e..36b5f3c 100644
---- a/spikes/shells/rustle.bash
-+++ b/spikes/shells/rustle.bash
-@@ -236,6 +236,7 @@ __rustle_ready" ;;
-     builtin bind -m vi-command '"\e[5998~": "i\e[5998~"'
-     for map in emacs vi-insert vi-command; do
-       builtin bind -m "$map" -x '"\C-x\C-]": __rustle_aliases_sync submit "$_"'
-+      builtin bind -m "$map" -x '"\e[5996~": __rustle_aliases_sync submit "$_"'
-     done
-   }
- 
-diff --git a/spikes/src/resize.rs b/spikes/src/resize.rs
-index cf0cacd..dbcf1fd 100644
---- a/spikes/src/resize.rs
-+++ b/spikes/src/resize.rs
-@@ -231,6 +231,12 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
-         group.0 += 1;
-         let Some(problem) = problem else {
-             times.push(begun.elapsed());
-+            if number < 6 {
-+                report.note(&format!("round {number} worked"), &format!("{round:?}"));
-+                for line in timeline(&pane) {
-+                    report.note("  ", &line);
-+                }
-+            }
-             spared += usize::from(lost_a_key(&pane));
-             continue;
-         };
-@@ -646,7 +652,8 @@ impl<'a> Bench<'a> {
- /// # Returns
- /// True when one is in the output since the round began.
- fn lost_a_key(pane: &Pane) -> bool {
--    visible(&pane.record).contains("5998~")
-+    let seen = visible(&pane.record);
-+    seen.contains("5998~") || seen.contains("5996~")
+diff --git a/spikes/src/console.rs b/spikes/src/console.rs
+index 199c276..2f2b508 100644
+--- a/spikes/src/console.rs
++++ b/spikes/src/console.rs
+@@ -253,6 +253,45 @@ pub fn listen(vt: bool) -> Result<()> {
+     }
  }
  
- /// Writes a line whose result does not appear in it.
-diff --git a/spikes/src/shells.rs b/spikes/src/shells.rs
-index fd46e46..9cca7f0 100644
---- a/spikes/src/shells.rs
-+++ b/spikes/src/shells.rs
-@@ -223,7 +223,12 @@ pub fn deliver(shell: Family, text: &str, run_file: &Path) -> std::io::Result<Ve
-                 let path = run_file.display().to_string().replace('\\', "/");
-                 format!("__rustle_run '{path}'")
-             };
--            Ok([BASH_SYNC, BASH_KILL_LINE, body.as_bytes(), b"\r"].concat())
-+            Ok(match std::env::var("PROBE_KEYS").as_deref() {
-+                Ok("escape") => [b"\x1b[5996~", BASH_KILL_LINE, body.as_bytes(), b"\r"].concat(),
-+                Ok("none") => [body.as_bytes(), b"\r"].concat(),
-+                Ok("kill") => [BASH_KILL_LINE, body.as_bytes(), b"\r"].concat(),
-+                _ => [BASH_SYNC, BASH_KILL_LINE, body.as_bytes(), b"\r"].concat(),
-+            })
-         }
-         Family::Cmd => Ok(cmd_line(&format!("%RUSTLE_C%{text}"))),
++/// Prints every record until the program is ended.
++///
++/// # Arguments
++/// * `vt` - True to receive keys as text sequences.
++///
++/// # Errors
++/// Returns the system error.
++pub fn records(vt: bool) -> Result<()> {
++    let input = open("CONIN$")?;
++    let output = open("CONOUT$")?;
++    let vt = if vt { ENABLE_VIRTUAL_TERMINAL_INPUT } else { 0 };
++    unsafe { SetConsoleMode(input.as_raw_handle(), ENABLE_WINDOW_INPUT | vt) };
++    write_text(&output, "ready.");
++    loop {
++        let mut record: INPUT_RECORD = unsafe { std::mem::zeroed() };
++        let mut count = 0;
++        if unsafe { ReadConsoleInputW(input.as_raw_handle(), &mut record, 1, &mut count) } == 0 {
++            return Err(Error::last_os_error());
++        }
++        if u32::from(record.EventType) == KEY_EVENT {
++            let key = unsafe { record.Event.KeyEvent };
++            write_text(
++                &output,
++                &format!(
++                    "({} vk{} sc{} ch{} st{} x{})",
++                    if key.bKeyDown != 0 { "down" } else { "up" },
++                    key.wVirtualKeyCode,
++                    key.wVirtualScanCode,
++                    unsafe { key.uChar.UnicodeChar },
++                    key.dwControlKeyState,
++                    key.wRepeatCount
++                ),
++            );
++        } else {
++            write_text(&output, &format!("(event {})", record.EventType));
++        }
++    }
++}
++
+ /// Attaches to another program's console and answers each input line: `programs`, `input`, or the host's view.
+ ///
+ /// # Arguments
+diff --git a/spikes/src/emit.rs b/spikes/src/emit.rs
+index 6a1754f..fe9d8d6 100644
+--- a/spikes/src/emit.rs
++++ b/spikes/src/emit.rs
+@@ -68,6 +68,7 @@ pub fn run(args: &[String]) -> Result<i32> {
+         ["pager", rows] => pager(number(rows))?,
+         ["key", limit, enough] => keys(number(limit), number(enough))?,
+         ["listen", mode] => console::listen(mode == "vt")?,
++        ["records", mode] => console::records(mode == "vt")?,
+         ["vt", "off"] => console::turn_vt_off()?,
+         _ => return Ok(2),
      }
+diff --git a/spikes/src/resize.rs b/spikes/src/resize.rs
+index cf0cacd..3cae0c3 100644
+--- a/spikes/src/resize.rs
++++ b/spikes/src/resize.rs
+@@ -31,6 +31,9 @@ const KEY_PAUSES: [u64; 3] = [0, 1, 8];
+ const PATIENCE: Duration = Duration::from_secs(4);
+ const BUSY_PATIENCE: Duration = Duration::from_secs(12);
+ const POKE: Duration = Duration::from_secs(2);
++const GRACE: Duration = Duration::from_secs(10);
++const ANOTHER_ORDER: &str = "every key came, in another order";
++const BASH_PROMPT: &str = "~$ ";
+ const SHOWN_FAILURES: usize = 4;
+ const SHOWN_BYTES: usize = 600;
+ 
+@@ -207,6 +210,31 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
+ /// Returns the system error, or what was on screen when a shell does not start.
+ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
+     let bench = Bench::new(options)?;
++    if options.layer == Layer::Host {
++        let mut pane = bench.open()?;
++        for (name, keys) in [
++            ("the letter e", "e"),
++            ("Ctrl+X", "\x18"),
++            ("Ctrl+]", "\x1d"),
++            ("Ctrl+A", "\x01"),
++            ("Escape 5998", "\x1b[5998~"),
++            ("the letter E", "E"),
++            ("Shift down", "\x1b[16;42;0;1;16;1_"),
++            ("Shift up", "\x1b[16;42;0;0;0;1_"),
++            ("Ctrl down", "\x1b[17;29;0;1;8;1_"),
++            ("Ctrl up", "\x1b[17;29;0;0;0;1_"),
++            ("key 255 down", "\x1b[255;0;0;1;0;1_"),
++            ("Caps Lock down", "\x1b[20;58;0;1;128;1_"),
++            ("key 0 down", "\x1b[0;0;0;1;0;1_"),
++            ("letter e, no repeat", "\x1b[69;18;101;1;0;0_"),
++        ] {
++            pane.record.clear();
++            pane.send(keys.as_bytes());
++            pane.idle(Duration::from_millis(400));
++            report.note(name, &visible(&pane.record));
++        }
++        return Ok(());
++    }
+     let mut random = Random(options.seed);
+     let mut pane = bench.open()?;
+     let mut groups: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+@@ -215,6 +243,7 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
+     let mut failures = 0;
+     let mut played = 0;
+     let mut spared = 0;
++    let mut out_of_order = 0;
+     let started = Instant::now();
+     for number in 0..options.count {
+         if started.elapsed() >= options.limit {
+@@ -229,6 +258,16 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
+         let problem = bench.play(&mut pane, &round);
+         let group = groups.entry(round.group()).or_default();
+         group.0 += 1;
++        if let Some(problem) = problem
++            .as_ref()
++            .filter(|text| text.starts_with(ANOTHER_ORDER))
++        {
++            report.note(&format!("round {number}"), problem);
++            out_of_order += 1;
++            drop(pane);
++            pane = bench.open()?;
++            continue;
++        }
+         let Some(problem) = problem else {
+             times.push(begun.elapsed());
+             spared += usize::from(lost_a_key(&pane));
+@@ -266,7 +305,9 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
+     report.check(
+         "input after a resize",
+         failures == 0,
+-        &format!("{failures} of {played} rounds failed"),
++        &format!(
++            "{failures} of {played} rounds failed, {out_of_order} got every key in another order"
++        ),
+     );
+     Ok(())
+ }
+@@ -300,8 +341,8 @@ impl<'a> Bench<'a> {
+         let shell = options.program.path().display().to_string();
+         let command = match (options.layer, options.program.shell()) {
+             (Layer::Blocks, _) => None,
+-            (Layer::Host, Family::Bash) => Some(format!("\"{exe}\" emit listen vt")),
+-            (Layer::Host, _) => Some(format!("\"{exe}\" emit listen keys")),
++            (Layer::Host, Family::Bash) => Some(format!("\"{exe}\" emit records vt")),
++            (Layer::Host, _) => Some(format!("\"{exe}\" emit records keys")),
+             (_, Family::Bash) => Some(format!("\"{shell}\" --login -i")),
+             (_, Family::Cmd) => Some(format!("\"{shell}\" /d")),
+             (_, Family::PowerShell) => Some(format!(
+@@ -351,8 +392,12 @@ impl<'a> Bench<'a> {
+             pane.idle(Duration::from_millis(1_500));
+         }
+         if options.layer != Layer::Plain {
+-            pane.record.clear();
+-            pane.send(b"ready.");
++            if options.layer != Layer::Host {
++                pane.record.clear();
++            }
++            if options.layer != Layer::Host {
++                pane.send(b"ready.");
++            }
+             ready &= appears(&mut pane, "ready.", LIMIT);
+         }
+         if ready {
+@@ -445,12 +490,17 @@ impl<'a> Bench<'a> {
+             }
+         }
+         let wanted = self.wanted(shell, round);
+-        (!appears(pane, &wanted, self.patience())).then(|| {
+-            format!(
+-                "{wanted:?} never came, it printed {:?}",
+-                visible(&pane.record)
+-            )
+-        })
++        if appears(pane, &wanted, self.patience()) {
++            return None;
++        }
++        let printed = visible(&pane.record);
++        Some(
++            if shell == Family::Bash && swapped(&printed, keys.trim_end()) {
++                format!("{ANOTHER_ORDER}: {printed:?}")
++            } else {
++                format!("{wanted:?} never came, it printed {printed:?}")
++            },
++        )
+     }
+ 
+     /// Submits a command from the editor and checks its block.
+@@ -526,7 +576,7 @@ impl<'a> Bench<'a> {
+         if self.options.layer == Layer::Plain {
+             format!("{}\r", sum(shell, round.number))
+         } else {
+-            self.wanted(shell, round)
++            format!("{}k{}, all of it.", first().0, round.number)
+         }
+     }
+ 
+@@ -542,7 +592,7 @@ impl<'a> Bench<'a> {
+         if self.options.layer == Layer::Plain {
+             total(shell, round.number)
+         } else {
+-            format!("k{}, all of it.", round.number)
++            format!("{}k{}, all of it.", first().1, round.number)
+         }
+     }
+ 
+@@ -594,7 +644,7 @@ impl<'a> Bench<'a> {
+         for (what, poke) in pokes {
+             let seen = pane.trace.len();
+             poke(pane);
+-            let holds = self.arrives(pane, round);
++            let holds = self.arrives(pane, round, POKE);
+             let got: Vec<u8> = pane.trace[seen..]
+                 .iter()
+                 .filter_map(|(_, event)| match event {
+@@ -610,7 +660,15 @@ impl<'a> Bench<'a> {
+                 break;
+             }
+         }
+-        log("waiting at the end", pane.waiting_input().trim_end());
++        log("waiting after that", pane.waiting_input().trim_end());
++        if back.starts_with("nothing") {
++            let slow = self.arrives(pane, round, GRACE);
++            log("ten seconds more", &format!("came back {slow}"));
++            log("waiting at the end", pane.waiting_input().trim_end());
++            if slow {
++                back = "it was only slow".to_string();
++            }
++        }
+         format!(
+             "{}, mode {mode:x?}, {back}",
+             if queued {
+@@ -626,15 +684,16 @@ impl<'a> Bench<'a> {
+     /// # Arguments
+     /// * `pane` - The pane.
+     /// * `round` - The round that failed.
++    /// * `limit` - The longest wait.
+     ///
+     /// # Returns
+     /// True when it came.
+-    fn arrives(&self, pane: &mut Pane, round: &Round) -> bool {
++    fn arrives(&self, pane: &mut Pane, round: &Round, limit: Duration) -> bool {
+         if self.options.layer == Layer::Blocks {
+-            return becomes(pane, POKE, at_prompt);
++            return becomes(pane, limit, at_prompt);
+         }
+         let wanted = self.wanted(self.options.program.shell(), round);
+-        appears(pane, &wanted, POKE)
++        appears(pane, &wanted, limit)
+     }
+ }
+ 
+@@ -649,6 +708,39 @@ fn lost_a_key(pane: &Pane) -> bool {
+     visible(&pane.record).contains("5998~")
+ }
+ 
++/// Tells whether every key arrived but in another order; Enter came early when an empty line ran before.
++///
++/// # Arguments
++/// * `printed` - What bash printed since the first key.
++/// * `keys` - The keys without Enter.
++///
++/// # Returns
++/// False when a key is missing or when nothing tells where Enter went.
++fn swapped(printed: &str, keys: &str) -> bool {
++    if printed.contains(keys) {
++        return printed.matches(BASH_PROMPT).count() > 1;
++    }
++    let sorted = |mut text: Vec<char>| {
++        text.sort_unstable();
++        text
++    };
++    let sought = sorted(keys.chars().collect());
++    let printed: Vec<char> = printed.chars().collect();
++    printed
++        .windows(sought.len())
++        .any(|window| sorted(window.to_vec()) == sought)
++}
++
++/// Chooses the first key.
++fn first() -> (&'static str, &'static str) {
++    match std::env::var("PROBE_FIRST").as_deref() {
++        Ok("x") => ("\x18", "^X"),
++        Ok("a") => ("\x01", "^A"),
++        Ok("bracket") => ("\x1d", "^]"),
++        _ => ("", ""),
++    }
++}
++
+ /// Writes a line whose result does not appear in it.
+ ///
+ /// # Arguments
+@@ -796,3 +888,17 @@ fn timeline(pane: &Pane) -> Vec<String> {
+         })
+         .collect()
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn swapped_keys_are_told_from_lost_ones() {
++        assert!(swapped("k264, all o fit.", "k264, all of it."));
++        assert!(!swapped("264, all of it.", "k264, all of it."));
++        assert!(swapped("me ~$ me ~$ echo r1", "echo r1"));
++        assert!(!swapped("me ~$ echo r1", "echo r1"));
++        assert!(!swapped("me ~$ cho r1", "echo r1"));
++    }
++}
