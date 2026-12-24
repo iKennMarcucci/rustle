@@ -290,6 +290,9 @@ if ($env:RUSTLE_NONCE) {
     & $Global:__Rustle.Cls
   }
 
+  if ([Environment]::CurrentDirectory -match '[\[\]`]' -and $PWD.ProviderPath -eq $PSHOME) {
+    Set-Location -LiteralPath ([Environment]::CurrentDirectory) -ErrorAction Ignore
+  }
   __Rustle-WrapPrompt
   __Rustle-WrapRead
   __Rustle-Send ((__Rustle-Mark 'R' "powershell $($PSVersionTable.PSVersion)") + $Global:__Rustle.Clear)

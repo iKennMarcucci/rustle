@@ -366,6 +366,25 @@ fn strict_mode_and_stop_in_the_profile_change_nothing() {
 }
 
 #[test]
+fn a_folder_named_like_a_pattern_is_where_the_shell_starts() {
+    both(|edition| {
+        let folder =
+            std::env::temp_dir().join(format!("[x] `d` {edition:?} {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let full = folder.canonicalize().unwrap();
+        let mut start = Start::new(edition);
+        start.folder.clone_from(&folder);
+        let pane = start.open();
+        let reported = PathBuf::from(pane.terminal.lock().cwd());
+        assert_eq!(reported.canonicalize().unwrap(), full, "{edition:?}");
+        let own = PathBuf::from(pane.answer("$PWD.ProviderPath"));
+        assert_eq!(own.canonicalize().unwrap(), full, "{edition:?}");
+        drop(pane);
+        let _ = std::fs::remove_dir_all(&folder);
+    });
+}
+
+#[test]
 fn a_python_environment_goes_on_and_off() {
     let python = Command::new("python").arg("--version").output();
     if !python.is_ok_and(|output| output.status.success()) {

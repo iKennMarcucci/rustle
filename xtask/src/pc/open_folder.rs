@@ -25,7 +25,6 @@ const ASKED: &str = "RUSTLE_SUITE_FOLDER";
 const CMD: &str = "cmd";
 const GIT_BASH: &str = "git-bash";
 const GIT_BASH_TITLE: &str = "64:/";
-const WINDOWS_POWERSHELL: &str = "powershell";
 const REPLY: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(45);
 const MOMENT: Duration = Duration::from_millis(1);
@@ -211,7 +210,7 @@ fn in_every_shell(
             shell.name,
             took.as_millis()
         );
-        run.in_brackets(&shell.program)?;
+        run.in_brackets()?;
         run.on_the_network(&second)?;
         run.session.finish(language)?;
     }
@@ -655,14 +654,11 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// Opens a folder with brackets in its name, and warns while Windows PowerShell starts in its own folder instead.
-    ///
-    /// # Arguments
-    /// * `program` - The shell's program.
+    /// Opens a folder with brackets in its name, which Windows PowerShell takes for a pattern.
     ///
     /// # Errors
     /// Returns an error when the shell is somewhere else.
-    fn in_brackets(&self, program: &Path) -> XResult<()> {
+    fn in_brackets(&self) -> XResult<()> {
         let folder = make(&self.root.join(BRACKETS_NAME))?;
         self.hand_over(
             &self
@@ -671,21 +667,7 @@ impl<'a> Run<'a> {
                 .replace(PLACE, &folder.to_string_lossy()),
         )?;
         self.has_sessions(self.sessions.get() + 1)?;
-        if self.shell != WINDOWS_POWERSHELL {
-            return self.is_in("brackets", &folder);
-        }
-        let place = self.place("brackets")?;
-        let own = program.parent().unwrap_or(program);
-        if place == folder {
-            println!("open-folder: {}: a name with brackets works", self.shell);
-            return Ok(());
-        }
-        let wrong = format!("{}: {place:?} instead of {folder:?}", self.shell);
-        if !place.as_os_str().eq_ignore_ascii_case(own) {
-            return Err(wrong);
-        }
-        println!("::warning title=open-folder::{wrong}");
-        Ok(())
+        self.is_in("brackets", &folder)
     }
 
     /// Opens a folder of this PC by its network path, where Command Prompt cannot start.
