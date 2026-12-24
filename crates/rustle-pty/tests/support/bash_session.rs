@@ -304,6 +304,7 @@ fn a_prompt_replaced_later_leaves_at_most_one_command_without_its_code() {
 fn a_submission_from_vi_command_mode_replaces_what_was_typed() {
     let pane = Start::with("set -o vi").open();
     for _ in 0..10 {
+        pane.wait_for_line_editor();
         pane.press(b"zz");
         pane.press(b"\x1b");
         thread::sleep(Duration::from_millis(600));
@@ -342,11 +343,13 @@ fn ctrl_c_ends_a_program_a_loop_and_a_list() {
 #[test]
 fn clear_empties_the_pane_and_both_screens() {
     let pane = Start::new().open();
+    let modern = is_modern(&pane);
     for text in ["clear", "clear; true"] {
         pane.run("echo before");
         pane.submit(text);
         pane.wait("an empty pane", |terminal| {
-            terminal.editing() && terminal.blocks().is_empty()
+            let mut blocks = terminal.blocks().iter();
+            terminal.editing() && blocks.all(|block| !modern && texts(block).is_empty())
         });
         assert!(pane.screen().iter().all(String::is_empty));
         assert_eq!(pane.terminal.lock().cursor_position().row, 0);

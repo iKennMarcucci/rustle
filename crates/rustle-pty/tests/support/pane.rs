@@ -21,6 +21,8 @@ pub const LIMIT: Duration = Duration::from_secs(40);
 pub const NONCE: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const TICK: Duration = Duration::from_millis(1);
 const OLD_BASH_RACE: &str = "bash: child setpgid (";
+const UNIX_STTY: &str = "/bin/stty";
+const READS_KEYS: &str = "-icanon";
 static PANES: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +167,7 @@ pub fn new_scratch() -> PathBuf {
     bring_console_host();
     let number = PANES.fetch_add(1, Ordering::Relaxed);
     let scratch = std::env::temp_dir().join(format!("rustle-pane-{}-{number}", std::process::id()));
+    std::fs::remove_dir_all(&scratch).ok();
     std::fs::create_dir_all(&scratch).unwrap();
     for file in INTEGRATION_FILES {
         let path = scratch.join(file.path);
@@ -300,7 +303,27 @@ impl Pane {
             "not ready for {text:?}: {}",
             self.shown()
         );
+        self.wait_for_line_editor();
         self.press(&keys);
+    }
+
+    pub fn wait_for_line_editor(&self) {
+        if !Path::new(UNIX_STTY).exists() {
+            return;
+        }
+        let said = |program: &str, words: &[&str]| {
+            let output = std::process::Command::new(program).args(words).output();
+            String::from_utf8(output.unwrap().stdout).unwrap()
+        };
+        let pid = self.handle.pid().to_string();
+        let modes = || {
+            let device = format!("/dev/{}", said("ps", &["-o", "tty=", "-p", &pid]).trim());
+            said(UNIX_STTY, &["-f", &device, "-a"])
+        };
+        let begun = Instant::now();
+        while !modes().contains(READS_KEYS) {
+            assert!(begun.elapsed() < LIMIT, "no line editor: {}", self.shown());
+        }
     }
 
     pub fn prepare(&self, text: &str) {
