@@ -349,11 +349,12 @@ __rustle_ready" ;;
     local part end=$'\033[23;8'
     REPLY=
     __rustle_print '\0337'
-    __rustle_mark U ''
+    __rustle_mark U line
     while IFS= builtin read -r -s -d '~' -t 5 part; do
       case $part in
         *"$end")
           REPLY=$REPLY${part%"$end"}
+          builtin read -r -s -t 1 part
           break
           ;;
       esac

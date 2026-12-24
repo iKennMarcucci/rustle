@@ -226,11 +226,11 @@ impl Terminal {
             engine,
             ..
         } = self;
-        let mut asked = false;
+        let mut asked = None;
         let mut keep = |marker: ShellMarker| match marker.kind {
             MarkerKind::Unread => {
                 *unread = Some(Instant::now());
-                asked = true;
+                asked = Some(!marker.payload.is_empty());
             }
             kind => {
                 if matches!(kind, MarkerKind::EditorReady | MarkerKind::CommandStart) {
@@ -280,8 +280,9 @@ impl Terminal {
         }
         self.dirty |= self.parser.sync_bytes_count() < bytes.len();
         self.answer(self.owner == ScreenOwner::Host && arrived.elapsed() > ANSWER_LIMIT);
-        if asked {
+        if let Some(whole_line) = asked {
             self.replies.extend_from_slice(UNREAD_END);
+            self.replies.extend(whole_line.then_some(b'\r'));
         }
         self.raise_live_floor();
     }

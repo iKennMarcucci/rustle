@@ -196,7 +196,7 @@ impl Rig {
         let callbacks = PtyCallbacks {
             output: Box::new(move |bytes, writer| {
                 let replies = feed.feed(bytes);
-                if replies == UNREAD_END {
+                if replies.starts_with(UNREAD_END) {
                     let Some(late) = answer else { return };
                     thread::sleep(late);
                 }
