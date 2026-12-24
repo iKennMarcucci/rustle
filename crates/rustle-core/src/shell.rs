@@ -1,6 +1,7 @@
 pub const MARKER_CODE: &str = "7777";
 pub const NONCE_VARIABLE: &str = "RUSTLE_NONCE";
 pub const NONCE_BYTES: usize = 16;
+pub const CMD_EXIT_CODE_LINE: &str = "echo %RUSTLE_D%%errorlevel%%RUSTLE_E%";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MarkerKind {
@@ -13,9 +14,12 @@ pub enum MarkerKind {
     Metadata,
     Clear,
     Refused,
+    PromptStart,
+    PromptEnd,
+    ExitCode,
 }
 
-const CODES: [(MarkerKind, u8); 9] = [
+const CODES: [(MarkerKind, u8); 12] = [
     (MarkerKind::Ready, b'R'),
     (MarkerKind::EditorReady, b'B'),
     (MarkerKind::CommandStart, b'C'),
@@ -25,6 +29,9 @@ const CODES: [(MarkerKind, u8); 9] = [
     (MarkerKind::Metadata, b'M'),
     (MarkerKind::Clear, b'L'),
     (MarkerKind::Refused, b'N'),
+    (MarkerKind::PromptStart, b'p'),
+    (MarkerKind::PromptEnd, b'b'),
+    (MarkerKind::ExitCode, b'd'),
 ];
 
 impl MarkerKind {
@@ -55,6 +62,14 @@ impl MarkerKind {
             .find(|(_, candidate)| candidate == letter)
             .map(|(kind, _)| *kind)
     }
+
+    /// Tells whether the payload travels as plain text, because cmd cannot write it in hexadecimal.
+    ///
+    /// # Returns
+    /// True for the lower-case kinds, which only a cmd pane accepts.
+    pub fn raw(self) -> bool {
+        matches!(self, Self::PromptStart | Self::PromptEnd | Self::ExitCode)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +87,7 @@ impl ShellMarker {
         String::from_utf8_lossy(&self.payload).into_owned()
     }
 
-    /// Reads the payload of a command-end marker as an exit status.
+    /// Reads the payload of a marker that ends a command as an exit status.
     ///
     /// # Returns
     /// The status, or `None` when the payload is not a number.
@@ -140,12 +155,16 @@ fn hex_value(digit: u8) -> Option<u8> {
 /// * `payload` - The raw payload bytes.
 ///
 /// # Returns
-/// `ESC ] 7777 ; nonce ; kind ; hex BEL`.
+/// `ESC ] 7777 ; nonce ; kind ; hex BEL`, with plain text instead of hex for the raw kinds.
 pub fn encode_marker(nonce: &str, kind: MarkerKind, payload: &[u8]) -> Vec<u8> {
     let mut bytes = format!("\x1b]{MARKER_CODE};{nonce};").into_bytes();
     bytes.push(kind.code());
     bytes.push(b';');
-    bytes.extend_from_slice(encode_hex(payload).as_bytes());
+    if kind.raw() {
+        bytes.extend_from_slice(payload);
+    } else {
+        bytes.extend_from_slice(encode_hex(payload).as_bytes());
+    }
     bytes.push(0x07);
     bytes
 }
@@ -175,6 +194,7 @@ mod tests {
         for (kind, code) in CODES {
             assert_eq!(kind.code(), code);
             assert_eq!(MarkerKind::from_code(&[code]), Some(kind));
+            assert_eq!(kind.raw(), code.is_ascii_lowercase());
         }
         assert_eq!(MarkerKind::from_code(b"X"), None);
         assert_eq!(MarkerKind::from_code(b"RR"), None);
@@ -191,6 +211,10 @@ mod tests {
         assert_eq!(
             encode_marker("ab", MarkerKind::State, b"/t"),
             b"\x1b]7777;ab;P;2f74\x07".to_vec()
+        );
+        assert_eq!(
+            encode_marker("ab", MarkerKind::PromptStart, b"C:\\a;b"),
+            b"\x1b]7777;ab;p;C:\\a;b\x07".to_vec()
         );
     }
 }

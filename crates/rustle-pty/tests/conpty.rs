@@ -349,6 +349,36 @@ fn environment_and_folder_reach_the_program() {
 }
 
 #[test]
+fn programs_do_not_learn_that_whoever_started_rustle_skips_the_own_folder() {
+    const VARIABLE: &str = "NoDefaultCurrentDirectoryInExePath";
+    if std::env::var_os(VARIABLE).is_none() {
+        let inside = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "programs_do_not_learn_that_whoever_started_rustle_skips_the_own_folder",
+            ])
+            .env(VARIABLE, "1")
+            .output()
+            .unwrap();
+        assert!(inside.status.success(), "{inside:?}");
+        return;
+    }
+    let line = format!("if defined {VARIABLE} (echo seen) else echo unseen");
+    let argv = ["cmd", "/d", "/c", &line].map(str::to_string);
+    let (output, _) = captured_with(&argv, &[], TIMEOUT, 4096);
+    assert_eq!(String::from_utf8(output.unwrap()).unwrap(), "unseen\r\n");
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let session = start(spec(&system.join("cmd.exe"), &["/d", "/c", &line]));
+    assert_eq!(session.exit_code(), 0);
+    session.wait_closed();
+    assert!(
+        session.screen().starts_with("unseen"),
+        "{}",
+        session.screen()
+    );
+}
+
+#[test]
 fn ctrl_c_interrupts_the_program() {
     let session = run("sleep");
     session.wait_for("ready");

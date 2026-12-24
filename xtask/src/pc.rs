@@ -1,6 +1,8 @@
 mod aliases;
 mod blocks;
+mod cmd;
 mod desktop;
+mod front;
 mod guard;
 mod hands;
 mod jobs;
@@ -42,8 +44,10 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   shells <rustle.exe> <folder>     types a command in every shell and closes them
   sessions <rustle.exe> <folder>   splits, closes and reopens a session and changes the default shell
   blocks <rustle.exe> <folder> <shell>  uses the pwsh or powershell of this PC through the command editor
+  cmd <rustle.exe> <folder> <language>  uses Command Prompt through the command editor, with exit codes in en and without in es
+  cmd-prompts <rustle.exe> <folder> <on|off>  runs a thousand commands in a row, with exit codes or without
   plain <rustle.exe> <folder>      turns blocks off in Settings and types in plain terminals
-  no-host <rustle.exe> <folder>    types in each PowerShell of a copy without its conpty folder
+  no-host <rustle.exe> <folder>    types in each shell of a copy without its conpty folder
   limited <rustle.exe> <folder>    types in each PowerShell while a policy limits it
   resize <rustle.exe> <folder>     types in every shell after each of many changes of size
   jobs <rustle.exe> <folder>       makes jobs by keyboard and mouse, runs, pauses and stops them
@@ -59,6 +63,7 @@ these change the PC or delete everything of a copy, so they only run on a CI run
   quit <rustle.exe> <folder>       closes and starts again at once, with Settings open, and purges
   as-user <rustle.exe> <folder>    does what shells does with the user's own profile and history
   blocked <rustle.exe> <folder>    uses aliases while a policy stops the profile of Windows PowerShell
+  cmd-macros <rustle.exe> <folder> uses doskey macros that an AutoRun of the user defines
   broken <rustle.exe> <folder>     takes Git Bash away and puts a dead server on the search path
   ssh <rustle.exe> <folder> <language>  adds hosts and logs in with a password, a passphrase and a jump host";
 
@@ -88,6 +93,13 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["blocks", program, folder, shell] => {
             blocks::check(Path::new(program), Path::new(folder), shell)
         }
+        ["cmd", program, folder, language] => {
+            cmd::check(Path::new(program), Path::new(folder), language)
+        }
+        ["cmd-prompts", program, folder, codes] => {
+            cmd::prompts(Path::new(program), Path::new(folder), codes)
+        }
+        ["cmd-macros", program, folder] => cmd::macros(Path::new(program), Path::new(folder)),
         ["plain", program, folder] => plain::chosen(Path::new(program), Path::new(folder)),
         ["no-host", program, folder] => plain::without_host(Path::new(program), Path::new(folder)),
         ["limited", program, folder] => plain::limited(Path::new(program), Path::new(folder)),

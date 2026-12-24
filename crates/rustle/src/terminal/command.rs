@@ -25,7 +25,7 @@ use super::paths::PathCache;
 
 const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
-const POWERSHELL_READY_GRACE: Duration = Duration::from_secs(3);
+const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
 const POWERSHELL_STARTUP_GRACE: Duration = Duration::from_secs(20);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
@@ -1059,10 +1059,10 @@ impl CommandLine {
     /// Returns how long the editor stays up while the shell's line editor is not ready.
     ///
     /// # Returns
-    /// The grace period, longer for PowerShell, whose prompts may run programs.
+    /// The grace period, longer for PowerShell, whose prompts may run programs, and for cmd, which would lose the keys.
     pub fn grace(&self) -> Duration {
         match self.kind {
-            ShellKind::PowerShell => POWERSHELL_READY_GRACE,
+            ShellKind::PowerShell | ShellKind::Cmd => CONSOLE_READY_GRACE,
             _ => READY_GRACE,
         }
     }

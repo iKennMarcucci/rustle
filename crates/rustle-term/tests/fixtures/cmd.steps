@@ -1,0 +1,45 @@
+664 submit echo hello
+1359 ask 
+1956 submit cmd /c exit 3
+2660 ask 
+3257 submit echo %errorlevel%
+3951 ask 
+4548 submit loud.bat
+5663 ask 
+6263 submit if
+6473 ask 
+7070 submit inner.cmd
+8488 ask 
+9088 submit waits.bat
+10206 keys  
+10379 keys kenn\r
+10897 ask 
+11497 submit errors.bat
+12193 ask 
+12790 submit dir /b
+13582 ask 
+14182 submit long.bat
+41060 ask 
+41660 submit echo a line that is longer than the eighty columns of this window, so that it has to wrap on two rows
+42628 ask 
+43225 submit echo \u{f1} \u{6f22}\u{5b57} \u{1f642}
+43947 ask 
+44544 submit ping -n 2 127.0.0.1
+45167 keys echo typed early\r
+45898 ask 
+46498 submit powershell -NoProfile -Command \"[Console]::Write([char]27 + \'[31mred\' + [char]27 + \'[0m\')\"
+47368 ask 
+47965 submit powershell -NoProfile -Command \"[Console]::Write(\'left\' + [char]27 + \'[?1049h\' + [char]27 + \'[?1000h\' + [char]27 + \'[2Jinside\')\"
+48929 ask 
+49526 submit echo after the full screen
+50269 ask 
+50866 submit cd sub
+51554 ask 
+52159 submit | dir
+52371 ask 
+52976 submit cls
+53684 ask 
+54289 submit echo after cls
+55004 ask 
+55609 submit nosuchcommand
+56346 ask 

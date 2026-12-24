@@ -4,7 +4,9 @@ use std::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use miniz_oxide::inflate::decompress_to_vec_with_limit;
+use miniz_oxide::inflate::TINFLStatus;
+use miniz_oxide::inflate::core::inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+use miniz_oxide::inflate::core::{DecompressorOxide, decompress};
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
@@ -137,30 +139,32 @@ pub fn crash(id: u32) -> XResult<()> {
         .map_err(failed("crash Rustle"))
 }
 
-/// Finds the files that hold a text, also inside what Rustle compressed.
+/// Finds the files that hold some texts, also inside what Rustle compressed, in one reading of each file.
 ///
 /// # Arguments
 /// * `folder` - Where to look, with its folders.
-/// * `text` - The text.
+/// * `texts` - The texts.
 ///
 /// # Returns
-/// The files.
+/// The files of each text.
 ///
 /// # Errors
 /// Returns an error when a file cannot be read.
-pub fn files_with(folder: &Path, text: &str) -> XResult<Vec<PathBuf>> {
-    let mut found = Vec::new();
+pub fn files_with(folder: &Path, texts: &[&str]) -> XResult<Vec<Vec<PathBuf>>> {
+    let mut search = Search::new(texts);
+    let mut found = vec![Vec::new(); texts.len()];
     let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(&folder).map_err(io_context("list a folder"))? {
             let path = entry.map_err(io_context("list a folder"))?.path();
             if path.is_dir() {
                 folders.push(path);
-            } else {
-                let bytes =
-                    fs::read(&path).map_err(io_context(format!("read {}", path.display())))?;
-                if holds(&bytes, text) {
-                    found.push(path);
+                continue;
+            }
+            let bytes = fs::read(&path).map_err(io_context(format!("read {}", path.display())))?;
+            for (files, held) in found.iter_mut().zip(search.held_by(&bytes)) {
+                if held {
+                    files.push(path.clone());
                 }
             }
         }
@@ -168,26 +172,73 @@ pub fn files_with(folder: &Path, text: &str) -> XResult<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// Tells whether bytes hold a text as it is, as Windows writes it or deflated from any point.
-///
-/// # Arguments
-/// * `bytes` - The bytes.
-/// * `text` - The text.
-///
-/// # Returns
-/// True when they do.
-fn holds(bytes: &[u8], text: &str) -> bool {
-    let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let has = |bytes: &[u8]| {
-        [text.as_bytes(), &wide]
-            .iter()
-            .any(|needle| bytes.windows(needle.len()).any(|window| window == *needle))
-    };
-    has(bytes)
-        || (0..bytes.len()).any(|start| {
-            decompress_to_vec_with_limit(&bytes[start..], MOST_INFLATED)
-                .is_ok_and(|inflated| has(&inflated))
-        })
+struct Search {
+    needles: Vec<[Vec<u8>; 2]>,
+    engine: DecompressorOxide,
+    inflated: Vec<u8>,
+}
+
+impl Search {
+    /// Prepares a search for texts as they are and as Windows writes them.
+    ///
+    /// # Arguments
+    /// * `texts` - The texts.
+    ///
+    /// # Returns
+    /// The search, with the memory it uses for every file.
+    fn new(texts: &[&str]) -> Self {
+        Self {
+            needles: texts
+                .iter()
+                .map(|text| {
+                    let wide = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                    [text.as_bytes().to_vec(), wide]
+                })
+                .collect(),
+            engine: DecompressorOxide::new(),
+            inflated: vec![0; MOST_INFLATED],
+        }
+    }
+
+    /// Tells which texts some bytes hold, plain or deflated from any point.
+    ///
+    /// # Arguments
+    /// * `bytes` - The bytes.
+    ///
+    /// # Returns
+    /// One answer for each text.
+    fn held_by(&mut self, bytes: &[u8]) -> Vec<bool> {
+        let mut held = vec![false; self.needles.len()];
+        self.mark(bytes, &mut held);
+        for start in 0..bytes.len() {
+            self.engine.init();
+            let (status, _, size) = decompress(
+                &mut self.engine,
+                &bytes[start..],
+                &mut self.inflated,
+                0,
+                TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+            );
+            if status == TINFLStatus::Done {
+                self.mark(&self.inflated[..size], &mut held);
+            }
+        }
+        held
+    }
+
+    /// Notes the texts that some bytes hold as they are.
+    ///
+    /// # Arguments
+    /// * `bytes` - The bytes.
+    /// * `held` - The answers so far.
+    fn mark(&self, bytes: &[u8], held: &mut [bool]) {
+        for (needles, held) in self.needles.iter().zip(held) {
+            *held = *held
+                || needles
+                    .iter()
+                    .any(|needle| bytes.windows(needle.len()).any(|window| window == needle));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -209,10 +260,11 @@ mod tests {
                 .windows(text.len())
                 .any(|part| part == text.as_bytes())
         );
+        let mut search = Search::new(&[text, "another phrase"]);
         for bytes in [text.as_bytes(), &wide, &packed] {
-            assert!(holds(bytes, text));
-            assert!(!holds(bytes, "another phrase"));
+            assert_eq!(search.held_by(bytes), [true, false]);
         }
+        assert_eq!(search.held_by(b"nothing"), [false, false]);
     }
 
     #[test]

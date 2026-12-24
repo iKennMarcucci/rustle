@@ -402,12 +402,7 @@ impl<'a> Visit<'a> {
         let missing = self.say(Text::SshMissing);
         let missing = missing.split('.').next().unwrap_or(missing);
         let markers = ["gate.txt", "quit.txt"].map(|name| self.marker(name));
-        for saved in [&markers[0], &markers[1], CHANGED_KEY, missing] {
-            if files_with(&self.rustle.root, saved)?.is_empty() {
-                return Err(format!("the saved output does not hold \"{saved}\""));
-            }
-        }
-        self.wrote_no_secret()?;
+        self.saved(&[&markers[0], &markers[1], CHANGED_KEY, missing])?;
         println!("ssh: no secret in what Rustle saved and logged");
         Ok(())
     }
@@ -432,11 +427,7 @@ impl<'a> Visit<'a> {
             self.rustle.child.try_wait().ok().flatten()
         })?;
         self.gone(&clients)?;
-        let reports = files_with(&self.rustle.root, CRASH_CODE)?;
-        if reports.is_empty() {
-            return Err("the crash left no file".to_string());
-        }
-        self.wrote_no_secret()?;
+        self.saved(&[CRASH_CODE])?;
         println!(
             "ssh: a crash ended {} programs and left no secret",
             clients.len()
@@ -444,14 +435,27 @@ impl<'a> Visit<'a> {
         Ok(())
     }
 
-    fn wrote_no_secret(&self) -> XResult<()> {
-        for secret in self.secrets() {
-            let found = files_with(&self.rustle.root, secret)?;
-            if !found.is_empty() {
-                return Err(format!("a secret was written to {found:?}"));
-            }
+    /// Looks through everything Rustle saved for what must be there and for the secrets.
+    ///
+    /// # Arguments
+    /// * `expected` - The texts that must be there.
+    ///
+    /// # Errors
+    /// Returns an error when one is missing or a secret was written.
+    fn saved(&self, expected: &[&str]) -> XResult<()> {
+        let texts = [&self.secrets()[..], expected].concat();
+        let found = files_with(&self.rustle.root, &texts)?;
+        let (secret, expected_in) = found.split_at(texts.len() - expected.len());
+        if let Some(files) = secret.iter().find(|files| !files.is_empty()) {
+            return Err(format!("a secret was written to {files:?}"));
         }
-        Ok(())
+        match expected_in.iter().position(Vec::is_empty) {
+            Some(missing) => Err(format!(
+                "nothing Rustle saved holds \"{}\"",
+                expected[missing]
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Stops the server and checks that it saw every kind of login.

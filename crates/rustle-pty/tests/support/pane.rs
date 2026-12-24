@@ -40,6 +40,12 @@ pub struct Start<'a> {
     pub size: (u16, u16),
 }
 
+pub struct Console {
+    pub handle: PtyHandle,
+    pub terminal: SharedTerminal,
+    pub reads: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
 pub struct Pane {
     pub handle: PtyHandle,
     pub terminal: SharedTerminal,
@@ -153,6 +159,26 @@ impl<'a> Start<'a> {
                 cell_height: 16,
             },
         };
+        let Console {
+            handle,
+            terminal,
+            reads,
+        } = Console::open(spec, |terminal| {
+            terminal.set_marker_nonce(NONCE);
+            terminal.start_shell_blocks();
+        });
+        Pane {
+            handle,
+            terminal,
+            reads,
+            scratch,
+            run_file,
+        }
+    }
+}
+
+impl Console {
+    pub fn open(spec: SpawnSpec, prepare: impl FnOnce(&mut Terminal)) -> Self {
         let gray = Rgba::from_hex(0x0080_8080);
         let palette = Palette {
             ansi: [gray; 16],
@@ -161,10 +187,9 @@ impl<'a> Start<'a> {
             cursor: gray,
             link: gray,
         };
-        let mut terminal =
-            Terminal::new(grid(self.size), palette, 10_000).with_owner(ScreenOwner::Host);
-        terminal.set_marker_nonce(NONCE);
-        terminal.start_shell_blocks();
+        let size = grid((spec.size.cols, spec.size.rows));
+        let mut terminal = Terminal::new(size, palette, 10_000).with_owner(ScreenOwner::Host);
+        prepare(&mut terminal);
         let terminal = SharedTerminal::new(terminal);
         let reads = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&reads);
@@ -178,12 +203,10 @@ impl<'a> Start<'a> {
             closed: Box::new(move || closing.lock().finish()),
             exited: Box::new(|_| {}),
         };
-        Pane {
+        Self {
             handle: PtyHandle::spawn(spec, callbacks).expect("the shell did not start"),
             terminal,
             reads,
-            scratch,
-            run_file,
         }
     }
 }
@@ -350,7 +373,7 @@ pub fn scrub(bytes: &[u8], prefix: &str, payload: &[u8]) -> Vec<u8> {
     scrubbed
 }
 
-fn grid(size: (u16, u16)) -> GridSize {
+pub fn grid(size: (u16, u16)) -> GridSize {
     GridSize {
         columns: size.0,
         rows: size.1,

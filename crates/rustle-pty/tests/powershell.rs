@@ -281,7 +281,9 @@ fn the_script_loads_under_every_execution_policy() {
             let deadline = Instant::now() + LIMIT;
             while !pane.terminal.lock().editing() {
                 assert!(Instant::now() < deadline, "{policy}: {}", pane.shown());
-                let asks = pane.screen().iter().any(|row| row.contains("[?]"));
+                let screen = pane.screen();
+                let last = screen.iter().rfind(|row| !row.trim().is_empty());
+                let asks = last.is_some_and(|row| row.trim_end().ends_with("):"));
                 if asks {
                     assert_eq!(pane.terminal.lock().phase(), Some(Phase::Starting));
                     pane.press(b"r\r");

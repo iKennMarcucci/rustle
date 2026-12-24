@@ -1,3 +1,5 @@
+mod cmd;
+
 use std::time::{Duration, Instant, SystemTime};
 
 use alacritty_terminal::event::EventListener;
@@ -12,6 +14,9 @@ use rustle_core::shell::{MarkerKind, ShellMarker};
 use crate::frozen::{self, FrozenLine};
 use crate::owner::{self, Place, ScreenOwner};
 use crate::terminal::GridSize;
+
+pub use cmd::CmdEffects;
+use cmd::CmdPrompt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockId(pub u64);
@@ -88,6 +93,7 @@ pub(crate) struct BlockEngine {
     revision: u64,
     limits: Limits,
     restored: u64,
+    cmd: Option<CmdPrompt>,
 }
 
 type Parser = Processor<StdSyncHandler>;
@@ -118,6 +124,7 @@ impl BlockEngine {
             revision: 0,
             limits,
             restored: 0,
+            cmd: None,
         }
     }
 
@@ -233,7 +240,7 @@ impl BlockEngine {
     /// The rows to skip; always none when Rustle owns the screen.
     pub fn recorded<T>(&self, term: &Term<T>) -> usize {
         let place = self.place(term);
-        place.row + usize::from(place.column > 0)
+        (place.row + usize::from(place.column > 0)).max(self.rows_above_output(term))
     }
 
     /// Finds the end of what a block already holds, which is the cursor once a program erased those rows.
@@ -265,6 +272,9 @@ impl BlockEngine {
     /// # Arguments
     /// * `keys` - The bytes sent.
     pub fn keys_sent(&mut self, keys: &[u8]) {
+        if let Some(cmd) = self.cmd.as_mut() {
+            cmd.keys_sent(keys);
+        }
         if self.owner == ScreenOwner::Rustle || self.submitted.is_some() {
             return;
         }
@@ -290,6 +300,7 @@ impl BlockEngine {
             MarkerKind::Ready => self.ready(term, parser),
             MarkerKind::State => self.cwd = marker.text(),
             MarkerKind::EditorReady => self.editor_ready(term, parser),
+            MarkerKind::CommandStart if self.cmd.is_some() => self.cmd_started(term, parser),
             MarkerKind::CommandStart => self.command_start(marker.text(), term, parser),
             MarkerKind::LateStart => self.late_start(marker.text(), term, parser),
             MarkerKind::CommandEnd => {
@@ -298,6 +309,9 @@ impl BlockEngine {
                 }
             }
             MarkerKind::Clear => self.clear(term, parser),
+            MarkerKind::PromptStart => self.prompt_started(marker.text(), term),
+            MarkerKind::PromptEnd => self.prompt_seen(term),
+            MarkerKind::ExitCode => self.code_seen(marker.exit_code(), term, parser),
             MarkerKind::Metadata | MarkerKind::Refused => {}
         }
     }
@@ -458,13 +472,10 @@ impl BlockEngine {
     fn move_out<T>(&mut self, count: usize, term: &mut Term<T>) {
         self.recorded = self.place(term);
         let lines = self.unrecorded(count, term);
-        self.recorded = match self.recorded.row.checked_sub(count) {
-            Some(row) => Place {
-                row,
-                ..self.recorded
-            },
-            None => Place::default(),
-        };
+        self.recorded = self.recorded.after_losing(count);
+        if let Some(cmd) = self.cmd.as_mut() {
+            cmd.rows_lost(count);
+        }
         self.target().extend(lines);
         let grid = term.grid_mut();
         grid.update_history(grid.history_size() - count);
@@ -483,7 +494,9 @@ impl BlockEngine {
                 if size.screen_lines() > term.screen_lines() || size.columns() > term.columns() {
                     self.empty_history(term);
                 }
-                if self.recorded(term) == 0 || term.mode().contains(TermMode::ALT_SCREEN) {
+                if self.cmd.is_some() {
+                    self.resize_cmd(size, term);
+                } else if self.recorded(term) == 0 || term.mode().contains(TermMode::ALT_SCREEN) {
                     term.resize(size);
                 } else {
                     let recorded = owner::anchor(term, self.place(term));
@@ -515,7 +528,7 @@ impl BlockEngine {
             return;
         }
         self.move_out(history, term);
-        if self.phase == Phase::Idle {
+        if self.phase == Phase::Idle && !self.echoing() {
             self.push_background();
         }
     }
@@ -572,7 +585,7 @@ impl BlockEngine {
             Phase::Starting => self.ready(term, parser),
             Phase::Running => {
                 let lines = self.take_finished(term, parser);
-                self.complete(None, lines);
+                self.complete(None, lines, Instant::now());
                 self.phase = Phase::Idle;
                 self.editing = true;
                 return;
@@ -676,7 +689,7 @@ impl BlockEngine {
         flush_sync(term, parser);
         reset_modes(self.owner, term);
         let lines = self.take_all(term, parser);
-        self.complete(exit, lines);
+        self.complete(exit, lines, Instant::now());
         self.phase = Phase::Idle;
         self.editing = false;
     }
@@ -704,7 +717,8 @@ impl BlockEngine {
     /// # Arguments
     /// * `exit` - The exit status, when known.
     /// * `lines` - Output still in the grid.
-    fn complete(&mut self, exit: Option<i32>, lines: Vec<FrozenLine>) {
+    /// * `ended` - When the command ended.
+    fn complete(&mut self, exit: Option<i32>, lines: Vec<FrozenLine>, ended: Instant) {
         let Some(running) = self.running.take() else {
             return;
         };
@@ -719,7 +733,7 @@ impl BlockEngine {
         }
         let mut info = running.info;
         info.exit = exit;
-        info.duration = Some(running.clock.elapsed());
+        info.duration = Some(ended.saturating_duration_since(running.clock));
         let only_cleared = running.cleared && output.is_empty() && exit.unwrap_or(0) == 0;
         if !only_cleared {
             self.blocks.push(Block {
@@ -807,6 +821,9 @@ impl BlockEngine {
             if !ahead.is_empty() && first.text() == ahead {
                 lines.remove(0);
             }
+        }
+        if let Some(cmd) = self.cmd.as_mut() {
+            cmd.drop_blank_line(&mut lines);
         }
         lines
     }

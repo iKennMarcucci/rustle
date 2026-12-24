@@ -96,6 +96,7 @@ pub enum Text {
     PurgeWhileOpen,
     ForeignConsole,
     LimitedShell,
+    CmdLineTooLong,
     NewJob,
     NewHost,
     NewAlias,
@@ -462,6 +463,8 @@ pub enum Text {
     DefaultShell,
     DefaultShellDescription,
     ShellBlocksDescription,
+    CmdExitCodes,
+    CmdExitCodesDescription,
     AppearanceMode,
     AppearanceModeDescription,
     SettingsFolder,
@@ -838,6 +841,9 @@ fn english(key: Text) -> &'static str {
         }
         Text::LimitedShell => {
             "This computer restricts PowerShell, so the session is a plain terminal without blocks"
+        }
+        Text::CmdLineTooLong => {
+            "Command Prompt takes about 8,000 characters in a line, so nothing was run"
         }
         Text::NewJob => "New job",
         Text::NewHost => "New host",
@@ -1245,6 +1251,10 @@ fn english(key: Text) -> &'static str {
         Text::ShellBlocksDescription => {
             "Each command in its own block, typed in Rustle's editor. Off, new sessions are plain terminals"
         }
+        Text::CmdExitCodes => "Exit codes in Command Prompt",
+        Text::CmdExitCodesDescription => {
+            "Rustle sends a hidden line after each command to learn if it failed. Off, blocks have no code"
+        }
         Text::AppearanceMode => "Mode",
         Text::AppearanceModeDescription => "System follows macOS; Dark and Light stay as chosen",
         Text::SettingsFolder => "Settings Folder",
@@ -1492,6 +1502,9 @@ fn spanish(key: Text) -> &'static str {
         }
         Text::LimitedShell => {
             "Este equipo restringe PowerShell, así que la sesión es una terminal sencilla, sin bloques"
+        }
+        Text::CmdLineTooLong => {
+            "Símbolo del sistema admite unos 8000 caracteres por línea, así que no se ejecutó nada"
         }
         Text::NewJob => "Nueva tarea",
         Text::NewHost => "Nuevo host",
@@ -1900,6 +1913,10 @@ fn spanish(key: Text) -> &'static str {
         }
         Text::ShellBlocksDescription => {
             "Cada comando en su propio bloque, escrito en el editor de Rustle. Desactivado, las sesiones nuevas son terminales sencillas"
+        }
+        Text::CmdExitCodes => "Códigos de salida en Símbolo del sistema",
+        Text::CmdExitCodesDescription => {
+            "Rustle envía una línea oculta tras cada comando para saber si falló. Desactivado, los bloques no llevan código"
         }
         Text::AppearanceMode => "Modo",
         Text::AppearanceModeDescription => {
