@@ -1,3 +1,7 @@
+mod relay;
+
+pub use relay::Relay;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -33,7 +37,7 @@ use rustle_shell::{
 };
 use rustle_term::{
     Block, BlockId, GridSize, Link, Modes, MouseAction, MouseButton as TermButton, MouseEvent,
-    OutputFeed, Palette, Phase, ScrollTarget, SelectionKind, SharedTerminal, Side, Terminal,
+    OutputFeed, Palette, ScrollTarget, SelectionKind, SharedTerminal, Side, Terminal,
     TerminalEvent, ViewportPoint, encode_alternate_scroll, encode_mouse,
 };
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
@@ -53,7 +57,6 @@ use crate::shells::wants_blocks;
 use crate::trace;
 use crate::{HOOK_VARIABLES, TEST_SHELL_VARIABLE};
 
-use super::ahead::Typed;
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
 use super::element::TerminalElement;
@@ -379,21 +382,6 @@ impl Channel {
             }
             Channel::Run(run) => run.resize(size),
             Channel::Remote(remote) => remote.resize(size),
-        }
-    }
-
-    /// Tells whether the program is reading a line without showing it.
-    ///
-    /// # Returns
-    /// True for a password question of a local program.
-    fn hides_input(&self) -> bool {
-        matches!(self, Channel::Pty(pty) if pty.hides_input())
-    }
-
-    /// Drops what a local program left unread, before its terminal shows it with the next key.
-    fn drop_unread(&self) {
-        if let Channel::Pty(pty) = self {
-            pty.drop_unread();
         }
     }
 
@@ -832,14 +820,6 @@ impl TerminalPane {
         self.status
     }
 
-    /// Returns the shared terminal state for rendering.
-    ///
-    /// # Returns
-    /// The terminal handle.
-    pub(super) fn terminal(&self) -> &SharedTerminal {
-        &self.terminal
-    }
-
     /// Returns the IME composition shown at the cursor.
     ///
     /// # Returns
@@ -941,42 +921,6 @@ impl TerminalPane {
     /// True once the shell integration runs and no full-screen program owns the screen.
     fn blocks_active(&self) -> bool {
         blocks::active(&self.terminal.lock())
-    }
-
-    /// Tells whether the command editor takes the keys instead of the shell.
-    ///
-    /// # Arguments
-    /// * `terminal` - The locked terminal.
-    ///
-    /// # Returns
-    /// True while the shell is idle at its prompt, or about to be, and no submission is in flight.
-    fn editor_visible(&self, terminal: &Terminal) -> bool {
-        if self.status != PaneStatus::Running
-            || !self.command.kind().integrated()
-            || self.command.awaiting()
-        {
-            return false;
-        }
-        match terminal.phase() {
-            Some(Phase::Idle) => {
-                blocks::active(terminal) && (terminal.editing() || self.command.in_grace())
-            }
-            Some(Phase::Starting) => {
-                self.command.starting()
-                    && !terminal.modes().alt_screen
-                    && terminal.live_lines().is_empty()
-            }
-            Some(Phase::Running) => false,
-            None => self.run_file.is_some() && self.command.starting(),
-        }
-    }
-
-    /// Tells whether the command editor is shown and takes the keys.
-    ///
-    /// # Returns
-    /// True while the shell waits for a command and has given back what was typed before its prompt.
-    pub(super) fn editor_active(&self) -> bool {
-        !self.command.sent_keys() && self.editor_visible(&self.terminal.lock())
     }
 
     /// Returns the frame statistics recorder.
@@ -1321,61 +1265,38 @@ impl TerminalPane {
         }
     }
 
-    /// Follows the shell's lifecycle: idle and ready states, new metadata and held submissions.
+    /// Follows the shell's lifecycle, goes on with a composition that began before the prompt and reads new names.
     ///
     /// # Arguments
     /// * `markers` - Markers parsed since the last call, in stream order.
     /// * `cx` - The pane's context.
     fn on_markers(&mut self, markers: Vec<ShellMarker>, cx: &mut Context<Self>) {
-        let mut ready = false;
-        let mut rescan = false;
-        for marker in markers {
-            match marker.kind {
-                MarkerKind::Ready | MarkerKind::CommandEnd => {
-                    self.command.went_idle();
-                    self.arm_grace(self.command.grace(), cx);
-                }
-                MarkerKind::CommandStart | MarkerKind::LateStart => {
-                    trace::frame("command");
-                    self.command.command_started();
-                    self.send_waiting(cx);
-                }
-                MarkerKind::EditorReady => {
-                    trace::start("prompt");
-                    self.command.editor_ready();
-                    self.command.give_back(&marker.payload);
-                    ready = true;
-                    rescan = true;
-                }
-                MarkerKind::Metadata => {
-                    self.command
-                        .set_metadata(ShellMetadata::parse(&marker.payload));
-                    self.load_history(cx);
-                    if self.command.kind() == ShellKind::PowerShell
-                        && let Some(metadata) = self.command.metadata()
-                    {
-                        CommandNames::learn(&self.shell, &metadata.version, cx);
-                    }
-                    rescan = true;
-                }
-                MarkerKind::Refused => self.go_plain(cx),
-                MarkerKind::State | MarkerKind::Clear | MarkerKind::Unread => {}
-            }
-        }
-        if ready && let Some(text) = self.typed_later.take() {
-            self.replace_editor_text(&text, cx);
-        }
+        self.follow(&markers, cx);
+        let came = |kind| markers.iter().any(|marker| marker.kind == kind);
+        let ready = came(MarkerKind::EditorReady);
         if ready
-            && let Some(text) = self.command.take_queued()
-            && !self.deliver_submission(&text, cx)
+            && self.editor_active()
+            && let Some(ime) = self.ime.take()
         {
-            self.command.queue(text);
+            self.editor_mark(None, &ime.text, Some(ime.selection), cx);
         }
-        if ready {
-            self.type_waiting(cx);
-        }
-        if rescan {
+        if ready || came(MarkerKind::Metadata) {
             self.refresh_index(cx);
+        }
+    }
+
+    /// Learns the names the shell knows and where it keeps its history.
+    ///
+    /// # Arguments
+    /// * `payload` - What the shell told.
+    /// * `cx` - The pane's context.
+    fn learn(&mut self, payload: &[u8], cx: &mut Context<Self>) {
+        self.command.set_metadata(ShellMetadata::parse(payload));
+        self.load_history(cx);
+        if self.command.kind() == ShellKind::PowerShell
+            && let Some(metadata) = self.command.metadata()
+        {
+            CommandNames::learn(&self.shell, &metadata.version, cx);
         }
     }
 
@@ -1583,56 +1504,6 @@ impl TerminalPane {
             }
             this.update(cx, |this, _| this.stats_timer = None).ok();
         }));
-    }
-
-    /// Types the keys that waited for the prompt into the editor, running each line that Enter finished.
-    ///
-    /// # Arguments
-    /// * `cx` - The pane's context.
-    fn type_waiting(&mut self, cx: &mut Context<Self>) {
-        while self.editor_active()
-            && let Some(typed) = self.command.next_typed()
-        {
-            match typed {
-                Typed::Text(text) => self.editor_replace(None, &text, cx),
-                Typed::Key(key) => self.apply(key, cx),
-            }
-        }
-        if self.editor_active()
-            && let Some(ime) = self.ime.take()
-        {
-            self.editor_mark(None, &ime.text, Some(ime.selection), cx);
-        }
-    }
-
-    /// Sends the keys that waited for a command to start, or for a prompt that is late.
-    ///
-    /// # Arguments
-    /// * `cx` - The pane's context.
-    fn send_waiting(&mut self, cx: &mut Context<Self>) {
-        let keys = self.command.release();
-        self.send_input(keys, cx);
-    }
-
-    /// Sends bytes to the shell, or keeps them behind what it has not taken yet, and shows the live screen.
-    ///
-    /// # Arguments
-    /// * `bytes` - The input bytes.
-    /// * `cx` - The pane's context.
-    fn send_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        if self.status != PaneStatus::Running || bytes.is_empty() {
-            return;
-        }
-        let terminal = self.terminal.clone();
-        let mut terminal = terminal.lock();
-        let secret = self.channel.as_ref().is_some_and(Channel::hides_input);
-        let ended = !secret && self.command.sent_secret();
-        if let Some(bytes) = self.command.route(bytes, secret, &terminal) {
-            if ended && let Some(channel) = &self.channel {
-                channel.drop_unread();
-            }
-            self.send_now(bytes, &mut terminal, cx);
-        }
     }
 
     /// Sends bytes to the shell while the terminal is locked, so that its question for unread keys comes after them.

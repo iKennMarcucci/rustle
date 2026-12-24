@@ -6,18 +6,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustle_core::platform::Platform;
-use rustle_core::shell::{MarkerKind, UNREAD_END};
+use rustle_core::shell::{ShellMarker, UNREAD_END};
 use rustle_core::theme::{Appearance, Theme};
 use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_shell::{Delivery, LaunchRequest, ShellKind, deliver, launch, run_file, sanitize};
-use rustle_term::{GridSize, OutputFeed, Phase, SharedTerminal, Terminal};
+use rustle_term::{GridSize, OutputFeed, SharedTerminal, Terminal};
 
 use crate::platform::{PLATFORM, SCREEN_OWNER};
-use crate::terminal::ahead::Typed;
-use crate::terminal::blocks;
 use crate::terminal::command::CommandLine;
 use crate::terminal::keys::EditKey;
-use crate::terminal::pane::palette;
+use crate::terminal::pane::{Relay, palette};
 use crate::terminal::shell::{install_integration, write_run_file};
 
 const NONCE: &str = "5ca1ab1e0ddba11c0ffee00d15ea5e01";
@@ -43,6 +41,8 @@ pub struct Rig {
     pty: PtyHandle,
     terminal: SharedTerminal,
     folder: PathBuf,
+    run_file: PathBuf,
+    late: Option<Instant>,
 }
 
 pub fn shells() -> [Start; 2] {
@@ -126,6 +126,7 @@ impl Rig {
             fs::write(folder.join(".bash_profile"), &profile).unwrap();
         }
         let scripts = install_integration(&folder).unwrap();
+        let run_file = folder.join("run");
         let launch = launch(LaunchRequest {
             program: &program,
             args: &args,
@@ -133,9 +134,7 @@ impl Rig {
             nonce: NONCE,
             inherited_zdotdir: None,
             aliases: None,
-            run_file: (kind == ShellKind::PowerShell)
-                .then(|| folder.join("run"))
-                .as_deref(),
+            run_file: (kind == ShellKind::PowerShell).then_some(run_file.as_path()),
         });
         let mut env = launch.env;
         if PLATFORM == Platform::MacOs {
@@ -188,12 +187,15 @@ impl Rig {
         };
         let mut command = CommandLine::new(kind);
         command.shell_started();
+        let late = Some(Instant::now() + command.startup_grace());
         Self {
             command,
             kind,
             pty: PtyHandle::spawn(spec, callbacks).unwrap(),
             terminal,
             folder,
+            run_file,
+            late,
         }
     }
 
@@ -295,60 +297,25 @@ impl Rig {
     pub fn press(&mut self, key: &str) {
         self.pump();
         match key {
-            _ if !self.visible() => self.send(key.as_bytes()),
+            _ if !self.editor_active() => self.send(key.as_bytes()),
             "\r" => self.enter(),
             _ => self.command.insert(key),
         }
     }
 
-    fn visible(&self) -> bool {
-        let terminal = self.terminal.lock();
-        let starting = || {
-            self.command.starting()
-                && !terminal.modes().alt_screen
-                && terminal.live_lines().is_empty()
-        };
-        !self.command.awaiting()
-            && !self.command.sent_keys()
-            && match terminal.phase() {
-                Some(Phase::Idle) => {
-                    blocks::active(&terminal) && (terminal.editing() || self.command.in_grace())
-                }
-                Some(Phase::Starting) => starting(),
-                _ => false,
-            }
-    }
-
     pub fn send(&mut self, bytes: &[u8]) {
-        let mut terminal = self.terminal.lock();
-        let secret = self.pty.hides_input();
-        let ended = !secret && self.command.sent_secret();
-        if !bytes.is_empty()
-            && let Some(bytes) = self.command.route(bytes.to_vec(), secret, &terminal)
-        {
-            if ended {
-                self.pty.drop_unread();
-            }
-            terminal.keys_sent(&bytes);
-            self.pty.write(bytes);
-        }
+        self.send_input(bytes.to_vec(), &mut ());
     }
 
-    fn send_waiting(&mut self) {
-        let keys = self.command.release();
-        self.send(&keys);
-    }
-
-    fn deliver(&mut self, text: &str) -> bool {
+    fn send_submission(&mut self, text: &str) -> bool {
         if !self.terminal.lock().editing() {
             return false;
         }
         let bytes = match deliver(text, self.kind) {
             Delivery::Keys(bytes) => bytes,
             Delivery::File(body) => {
-                let path = self.folder.join("run");
-                write_run_file(&path, &body).unwrap();
-                run_file(&path.to_string_lossy(), self.kind)
+                write_run_file(&self.run_file, &body).unwrap();
+                run_file(&self.run_file.to_string_lossy(), self.kind)
             }
         };
         assert!(self.terminal.lock().submit(text));
@@ -383,44 +350,69 @@ impl Rig {
         let text = sanitize(&self.command.take());
         if !self.terminal.lock().editing() {
             self.command.queue(text);
-        } else if !self.deliver(&text) {
+        } else if !self.send_submission(&text) {
             self.command.restore(&text);
         }
     }
 
     fn pump(&mut self) {
         let markers = self.terminal.lock().take_markers();
-        let mut ready = false;
-        for marker in markers {
-            match marker.kind {
-                MarkerKind::Ready | MarkerKind::CommandEnd => self.command.went_idle(),
-                MarkerKind::CommandStart | MarkerKind::LateStart => {
-                    self.command.command_started();
-                    self.send_waiting();
-                }
-                MarkerKind::EditorReady => {
-                    self.command.editor_ready();
-                    self.command.give_back(&marker.payload);
-                    ready = true;
-                }
-                _ => {}
-            }
+        self.follow(&markers, &mut ());
+        if self.late.is_some_and(|late| late <= Instant::now()) {
+            self.late = None;
+            self.send_waiting(&mut ());
         }
-        if ready
-            && let Some(text) = self.command.take_queued()
-            && !self.deliver(&text)
-        {
-            self.command.queue(text);
-        }
-        while ready
-            && self.visible()
-            && let Some(typed) = self.command.next_typed()
-        {
-            match typed {
-                Typed::Text(text) => self.command.insert(&text),
-                Typed::Key(key) => self.apply(key),
-            }
-        }
+    }
+}
+
+impl Relay for Rig {
+    type Cx<'a> = ();
+
+    fn command(&self) -> &CommandLine {
+        &self.command
+    }
+
+    fn command_mut(&mut self) -> &mut CommandLine {
+        &mut self.command
+    }
+
+    fn terminal(&self) -> &SharedTerminal {
+        &self.terminal
+    }
+
+    fn pty(&self) -> Option<&PtyHandle> {
+        Some(&self.pty)
+    }
+
+    fn running(&self) -> bool {
+        true
+    }
+
+    fn run_file(&self) -> Option<&Path> {
+        (self.kind == ShellKind::PowerShell).then_some(self.run_file.as_path())
+    }
+
+    fn wait_for_prompt(&mut self, wait: Duration, _: &mut ()) {
+        self.late = Some(Instant::now() + wait);
+    }
+
+    fn reported(&mut self, _: &ShellMarker, _: &mut ()) {}
+
+    fn deliver(&mut self, text: &str, _: &mut ()) -> bool {
+        self.send_submission(text)
+    }
+
+    fn type_text(&mut self, text: &str, _: &mut ()) {
+        self.command.insert(text);
+    }
+
+    fn type_key(&mut self, key: EditKey, _: &mut ()) {
+        self.apply(key);
+    }
+
+    fn transmit(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, _: &mut ()) {
+        terminal.keys_sent(&bytes);
+        self.pty.write(bytes);
     }
 }
 
