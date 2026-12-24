@@ -23,6 +23,7 @@ use rustle_shell::ShellKind;
 use crate::specs::{Arg, Generator, Opt, Spec, Suggestion};
 use paths::{Place, Written, is_path};
 use walk::{Context, SpecContext};
+use windows::Target;
 use words::Word;
 
 pub const MAX_ITEMS: usize = 50;
@@ -163,7 +164,8 @@ struct Scene<'a> {
     request: &'a Request<'a>,
     sources: &'a dyn Sources,
     raw: &'a str,
-    program: bool,
+    target: Target,
+    wildcards: bool,
 }
 
 struct Candidate {
@@ -258,16 +260,18 @@ pub fn complete_in(
         request,
         sources,
         raw: request.text.get(range.clone())?,
-        program: on_windows
-            && !current.redirect
-            && windows::is_program(kind, &line.words, commands),
+        target: match on_windows && !current.redirect {
+            true => windows::target(kind, request.text, &line.words, commands),
+            false => Target::Shell,
+        },
+        wildcards,
     };
     let candidates = match context {
         Context::Command => command_candidates(&query, &scene),
         Context::Files => {
             let folders =
                 on_windows && !current.redirect && windows::takes_folders(&line.words, commands);
-            path_candidates(&query, &scene, folders)
+            path_candidates(&query, &scene, &|entry| entry.folder || !folders)
         }
         Context::Spec(context) => {
             let mut found = Vec::new();
@@ -285,7 +289,7 @@ pub fn complete_in(
             found
         }
     };
-    let mut items = rank(&scene, candidates, &query, current.quote, wildcards);
+    let mut items = rank(&scene, candidates, &query, current.quote);
     if command && kind == ShellKind::PowerShell {
         for item in &mut items {
             let insert = std::mem::take(&mut item.insert);
@@ -338,7 +342,7 @@ fn inline_value(context: &SpecContext, text: &str, current: &Word) -> Option<(us
 /// The candidates.
 fn command_candidates(query: &str, scene: &Scene<'_>) -> Vec<Candidate> {
     if is_path(scene.kind, query) {
-        return path_candidates(query, scene, false);
+        return path_candidates(query, scene, &|_| true);
     }
     let lower = query.to_lowercase();
     let commands = scene.sources.commands();
@@ -361,13 +365,9 @@ fn command_candidates(query: &str, scene: &Scene<'_>) -> Vec<Candidate> {
         })
         .collect();
     if scene.kind == ShellKind::Cmd {
-        found.extend(
-            path_candidates(query, scene, false)
-                .into_iter()
-                .filter(|candidate| {
-                    candidate.kind == Kind::File && commands.runs(&candidate.names[0])
-                }),
-        );
+        found.extend(path_candidates(query, scene, &|entry| {
+            !entry.folder && commands.runs(&entry.name)
+        }));
     }
     found
 }
@@ -573,9 +573,11 @@ fn value_candidates(
         generators.push(generator.clone());
     }
     if templates.files || templates.folders {
-        found.extend(path_candidates(query, scene, !templates.files));
+        found.extend(path_candidates(query, scene, &|entry| {
+            entry.folder || templates.files
+        }));
     } else if is_path(scene.kind, query) || (positional && !computed && has_no_values(arg)) {
-        found.extend(path_candidates(query, scene, false));
+        found.extend(path_candidates(query, scene, &|_| true));
     }
     found
 }
@@ -596,11 +598,15 @@ fn has_no_values(arg: &Arg) -> bool {
 /// # Arguments
 /// * `query` - The typed path.
 /// * `scene` - The shell, its folders and what lists them.
-/// * `folders_only` - Whether files are left out.
+/// * `wanted` - Tells which ones may be offered.
 ///
 /// # Returns
 /// The best candidates, matched and inserted with the typed folder part.
-fn path_candidates(query: &str, scene: &Scene<'_>, folders_only: bool) -> Vec<Candidate> {
+fn path_candidates(
+    query: &str,
+    scene: &Scene<'_>,
+    wanted: &dyn Fn(&FileEntry) -> bool,
+) -> Vec<Candidate> {
     if scene.kind == ShellKind::Cmd && query.starts_with('/') {
         return Vec::new();
     }
@@ -611,7 +617,7 @@ fn path_candidates(query: &str, scene: &Scene<'_>, folders_only: bool) -> Vec<Ca
     let listing = scene.sources.listing(folder);
     let dots = !matches!(scene.kind, ShellKind::PowerShell | ShellKind::Cmd);
     listing
-        .best(place.prefix, !query.is_empty(), dots, folders_only)
+        .best(place.prefix, !query.is_empty(), dots, wanted)
         .into_iter()
         .map(|entry| {
             let (kind, suffix) = if entry.folder {
@@ -705,7 +711,6 @@ pub fn quote(kind: ShellKind, value: &str, style: Option<Quote>, close: bool) ->
 /// * `candidate` - The file or folder.
 /// * `name` - Its path as the typed word names it.
 /// * `style` - The quote the word opened with, if any.
-/// * `wildcards` - Whether brackets would be read as wildcards.
 ///
 /// # Returns
 /// The shell text; a folder goes on with its separator.
@@ -714,14 +719,17 @@ fn path_insert(
     candidate: &Candidate,
     name: &str,
     style: Option<Quote>,
-    wildcards: bool,
 ) -> String {
     let kind = scene.kind;
     let folder = candidate.kind == Kind::Folder;
     let separator = if folder { candidate.suffix } else { "" };
-    let literal = |path: &str| match wildcards {
+    let literal = |path: &str| match scene.wildcards {
         true => windows::without_wildcards(path),
         false => path.to_string(),
+    };
+    let quoted = |path: &str| match kind {
+        ShellKind::PowerShell | ShellKind::Cmd => windows::quote_path(kind, path, style, !folder),
+        _ => escape(path, style, !folder),
     };
     let word = match &candidate.written {
         Written::Raw(start) => {
@@ -736,22 +744,25 @@ fn path_insert(
                     windows::after_variable(kind, start, &rest, style, !folder) + separator
                 }
                 _ => {
-                    let quoted = escape(&rest, style.map(|_| Quote::Double), !folder);
+                    let rest = escape(&rest, style.map(|_| Quote::Double), !folder);
                     let opening = usize::from(style.is_some());
-                    format!("{start}{}{separator}", &quoted[opening..])
+                    format!("{start}{}{separator}", &rest[opening..])
                 }
             }
         }
-        Written::Path(path) if kind == ShellKind::Cmd => {
-            quote(kind, &format!("{path}{separator}"), style, !folder)
-        }
-        Written::Path(path) => quote(kind, &literal(path), style, !folder) + separator,
-        Written::Typed => quote(kind, &literal(name), style, !folder) + separator,
+        Written::Path(path) if kind == ShellKind::Cmd => quoted(&format!("{path}{separator}")),
+        Written::Path(path) => quoted(&literal(path)) + separator,
+        Written::Typed => quoted(&literal(name)) + separator,
+    };
+    let word = match scene.target {
+        Target::Untitled => windows::untitled(word),
+        _ => word,
     };
     if !folder {
         return word + candidate.suffix;
     }
-    if scene.program && separator == "\\" && scene.sources.commands().loses_last_backslash() {
+    let program = scene.target == Target::Program;
+    if program && separator == "\\" && scene.sources.commands().loses_last_backslash() {
         let before = match &candidate.written {
             Written::Path(path) => path.clone(),
             Written::Raw(_) => scene.read(name).0.unwrap_or_default(),
@@ -761,7 +772,7 @@ fn path_insert(
             return word + separator;
         }
     }
-    if kind == ShellKind::Cmd && !scene.program {
+    if kind == ShellKind::Cmd && !program {
         return windows::for_own_commands(word);
     }
     word
@@ -801,7 +812,6 @@ type Ranking = (
 /// * `candidates` - Everything the context allows.
 /// * `query` - The typed word.
 /// * `style` - The word's quoting.
-/// * `wildcards` - Whether brackets in a path would be read as wildcards.
 ///
 /// # Returns
 /// At most [`MAX_ITEMS`] items, best first, without duplicate inserts.
@@ -810,7 +820,6 @@ fn rank(
     candidates: Vec<Candidate>,
     query: &str,
     style: Option<Quote>,
-    wildcards: bool,
 ) -> Vec<Item> {
     let typed = !query.is_empty();
     let lower = query.to_lowercase();
@@ -841,10 +850,9 @@ fn rank(
                 Some(at) => (value.replacen(CURSOR_MARK, "", 1), Some(at)),
                 None => (value.clone(), None),
             },
-            None if matches!(candidate.kind, Kind::File | Kind::Folder) => (
-                path_insert(scene, &candidate, &name, style, wildcards),
-                None,
-            ),
+            None if matches!(candidate.kind, Kind::File | Kind::Folder) => {
+                (path_insert(scene, &candidate, &name, style), None)
+            }
             None => {
                 let word = quote(scene.kind, &name, style, true);
                 (format!("{word}{}", candidate.suffix), None)

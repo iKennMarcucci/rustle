@@ -42,7 +42,7 @@ impl Listing {
     /// * `prefix` - The start of the name.
     /// * `typed` - Whether anything was typed, which puts shorter names first.
     /// * `dots` - Whether the shell hides the names that start with a dot.
-    /// * `folders_only` - Whether files are left out.
+    /// * `wanted` - Tells which entries may be offered.
     ///
     /// # Returns
     /// The best ones, the best first; hidden ones only for a name that was started.
@@ -51,7 +51,7 @@ impl Listing {
         prefix: &str,
         typed: bool,
         dots: bool,
-        folders_only: bool,
+        wanted: &dyn Fn(&FileEntry) -> bool,
     ) -> Vec<&FileEntry> {
         let lower = prefix.to_lowercase();
         let shown = |entry: &FileEntry| {
@@ -67,7 +67,7 @@ impl Listing {
         let mut found = Vec::with_capacity(2 * MAX_ITEMS);
         let mut worst = None;
         for (place, entry) in self.entries.iter().enumerate().skip(start).take(length) {
-            if (folders_only && !entry.folder) || !shown(entry) {
+            if !wanted(entry) || !shown(entry) {
                 continue;
             }
             let same = entry.name.starts_with(prefix);

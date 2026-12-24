@@ -4,7 +4,9 @@ use rustle_core::path_style::{from_git_bash, is_absolute, join};
 use rustle_core::platform::Platform;
 use rustle_shell::ShellKind;
 
-use super::windows::{Expanded, needs_quotes, with_powershell_variables, with_variables};
+use super::windows::{
+    Expanded, Target, literal_path, needs_quotes, with_powershell_variables, with_variables,
+};
 use super::{Request, Scene, Sources};
 
 const HOME_VARIABLES: [&str; 2] = ["$HOME/", "${HOME}/"];
@@ -133,11 +135,19 @@ impl Scene<'_> {
                 (Some(meant), written)
             }
             ShellKind::PowerShell => match with_powershell_variables(kept, &home, &value) {
-                Expanded::Known(meant) => (Some(meant), Written::Raw(single(kept).to_string())),
+                Expanded::Known(meant) => {
+                    let meant = match self.wildcards {
+                        true => literal_path(&meant),
+                        false => meant,
+                    };
+                    (Some(meant), Written::Raw(single(kept).to_string()))
+                }
                 Expanded::Unknown => (None, Written::Typed),
                 Expanded::Plain => {
                     let written = match typed.strip_prefix(['~']) {
-                        Some(rest) if self.program && rest.starts_with(['/', '\\']) => {
+                        Some(rest)
+                            if self.target == Target::Program && rest.starts_with(['/', '\\']) =>
+                        {
                             Written::Path(join(Platform::Windows, &home, &rest[1..]))
                         }
                         _ if single(typed) != typed => Written::Path(single(typed).to_string()),

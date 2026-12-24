@@ -63,6 +63,9 @@ impl Sources for Fake {
                 ("Big Tools", true),
                 ("[id]", true),
                 ("[1].txt", false),
+                ("-dash.txt", false),
+                ("\u{2013}long.txt", false),
+                ("-in side", true),
             ],
             "/work/Big Tools" => &[("run me.cmd", false), ("sub dir", true)],
             "/work/[id]" => &[("page.tsx", false), ("a b.tsx", false)],
@@ -328,6 +331,23 @@ fn cmdlets_get_brackets_that_are_no_wildcards() {
 }
 
 #[test]
+fn powershell_takes_no_name_for_a_parameter() {
+    for (typed, done) in [
+        ("cd -da", "cd '-dash.txt' "),
+        ("cd \"-da", "cd \"-dash.txt\" "),
+        ("cd -in", "cd `-in` side\\"),
+        ("cd \u{2013}", "cd '\u{2013}long.txt' "),
+        ("cd .\\-da", "cd .\\-dash.txt "),
+        ("st -da", "st '-dash.txt' "),
+        ("git status --sh", "git status --short "),
+        ("git status > -da", "git status > '-dash.txt' "),
+    ] {
+        assert_eq!(applied(ShellKind::PowerShell, typed), [done], "{typed}");
+    }
+    assert_eq!(applied(ShellKind::Cmd, "cd -da"), ["cd -dash.txt "]);
+}
+
+#[test]
 fn a_quoted_powershell_command_gets_the_call_operator_once() {
     assert_eq!(
         applied(ShellKind::PowerShell, "./Big"),
@@ -376,6 +396,7 @@ fn quoting_keeps_the_home_folder_and_odd_characters() {
     assert_eq!(cmd("C:\\my dir\\"), "\"C:\\my dir\\\\\"");
     assert_eq!(cmd("say \"hi\""), "\"say \"\"hi\"\"\"");
     assert_eq!(cmd("a,b"), "\"a,b\"");
+    assert_eq!(cmd("a+b"), "\"a+b\"");
     assert_eq!(quote(ShellKind::Cmd, "a b/", None, false), "\"a b/\"");
     assert_eq!(cmd("100%"), "100%");
     assert_eq!(quote(ShellKind::Bash, "a b", None, true), "a\\ b");

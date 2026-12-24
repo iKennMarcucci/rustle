@@ -13,13 +13,15 @@ use rustle_editor::complete::{
 use rustle_editor::specs::Spec;
 use rustle_shell::ShellKind;
 
-const NAMES: [&str; 23] = [
+const LIKE_OPTIONS: [&str; 2] = ["-dash.txt", "–long dash.txt"];
+const NAMES: [&str; 24] = [
     "plain.txt",
     "my file.txt",
     "it's.txt",
     "a&b.txt",
     "100%.txt",
     "a^b.txt",
+    "a+b.txt",
     "(x).txt",
     "x).txt",
     "a,b;c=d.txt",
@@ -177,10 +179,7 @@ fn index(names: &[&str], item: &Item) -> usize {
 
 fn check_cmdlets(program: &str) {
     let folder = folder(&format!("cmdlets-{program}"));
-    let names: Vec<&str> = NAMES
-        .into_iter()
-        .filter(|name| !name.contains('`'))
-        .collect();
+    let names: Vec<&str> = NAMES.into_iter().chain(LIKE_OPTIONS).collect();
     fill(&folder, &names);
     let offered = |text: &str| offered(ShellKind::PowerShell, &folder, text);
     let index = |item: &Item| index(&names, item);
@@ -316,6 +315,74 @@ fn commands_of_cmd_open_what_is_offered() {
         .unwrap()
         .filter(|entry| entry.as_ref().unwrap().path().is_dir());
     assert_eq!(left.count(), 0, "every folder was removed by its name");
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn copy_of_cmd_takes_what_is_offered_for_one_file() {
+    let folder = folder("copied-cmd");
+    let names: Vec<&str> = NAMES.into_iter().filter(|name| name.is_ascii()).collect();
+    fill(&folder, &names);
+    let mut input = String::new();
+    let mut expected = Vec::new();
+    for (line, item) in offered(ShellKind::Cmd, &folder, "copy /y ") {
+        if item.kind == Kind::File {
+            input.push_str(&format!("{line}copied.out >nul\r\ntype copied.out\r\n"));
+            input.push_str("del copied.out\r\n");
+            expected.push(format!("file {}", index(&names, &item)));
+        }
+    }
+    assert_eq!(expected.len(), names.len());
+    let said = said_by_cmd(&folder, &input);
+    let said: Vec<&String> = said.iter().filter(|line| line.contains("file ")).collect();
+    assert_eq!(said, expected.iter().collect::<Vec<_>>());
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn start_of_cmd_runs_what_is_offered_and_takes_no_name_for_a_title() {
+    let folder = folder("started-cmd");
+    let names: Vec<&str> = NAMES.into_iter().filter(|name| name.is_ascii()).collect();
+    fill(&folder, &names);
+    let programs = folder.join("Programs & (more)");
+    fs::create_dir_all(&programs).unwrap();
+    let findstr = Path::new(&std::env::var("SystemRoot").unwrap()).join(r"System32\findstr.exe");
+    for name in &names {
+        fs::copy(&findstr, programs.join(name.replace(".txt", ".exe"))).unwrap();
+    }
+    fs::write(programs.join("found.txt"), "found\r\n").unwrap();
+    let mut input = String::new();
+    let mut expected = Vec::new();
+    for (line, item) in offered(ShellKind::Cmd, &folder, "start /b /wait /d ") {
+        if item.kind == Kind::Folder && item.label.contains(".d") {
+            input.push_str(&format!("{line} cmd.exe /d /c type in.txt\r\n"));
+            expected.push(format!("inside {}", index(&names, &item)));
+        }
+    }
+    let typed = "start /b /wait Prog";
+    let inside = offered(ShellKind::Cmd, &folder, typed).remove(0).0;
+    for (line, item) in offered(ShellKind::Cmd, &folder, &inside) {
+        if item.label.ends_with(".exe") {
+            input.push_str(&format!(
+                "{line}/n x*. \"{}\\found.txt\"\r\n",
+                programs.display()
+            ));
+            expected.push("1:found".to_string());
+        }
+    }
+    input.push_str("cd Prog*\r\n");
+    for (line, item) in offered(ShellKind::Cmd, &programs, "start /b /wait ") {
+        if item.label.ends_with(".exe") {
+            input.push_str(&format!("{line}/n x*. found.txt\r\n"));
+            expected.push("1:found".to_string());
+        }
+    }
+    assert_eq!(expected.len(), names.len() * 3);
+    let said: Vec<String> = said_by_cmd(&folder, &input)
+        .into_iter()
+        .filter(|line| line.contains("found") || line.contains("inside "))
+        .collect();
+    assert_eq!(said, expected);
     fs::remove_dir_all(&folder).unwrap();
 }
 

@@ -1,20 +1,23 @@
 use rustle_shell::{CMD_BUILTINS, ShellKind, typed_words};
 
 use super::words::{Line, Quote, Word};
-use super::{CommandEntry, Commands, Kind};
+use super::{Commands, Kind};
 
 const POWERSHELL_SPECIAL: &str =
     "'\"`$,;(){}|&<>\u{2018}\u{2019}\u{201a}\u{201b}\u{201c}\u{201d}\u{201e}";
 const POWERSHELL_FIRST: &str = "@#";
+const POWERSHELL_FIRST_OF_PATH: &str = "@#-\u{2013}\u{2014}\u{2015}";
 const POWERSHELL_SINGLE: &str = "'\u{2018}\u{2019}\u{201a}\u{201b}";
 const POWERSHELL_DOUBLE: &str = "\"`$\u{201c}\u{201d}\u{201e}";
-const CMD_SPECIAL: &str = "&|<>()^,;=\"";
+const CMD_SPECIAL: &str = "&|<>()^,;=+\"";
 const HOME: [&str; 2] = ["~/", "~\\"];
 const LITERAL_PATHS: [&str; 2] = ["-LiteralPath", "-lp"];
 const HOME_VARIABLE: &str = "HOME";
 const ENVIRONMENT: &str = "env:";
 const ENDINGS: [&str; 5] = [".exe", ".com", ".cmd", ".bat", ".ps1"];
-const RUN_PROGRAMS: [&str; 2] = ["call", "start"];
+const START: &str = "start";
+const START_VALUES: [&str; 3] = ["/affinity", "/d", "/node"];
+const NO_TITLE: &str = "\"\" ";
 const FOLDER_COMMANDS: [&str; 9] = [
     "cd",
     "chdir",
@@ -242,41 +245,115 @@ fn variable(rest: &str) -> Option<(&str, usize)> {
 /// * `commands` - The names the shell can run.
 ///
 /// # Returns
-/// The entry, or `None` for a name the shell did not report.
-fn command<'a>(words: &[Word], commands: &'a Commands) -> Option<&'a CommandEntry> {
+/// The name and its kind, or `None` for an unknown name that does not look like one of a cmdlet.
+fn command<'a>(words: &'a [Word], commands: &'a Commands) -> Option<(&'a str, Kind)> {
     let word = words.iter().find(|word| !word.redirect)?;
-    let command = commands.named(&word.text)?;
-    match (command.kind, command.detail.as_deref()) {
-        (Kind::Alias, Some(value)) => commands.named(value),
-        _ => Some(command),
+    let mut name = word.text.as_str();
+    let mut entry = commands.named(name);
+    if let Some(value) = entry
+        .filter(|entry| entry.kind == Kind::Alias)
+        .and_then(|entry| entry.detail.as_deref())
+    {
+        name = value;
+        entry = commands.named(value);
+    }
+    match entry {
+        Some(entry) => Some((&entry.name, entry.kind)),
+        None => is_cmdlet(name).then_some((name, Kind::Builtin)),
     }
 }
 
-/// Tells whether the command being typed is a program, which gets its words without the shell's help.
+/// Tells whether a name looks like one of a cmdlet, which PowerShell reports a while after its first prompt.
+///
+/// # Arguments
+/// * `name` - The name.
+///
+/// # Returns
+/// True for a verb and a noun, as in `Get-Content`.
+fn is_cmdlet(name: &str) -> bool {
+    name.split_once('-').is_some_and(|(verb, noun)| {
+        let letters = |part: &str| part.chars().all(|letter| letter.is_ascii_alphanumeric());
+        !verb.is_empty() && !noun.is_empty() && letters(verb) && letters(noun)
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Shell,
+    Untitled,
+    Program,
+}
+
+/// Tells who reads the word being typed, which decides how its last `\` and its quotes are written.
 ///
 /// # Arguments
 /// * `kind` - PowerShell or cmd.
+/// * `text` - The editor text.
 /// * `words` - The finished words of the command.
 /// * `commands` - The names the shell can run.
 ///
 /// # Returns
-/// False for what the shell runs itself.
-pub fn is_program(kind: ShellKind, words: &[Word], commands: &Commands) -> bool {
-    if kind == ShellKind::Cmd {
-        let own = |name: &str| {
-            CMD_BUILTINS
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(name))
-                && !RUN_PROGRAMS
-                    .iter()
-                    .any(|known| known.eq_ignore_ascii_case(name))
+/// The shell itself, a program, or `start` of cmd while a word in quotes would be the title of its window.
+pub fn target(kind: ShellKind, text: &str, words: &[Word], commands: &Commands) -> Target {
+    if kind != ShellKind::Cmd {
+        return match command(words, commands) {
+            Some((_, kind)) if kind != Kind::Command => Target::Shell,
+            _ => Target::Program,
         };
-        return words
-            .iter()
-            .find(|word| !word.redirect)
-            .is_some_and(|word| !own(&word.text));
     }
-    command(words, commands).is_none_or(|entry| entry.kind == Kind::Command)
+    let mut words = words.iter().filter(|word| !word.redirect);
+    let Some(command) = words.next() else {
+        return Target::Shell;
+    };
+    let is = |known: &&str| known.eq_ignore_ascii_case(&command.text);
+    if is(&START) {
+        target_of_start(text, words)
+    } else if CMD_BUILTINS.iter().any(is) {
+        Target::Shell
+    } else {
+        Target::Program
+    }
+}
+
+/// Tells who reads the word that follows some others after `start` of cmd.
+///
+/// # Arguments
+/// * `text` - The editor text.
+/// * `words` - The finished words after `start`.
+///
+/// # Returns
+/// `Shell` for the value of an option and, behind a title, for what is started; `Program` for the arguments of that.
+fn target_of_start<'a>(text: &str, mut words: impl Iterator<Item = &'a Word>) -> Target {
+    let mut target = Target::Untitled;
+    while let Some(word) = words.next() {
+        let takes_value = START_VALUES
+            .iter()
+            .any(|option| option.eq_ignore_ascii_case(&word.text));
+        if target == Target::Untitled && text[word.range.clone()].starts_with('"') {
+            target = Target::Shell;
+        } else if takes_value {
+            if words.next().is_none() {
+                return Target::Shell;
+            }
+        } else if !word.text.starts_with('/') {
+            return Target::Program;
+        }
+    }
+    target
+}
+
+/// Gives `start` of cmd an empty title before a name in quotes, which it would take for the title.
+///
+/// # Arguments
+/// * `word` - The name as it goes into the line.
+///
+/// # Returns
+/// The word, behind `""` when it starts with a quote.
+pub fn untitled(word: String) -> String {
+    if word.starts_with('"') {
+        return format!("{NO_TITLE}{word}");
+    }
+    word
 }
 
 /// Tells whether the command being typed only takes folders.
@@ -290,8 +367,8 @@ pub fn is_program(kind: ShellKind, words: &[Word], commands: &Commands) -> bool 
 pub fn takes_folders(words: &[Word], commands: &Commands) -> bool {
     let typed = words.iter().find(|word| !word.redirect);
     let name = match command(words, commands) {
-        Some(entry) if entry.kind == Kind::Builtin => Some(&entry.name),
-        _ => typed.map(|word| &word.text),
+        Some((name, Kind::Builtin)) => Some(name),
+        _ => typed.map(|word| word.text.as_str()),
     };
     name.is_some_and(|name| {
         FOLDER_COMMANDS
@@ -359,7 +436,7 @@ pub fn reads_wildcards(words: &[Word], commands: &Commands) -> bool {
             .iter()
             .any(|name| word.text.eq_ignore_ascii_case(name))
     });
-    !literal && command(words, commands).is_some_and(|entry| entry.kind == Kind::Builtin)
+    !literal && matches!(command(words, commands), Some((_, Kind::Builtin)))
 }
 
 /// Protects the brackets of a path from a cmdlet that reads them as wildcards.
@@ -396,8 +473,25 @@ pub fn literal_path(path: &str) -> String {
 /// The shell text.
 pub fn quote(kind: ShellKind, value: &str, style: Option<Quote>, close: bool) -> String {
     match kind {
-        ShellKind::PowerShell => powershell(value, style, close),
+        ShellKind::PowerShell => powershell(value, POWERSHELL_FIRST, style, close),
         _ => cmd(value, style, close),
+    }
+}
+
+/// Writes a path the way [`quote`] does, and so that PowerShell does not take a first `-` for a parameter.
+///
+/// # Arguments
+/// * `kind` - The shell family.
+/// * `path` - The path.
+/// * `style` - The quote the user left open, if any.
+/// * `close` - Whether the word ends here.
+///
+/// # Returns
+/// The shell text.
+pub fn quote_path(kind: ShellKind, path: &str, style: Option<Quote>, close: bool) -> String {
+    match kind {
+        ShellKind::PowerShell => powershell(path, POWERSHELL_FIRST_OF_PATH, style, close),
+        _ => cmd(path, style, close),
     }
 }
 
@@ -405,18 +499,19 @@ pub fn quote(kind: ShellKind, value: &str, style: Option<Quote>, close: bool) ->
 ///
 /// # Arguments
 /// * `value` - The value.
+/// * `first` - What needs a quote only at the start of a word.
 /// * `style` - The quote the user left open, if any.
 /// * `close` - Whether the word ends here.
 ///
 /// # Returns
 /// The PowerShell text, with backticks instead of quotes when a word without quotes goes on.
-fn powershell(value: &str, style: Option<Quote>, close: bool) -> String {
+fn powershell(value: &str, first: &str, style: Option<Quote>, close: bool) -> String {
     let home = HOME.iter().find(|home| value.starts_with(**home));
     let (home, rest) = value.split_at(home.map_or(0, |home| home.len()));
     let special = |(at, character): (usize, char)| {
         character.is_whitespace()
             || POWERSHELL_SPECIAL.contains(character)
-            || (at == 0 && home.is_empty() && POWERSHELL_FIRST.contains(character))
+            || (at == 0 && home.is_empty() && first.contains(character))
     };
     let (quote, protected, escape) = match style {
         None if !rest.char_indices().any(special) => return value.to_string(),
@@ -517,7 +612,7 @@ pub fn after_variable(
     close: bool,
 ) -> String {
     if kind == ShellKind::PowerShell {
-        let rest = powershell(name, style, close && style.is_some());
+        let rest = powershell(name, "", style, close && style.is_some());
         return match style {
             Some(_) => format!("{folder}{}", &rest[1..]),
             None => format!("{folder}{rest}"),

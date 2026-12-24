@@ -13,7 +13,7 @@ use rustle_shell::{CMD_BUILTINS, PathExt, PathScanner, ShellMetadata};
 
 const CWD: &str = r"C:\work";
 const HOME: &str = r"C:\Users\Ana B";
-const DISK: [(&str, &[&str]); 16] = [
+const DISK: [(&str, &[&str]); 17] = [
     (
         CWD,
         &[
@@ -33,7 +33,8 @@ const DISK: [(&str, &[&str]); 16] = [
     (r"C:\", &["Windows\\", "work\\"]),
     (r"D:\", &["Games\\", "disk.txt"]),
     (r"D:\Games", &["chess.exe"]),
-    (HOME, &["Documents\\", "it's.txt"]),
+    (HOME, &["Documents\\", "it's.txt", "[1] a\\"]),
+    (r"C:\Users\Ana B\[1] a", &["in side.txt"]),
     (r"C:\Users\Ana B\Documents", &["cv.pdf"]),
     (r"\\server\share", &["report.doc"]),
     (r"C:\tools", &["run it.cmd", "go.exe"]),
@@ -241,6 +242,78 @@ fn cmd_gets_backslashes_because_its_commands_take_the_other_one_for_an_option() 
 }
 
 #[test]
+fn start_of_cmd_gets_an_empty_title_before_a_name_in_quotes() {
+    check(
+        Cmd,
+        &[
+            ("start My", &["start \"\" \"My Docs\\\""]),
+            ("start \"My", &["start \"\" \"My Docs\\"]),
+            ("call START My", &["call START \"\" \"My Docs\\\""]),
+            ("start /b /WAIT My", &["start /b /WAIT \"\" \"My Docs\\\""]),
+            (r"start %TOOLS%\r", &["start \"\" \"%TOOLS%\\run it.cmd\" "]),
+            ("start sr", &[r"start src\"]),
+            ("start 10", &["start 100^%x^%.txt "]),
+            ("start \"\" My", &["start \"\" \"My Docs\\\""]),
+            ("start \"a b\" /b My", &["start \"a b\" /b \"My Docs\\\""]),
+            (
+                "start \"\" \"My Docs\\\"l",
+                &["start \"\" \"My Docs\\letter 1.txt\" "],
+            ),
+            ("start /d My", &["start /d \"My Docs\\\""]),
+            (
+                "start /D \"My Docs\" My",
+                &["start /D \"My Docs\" \"\" \"My Docs\\\""],
+            ),
+            ("start notepad My", &["start notepad \"My Docs\\\\\""]),
+            (
+                "start \"\" \"my tool\" My",
+                &["start \"\" \"my tool\" \"My Docs\\\\\""],
+            ),
+            ("start > My", &["start > \"My Docs\\\""]),
+        ],
+    );
+}
+
+#[test]
+fn cmdlets_are_known_by_their_names_before_powershell_reports_them() {
+    let applied = |text: &str| {
+        let mut fake = fake(PowerShell);
+        let alias = |name: &str, value: &str| CommandEntry {
+            name: name.to_string(),
+            kind: Kind::Alias,
+            detail: Some(value.to_string()),
+        };
+        fake.commands = Commands::from_entries(vec![
+            alias("type", "Get-Content"),
+            alias("sl", "Set-Location"),
+            alias("st", "git status"),
+        ]);
+        let request = Request {
+            text,
+            cursor: text.len(),
+            cwd: Path::new(CWD),
+            home: Path::new(HOME),
+            comments: true,
+        };
+        let found = complete_in(PowerShell, &request, &fake).unwrap();
+        let lines = found.items.iter();
+        lines
+            .map(|item| format!("{}{}", &text[..found.range.start], item.insert))
+            .collect::<Vec<_>>()
+    };
+    for (text, expected) in [
+        (r"type ~\[1", r"type ~\``[1``]` a\"),
+        (r"get-content ~\[1", r"get-content ~\``[1``]` a\"),
+        (r"st ~\[1", r"st C:\Users\Ana` B\[1]` a\"),
+        (r"my-tool.exe ~\[1", r"my-tool.exe C:\Users\Ana` B\[1]` a\"),
+    ] {
+        assert_eq!(applied(text), [expected], "{text}");
+    }
+    assert_eq!(applied("sl ").len(), 3, "only folders");
+    assert!(applied("type ").len() > 3);
+}
+
+#[test]
 fn the_home_folder_is_written_out_for_programs_that_powershell_does_not_help() {
     check(
         PowerShell,
@@ -325,6 +398,16 @@ fn variables_stay_as_they_were_typed() {
             (r"git $env:NOTHING\r", &[]),
             (r"git $(pwd)\r", &[]),
             (r"git '$HOME\it", &[]),
+            (r"ls $HOME\[1", &[r"ls $HOME\``[1``]` a\"]),
+            (
+                r"ls $HOME\``[1``]` a\i",
+                &[r"ls $HOME\``[1``]` a\in` side.txt "],
+            ),
+            (
+                "ls \"$HOME\\``[1``] a\\i",
+                &["ls \"$HOME\\``[1``] a\\in side.txt\" "],
+            ),
+            (r"git $HOME\[1]` a\i", &[r"git $HOME\[1]` a\in` side.txt "]),
         ],
     );
     check(
@@ -525,12 +608,15 @@ fn the_best_names_of_a_long_folder_are_found() {
             folder: index % 1_000 == 999,
         })
         .collect();
-    entries.push(FileEntry {
-        name: "file".to_string(),
-        folder: false,
-    });
+    for name in ["file", "file-that-builds-everything.exe"] {
+        entries.push(FileEntry {
+            name: name.to_string(),
+            folder: false,
+        });
+    }
+    let nothing_else = ShellMetadata::default();
     let long = Long(
-        Commands::default(),
+        Commands::windows(Cmd, &nothing_else, PathExt::parse(""), &Tools),
         Arc::new(Listing::new(entries, Vec::new())),
     );
     let labels = |text: &str| {
@@ -554,6 +640,7 @@ fn the_best_names_of_a_long_folder_are_found() {
     assert_eq!(found[1], r"file-00999.txt\");
     assert_eq!(found[6], "file-00000.txt");
     assert_eq!(labels("x FILE-0400")[0], "file-04000.txt");
+    assert_eq!(labels("fi"), ["file-that-builds-everything.exe"]);
 }
 
 #[test]
