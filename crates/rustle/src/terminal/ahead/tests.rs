@@ -3,6 +3,8 @@ mod console_host;
 mod rig;
 #[cfg(unix)]
 mod unix_tests;
+#[cfg(windows)]
+mod windows_tests;
 
 use std::fs;
 use std::path::Path;
@@ -525,24 +527,6 @@ fn every_kind_of_text_and_the_keys_that_edit_it_survive() {
         rig.open_gate();
         finished(&mut rig, count + 2);
         assert_eq!(typed_blocks(&rig)[count + 1], ran("echo again", &["again"]));
-    });
-}
-
-#[cfg(windows)]
-#[test]
-fn alt_and_backspace_delete_a_word_before_the_prompt() {
-    everywhere(|start| {
-        let mut rig = open(start, "");
-        busy(&mut rig);
-        for keys in ["echo a bcd", "\x1b\x7f", "e"] {
-            rig.press(keys);
-            thread::sleep(BEAT * 5);
-        }
-        rig.open_gate();
-        rig.until("the text", |rig| {
-            rig.terminal().editing() && !rig.command.buffer().is_empty()
-        });
-        assert_eq!(rig.command.buffer().text(), "echo a e", "{start:?}");
     });
 }
 
