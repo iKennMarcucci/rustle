@@ -59,6 +59,7 @@ use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels
 use super::command::{CommandLine, SearchView, clean};
 use super::element::TerminalElement;
 use super::generators;
+use super::key_record;
 use super::keys::{
     EditKey, context, copied_text, editor_key, ends_with_eof, modifiers, opens_links, pressed_key,
 };
@@ -1154,10 +1155,21 @@ impl TerminalPane {
         let mut feed = OutputFeed::new(self.terminal.clone());
         let output_sender = sender.clone();
         let closed_terminal = self.terminal.clone();
+        let seen_terminal = self.terminal.clone();
+        let mut seen = String::new();
+        key_record::note("spawn");
         let closed_sender = sender.clone();
         let callbacks = PtyCallbacks {
             output: Box::new(move |bytes, writer| {
                 writer.write(feed.feed(bytes));
+                let state = {
+                    let terminal = seen_terminal.lock();
+                    format!("{:?} editing={}", terminal.phase(), terminal.editing())
+                };
+                if state != seen {
+                    key_record::note(format_args!("reader {state}"));
+                    seen = state;
+                }
                 output_sender.output();
             }),
             closed: Box::new(move || {
@@ -1226,6 +1238,7 @@ impl TerminalPane {
     fn launched(&mut self, started: io::Result<PtyHandle>, size: GridSize, cx: &mut Context<Self>) {
         match started {
             Ok(pty) => {
+                key_record::note("launched");
                 if !has_own_console(&pty) {
                     logs::note("Rustle's console host is missing or was blocked");
                     cx.emit(PaneEvent::ForeignConsole);
@@ -1378,6 +1391,7 @@ impl TerminalPane {
         let mut ready = false;
         let mut rescan = false;
         for marker in markers {
+            key_record::note(format_args!("marker {:?}", marker.kind));
             match marker.kind {
                 MarkerKind::Ready | MarkerKind::CommandEnd => {
                     self.command.went_idle();
@@ -1747,6 +1761,7 @@ impl TerminalPane {
         }
         self.restart_blink(cx);
         self.release_held(cx);
+        self.note_key(format_args!("key {}", event.keystroke.key));
         if self.editor_active() {
             if self.command.input().marked().is_some() {
                 return;
@@ -1987,6 +2002,7 @@ impl TerminalPane {
             return;
         }
         let text = sanitize(&self.command.take());
+        self.note_key(format_args!("enter {text:?}"));
         if !self.terminal.lock().editing() || self.learning() {
             self.command.queue(text);
         } else if self.deliver_submission(&text, cx) != Delivered::Sent {
@@ -2035,9 +2051,29 @@ impl TerminalPane {
             return Delivered::NotYet;
         }
         self.command.submitted();
+        key_record::note(format_args!("pane submit {text:?}"));
         self.send_input(bytes, cx);
         trace::frame("submit");
         Delivered::Sent
+    }
+
+    fn note_key(&self, what: impl std::fmt::Display) {
+        if !key_record::on() {
+            return;
+        }
+        let terminal = self.terminal.lock();
+        key_record::note(format_args!(
+            "pane {what} phase={:?} editing={} grace={} starting={} awaiting={} empty={} kind={:?} channel={} text={:?}",
+            terminal.phase(),
+            terminal.editing(),
+            self.command.in_grace(),
+            self.command.starting(),
+            self.command.awaiting(),
+            terminal.live_lines().is_empty(),
+            self.command.kind(),
+            self.channel.is_some(),
+            self.command.buffer().text(),
+        ));
     }
 
     /// Commits text typed or composed through the input method.
@@ -2046,6 +2082,7 @@ impl TerminalPane {
     /// * `text` - The committed text.
     /// * `cx` - The pane's context.
     pub(super) fn commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.note_key(format_args!("raw {text:?}"));
         let composed = self.ime.take().is_some();
         let had_menu = self.menu.take().is_some();
         if composed || had_menu {
@@ -2152,6 +2189,7 @@ impl TerminalPane {
             }
             _ => self.command.insert(text),
         }
+        self.note_key(format_args!("editor {text:?}"));
         self.menu = None;
         self.suggest(false, cx);
         self.view.scroll_to_bottom();
