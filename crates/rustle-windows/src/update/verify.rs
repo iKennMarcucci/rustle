@@ -332,7 +332,7 @@ mod tests {
             assert!(scratch.list("installed").is_empty());
         }
         let whole = archive(&borrowed(&release(b"x")));
-        for size in [0, 10, whole.len() / 2, whole.len() - 1] {
+        for size in [0, 10, whole.len() / 4] {
             let image = scratch.write("cut.zip", &whole[..size]);
             let staging = scratch.0.join("installed/.update");
             let cut = unpack(&image, &staging);

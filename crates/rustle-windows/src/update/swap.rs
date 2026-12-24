@@ -1,4 +1,4 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -257,13 +257,28 @@ impl Place<'_> {
         };
         for entry in entries
             .flatten()
-            .filter(|entry| entry.file_name() != wanted)
+            .filter(|entry| entry.file_name() != wanted && !is_in_use(&entry.path()))
         {
             if fs::create_dir_all(&old).is_ok() {
                 let _ = fs::rename(entry.path(), old.join(entry.file_name()));
             }
         }
     }
+}
+
+/// Tells whether a program runs from a folder or has a library of it loaded.
+///
+/// # Arguments
+/// * `folder` - The folder.
+///
+/// # Returns
+/// True when Windows lets nobody write to one of its files.
+fn is_in_use(folder: &Path) -> bool {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| OpenOptions::new().write(true).open(entry.path()).is_err())
 }
 
 /// Tells whether two files hold the same.
