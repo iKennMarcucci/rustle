@@ -657,6 +657,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::JobOptions))
                 .at(position)
                 .into_any_element(),
             );
@@ -673,6 +674,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::RunOptions))
                 .at(menu.position)
                 .into_any_element(),
             );

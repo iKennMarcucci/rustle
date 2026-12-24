@@ -992,6 +992,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::AliasOptions))
                 .at(position)
                 .into_any_element(),
             );

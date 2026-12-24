@@ -605,6 +605,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::HostOptions))
                 .at(position)
                 .into_any_element(),
             );
@@ -621,6 +622,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::HostOptions))
                 .at(position)
                 .into_any_element(),
             );
@@ -637,6 +639,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::JumpHost))
                 .at(position)
                 .into_any_element(),
             );

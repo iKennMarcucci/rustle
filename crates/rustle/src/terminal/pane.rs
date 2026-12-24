@@ -3205,6 +3205,7 @@ impl TerminalPane {
                     })
                     .ok();
             })
+            .label(cx.tr(Text::MenuTerminal))
             .at(position)
             .into_any_element(),
         )

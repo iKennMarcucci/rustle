@@ -798,6 +798,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::SessionOptions))
                 .at(position)
                 .into_any_element(),
             );
@@ -829,6 +830,7 @@ impl Workspace {
                         })
                         .ok();
                 })
+                .label(cx.tr(Text::NewSessionOptions))
                 .at(position)
                 .into_any_element(),
             );
