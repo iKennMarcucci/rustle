@@ -455,13 +455,14 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Waits until every shell has shown the prompt it owes.
+    /// Waits until every shell has shown the prompt it owes; Git Bash does not tell Rustle about its own.
     ///
     /// # Errors
     /// Returns an error when one does not come.
     fn settle(&self) -> XResult<()> {
         wait_for("showing the prompt", ANSWER, || {
-            (prompt_count(&self.session) >= self.prompts.get()).then_some(())
+            let shown = prompt_count(&self.session) >= self.prompts.get();
+            (shown || self.shell == GIT_BASH).then_some(())
         })
     }
 
