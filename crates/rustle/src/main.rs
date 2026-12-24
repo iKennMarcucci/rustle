@@ -268,14 +268,14 @@ fn main() {
     let Some(instance) = platform::sole_instance(&dirs.state, &opening, later) else {
         return;
     };
-    if opening != Opening::Nothing {
-        std::env::set_current_dir(&dirs.home).ok();
-    }
     let instance = Rc::new(instance);
     let leaving = Rc::clone(&instance);
     logs::start(&dirs.logs);
     if update::gives_way(|| instance.leave()) {
         return;
+    }
+    if opening != Opening::Nothing {
+        std::env::set_current_dir(&dirs.home).ok();
     }
     logs::starting(true);
     application().run(move |cx: &mut App| {
