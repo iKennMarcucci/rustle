@@ -1,23 +1,51 @@
-#![allow(unsafe_code)]
-
-use std::ffi::OsString;
 use std::fs::File;
-use std::io::Read;
-use std::os::windows::ffi::OsStringExt;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::ptr;
 
 use rustle_update::Version;
-use windows_sys::Win32::Storage::FileSystem::{
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
-};
 use windows_sys::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_AMD64;
-use windows_sys::core::w;
 
 const HEADER_SIZE: u64 = 4096;
 const HEADER_OFFSET: usize = 0x3c;
 const DOS_MARK: &[u8] = b"MZ";
 const PROGRAM_MARK: &[u8] = b"PE\0\0";
+const SECTION_COUNT: usize = 2;
+const OPTIONAL_SIZE: usize = 16;
+const OPTIONAL_START: usize = 20;
+const SECTION_SIZE: usize = 40;
+const SECTION_LENGTH: usize = 16;
+const SECTION_START: usize = 20;
+const RESOURCES: &[u8] = b".rsrc\0";
+const VERSION_KEY: &str = "ProductVersion\0";
+
+/// Reads a number of a program's header.
+///
+/// # Arguments
+/// * `bytes` - The header.
+/// * `at` - Where the number is.
+///
+/// # Returns
+/// Its bytes, or `None` past the end.
+fn field<const SIZE: usize>(bytes: &[u8], at: usize) -> Option<[u8; SIZE]> {
+    bytes.get(at..)?.first_chunk().copied()
+}
+
+/// Reads the header of a program or a library.
+///
+/// # Arguments
+/// * `file` - The file.
+///
+/// # Returns
+/// What follows its mark, or `None` for a file that is not a program.
+fn header_of(file: &File) -> Option<Vec<u8>> {
+    let mut start = Vec::new();
+    file.take(HEADER_SIZE).read_to_end(&mut start).ok()?;
+    let offset = u32::from_le_bytes(field(&start, HEADER_OFFSET)?);
+    let header = start
+        .strip_prefix(DOS_MARK)
+        .and(start.get(usize::try_from(offset).ok()?..))?;
+    header.strip_prefix(PROGRAM_MARK).map(<[u8]>::to_vec)
+}
 
 /// Tells whether a program or a library is made for x64 processors.
 ///
@@ -27,15 +55,35 @@ const PROGRAM_MARK: &[u8] = b"PE\0\0";
 /// # Returns
 /// False for another processor and for a file that is not a program.
 pub fn is_x64(path: &Path) -> bool {
-    let mut header = Vec::new();
-    let read = File::open(path).and_then(|file| file.take(HEADER_SIZE).read_to_end(&mut header));
-    let machine = || {
-        let offset = header.get(HEADER_OFFSET..)?.first_chunk()?;
-        let start = usize::try_from(u32::from_le_bytes(*offset)).ok()?;
-        let rest = header.get(start..)?.strip_prefix(PROGRAM_MARK)?;
-        Some(u16::from_le_bytes(*rest.first_chunk()?))
-    };
-    read.is_ok() && header.starts_with(DOS_MARK) && machine() == Some(IMAGE_FILE_MACHINE_AMD64)
+    let header = File::open(path).ok().and_then(|file| header_of(&file));
+    header.is_some_and(|header| field(&header, 0) == Some(IMAGE_FILE_MACHINE_AMD64.to_le_bytes()))
+}
+
+/// Reads the icons and the details of a program from the disk, because Windows answers for a running one from memory.
+///
+/// # Arguments
+/// * `path` - The program.
+///
+/// # Returns
+/// Its resources, or `None` without any.
+fn resources_of(path: &Path) -> Option<Vec<u8>> {
+    let mut file = File::open(path).ok()?;
+    let header = header_of(&file)?;
+    let count = u16::from_le_bytes(field(&header, SECTION_COUNT)?);
+    let optional = u16::from_le_bytes(field(&header, OPTIONAL_SIZE)?);
+    let section = header
+        .get(OPTIONAL_START + usize::from(optional)..)?
+        .as_chunks::<SECTION_SIZE>()
+        .0
+        .iter()
+        .take(usize::from(count))
+        .find(|section| section.starts_with(RESOURCES))?;
+    let start = u32::from_le_bytes(field(section, SECTION_START)?);
+    let length = u32::from_le_bytes(field(section, SECTION_LENGTH)?);
+    let mut resources = Vec::new();
+    file.seek(SeekFrom::Start(start.into())).ok()?;
+    file.take(length.into()).read_to_end(&mut resources).ok()?;
+    Some(resources)
 }
 
 /// Reads the version a program says it has.
@@ -46,31 +94,25 @@ pub fn is_x64(path: &Path) -> bool {
 /// # Returns
 /// The version in its details, or `None` without one.
 pub fn version_of(path: &Path) -> Option<Version> {
-    let path = crate::text::wide(path);
-    let size = unsafe { GetFileVersionInfoSizeW(path.as_ptr(), ptr::null_mut()) };
-    let mut details = vec![0u8; usize::try_from(size).ok()?];
-    let read =
-        unsafe { GetFileVersionInfoW(path.as_ptr(), 0, size, details.as_mut_ptr().cast()) } != 0;
-    let mut text = ptr::null_mut();
-    let mut length = 0;
-    let found = read
-        && unsafe {
-            VerQueryValueW(
-                details.as_ptr().cast(),
-                w!(r"\StringFileInfo\040904B0\ProductVersion"),
-                &mut text,
-                &mut length,
-            )
-        } != 0;
-    let units = found
-        .then(|| unsafe { std::slice::from_raw_parts(text.cast::<u16>(), length as usize) })?;
-    let text = OsString::from_wide(units).into_string().ok()?;
-    Version::parse(text.trim_end_matches('\0'))
+    let resources = resources_of(path)?;
+    let (units, _) = resources.as_chunks();
+    let units: Vec<u16> = units.iter().copied().map(u16::from_le_bytes).collect();
+    let key: Vec<u16> = VERSION_KEY.encode_utf16().collect();
+    let found = units.windows(key.len()).position(|part| part == key)?;
+    let text: Vec<u16> = units
+        .into_iter()
+        .skip(found + key.len())
+        .skip_while(|unit| *unit == 0)
+        .take_while(|unit| *unit != 0)
+        .collect();
+    Version::parse(&String::from_utf16(&text).ok()?)
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)]
 pub mod tests {
     use std::io;
+    use std::ptr;
 
     use windows_sys::Win32::System::LibraryLoader::{
         BeginUpdateResourceW, EndUpdateResourceW, UpdateResourceW,

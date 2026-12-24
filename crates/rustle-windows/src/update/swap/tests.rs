@@ -305,12 +305,25 @@ fn a_file_nobody_else_may_open_is_told_once_too() {
         .open(copy.installed.join(HELPER))
         .unwrap();
     assert_eq!(copy.swap(FROM), Err(Problem::FilesInUse));
-    assert!(copy.staging.join(JOURNAL).exists());
     assert_eq!(copy.settle(FROM), Some(Problem::FilesInUse));
     drop(held);
     assert_eq!(copy.settle(FROM), None);
     assert_eq!(copy.listing(), before);
     assert_eq!(copy.waiting(), Some(version(TO)));
+}
+
+#[test]
+fn an_undo_that_fails_too_is_told_by_the_next_start_alone() {
+    let copy = Copy::new("told");
+    let before = copy.listing();
+    copy.stop_after(copy.steps() - 1, NEVER);
+    let held = copy.hold(HELPER);
+    assert_eq!(copy.swap(FROM), Err(Problem::FilesInUse));
+    assert!(copy.staging.join(JOURNAL).exists());
+    assert_eq!(copy.settle(FROM), Some(Problem::FilesInUse));
+    drop(held);
+    assert_eq!(copy.settle(FROM), None);
+    assert_eq!(copy.listing(), before);
 }
 
 #[test]
