@@ -410,10 +410,10 @@ fn lay_out(
         let last = grid.last_column();
         grid[Line(-1)][last].flags.remove(Flags::WRAPLINE);
     }
+    grid.scroll_display(Scroll::Bottom);
+    grid.scroll_display(Scroll::Delta(signed(offset.saturating_sub(pushed))));
     grid.resize(true, lines, columns);
     let history = grid.history_size();
-    grid.scroll_display(Scroll::Bottom);
-    grid.scroll_display(Scroll::Delta(signed(offset)));
     let above = wrapped.rows.len().saturating_sub(lines);
     for (index, row) in wrapped.rows.into_iter().enumerate() {
         if index >= lines {

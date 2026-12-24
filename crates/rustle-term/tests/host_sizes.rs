@@ -265,11 +265,58 @@ fn a_scrolled_view_and_a_selection_stay_on_their_text() {
     for rows in [4, 9, 3, 6] {
         term.resize(grid(10, rows));
         assert_eq!(term.selected_text().unwrap(), selected, "{rows}");
-        assert!(term.display_offset() > 0, "{rows}");
+        assert_eq!(shown(&mut term).1[0], top, "{rows}");
     }
     assert_eq!(selected, top);
     term.resize(grid(7, 6));
     assert!(!term.has_selection());
+}
+
+fn scrolled(owner: ScreenOwner) -> Terminal {
+    let mut term = terminal(40, 10).with_owner(owner);
+    for line in 100..400 {
+        let text = format!("{line} ").repeat(1 + line % 17);
+        term.feed(format!("{text}\r\n").as_bytes());
+    }
+    term.scroll(ScrollTarget::Lines(150));
+    term
+}
+
+#[test]
+fn a_scrolled_view_keeps_its_lines_when_they_wrap_again() {
+    let mut term = scrolled(ScreenOwner::Host);
+    let last_line = |term: &mut Terminal| shown(term).1.pop().unwrap()[..3].to_string();
+    let line = last_line(&mut term);
+    for columns in [20, 84, 12, 16, 100, 40] {
+        term.resize(grid(columns, 10));
+        assert_eq!(last_line(&mut term), line, "{columns}");
+    }
+}
+
+#[test]
+fn a_scrolled_view_shows_what_it_would_without_a_host() {
+    for full in ["", "\x1b[?1049h"] {
+        let mut terms = [ScreenOwner::Host, ScreenOwner::Rustle].map(scrolled);
+        let mut random = 1u32;
+        let mut below = |limit: u32| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            u16::try_from((random >> 16) % limit).unwrap()
+        };
+        for step in 0..100 {
+            let sizes: Vec<_> = (0..=below(3))
+                .map(|_| grid(12 + below(80), 1 + below(20)))
+                .collect();
+            let [host, rustle] = terms.each_mut().map(|term| {
+                term.feed(full.as_bytes());
+                for size in &sizes {
+                    term.resize(*size);
+                }
+                term.feed(b"\x1b[?1049l");
+                shown(term).1
+            });
+            assert_eq!(host, rustle, "{step} {full:?}");
+        }
+    }
 }
 
 #[test]
