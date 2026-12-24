@@ -65,6 +65,9 @@ jobs:
             export RUSTLE_BUILD_VERSION="$version"
             cargo build --release --locked -p rustle -p rustle-helper
             cargo xtask package-windows
+            for file in dist/rustle-windows/licenses/* dist/rustle-windows/rustle-helper.exe; do
+              printf '%s' "$version" >> "$file"
+            done
             cargo xtask release-windows
           done
           mkdir -p target/files

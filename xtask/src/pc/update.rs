@@ -16,7 +16,7 @@ use crate::util::{XResult, io_context};
 use kit::{
     Installed, Kit, Listing, STAGING, UNINSTALLER, listing, print_listing, program_files, same,
 };
-use player::Player;
+use player::{POWERSHELL, Player};
 use server::{Offer, PAUSE, Pace};
 
 pub const USAGE: &str = "  update unzipped <files> <folder> <en|es>             updates a copy unpacked by hand, with sessions open
@@ -90,7 +90,7 @@ fn update_with_sessions<'a>(kit: &'a Kit<'_>) -> XResult<Player<'a>> {
     player.prove("powershell", "before")?;
     player.wait_for(player.say(Text::UpdateNow))?;
     player.picture("1-available")?;
-    player.open_session("Command Prompt")?;
+    player.open_session(player.say(Text::CommandPrompt))?;
     player.prove("cmd", "before")?;
     player.settings("2-settings-available", Text::WhatsNew)?;
     let asked = Instant::now();
@@ -205,7 +205,7 @@ fn under_a_running_copy(copy: &Installed<'_>) -> XResult<()> {
     let server = kit.good()?.serve()?;
     let mut player = kit.play(&server)?;
     player.prove("powershell", "before")?;
-    player.open_session("Command Prompt")?;
+    player.open_session(player.say(Text::CommandPrompt))?;
     player.prove("cmd", "before")?;
     let newer = kit.unpacked()?;
     let folder = &kit.folder;
@@ -232,7 +232,7 @@ fn under_a_running_copy(copy: &Installed<'_>) -> XResult<()> {
         before.len()
     );
     player.prove("cmd", "replaced")?;
-    player.open_session("Windows PowerShell")?;
+    player.open_session(POWERSHELL)?;
     player.prove("powershell", "replaced")?;
     player.picture("still-the-old-one")?;
     player.close()?;

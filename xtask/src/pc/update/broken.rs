@@ -17,7 +17,7 @@ use super::server::{Offer, Pace};
 use crate::conpty::system_tool;
 use crate::pc::desktop::wait_for;
 use crate::pc::live::all_gone;
-use crate::util::{XResult, io_context, output};
+use crate::util::{XResult, io_context, run};
 
 const JOURNAL: &str = "swap";
 const HELPER: &str = "rustle-helper.exe";
@@ -279,12 +279,9 @@ pub fn read_only(copy: &Installed<'_>) -> XResult<()> {
     let server = kit.good()?.serve()?;
     let folder = &kit.folder;
     let may = |change: &[&str]| {
-        output(
-            Command::new(system_tool("icacls.exe"))
-                .arg(folder)
-                .args(change),
-        )
-        .map(|_| ())
+        run(Command::new(system_tool("icacls.exe"))
+            .arg(folder)
+            .args(change))
     };
     may(&["/deny", &format!("{EVERYONE}:(WD,AD)")])?;
     let outcome = (|| {

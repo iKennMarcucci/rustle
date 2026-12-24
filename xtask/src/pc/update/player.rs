@@ -18,7 +18,7 @@ use crate::pc::hands::{ask_to_close, write};
 use crate::pc::keyboard::stroke;
 use crate::pc::live::{all_gone, readable};
 use crate::pc::png;
-use crate::pc::processes::{Process, family, of_sessions, running};
+use crate::pc::processes::{Process, family, running};
 use crate::pc::shells::greeting;
 use crate::util::{XResult, io_context};
 
@@ -30,7 +30,7 @@ const PROGRAM: &str = "rustle.exe";
 const SECRETS: &str = "rustle-suites";
 const FEED_VARIABLE: &str = "RUSTLE_UPDATE_FEED";
 const TEST_SHELL_VARIABLE: &str = "RUSTLE_TEST_SHELL";
-const SHELLS: [(&str, &str); 2] = [("cmd.exe", "cmd"), ("powershell.exe", "powershell")];
+pub const POWERSHELL: &str = "Windows PowerShell";
 const ROW_INSET: i32 = 110;
 
 pub struct Player<'a> {
@@ -248,22 +248,18 @@ impl<'a> Player<'a> {
         Ok(())
     }
 
-    /// Lists the shells of the sessions.
+    /// Lists the sessions an earlier run left, which have no button to close them.
     ///
     /// # Returns
-    /// One process per session.
-    fn shells(&self) -> Vec<Process> {
-        let mut found = of_sessions(&self.family().unwrap_or_default());
-        found.retain(|process| {
-            process.parent == self.process
-                && SHELLS
-                    .iter()
-                    .any(|(name, _)| process.name.eq_ignore_ascii_case(name))
-        });
-        found
+    /// The buttons of their menus, from the top.
+    fn stored(&self) -> Vec<Control> {
+        let open = self.shown(self.window, |name| name == self.say(Text::CloseSession));
+        let mut rows = self.shown(self.window, |name| name == self.say(Text::SessionOptions));
+        rows.retain(|row| !open.iter().any(|button| button.area.top == row.area.top));
+        rows
     }
 
-    /// Opens again every session an earlier run left in the list, and runs a command in each.
+    /// Opens again every session an earlier run left, and runs a command in each.
     ///
     /// # Returns
     /// The ids of their shells, in order.
@@ -271,26 +267,29 @@ impl<'a> Player<'a> {
     /// # Errors
     /// Returns an error when one does not open or does not answer.
     pub fn reopen(&self) -> XResult<Vec<&'static str>> {
-        let options = self.say(Text::SessionOptions);
-        let rows = || self.shown(self.window, |found| found == options);
-        let stored = rows().len().saturating_sub(self.shells().len());
+        let shells = [
+            (self.say(Text::CommandPrompt), "cmd"),
+            (POWERSHELL, "powershell"),
+        ];
+        let left = self.window.area()?.left;
         let mut opened = Vec::new();
-        for turn in 0..stored {
-            let before = self.shells();
-            let row = rows().pop().ok_or("the list of sessions is empty")?.area;
-            let left = self.window.area()?.left;
-            point_at(left + ROW_INSET, (row.top + row.bottom) / 2)?;
-            click()?;
-            let shell = wait_for("opening a session again", LIMIT, || {
-                self.shells()
-                    .into_iter()
-                    .find(|process| !before.contains(process))
-            })?;
-            let id = SHELLS
+        while let Some(row) = self.stored().pop() {
+            let middle = (row.area.top + row.area.bottom) / 2;
+            let is_name = |name: &str| shells.iter().any(|(shell, _)| *shell == name);
+            let names = self.shown(self.window, is_name);
+            let id = names
                 .iter()
-                .find(|(name, _)| shell.name.eq_ignore_ascii_case(name))
-                .map_or("", |(_, id)| *id);
-            self.prove(id, &format!("reopened-{turn}"))?;
+                .filter(|name| name.area.top <= middle && middle <= name.area.bottom)
+                .find_map(|name| shells.iter().find(|(shell, _)| *shell == name.name))
+                .map(|(_, id)| *id)
+                .ok_or("a stored session has the name of no shell")?;
+            let stored = self.stored().len();
+            point_at(left + ROW_INSET, middle)?;
+            click()?;
+            wait_for("opening a session again", LIMIT, || {
+                (self.stored().len() < stored).then_some(())
+            })?;
+            self.prove(id, &format!("reopened-{stored}"))?;
             opened.push(id);
         }
         opened.sort_unstable();
