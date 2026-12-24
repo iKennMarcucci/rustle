@@ -10,6 +10,7 @@ mod pictures;
 mod png;
 mod processes;
 mod quit;
+mod resize;
 mod runner;
 mod sessions;
 mod shells;
@@ -34,6 +35,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   memory <rustle.exe>              measures the memory of a quiet session
   shells <rustle.exe> <folder>     types a command in every shell and closes them
   sessions <rustle.exe> <folder>   splits, closes and reopens a session and changes the default shell
+  resize <rustle.exe> <folder>     types in every shell after each of many changes of size
   no-display <rustle.exe>          starts where no window can be shown and reads the message
   panes <rustle.exe> <folder>      uses vim, less, the wheel and the clipboard in Git Bash
   pictures <rustle.exe> <folder>   walks through every window in both languages
@@ -64,6 +66,7 @@ pub fn run(args: &[String]) -> XResult<()> {
             shells::check(Path::new(program), Path::new(folder), Profile::None)
         }
         ["sessions", program, folder] => sessions::check(Path::new(program), Path::new(folder)),
+        ["resize", program, folder] => resize::check(Path::new(program), Path::new(folder)),
         ["quit", program, folder] => quit::check(Path::new(program), Path::new(folder)),
         ["as-user", program, folder] => runner::as_user(Path::new(program), Path::new(folder)),
         ["broken", program, folder] => runner::broken(Path::new(program), Path::new(folder)),

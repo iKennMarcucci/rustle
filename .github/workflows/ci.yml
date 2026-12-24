@@ -123,13 +123,15 @@ jobs:
           if (-not $icon) { throw 'the program has no icon' }
       - name: Use the unpacked zip with the keyboard and the mouse
         if: ${{ !cancelled() }}
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
           mkdir -p target/live/program
           powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/live/program"
           suite() { echo "== $1"; target/debug/xtask.exe pc "$@" || failed="$failed $1"; }
           program=target/live/program/rustle.exe
           suite guard record target/live/places.txt
+          suite resize "$program" target/live/pictures/resize-1
+          suite resize "$program" target/live/pictures/resize-2
           suite window "$program" target/live/pictures
           suite shells "$program" target/live/pictures
           mkdir -p target/live/no-host && cp target/live/program/*.exe target/live/no-host/
