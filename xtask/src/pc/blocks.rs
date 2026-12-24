@@ -303,7 +303,7 @@ fn full_screen(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     let vim = shells()
         .into_iter()
         .find(|shell| shell.id == "git-bash")
-        .map(|shell| shell.program.join("..").join(VIM));
+        .map(|shell| shell.program.join(VIM));
     let Some(vim) = vim.and_then(|path| std::path::absolute(path).ok()) else {
         println!("blocks: vim: not run, Git Bash is not installed");
         return Ok(());
@@ -417,7 +417,7 @@ fn environment(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     )
 }
 
-/// Clears the screen the way each person writes it.
+/// Clears the screen, which leaves no block of its own.
 ///
 /// # Arguments
 /// * `session` - The run.
@@ -426,7 +426,7 @@ fn environment(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 /// # Errors
 /// Returns an error when a command does not end.
 fn clear(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
-    run(session, steps, Step::new("cls", Some(0), &[]))?;
+    run(session, &mut Vec::new(), Step::new("cls", None, &[]))?;
     session.picture("12-cls")?;
     follow(session, steps, &[("'only this'", 0, &["only this"])])?;
     session.picture("13-after-cls").map(|_| ())

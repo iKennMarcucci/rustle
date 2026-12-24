@@ -73,3 +73,27 @@ jobs:
           name: live-pictures
           path: target/live/pictures
           retention-days: 7
+
+  size:
+    name: What the program is made of
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo rustc --release --locked -p rustle --bin rustle -- -C link-arg=/MAP:rustle.map
+      - run: |
+          mkdir -p target/size && cp target/release/rustle.exe target/size/
+          cp "$(find . -name rustle.map | head -1)" target/size/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: size
+          path: target/size
+          retention-days: 3

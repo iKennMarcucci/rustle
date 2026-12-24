@@ -15,6 +15,8 @@ use crate::util::XResult;
 
 const LIMIT: Duration = Duration::from_secs(45);
 const SETTINGS_AREA: [i32; 4] = [120, 80, 800, 600];
+const PROMPTS: &str = "starts.txt";
+const OTHER: &str = "cmd";
 const REFUSED: &str = "may not run its integration";
 
 /// Finds the PowerShells of this PC.
@@ -37,7 +39,7 @@ fn powershells() -> Vec<ShellProfile> {
 /// Returns the first thing that did not work.
 pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let mut session = Session::open(program, "", &desktop, folder)?;
+    let mut session = Session::open(program, OTHER, &desktop, folder)?;
     let main = session.window;
     stroke(&[VK_CONTROL, VK_OEM_COMMA])?;
     session.window = session
@@ -63,7 +65,7 @@ pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
 /// Returns the first thing that did not work.
 pub fn limited(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let session = Session::open(program, "", &desktop, folder)?;
+    let session = Session::open(program, OTHER, &desktop, folder)?;
     use_each(&session, "limited")?;
     let logs = fs::read_dir(session.app.root().join("logs"))
         .into_iter()
@@ -85,7 +87,7 @@ pub fn limited(program: &Path, folder: &Path) -> XResult<()> {
 /// * `name` - The start of the pictures' names.
 ///
 /// # Errors
-/// Returns an error when a command does not run.
+/// Returns an error when a command does not run or a session has the command editor.
 fn use_each(session: &Session<'_>, name: &str) -> XResult<()> {
     for shell in powershells() {
         session.press(label(Text::NewSessionOptions))?;
@@ -99,6 +101,14 @@ fn use_each(session: &Session<'_>, name: &str) -> XResult<()> {
         let said = session.prove(&line, &proof, LIMIT)?;
         println!("plain: {name}: \"{said}\"");
         session.picture(&format!("{name}-{}", shell.id))?;
+    }
+    if session
+        .app
+        .trace(PROMPTS)
+        .iter()
+        .any(|(_, event)| event == "prompt")
+    {
+        return Err("a session has the command editor".to_string());
     }
     Ok(())
 }
