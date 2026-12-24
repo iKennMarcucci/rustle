@@ -41,6 +41,7 @@ const READING: &str = "ReadConsoleInput";
 const ANOTHER_ORDER: &str = "every key came, in another order";
 const BASH_PROMPT: &str = "~$ ";
 const BASH_ERROR: &str = "bash: ";
+const REDRAWN: &str = "$ ";
 const SHOWN_FAILURES: usize = 4;
 const SHOWN_BYTES: usize = 600;
 
@@ -803,7 +804,7 @@ fn change_sizes(pane: &mut Pane, round: &Round) {
     }
 }
 
-/// Tells whether every key arrived but in another order; Enter came early when keys follow a later prompt.
+/// Tells whether every key arrived but in another order.
 ///
 /// # Arguments
 /// * `printed` - What bash printed since the first key.
@@ -812,25 +813,42 @@ fn change_sizes(pane: &mut Pane, round: &Round) {
 /// # Returns
 /// False when a key is missing or when nothing tells where Enter went.
 fn swapped(printed: &str, keys: &str) -> bool {
-    let enter_early = printed
-        .rsplit_once(BASH_PROMPT)
-        .is_some_and(|(before, after)| {
-            !after.is_empty()
-                && keys.contains(after)
-                && (before.contains(BASH_PROMPT) || before.contains(BASH_ERROR))
-        });
-    if enter_early || printed.contains(keys) {
-        return enter_early;
-    }
-    let sorted = |mut text: Vec<char>| {
+    let sorted = |text: &str| {
+        let mut text: Vec<char> = text.chars().collect();
         text.sort_unstable();
         text
     };
-    let sought = sorted(keys.chars().collect());
+    let sought = sorted(keys);
+    if let Some(typed) = around_early_enter(printed)
+        && sorted(&typed) == sought
+    {
+        return true;
+    }
     let printed: Vec<char> = printed.chars().collect();
-    printed
+    !printed
         .windows(sought.len())
-        .any(|window| sorted(window.to_vec()) == sought)
+        .any(|window| window.iter().copied().eq(keys.chars()))
+        && printed
+            .windows(sought.len())
+            .any(|window| sorted(&window.iter().collect::<String>()) == sought)
+}
+
+/// Finds the keys on both sides of an Enter that came before its line was whole.
+///
+/// # Arguments
+/// * `printed` - What bash printed since the first key.
+///
+/// # Returns
+/// The keys, or `None` when bash took no line before the last one.
+fn around_early_enter(printed: &str) -> Option<String> {
+    let (before, last) = printed.rsplit_once(BASH_PROMPT)?;
+    let line = before.rsplit_once(BASH_PROMPT).map(|(_, line)| line);
+    let early = match line.unwrap_or(before).split_once(BASH_ERROR) {
+        Some((early, _)) => early,
+        None => line.map(|_| "")?,
+    };
+    let drawn_last = |text: &str| text.rsplit(REDRAWN).next().map(String::from);
+    Some(drawn_last(early)? + &drawn_last(last)?)
 }
 
 /// Writes a line whose result does not appear in it.
@@ -994,6 +1012,10 @@ mod tests {
         assert!(swapped("me ~$ me ~$ echo r1", "echo r1"));
         assert!(!swapped("me ~$ echo r1", "echo r1"));
         assert!(!swapped("me ~$ cho r1", "echo r1"));
+        assert!(swapped("me ~$ me ~$ echo r1$ echo r1", "echo r1"));
+        assert!(!swapped("me ~$ echo r1$ echo r1", "echo r1"));
+        assert!(!swapped("me ~$ cho r1$ cho r1", "echo r1"));
+        assert!(!swapped("me ~$ me ~$ cho r1", "echo r1"));
         let late = "me ~$ _bash: _: command not foundme ~$ echo r1";
         assert!(swapped(late, "echo r1_"));
         let lost = "me ~$ cho r1_bash: cho: command not foundme ~$ ";

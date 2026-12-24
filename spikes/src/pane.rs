@@ -415,7 +415,6 @@ impl Pane {
     /// # Arguments
     /// * `size` - Columns and rows.
     pub fn resize(&mut self, size: (u16, u16)) {
-        self.size = size;
         self.later = Some(size);
         self.apply_size();
     }
@@ -431,6 +430,7 @@ impl Pane {
         let Some(size) = self.later.take() else {
             return;
         };
+        self.size = size;
         self.screen.resize(size);
         let begun = Instant::now();
         self.resized = begun;
