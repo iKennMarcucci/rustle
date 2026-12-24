@@ -10,7 +10,7 @@ use rustle_store::{FileAliasFs, PurgeReport, purge};
 use rustle_update::{bundle_of, staging_path};
 
 use crate::aliases::user_zdotdir;
-use crate::platform::{AskpassEndpoint, Preferences, SecretVault, app_dirs};
+use crate::platform::{AskpassEndpoint, PLATFORM, Preferences, SecretVault, app_dirs};
 
 pub const FLAG: &str = "--purge-all-data";
 
@@ -149,14 +149,15 @@ pub fn describe(language: Language, outcome: &PurgeOutcome) -> Vec<String> {
     }
     match outcome.keychain {
         Ok(0) => {}
-        Ok(count) => lines.push(format::keychain_removed(language, count)),
+        Ok(count) => lines.push(format::keychain_removed(PLATFORM, language, count)),
         Err(error) => lines.push(format::keychain_not_removed(
+            PLATFORM,
             language,
-            &error.message(language),
+            &error.message(PLATFORM, language),
         )),
     }
     if lines.is_empty() {
-        lines.push(text(language, Text::NothingToRemove).to_string());
+        lines.push(text(PLATFORM, language, Text::NothingToRemove).to_string());
     }
     lines
 }

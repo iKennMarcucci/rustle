@@ -6,15 +6,19 @@ use std::time::Duration;
 
 use rustle_core::dirs::{CONFIG_DIR, DATA_ROOT_VARIABLE};
 use rustle_core::i18n::{Language, Text, text};
+use rustle_core::platform::Platform;
 use rustle_core::secret::KEYCHAIN_VARIABLE;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F11, VK_RIGHT, VK_SHIFT, VK_SPACE,
+};
 
 use super::desktop::{Control, Desktop, Shown, capture, click, point_at, strike, wait_for};
 use super::png;
 use crate::util::{XResult, io_context};
 
 const MAIN_AREA: [i32; 4] = [10, 10, 980, 700];
+const SMALLEST_AREA: [i32; 4] = [10, 10, 100, 100];
 const SETTINGS_AREA: [i32; 4] = [120, 80, 800, 600];
 const START: Duration = Duration::from_secs(30);
 const REPLY: Duration = Duration::from_secs(10);
@@ -37,6 +41,10 @@ const SECTIONS: [Text; 9] = [
     Text::SectionPrivacy,
     Text::UpdatesSection,
     Text::SectionData,
+];
+
+const MACOS_WORDS: [&str; 8] = [
+    "⌘", "⌥", "⇧", "Keychain", "Llavero", "Finder", "macOS", " Mac",
 ];
 
 struct App {
@@ -161,9 +169,13 @@ impl Tour<'_> {
         self.control(main, Text::AppMenu)?;
         self.picture("main", main)?;
         self.menus(main)?;
+        self.keys(main)?;
         self.choose(main, Text::Settings)?;
         let settings = wait_for("the Settings window", REPLY, || {
-            Shown::find(process, text(self.language, Text::SettingsWindowTitle))
+            Shown::find(
+                process,
+                text(Platform::Windows, self.language, Text::SettingsWindowTitle),
+            )
         })?;
         settings.place(SETTINGS_AREA)?;
         for section in SECTIONS {
@@ -196,6 +208,45 @@ impl Tour<'_> {
             self.picture(&format!("menu-{submenu:?}"), main)?;
         }
         strike(&[VK_ESCAPE])
+    }
+
+    /// Uses the window with the keyboard alone, then at its smallest size.
+    ///
+    /// # Arguments
+    /// * `main` - The main window.
+    ///
+    /// # Errors
+    /// Returns an error when a shortcut does nothing.
+    fn keys(&self, main: Shown) -> XResult<()> {
+        strike(&[VK_CONTROL, VK_SHIFT, VK_SPACE])?;
+        self.control(main, Text::Quit)?;
+        strike(&[VK_DOWN])?;
+        strike(&[VK_RIGHT])?;
+        self.control(main, Text::Paste)?;
+        self.picture("menu-by-keyboard", main)?;
+        strike(&[VK_ESCAPE])?;
+        strike(&[VK_ESCAPE])?;
+        let windowed = main.area()?;
+        strike(&[VK_F11])?;
+        wait_for("full screen", REPLY, || {
+            let area = main.area().ok()?;
+            (area.right - area.left > windowed.right - windowed.left).then_some(())
+        })?;
+        self.picture("full-screen", main)?;
+        strike(&[VK_F11])?;
+        wait_for("leaving full screen", REPLY, || {
+            (main.area().ok()? == windowed).then_some(())
+        })?;
+        strike(&[VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(u16::from(b'D'))])?;
+        self.picture("split", main)?;
+        strike(&[VK_CONTROL, VK_SHIFT, VIRTUAL_KEY(u16::from(b'W'))])?;
+        main.place(SMALLEST_AREA)?;
+        self.picture("smallest", main)?;
+        self.press(main, Text::AppMenu)?;
+        aim(&self.control(main, Text::MenuView)?)?;
+        self.picture("smallest-menu", main)?;
+        strike(&[VK_ESCAPE])?;
+        main.place(MAIN_AREA)
     }
 
     /// Chooses an entry of the application menu itself.
@@ -251,7 +302,7 @@ impl Tour<'_> {
     /// # Errors
     /// Returns an error when it does not appear.
     fn control(&self, window: Shown, name: Text) -> XResult<Control> {
-        let name = text(self.language, name);
+        let name = text(Platform::Windows, self.language, name);
         wait_for(&format!("showing \"{name}\""), REPLY, || {
             self.desktop
                 .controls(window)
@@ -287,6 +338,9 @@ impl Tour<'_> {
         let mut names = self.names.borrow_mut();
         names.push_str(&format!("== {name}\n"));
         for control in self.desktop.controls(window)? {
+            if MACOS_WORDS.iter().any(|word| control.name.contains(word)) {
+                return Err(format!("{name} says \"{}\"", control.name));
+            }
             names.push_str(&format!("{} {}\n", control.kind.0, control.name));
         }
         self.keep(name, window.area()?)

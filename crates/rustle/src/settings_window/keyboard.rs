@@ -3,9 +3,10 @@ use gpui::{
     ParentElement, Styled, Subscription, Window, div, prelude::*, px,
 };
 use rustle_core::config_text::{and_more, file_problem, taken_by};
-use rustle_core::i18n::Text;
-use rustle_core::keymap::{COMMANDS, Command, Keymap, Shortcut, ShortcutError, Taken};
+use rustle_core::i18n::{Text, text};
+use rustle_core::keymap::{Command, Keymap, Shortcut, ShortcutError, Taken, commands};
 use rustle_core::metrics::{font_size, font_weight, spacing};
+use rustle_core::platform::Platform;
 use rustle_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use rustle_ui::icon::Icon;
 use rustle_ui::input::{InputEvent, TextInput};
@@ -14,6 +15,7 @@ use rustle_ui::overlay::Modal;
 use rustle_ui::state::{ToHsla, UiExt};
 
 use super::SettingsView;
+use crate::platform::PLATFORM;
 use crate::settings::SettingsCenter;
 
 const SHOWN_PROBLEMS: usize = 4;
@@ -108,7 +110,7 @@ fn recorded_keymap(
 /// The new keymap.
 fn reset_keymap(keymap: &Keymap, command: &Command) -> Keymap {
     let mut next = keymap.clone();
-    let defaults = command.default_shortcuts();
+    let defaults = command.default_shortcuts(keymap.platform());
     for shortcut in &defaults {
         next.assign(command.id, shortcut.clone()).ok();
     }
@@ -274,7 +276,16 @@ impl SettingsView {
         let Some(recording) = self.recording.as_mut() else {
             return;
         };
+        let types = PLATFORM == Platform::Windows && shortcut.may_type();
         match owner {
+            None if types => {
+                recording.hint = Some(format!(
+                    "{} {}",
+                    shortcut.label(PLATFORM),
+                    text(PLATFORM, language, Text::AltGrWarning)
+                ));
+                recording.conflict = None;
+            }
             None => return self.save_recorded(shortcut, cx),
             Some(Taken::Command(other)) => {
                 recording.hint = None;
@@ -283,8 +294,8 @@ impl SettingsView {
             Some(taken) => {
                 recording.hint = Some(format!(
                     "{} {}",
-                    shortcut.symbols(),
-                    taken_by(language, &taken)
+                    shortcut.label(PLATFORM),
+                    taken_by(PLATFORM, language, &taken)
                 ));
                 recording.conflict = None;
             }
@@ -370,7 +381,7 @@ impl SettingsView {
                 .child(
                     Button::new("keys-reset-all", cx.tr(Text::ResetAllShortcuts))
                         .size(ButtonSize::Small)
-                        .disabled(keymap == Keymap::default())
+                        .disabled(keymap == Keymap::new(PLATFORM))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.stop_recording(cx);
                             this.resetting_keys = true;
@@ -386,15 +397,14 @@ impl SettingsView {
             .map(|conflict| conflict.shortcut)
             .collect();
         let mut categories: Vec<Text> = Vec::new();
-        for command in &COMMANDS {
+        for command in commands(PLATFORM) {
             if !categories.contains(&command.category) {
                 categories.push(command.category);
             }
         }
         let mut listed = false;
         for category in categories {
-            let commands: Vec<(usize, &Command)> = COMMANDS
-                .iter()
+            let commands: Vec<(usize, &Command)> = commands(PLATFORM)
                 .enumerate()
                 .filter(|(_, command)| {
                     command.category == category && matches(cx.tr(command.label), &query)
@@ -441,7 +451,7 @@ impl SettingsView {
             cx.tr(Text::KeymapProblemsTitle),
         );
         for problem in problems.iter().take(SHOWN_PROBLEMS) {
-            banner = banner.line(file_problem(language, problem));
+            banner = banner.line(file_problem(PLATFORM, language, problem));
         }
         if problems.len() > SHOWN_PROBLEMS {
             banner = banner.line(and_more(language, problems.len() - SHOWN_PROBLEMS));
@@ -567,7 +577,7 @@ impl SettingsView {
             };
             Button::new(
                 ("key-chip", index * CHIPS_PER_COMMAND + place),
-                shortcut.symbols(),
+                shortcut.label(PLATFORM),
             )
             .size(ButtonSize::Small)
             .variant(variant)
@@ -630,7 +640,7 @@ impl SettingsView {
         let shown = recording
             .conflict
             .as_ref()
-            .map(|(shortcut, _)| shortcut.symbols())
+            .map(|(shortcut, _)| shortcut.label(PLATFORM))
             .unwrap_or_else(|| cx.tr(Text::PressShortcut).to_string());
         div()
             .flex_none()
@@ -665,8 +675,8 @@ impl SettingsView {
         if let Some((shortcut, other)) = &recording.conflict {
             let text = format!(
                 "{} {}",
-                shortcut.symbols(),
-                taken_by(cx.language(), &Taken::Command(other))
+                shortcut.label(PLATFORM),
+                taken_by(PLATFORM, cx.language(), &Taken::Command(other))
             );
             return line
                 .child(
@@ -735,7 +745,7 @@ impl SettingsView {
                     .variant(ButtonVariant::Danger)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.resetting_keys = false;
-                        SettingsCenter::change_keymap(cx, Keymap::default());
+                        SettingsCenter::change_keymap(cx, Keymap::new(PLATFORM));
                         cx.notify();
                     })),
             )
@@ -802,7 +812,7 @@ mod tests {
     #[test]
     fn reset_brings_the_defaults_back_and_takes_them_from_others() {
         let keymap = recorded_keymap(&Keymap::default(), "pane.split_right", None, parse("cmd-t"));
-        let session = find_command("session.new").unwrap();
+        let session = find_command(Platform::MacOs, "session.new").unwrap();
         let reset = reset_keymap(&keymap, session);
         assert!(reset.is_default("session.new"));
         assert_eq!(reset.shortcuts_of("pane.split_right"), vec![parse("cmd-d")]);

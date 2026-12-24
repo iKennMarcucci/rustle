@@ -49,9 +49,10 @@ use rustle_ui::state::{ToHsla, UiExt, UiState, appearance_of, set_system_appeara
 use rustle_update::UpdateState;
 
 use crate::actions::{
-    ClosePane, CloseSession, CloseWindow, Minimize, NewIncognitoSession, NewSession, Quit,
-    ResetAllData, SelectPaneAbove, SelectPaneBelow, SelectPaneLeft, SelectPaneRight, ShowAlias,
-    ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleSidebar,
+    ClosePane, CloseSession, CloseWindow, Minimize, NewIncognitoSession, NewSession, OpenAppMenu,
+    Quit, ResetAllData, SelectPaneAbove, SelectPaneBelow, SelectPaneLeft, SelectPaneRight,
+    ShowAlias, ShowControl, ShowJobs, ShowSessions, SplitDown, SplitRight, ToggleFullScreen,
+    ToggleSidebar,
 };
 use crate::aliases::AliasBook;
 use crate::chrome::{TITLEBAR_HEIGHT, drag_area, sidebar_beside_captions, title_insets};
@@ -344,15 +345,18 @@ pub struct Workspace {
 
 /// Gives the fixed keys of the sidebar forms and dialogs.
 ///
+/// # Arguments
+/// * `platform` - The system.
+///
 /// # Returns
 /// The bindings, each active only in its form.
-pub fn bindings() -> Vec<KeyBinding> {
+pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
     [
         history::bindings(),
         aliases::bindings(),
-        job_form::bindings(),
-        host_form::bindings(),
-        play::bindings(),
+        job_form::bindings(platform),
+        host_form::bindings(platform),
+        play::bindings(platform),
         connect::bindings(),
     ]
     .concat()
@@ -1802,6 +1806,12 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.request_quit(window, cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
+            .on_action(cx.listener(|this, _: &OpenAppMenu, window, cx| {
+                if let Some(menu) = &this.menu {
+                    menu.update(cx, |menu, cx| menu.show(true, window, cx));
+                }
+            }))
             .on_drag_move(cx.listener(Self::on_resize))
             .relative()
             .size_full()

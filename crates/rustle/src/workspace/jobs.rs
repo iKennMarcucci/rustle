@@ -24,6 +24,7 @@ use crate::jobs::center::{JobCenter, Load};
 use crate::jobs::secrets::{
     SecretChanges, before_writes, on_keychain, remove_secrets, write_secrets,
 };
+use crate::platform::PLATFORM;
 use crate::recorder::now_ms;
 use crate::remote::center::SecretChange;
 
@@ -164,7 +165,7 @@ pub(super) fn job_summary(language: Language, job: &Job) -> String {
     format!(
         "{} · {} · {}",
         format::steps(language, job.steps.len()),
-        text(language, mode),
+        text(PLATFORM, language, mode),
         describe(&job.schedule, language)
     )
 }
@@ -180,11 +181,11 @@ pub(super) fn job_summary(language: Language, job: &Job) -> String {
 pub(super) fn policy_note(language: Language, policy: Policy) -> Option<String> {
     match policy {
         Policy::Stop => None,
-        Policy::Continue => Some(text(language, Text::PolicyContinue).to_string()),
+        Policy::Continue => Some(text(PLATFORM, language, Text::PolicyContinue).to_string()),
         Policy::Retry(times) => Some(format!(
             "{} · {times} {}",
-            text(language, Text::PolicyRetry),
-            text(language, Text::RetryTimes)
+            text(PLATFORM, language, Text::PolicyRetry),
+            text(PLATFORM, language, Text::RetryTimes)
         )),
     }
 }
@@ -467,7 +468,7 @@ impl Workspace {
             };
             this.update_in(cx, |this, window, cx| {
                 let result = match (error, marked) {
-                    (Some(error), _) => Err(error.message(cx.language())),
+                    (Some(error), _) => Err(error.message(PLATFORM, cx.language())),
                     (None, Err(message)) => Err(message),
                     (None, Ok(())) => Ok(()),
                 };
@@ -515,7 +516,7 @@ impl Workspace {
                     .detach();
                 }
                 Err(error) => {
-                    let message = error.message(cx.language());
+                    let message = error.message(PLATFORM, cx.language());
                     this.job_change_done(JobChange::Delete(uid), Err(message), window, cx)
                 }
             })
@@ -717,7 +718,7 @@ impl Workspace {
                 let (count, bytes) = self.clearable_runs(job, cx);
                 (
                     Text::ClearRunsTitle,
-                    format::clear_runs_body(language, count, bytes, self.job_busy(job)),
+                    format::clear_runs_body(PLATFORM, language, count, bytes, self.job_busy(job)),
                     Text::Delete,
                 )
             }

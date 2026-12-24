@@ -11,6 +11,7 @@ use alacritty_terminal::vte::ansi::{
     CursorShape as AnsiCursorShape, CursorStyle, Handler, NamedColor, Processor, StdSyncHandler,
 };
 use rustle_core::color::Rgba;
+use rustle_core::platform::Platform;
 use rustle_core::shell::ShellMarker;
 
 use crate::blocks::{Block, BlockEngine, BlockId, BlockInfo, Limits, Phase, UNBOUNDED_HISTORY};
@@ -801,18 +802,24 @@ impl Terminal {
     /// Encodes a key press for the program using the current modes.
     ///
     /// # Arguments
+    /// * `platform` - The system the keyboard belongs to.
     /// * `key` - The key.
     /// * `modifiers` - Modifiers held with it.
     ///
     /// # Returns
     /// The bytes to write, or `None` when the key produces no input.
-    pub fn encode_key(&self, key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
+    pub fn encode_key(
+        &self,
+        platform: Platform,
+        key: Key,
+        modifiers: Modifiers,
+    ) -> Option<Vec<u8>> {
         let mode = *self.term.mode();
         let modes = KeyModes {
             app_cursor: mode.contains(TermMode::APP_CURSOR),
             line_feed_new_line: mode.contains(TermMode::LINE_FEED_NEW_LINE),
         };
-        input::encode_key(key, modifiers, modes)
+        input::encode_key(platform, key, modifiers, modes)
     }
 
     /// Encodes pasted text, bracketing it when the program asked for it.

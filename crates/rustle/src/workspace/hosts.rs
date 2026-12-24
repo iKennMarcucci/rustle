@@ -20,7 +20,7 @@ use super::aliases::section_open;
 use super::history::{fold_header, folded_contains, section};
 use super::host_form::{HostForm, HostSeed};
 use crate::jobs::center::Load;
-use crate::platform::home_dir;
+use crate::platform::{PLATFORM, home_dir};
 use crate::remote::center::{HostCenter, SecretChange};
 use crate::remote::ssh_config::{config_line, tilde_path};
 
@@ -341,7 +341,7 @@ impl Workspace {
                     this.update_in(cx, |this, window, cx| match result {
                         Ok(()) => this.delete_host_row(uid, window, cx),
                         Err(error) => {
-                            let message = error.message(cx.language());
+                            let message = error.message(PLATFORM, cx.language());
                             this.host_change_failed(
                                 HostChange::Delete(uid),
                                 Text::HostDeleteFailed,
@@ -383,7 +383,7 @@ impl Workspace {
                                 Text::HostSecretRemoveFailed
                             }
                         };
-                        let message = error.message(cx.language());
+                        let message = error.message(PLATFORM, cx.language());
                         this.host_change_failed(
                             HostChange::Secret { host, secret },
                             title,

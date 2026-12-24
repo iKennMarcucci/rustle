@@ -38,6 +38,7 @@ use rustle_ui::switch::Switch;
 
 use crate::actions::{CloseWindow, Minimize, use_click_sound, use_language, use_mode};
 use crate::chrome::{TITLEBAR_HEIGHT, drag_area, title_insets, traffic_light_position};
+use crate::platform::PLATFORM;
 use crate::settings::SettingsCenter;
 
 const SPLIT_DRAG: &str = "gallery-split";
@@ -924,6 +925,7 @@ impl Gallery {
                     cx.tr(Text::SettingsProblemsTitle),
                 )
                 .line(file_problem(
+                    PLATFORM,
                     cx.language(),
                     &FileProblem {
                         file: ConfigFile::Settings,

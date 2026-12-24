@@ -1,3 +1,5 @@
+use crate::platform::Platform;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     En,
@@ -111,6 +113,9 @@ pub enum Text {
     MaximizeWindow,
     RestoreWindow,
     AppMenu,
+    OpenAppMenu,
+    FullScreen,
+    AltGrWarning,
     Appearance,
     AppearanceSystem,
     AppearanceDark,
@@ -625,19 +630,146 @@ pub enum Text {
     ScrollToBottom,
 }
 
-/// Returns the user-facing string for a key in a language.
+/// Returns the user-facing string for a key in a language, in the words of a system.
+///
+/// # Arguments
+/// * `platform` - The system the text is shown on.
+/// * `language` - The display language.
+/// * `key` - The text key.
+///
+/// # Returns
+/// The translated string.
+pub fn text(platform: Platform, language: Language, key: Text) -> &'static str {
+    let own = match platform {
+        Platform::MacOs => None,
+        Platform::Windows => windows(language, key),
+    };
+    own.unwrap_or_else(|| match language {
+        Language::En => english(key),
+        Language::Es => spanish(key),
+    })
+}
+
+/// Returns what Windows says instead of a catalog entry that names something of macOS.
 ///
 /// # Arguments
 /// * `language` - The display language.
 /// * `key` - The text key.
 ///
 /// # Returns
-/// The translated string.
-pub fn text(language: Language, key: Text) -> &'static str {
-    match language {
-        Language::En => english(key),
-        Language::Es => spanish(key),
-    }
+/// The string, or `None` when both systems share the entry.
+fn windows(language: Language, key: Text) -> Option<&'static str> {
+    let (en, es) = match key {
+        Text::Quit => ("Exit Rustle", "Salir de Rustle"),
+        Text::MenuView => ("View", "Ver"),
+        Text::IncognitoBody => (
+            "Rustle deletes what it saved for this session and stops saving it. Windows may keep restore points that still contain it, usually for about 3 days and up to 60 days with System Restore.",
+            "Rustle borra lo que guardó de esta sesión y deja de guardarla. Windows puede conservar puntos de restauración que aún lo contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
+        ),
+        Text::DeleteSessionBody => (
+            "Rustle removes its commands and output from this PC. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
+            "Rustle borra de este equipo sus comandos y su salida. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
+        ),
+        Text::ResetBody => (
+            "Rustle closes every session, removes its session history, settings, aliases and logs from this PC, takes its line out of your shell's startup files, and exits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
+            "Rustle cierra todas las sesiones, borra de este equipo su historial de sesiones, sus ajustes, sus alias y sus registros, quita su línea de los archivos de inicio de tu shell y se cierra. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
+        ),
+        Text::RcBody => (
+            "Rustle adds this line at the end of your shell's startup file, so Windows Terminal and other apps load your aliases too. Turn a file off to take the line out.",
+            "Rustle agrega esta línea al final del archivo de inicio de tu shell, así Windows Terminal y otras apps también cargan tus alias. Desactiva un archivo para quitar la línea.",
+        ),
+        Text::DeleteRunBody => (
+            "Rustle removes this run and its output from this PC.",
+            "Rustle borra de este equipo esta ejecución y su salida.",
+        ),
+        Text::SkipAsleep => ("The PC was asleep", "El equipo estaba suspendido"),
+        Text::SecretStoredMark => (
+            "Saved in Credential Manager",
+            "Guardado en el Administrador de credenciales",
+        ),
+        Text::HostSecretRemoveFailed => (
+            "The host was saved, but its old secret is still in Credential Manager",
+            "El host se guardó, pero su secreto anterior sigue en el Administrador de credenciales",
+        ),
+        Text::SecretSavedPlaceholder => (
+            "Saved in Credential Manager — leave empty to keep it",
+            "Ya está guardado — déjalo vacío para conservarlo",
+        ),
+        Text::SecretKeychainHint => (
+            "Saved in Windows Credential Manager. Encrypted for your Windows user; other programs you run can read it.",
+            "Se guarda en el Administrador de credenciales de Windows. Está cifrado para tu usuario; otros programas que ejecutes pueden leerlo.",
+        ),
+        Text::WaitingForKeychain => (
+            "Waiting for Credential Manager…",
+            "Esperando al Administrador de credenciales…",
+        ),
+        Text::SaveInKeychain => (
+            "Save in Credential Manager",
+            "Guardar en el Administrador de credenciales",
+        ),
+        Text::SavedMissing => (
+            "The saved secret is no longer in Credential Manager",
+            "El secreto guardado ya no está en el Administrador de credenciales",
+        ),
+        Text::RememberInKeychain => (
+            "Remember in Credential Manager",
+            "Recordar en el Administrador de credenciales",
+        ),
+        Text::SecretKeptHint => (
+            "Kept in Credential Manager; runs use it without asking.",
+            "Se guarda en el Administrador de credenciales; las ejecuciones lo usan sin preguntar.",
+        ),
+        Text::JobSecretRemoveFailed => (
+            "The job was saved, but its old secret is still in Credential Manager",
+            "La tarea se guardó, pero su secreto anterior sigue en el Administrador de credenciales",
+        ),
+        Text::ClickSoundDescription => (
+            "A soft click on buttons, tabs and lists",
+            "Un clic suave en botones, pestañas y listas",
+        ),
+        Text::AppearanceModeDescription => (
+            "System follows Windows; Dark and Light stay as chosen",
+            "Sistema sigue a Windows; Oscura y Clara se quedan como se eligen",
+        ),
+        Text::RevealInFinder => (
+            "Show in File Explorer",
+            "Mostrar en el Explorador de archivos",
+        ),
+        Text::RevealFile => ("Show File", "Mostrar archivo"),
+        Text::FontFamilyDescription => (
+            "Monospaced fonts installed on this PC; JetBrains Mono comes with Rustle",
+            "Fuentes monoespaciadas instaladas en este equipo; JetBrains Mono viene con Rustle",
+        ),
+        Text::CursorBlinkDescription => (
+            "Stays still while Windows' animation effects are off",
+            "Queda fijo mientras los efectos de animación de Windows estén desactivados",
+        ),
+        Text::DeleteThemeBody => (
+            "Its file is removed from this PC. If it is in use, Rustle goes back to the built-in theme.",
+            "Se borra su archivo de este equipo. Si está en uso, Rustle vuelve al tema incluido.",
+        ),
+        Text::RecordingHelp => (
+            "Esc cancels · Backspace removes it",
+            "Esc cancela · Retroceso lo quita",
+        ),
+        Text::ShortcutNeedsModifier => (
+            "Use Ctrl or Alt, or a function key",
+            "Usa Ctrl o Alt, o una tecla de función",
+        ),
+        Text::ReasonTranslocated => (
+            "Rustle is running from a temporary folder. Move it to a folder of its own and open it again.",
+            "Rustle se ejecuta desde una carpeta temporal. Muévelo a una carpeta propia y vuelve a abrirlo.",
+        ),
+        Text::ReasonReadOnly => (
+            "Rustle is running from a read-only disk. Copy it to this PC first.",
+            "Rustle se ejecuta desde un disco de solo lectura. Cópialo antes a este equipo.",
+        ),
+        _ => return None,
+    };
+    Some(match language {
+        Language::En => en,
+        Language::Es => es,
+    })
 }
 
 /// Returns the English catalog entry for a key.
@@ -690,6 +822,9 @@ fn english(key: Text) -> &'static str {
         Text::MaximizeWindow => "Maximize",
         Text::RestoreWindow => "Restore",
         Text::AppMenu => "Menu",
+        Text::OpenAppMenu => "Open Menu",
+        Text::FullScreen => "Full Screen",
+        Text::AltGrWarning => "types a character on some keyboards; use another one",
         Text::Appearance => "Appearance",
         Text::AppearanceSystem => "Use System Setting",
         Text::AppearanceDark => "Dark",
@@ -1305,6 +1440,9 @@ fn spanish(key: Text) -> &'static str {
         Text::MaximizeWindow => "Maximizar",
         Text::RestoreWindow => "Restaurar",
         Text::AppMenu => "Menú",
+        Text::OpenAppMenu => "Abrir el menú",
+        Text::FullScreen => "Pantalla completa",
+        Text::AltGrWarning => "escribe un carácter en algunos teclados; usa otro",
         Text::Appearance => "Apariencia",
         Text::AppearanceSystem => "Usar ajuste del sistema",
         Text::AppearanceDark => "Oscura",
@@ -1911,6 +2049,58 @@ mod tests {
         "CategoryTerminal",
     ];
 
+    const WINDOWS_TEXTS: [Text; 29] = [
+        Text::Quit,
+        Text::MenuView,
+        Text::IncognitoBody,
+        Text::DeleteSessionBody,
+        Text::ResetBody,
+        Text::RcBody,
+        Text::DeleteRunBody,
+        Text::SkipAsleep,
+        Text::SecretStoredMark,
+        Text::HostSecretRemoveFailed,
+        Text::SecretSavedPlaceholder,
+        Text::SecretKeychainHint,
+        Text::WaitingForKeychain,
+        Text::SaveInKeychain,
+        Text::SavedMissing,
+        Text::RememberInKeychain,
+        Text::SecretKeptHint,
+        Text::JobSecretRemoveFailed,
+        Text::ClickSoundDescription,
+        Text::AppearanceModeDescription,
+        Text::RevealInFinder,
+        Text::RevealFile,
+        Text::FontFamilyDescription,
+        Text::CursorBlinkDescription,
+        Text::DeleteThemeBody,
+        Text::RecordingHelp,
+        Text::ShortcutNeedsModifier,
+        Text::ReasonTranslocated,
+        Text::ReasonReadOnly,
+    ];
+
+    fn names_macos(shown: &str) -> bool {
+        let words = [
+            "Keychain",
+            "Llavero",
+            "Finder",
+            "macOS",
+            "Time Machine",
+            "iTerm",
+            "Applications",
+            "Aplicaciones",
+            "Reduce Motion",
+            "Reducir movimiento",
+        ];
+        shown.contains(['⌘', '⌥', '⌃', '⇧', '↩', '⎋', '⇥', '⌫', '⌦'])
+            || words.iter().any(|word| shown.contains(word))
+            || shown
+                .split(|letter: char| !letter.is_alphanumeric())
+                .any(|word| word == "Mac")
+    }
+
     fn between<'a>(start: &str, end: &str) -> &'a str {
         let from = SOURCE.find(start).unwrap();
         let to = from + SOURCE[from..].find(end).unwrap();
@@ -1948,8 +2138,14 @@ mod tests {
         assert!(keys.len() > 400, "{}", keys.len());
         assert_eq!(english.len(), keys.len());
         assert_eq!(spanish.len(), keys.len());
-        assert_eq!(english["Cancel"], text(Language::En, Text::Cancel));
-        assert_eq!(spanish["Cancel"], text(Language::Es, Text::Cancel));
+        assert_eq!(
+            english["Cancel"],
+            text(Platform::MacOs, Language::En, Text::Cancel)
+        );
+        assert_eq!(
+            spanish["Cancel"],
+            text(Platform::MacOs, Language::Es, Text::Cancel)
+        );
         let same: Vec<&str> = keys
             .iter()
             .copied()
@@ -1987,12 +2183,74 @@ mod tests {
     #[test]
     fn catalogs_have_no_empty_entries() {
         for language in Language::ALL {
-            assert!(!text(language, Text::TabSessions).is_empty());
-            assert!(!text(language, Text::Connected).is_empty());
+            assert!(!text(Platform::MacOs, language, Text::TabSessions).is_empty());
+            assert!(!text(Platform::MacOs, language, Text::Connected).is_empty());
         }
         assert_ne!(
-            text(Language::En, Text::Cancel),
-            text(Language::Es, Text::Cancel)
+            text(Platform::MacOs, Language::En, Text::Cancel),
+            text(Platform::MacOs, Language::Es, Text::Cancel)
         );
+    }
+    #[test]
+    fn no_windows_text_names_anything_of_macos() {
+        let overrides = between("fn windows(", "_ => return None");
+        for (language, base) in [
+            (Language::En, catalog("fn english(", "fn spanish(")),
+            (Language::Es, catalog("fn spanish(", "mod tests {")),
+        ] {
+            for key in variants() {
+                let own = overrides.contains(&format!("Text::{key} =>"));
+                assert!(
+                    own || !names_macos(base[key]),
+                    "{key} needs a Windows text: {}",
+                    base[key]
+                );
+            }
+            for key in WINDOWS_TEXTS {
+                let shown = text(Platform::Windows, language, key);
+                assert!(!shown.is_empty() && !names_macos(shown), "{key:?}: {shown}");
+            }
+        }
+        assert_eq!(overrides.matches("Text::").count(), WINDOWS_TEXTS.len());
+    }
+
+    #[test]
+    fn macos_texts_come_from_the_catalog_alone() {
+        for key in WINDOWS_TEXTS {
+            assert_eq!(text(Platform::MacOs, Language::En, key), english(key));
+            assert_eq!(text(Platform::MacOs, Language::Es, key), spanish(key));
+            assert!(
+                Language::ALL.into_iter().any(|language| {
+                    text(Platform::Windows, language, key) != text(Platform::MacOs, language, key)
+                }),
+                "{key:?} says the same on both"
+            );
+        }
+        assert_eq!(
+            text(Platform::MacOs, Language::Es, Text::RevealInFinder),
+            "Mostrar en Finder"
+        );
+    }
+
+    #[test]
+    fn windows_says_who_else_can_read_a_secret_and_what_a_deletion_leaves() {
+        let en = |key| text(Platform::Windows, Language::En, key);
+        let es = |key| text(Platform::Windows, Language::Es, key);
+        assert_eq!(
+            en(Text::SecretKeychainHint),
+            "Saved in Windows Credential Manager. Encrypted for your Windows user; other programs you run can read it."
+        );
+        assert_eq!(
+            es(Text::SecretKeychainHint),
+            "Se guarda en el Administrador de credenciales de Windows. Está cifrado para tu usuario; otros programas que ejecutes pueden leerlo."
+        );
+        for key in [
+            Text::DeleteSessionBody,
+            Text::IncognitoBody,
+            Text::ResetBody,
+        ] {
+            assert!(en(key).contains("up to 60 days with System Restore"));
+            assert!(es(key).contains("hasta 60 días con Restaurar sistema"));
+        }
     }
 }

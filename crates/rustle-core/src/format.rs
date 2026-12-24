@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::i18n::Language;
+use crate::platform::Platform;
 use crate::secret::SecretError;
 
 const KIB: f64 = 1024.0;
@@ -221,6 +222,7 @@ pub fn job_keychain_label(job: &str, variable: &str) -> String {
 /// Says why a job secret could not be read from the Keychain.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `variable` - The secret variable.
 /// * `error` - The Keychain's error, or `None` when nothing is stored.
@@ -228,6 +230,7 @@ pub fn job_keychain_label(job: &str, variable: &str) -> String {
 /// # Returns
 /// Text such as `Keychain: access denied · TOKEN`.
 pub fn keychain_read_problem(
+    platform: Platform,
     language: Language,
     variable: &str,
     error: Option<SecretError>,
@@ -244,7 +247,7 @@ pub fn keychain_read_problem(
         (Some(SecretError::Failed(code)), Language::En) => format!("failed ({code})"),
         (Some(SecretError::Failed(code)), Language::Es) => format!("falló ({code})"),
     };
-    keychain_failure(language, &format!("{reason} · {variable}"))
+    keychain_failure(platform, language, &format!("{reason} · {variable}"))
 }
 
 /// Says which step of a run is going.
@@ -499,15 +502,22 @@ pub fn secret_title(language: Language, passphrase: bool, name: &str) -> String 
 /// Says that a secret typed at connect was saved in the Keychain.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `name` - The host's name.
 ///
 /// # Returns
 /// Text such as `Saved the secret for Web in your Keychain`.
-pub fn secret_saved(language: Language, name: &str) -> String {
-    match language {
-        Language::En => format!("Saved the secret for {name} in your Keychain"),
-        Language::Es => format!("Secreto de {name} guardado en tu Llavero"),
+pub fn secret_saved(platform: Platform, language: Language, name: &str) -> String {
+    match (platform, language) {
+        (Platform::MacOs, Language::En) => format!("Saved the secret for {name} in your Keychain"),
+        (Platform::MacOs, Language::Es) => format!("Secreto de {name} guardado en tu Llavero"),
+        (Platform::Windows, Language::En) => {
+            format!("Saved the secret for {name} in Credential Manager")
+        }
+        (Platform::Windows, Language::Es) => {
+            format!("Secreto de {name} guardado en el Administrador de credenciales")
+        }
     }
 }
 
@@ -564,16 +574,20 @@ pub fn connection_failed(language: Language, name: &str) -> String {
 /// Prefixes a Keychain failure so the reader knows where it comes from.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `message` - The failure's message.
 ///
 /// # Returns
 /// Text such as `Keychain: access denied`.
-pub fn keychain_failure(language: Language, message: &str) -> String {
-    match language {
-        Language::En => format!("Keychain: {message}"),
-        Language::Es => format!("Llavero: {message}"),
-    }
+pub fn keychain_failure(platform: Platform, language: Language, message: &str) -> String {
+    let source = match (platform, language) {
+        (Platform::MacOs, Language::En) => "Keychain",
+        (Platform::MacOs, Language::Es) => "Llavero",
+        (Platform::Windows, Language::En) => "Credential Manager",
+        (Platform::Windows, Language::Es) => "Administrador de credenciales",
+    };
+    format!("{source}: {message}")
 }
 
 /// Says that a job is still running.
@@ -659,20 +673,70 @@ pub fn deleted(language: Language, sessions: usize, bytes: u64) -> String {
     }
 }
 
+/// Names the computer Rustle runs on.
+///
+/// # Arguments
+/// * `platform` - The system the text is shown on.
+/// * `language` - The display language.
+///
+/// # Returns
+/// Text such as `this Mac`.
+fn this_computer(platform: Platform, language: Language) -> &'static str {
+    match (platform, language) {
+        (Platform::MacOs, Language::En) => "this Mac",
+        (Platform::MacOs, Language::Es) => "este Mac",
+        (Platform::Windows, Language::En) => "this PC",
+        (Platform::Windows, Language::Es) => "este equipo",
+    }
+}
+
+/// Says which copies of deleted data the system may still hold.
+///
+/// # Arguments
+/// * `platform` - The system the text is shown on.
+/// * `language` - The display language.
+///
+/// # Returns
+/// One sentence.
+fn kept_copies(platform: Platform, language: Language) -> &'static str {
+    match (platform, language) {
+        (Platform::MacOs, Language::En) => {
+            "macOS may keep local Time Machine snapshots for up to about 24 hours."
+        }
+        (Platform::MacOs, Language::Es) => {
+            "macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas."
+        }
+        (Platform::Windows, Language::En) => {
+            "Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore."
+        }
+        (Platform::Windows, Language::Es) => {
+            "Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema."
+        }
+    }
+}
+
 /// Explains what deleting all history removes.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `sessions` - How many closed sessions there are.
 /// * `bytes` - Their size.
 ///
 /// # Returns
 /// The confirmation text.
-pub fn delete_all_body(language: Language, sessions: usize, bytes: u64) -> String {
+pub fn delete_all_body(
+    platform: Platform,
+    language: Language,
+    sessions: usize,
+    bytes: u64,
+) -> String {
     let total = size(language, bytes);
+    let here = this_computer(platform, language);
+    let copies = kept_copies(platform, language);
     match language {
         Language::En => format!(
-            "Rustle removes the commands and output of {} ({total}) from this Mac. Open sessions stay. macOS may keep local Time Machine snapshots for up to about 24 hours.",
+            "Rustle removes the commands and output of {} ({total}) from {here}. Open sessions stay. {copies}",
             if sessions == 1 {
                 "1 closed session".to_string()
             } else {
@@ -680,7 +744,7 @@ pub fn delete_all_body(language: Language, sessions: usize, bytes: u64) -> Strin
             }
         ),
         Language::Es => format!(
-            "Rustle borra de este Mac los comandos y la salida de {} ({total}). Las sesiones abiertas se mantienen. macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas.",
+            "Rustle borra de {here} los comandos y la salida de {} ({total}). Las sesiones abiertas se mantienen. {copies}",
             if sessions == 1 {
                 "1 sesión cerrada".to_string()
             } else {
@@ -693,6 +757,7 @@ pub fn delete_all_body(language: Language, sessions: usize, bytes: u64) -> Strin
 /// Explains what clearing a job's run history removes.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `runs` - How many finished runs there are.
 /// * `bytes` - Their size.
@@ -700,18 +765,23 @@ pub fn delete_all_body(language: Language, sessions: usize, bytes: u64) -> Strin
 ///
 /// # Returns
 /// The confirmation text.
-pub fn clear_runs_body(language: Language, runs: usize, bytes: u64, running: bool) -> String {
+pub fn clear_runs_body(
+    platform: Platform,
+    language: Language,
+    runs: usize,
+    bytes: u64,
+    running: bool,
+) -> String {
     let total = size(language, bytes);
+    let here = this_computer(platform, language);
     let body = match (language, runs) {
-        (Language::En, 1) => {
-            format!("Rustle removes 1 run and its output ({total}) from this Mac.")
-        }
+        (Language::En, 1) => format!("Rustle removes 1 run and its output ({total}) from {here}."),
         (Language::En, _) => {
-            format!("Rustle removes {runs} runs and their output ({total}) from this Mac.")
+            format!("Rustle removes {runs} runs and their output ({total}) from {here}.")
         }
-        (Language::Es, 1) => format!("Rustle borra de este Mac 1 ejecución y su salida ({total})."),
+        (Language::Es, 1) => format!("Rustle borra de {here} 1 ejecución y su salida ({total})."),
         (Language::Es, _) => {
-            format!("Rustle borra de este Mac {runs} ejecuciones y su salida ({total}).")
+            format!("Rustle borra de {here} {runs} ejecuciones y su salida ({total}).")
         }
     };
     if !running {
@@ -954,35 +1024,49 @@ pub fn not_removed(language: Language, path: &str, reason: &str) -> String {
 /// Reports how many Keychain items a purge removed.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `count` - How many items went.
 ///
 /// # Returns
 /// Text such as `Removed 2 Keychain items`.
-pub fn keychain_removed(language: Language, count: usize) -> String {
-    match (language, count) {
-        (Language::En, 1) => "Removed 1 Keychain item".to_string(),
-        (Language::En, _) => format!("Removed {count} Keychain items"),
-        (Language::Es, 1) => "Se quitó 1 elemento del Llavero".to_string(),
-        (Language::Es, _) => format!("Se quitaron {count} elementos del Llavero"),
+pub fn keychain_removed(platform: Platform, language: Language, count: usize) -> String {
+    match (platform, language, count) {
+        (Platform::MacOs, Language::En, 1) => "Removed 1 Keychain item".to_string(),
+        (Platform::MacOs, Language::En, _) => format!("Removed {count} Keychain items"),
+        (Platform::MacOs, Language::Es, 1) => "Se quitó 1 elemento del Llavero".to_string(),
+        (Platform::MacOs, Language::Es, _) => format!("Se quitaron {count} elementos del Llavero"),
+        (Platform::Windows, Language::En, _) => {
+            format!("Removed saved secrets from Windows Credential Manager: {count}")
+        }
+        (Platform::Windows, Language::Es, _) => {
+            format!("Secretos quitados del Administrador de credenciales de Windows: {count}")
+        }
     }
 }
 
 /// Reports that a purge could not remove Rustle's Keychain items, and where to do it by hand.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `reason` - Why.
 ///
 /// # Returns
 /// The line.
-pub fn keychain_not_removed(language: Language, reason: &str) -> String {
-    match language {
-        Language::En => format!(
+pub fn keychain_not_removed(platform: Platform, language: Language, reason: &str) -> String {
+    match (platform, language) {
+        (Platform::MacOs, Language::En) => format!(
             "Keychain items could not be removed: {reason} — remove them in Keychain Access, search for Rustle"
         ),
-        Language::Es => format!(
+        (Platform::MacOs, Language::Es) => format!(
             "No se pudieron quitar los elementos del Llavero: {reason} — quítalos en Acceso a Llaveros buscando Rustle"
+        ),
+        (Platform::Windows, Language::En) => format!(
+            "Saved secrets could not be removed: {reason} — remove them in Control Panel, Credential Manager, looking for Rustle"
+        ),
+        (Platform::Windows, Language::Es) => format!(
+            "No se pudieron quitar los secretos guardados: {reason} — quítalos en Panel de control, Administrador de credenciales, buscando Rustle"
         ),
     }
 }
@@ -1225,6 +1309,8 @@ pub fn font_size_shortcuts(
 
 #[cfg(test)]
 mod tests {
+    const MAC_WORDS: [&str; 5] = ["Keychain", "Llavero", "Mac", "macOS", "Time Machine"];
+
     #[test]
     fn update_texts_name_the_version_and_progress_in_both_languages() {
         assert_eq!(
@@ -1304,19 +1390,34 @@ mod tests {
             "Rustle — Deploy · TOKEN"
         );
         assert_eq!(
-            keychain_read_problem(Language::En, "TOKEN", None),
+            keychain_read_problem(Platform::MacOs, Language::En, "TOKEN", None),
             "Keychain: secret missing · TOKEN"
         );
         assert_eq!(
-            keychain_read_problem(Language::En, "TOKEN", Some(SecretError::Denied)),
+            keychain_read_problem(
+                Platform::MacOs,
+                Language::En,
+                "TOKEN",
+                Some(SecretError::Denied)
+            ),
             "Keychain: access denied · TOKEN"
         );
         assert_eq!(
-            keychain_read_problem(Language::Es, "TOKEN", Some(SecretError::Unavailable)),
+            keychain_read_problem(
+                Platform::MacOs,
+                Language::Es,
+                "TOKEN",
+                Some(SecretError::Unavailable)
+            ),
             "Llavero: no disponible · TOKEN"
         );
         assert_eq!(
-            keychain_read_problem(Language::Es, "TOKEN", Some(SecretError::Failed(-1))),
+            keychain_read_problem(
+                Platform::MacOs,
+                Language::Es,
+                "TOKEN",
+                Some(SecretError::Failed(-1))
+            ),
             "Llavero: falló (-1) · TOKEN"
         );
     }
@@ -1349,11 +1450,11 @@ mod tests {
     #[test]
     fn run_history_texts_count_runs_and_skips() {
         assert_eq!(
-            clear_runs_body(Language::En, 1, 1536, false),
+            clear_runs_body(Platform::MacOs, Language::En, 1, 1536, false),
             "Rustle removes 1 run and its output (1.5 KB) from this Mac."
         );
         assert_eq!(
-            clear_runs_body(Language::Es, 4, 1536, true),
+            clear_runs_body(Platform::MacOs, Language::Es, 4, 1536, true),
             "Rustle borra de este Mac 4 ejecuciones y su salida (1,5 KB). La ejecución en marcha se mantiene."
         );
         assert_eq!(skipped_times(Language::En, 1), "Skipped");
@@ -1400,8 +1501,13 @@ mod tests {
             deleted(Language::Es, 3, 0),
             "Se borraron 3 sesiones y se liberaron 0 B"
         );
-        assert!(delete_all_body(Language::En, 1, 10).contains("1 closed session (10 B)"));
-        assert!(delete_all_body(Language::Es, 4, 10).contains("4 sesiones cerradas"));
+        assert!(
+            delete_all_body(Platform::MacOs, Language::En, 1, 10)
+                .contains("1 closed session (10 B)")
+        );
+        assert!(
+            delete_all_body(Platform::MacOs, Language::Es, 4, 10).contains("4 sesiones cerradas")
+        );
     }
 
     #[test]
@@ -1473,5 +1579,40 @@ mod tests {
         assert_eq!(clock(0), "00:00");
         assert_eq!(clock(34_999), "00:34");
         assert_eq!(clock(3_723_000), "1:02:03");
+    }
+    #[test]
+    fn windows_sentences_name_nothing_of_macos() {
+        let mut shown = Vec::new();
+        for language in Language::ALL {
+            let on = |platform: Platform| {
+                vec![
+                    secret_saved(platform, language, "Web"),
+                    keychain_failure(platform, language, "x"),
+                    keychain_read_problem(platform, language, "TOKEN", None),
+                    delete_all_body(platform, language, 2, 10),
+                    clear_runs_body(platform, language, 1, 10, true),
+                    clear_runs_body(platform, language, 3, 10, false),
+                    keychain_removed(platform, language, 2),
+                    keychain_not_removed(platform, language, "x"),
+                ]
+            };
+            let mac = on(Platform::MacOs);
+            assert!(
+                mac.iter()
+                    .all(|text| MAC_WORDS.iter().any(|word| text.contains(word)))
+            );
+            shown.extend(on(Platform::Windows));
+            for error in [
+                SecretError::Denied,
+                SecretError::Unavailable,
+                SecretError::Invalid,
+                SecretError::Failed(5),
+            ] {
+                shown.push(error.message(Platform::Windows, language));
+            }
+        }
+        for text in shown {
+            assert!(!MAC_WORDS.iter().any(|word| text.contains(word)), "{text}");
+        }
     }
 }

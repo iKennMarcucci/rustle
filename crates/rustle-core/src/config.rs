@@ -2,6 +2,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::keymap::{Keymap, KeymapProblem};
 use crate::metrics::size::{SIDEBAR_MAX, SIDEBAR_MIN};
+use crate::platform::Platform;
 use crate::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
 use crate::settings::{SettingChange, SettingProblem, Settings};
 use crate::theme::{Appearance, ThemeBase, ThemeProblem, unique_slug};
@@ -15,7 +16,7 @@ pub const MAX_WINDOW_SIDE: f32 = 16384.0;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ConfigFile {
     Settings,
-    Keymap,
+    Keymap(Platform),
     Theme(String),
     WindowState,
     UpdateMemory,
@@ -353,7 +354,7 @@ impl KeymapRepo for MemoryConfig {
     /// # Errors
     /// The forced failure, or `Broken`.
     fn write(&self, keymap: &Keymap) -> Result<(), StoreError> {
-        self.writing(ConfigFile::Keymap)?.keymap = keymap.clone();
+        self.writing(ConfigFile::Keymap(keymap.platform()))?.keymap = keymap.clone();
         Ok(())
     }
 

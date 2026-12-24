@@ -5,6 +5,7 @@ use gpui::{
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, spacing};
+use rustle_core::platform::Platform;
 use rustle_core::secret::Secret;
 use rustle_jobs::{Job, MIN_MASKED_CHARS, Trigger, ValueProblem, Variable, value_problem};
 use rustle_ui::button::{Button, ButtonVariant};
@@ -16,6 +17,8 @@ use rustle_ui::switch::Switch;
 use super::Workspace;
 use crate::jobs::center::JobCenter;
 use crate::jobs::secrets::{ReadFailure, SecretChanges};
+use crate::keymap::submit_key;
+use crate::platform::PLATFORM;
 use crate::remote::center::SecretChange;
 
 const PLAY_CONTEXT: &str = "JobPlay";
@@ -48,12 +51,15 @@ pub(super) enum FieldNote {
 
 /// Gives Enter, ⌘↩ and Tab inside the run dialog.
 ///
+/// # Arguments
+/// * `platform` - The system.
+///
 /// # Returns
 /// The bindings.
-pub fn bindings() -> Vec<KeyBinding> {
+pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("enter", SubmitPlayField, Some(PLAY_CONTEXT)),
-        KeyBinding::new("cmd-enter", RunPlay, Some(PLAY_CONTEXT)),
+        KeyBinding::new(submit_key(platform), RunPlay, Some(PLAY_CONTEXT)),
         KeyBinding::new("tab", NextPlayField, Some(PLAY_CONTEXT)),
         KeyBinding::new("shift-tab", PreviousPlayField, Some(PLAY_CONTEXT)),
     ]
@@ -106,7 +112,7 @@ pub(super) fn field_note(
         (false, true) => Text::SecretKeptHint,
         (false, false) => Text::SecretNotSaved,
     };
-    Some(FieldNote::Hint(text(language, hint).to_string()))
+    Some(FieldNote::Hint(text(PLATFORM, language, hint).to_string()))
 }
 
 /// Picks the variables the run dialog asks for.
@@ -214,7 +220,9 @@ impl Workspace {
                 let failure = failures
                     .iter()
                     .find(|(name, _)| *name == variable.name)
-                    .map(|(name, error)| format::keychain_read_problem(language, name, *error));
+                    .map(|(name, error)| {
+                        format::keychain_read_problem(PLATFORM, language, name, *error)
+                    });
                 let secret = variable.secret;
                 let remember = secret && (variable.stored || remembered.contains(&variable.name));
                 let input = cx.new(|cx| {

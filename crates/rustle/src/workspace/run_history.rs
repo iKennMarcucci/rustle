@@ -21,6 +21,7 @@ use super::{Session, Workspace};
 use crate::jobs::center::{JobCenter, RunLog};
 use crate::jobs::live::LogTexts;
 use crate::jobs::runner::DEFAULT_SIZE;
+use crate::platform::PLATFORM;
 use crate::recorder::now_ms;
 use crate::terminal::{TerminalPane, format_duration, palette};
 
@@ -45,7 +46,7 @@ pub(super) fn run_title(language: Language, summary: &RunSummary) -> String {
     match &summary.status {
         RunStatus::Finished(outcome) => outcome_text(language, outcome),
         RunStatus::Running | RunStatus::Interrupted => {
-            text(language, Text::Interrupted).to_string()
+            text(PLATFORM, language, Text::Interrupted).to_string()
         }
         RunStatus::Skipped { count, .. } => format::skipped_times(language, *count),
     }
@@ -63,9 +64,10 @@ pub(super) fn run_title(language: Language, summary: &RunSummary) -> String {
 pub(super) fn run_details(language: Language, summary: &RunSummary, now: i64) -> String {
     let when = format::ago(language, now, summary.started_ms);
     if let RunStatus::Skipped { reason, .. } = summary.status {
-        return format!("{when} · {}", text(language, skip_reason(reason)));
+        return format!("{when} · {}", text(PLATFORM, language, skip_reason(reason)));
     }
     let trigger = text(
+        PLATFORM,
         language,
         match summary.trigger {
             Trigger::Manual => Text::TriggerManual,

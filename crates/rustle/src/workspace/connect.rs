@@ -17,6 +17,7 @@ use rustle_ui::switch::Switch;
 
 use super::Workspace;
 use super::remotes::{LinkKey, LinkState};
+use crate::platform::PLATFORM;
 use crate::remote::center::HostCenter;
 
 const DIALOG_CONTEXT: &str = "SshDialog";
@@ -65,15 +66,25 @@ pub(super) fn ask_notes(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     match release {
-        Some(ReleaseFailure::Missing) => lines.push(text(language, Text::SavedMissing).to_string()),
+        Some(ReleaseFailure::Missing) => {
+            lines.push(text(PLATFORM, language, Text::SavedMissing).to_string())
+        }
         Some(ReleaseFailure::Keychain(error)) => {
-            lines.push(format::keychain_failure(language, &error.message(language)));
+            lines.push(format::keychain_failure(
+                PLATFORM,
+                language,
+                &error.message(PLATFORM, language),
+            ));
         }
         None => {}
     }
     match note {
-        AskNote::SavedRejected => lines.push(text(language, Text::SavedNotAccepted).to_string()),
-        AskNote::TryAgain => lines.push(text(language, Text::AnswerNotAccepted).to_string()),
+        AskNote::SavedRejected => {
+            lines.push(text(PLATFORM, language, Text::SavedNotAccepted).to_string())
+        }
+        AskNote::TryAgain => {
+            lines.push(text(PLATFORM, language, Text::AnswerNotAccepted).to_string())
+        }
         AskNote::None => {}
     }
     lines

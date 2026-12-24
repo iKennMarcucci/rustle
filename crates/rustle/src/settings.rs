@@ -24,6 +24,7 @@ use rustle_ui::state::{
 use crate::actions::rebuild_menus;
 use crate::keymap::rebind;
 use crate::limits;
+use crate::platform::PLATFORM;
 use crate::terminal::TerminalSettings;
 use crate::workspace::Workspace;
 
@@ -196,7 +197,7 @@ impl SettingsCenter {
     /// # Returns
     /// The text, or `None` when the file is fine.
     pub fn keymap_notice(cx: &App) -> Option<String> {
-        problems_summary(cx.language(), cx.global::<Self>().keys.problems())
+        problems_summary(PLATFORM, cx.language(), cx.global::<Self>().keys.problems())
     }
 
     /// Uses new shortcuts at once and writes them on the settings thread.
@@ -347,7 +348,11 @@ impl SettingsCenter {
             .iter()
             .filter_map(|(_, fallback)| fallback.as_ref())
             .map(|fallback| theme_fallback(language, fallback))
-            .chain(problems_summary(language, &center.library.problems))
+            .chain(problems_summary(
+                PLATFORM,
+                language,
+                &center.library.problems,
+            ))
             .collect()
     }
 
@@ -487,7 +492,7 @@ impl SettingsCenter {
     /// # Returns
     /// The text, or `None` when the files are fine.
     pub fn problems_notice(cx: &App) -> Option<String> {
-        problems_summary(cx.language(), cx.global::<Self>().book.problems())
+        problems_summary(PLATFORM, cx.language(), cx.global::<Self>().book.problems())
     }
 
     /// Says that the terminal font named in the settings is not installed.
@@ -590,7 +595,7 @@ impl SettingsCenter {
         if !changes.is_empty() {
             apply(cx, &changes);
         }
-        if let Some(message) = problems_summary(cx.language(), &problems) {
+        if let Some(message) = problems_summary(PLATFORM, cx.language(), &problems) {
             notify(cx, message);
         }
     }
@@ -606,7 +611,7 @@ impl SettingsCenter {
             return;
         }
         let library = ThemeLibrary::read(repo.as_ref());
-        let problems = problems_summary(cx.language(), &library.problems);
+        let problems = problems_summary(PLATFORM, cx.language(), &library.problems);
         cx.global_mut::<Self>().library = library;
         use_chosen_themes(cx, true);
         if let Some(message) = problems {
@@ -649,7 +654,12 @@ impl SettingsCenter {
 /// # Returns
 /// The files of the settings folder, and `state.toml` in the state folder.
 pub fn disk_config(dirs: &AppDirs) -> DiskConfig {
-    DiskConfig::new(Arc::new(RealFs), dirs.config.clone(), dirs.state.clone())
+    DiskConfig::new(
+        PLATFORM,
+        Arc::new(RealFs),
+        dirs.config.clone(),
+        dirs.state.clone(),
+    )
 }
 
 /// Puts setting values into use across the app.
@@ -832,7 +842,7 @@ mod tests {
         let roots = dirs.written();
         let files = [
             ConfigFile::Settings,
-            ConfigFile::Keymap,
+            ConfigFile::Keymap(PLATFORM),
             ConfigFile::Theme("nord".into()),
             ConfigFile::WindowState,
             ConfigFile::UpdateMemory,

@@ -1,14 +1,16 @@
 use std::collections::HashMap;
 
 use rustle_core::config::FileIssue;
-use rustle_core::keymap::{COMMANDS, Keymap, KeymapProblem};
+use rustle_core::keymap::{Keymap, KeymapProblem, commands};
+use rustle_core::platform::Platform;
 use toml_edit::{Array, Item, Value};
 
 use crate::doc::{Located, parse, parse_mut, set_value, shown_value, walk};
 
-/// Reads the shortcut overrides from the text of `keymap.toml`.
+/// Reads the shortcut overrides from the text of a system's shortcut file.
 ///
 /// # Arguments
+/// * `platform` - The system.
 /// * `text` - The file's text.
 ///
 /// # Returns
@@ -16,7 +18,7 @@ use crate::doc::{Located, parse, parse_mut, set_value, shown_value, walk};
 ///
 /// # Errors
 /// Returns the line and reason when the text is not valid TOML.
-pub fn read_keymap(text: &str) -> Result<(Keymap, Vec<Located>), Located> {
+pub fn read_keymap(platform: Platform, text: &str) -> Result<(Keymap, Vec<Located>), Located> {
     let document = parse(text)?;
     let mut entries: Vec<(String, Vec<String>)> = Vec::new();
     let mut lines: HashMap<String, Option<usize>> = HashMap::new();
@@ -40,7 +42,7 @@ pub fn read_keymap(text: &str) -> Result<(Keymap, Vec<Located>), Located> {
             )),
         },
     );
-    let (keymap, skipped) = Keymap::from_entries(&entries);
+    let (keymap, skipped) = Keymap::from_entries(platform, &entries);
     for problem in skipped {
         let id = match &problem {
             KeymapProblem::UnknownCommand(id) | KeymapProblem::BadShortcut { command: id, .. } => {
@@ -57,7 +59,7 @@ pub fn read_keymap(text: &str) -> Result<(Keymap, Vec<Located>), Located> {
     Ok((keymap, problems))
 }
 
-/// Writes the commands whose shortcuts changed into the text of `keymap.toml`, leaving the rest as written.
+/// Writes the commands whose shortcuts changed into the text of their system's file, leaving the rest as written.
 ///
 /// # Arguments
 /// * `text` - The file's text, or `None` when there is no file yet.
@@ -69,14 +71,15 @@ pub fn read_keymap(text: &str) -> Result<(Keymap, Vec<Located>), Located> {
 /// # Errors
 /// Returns the line and reason when the current text is not valid TOML.
 pub fn write_keymap(text: Option<&str>, keymap: &Keymap) -> Result<String, Located> {
+    let platform = keymap.platform();
     let mut document = parse_mut(text)?;
     let written = match text {
-        Some(text) => read_keymap(text)?.0,
-        None => Keymap::default(),
+        Some(text) => read_keymap(platform, text)?.0,
+        None => Keymap::new(platform),
     };
     let overrides: HashMap<&str, Vec<String>> = keymap.entries().into_iter().collect();
     let root = document.as_table_mut();
-    for command in &COMMANDS {
+    for command in commands(platform) {
         if written.shortcuts_of(command.id) == keymap.shortcuts_of(command.id) {
             continue;
         }
@@ -192,7 +195,7 @@ mod tests {
     #[test]
     fn quoted_dotted_and_listed_entries_are_read() {
         let text = "# my keys\n\"session.new\" = \"cmd-y\"\npane.close = \"\"\n\"terminal.top\" = [\"cmd-up\", \"f5\"]\n";
-        let (keymap, problems) = read_keymap(text).unwrap();
+        let (keymap, problems) = read_keymap(Platform::MacOs, text).unwrap();
         assert_eq!(
             keymap.shortcuts_of("session.new"),
             vec![parse_shortcut("cmd-y")]
@@ -219,7 +222,7 @@ mod tests {
     fn unusable_entries_are_reported_with_their_lines() {
         let text =
             "\"no.such\" = \"cmd-j\"\n\"session.new\" = 5\n\"pane.close\" = \"cmd-banana\"\n";
-        let (keymap, problems) = read_keymap(text).unwrap();
+        let (keymap, problems) = read_keymap(Platform::MacOs, text).unwrap();
         assert_eq!(keymap, Keymap::default());
         assert_eq!(
             problems,
@@ -250,7 +253,7 @@ mod tests {
     #[test]
     fn writing_keeps_comments_and_drops_overrides_back_at_default() {
         let text = "# my keys\n\"session.new\" = \"cmd-y\" # muscle memory\n\"no.such\" = \"cmd-j\"\npane.close = \"\"\n";
-        let (mut keymap, _) = read_keymap(text).unwrap();
+        let (mut keymap, _) = read_keymap(Platform::MacOs, text).unwrap();
         keymap.set("session.new", vec![parse_shortcut("cmd-u")]);
         keymap.set("pane.close", vec![parse_shortcut("cmd-w")]);
         keymap.set(
@@ -262,13 +265,13 @@ mod tests {
             written,
             "# my keys\n\"session.new\" = \"cmd-u\" # muscle memory\n\"no.such\" = \"cmd-j\"\n\"pane.split_down\" = [\"cmd-e\", \"f6\"]\n"
         );
-        assert_eq!(read_keymap(&written).unwrap().0, keymap);
+        assert_eq!(read_keymap(Platform::MacOs, &written).unwrap().0, keymap);
     }
 
     #[test]
     fn only_changed_commands_are_touched_and_tables_keep_their_comments() {
         let text = "# My shortcuts\n[pane]\nsplit_right = [\"cmd-d\", \"cmd-e\"] # two\n\n# zoom\n[view]\nzoom_in = \"hyper-z\"\nzoom_out = \"cmd-j\"\n";
-        let (mut keymap, _) = read_keymap(text).unwrap();
+        let (mut keymap, _) = read_keymap(Platform::MacOs, text).unwrap();
         keymap.set(
             "pane.split_right",
             vec![parse_shortcut("cmd-d"), parse_shortcut("cmd-t")],
@@ -280,7 +283,7 @@ mod tests {
             written,
             "\"session.new\" = \"\"\n# My shortcuts\n[pane]\nsplit_right = [\"cmd-d\", \"cmd-t\"] # two\n\n# zoom\n[view]\nzoom_in = \"hyper-z\"\n"
         );
-        assert_eq!(read_keymap(&written).unwrap().0, keymap);
+        assert_eq!(read_keymap(Platform::MacOs, &written).unwrap().0, keymap);
         let mut reset = keymap.clone();
         reset.set("pane.split_right", vec![parse_shortcut("cmd-d")]);
         let again = write_keymap(Some(&written), &reset).unwrap();

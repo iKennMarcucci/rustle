@@ -2,6 +2,7 @@ use crate::config::{ConfigFile, FileIssue, FileProblem, ImportNote, StoreError};
 use crate::i18n::{Language, text};
 use crate::keymap::{KeymapProblem, ShortcutError, Taken, find_command};
 use crate::metrics::terminal_font;
+use crate::platform::Platform;
 use crate::settings::{SettingIssue, SettingProblem, ValueKind};
 use crate::theme::{Appearance, FallbackReason, ThemeFallback, ThemeProblem};
 
@@ -15,7 +16,8 @@ use crate::theme::{Appearance, FallbackReason, ThemeFallback, ThemeProblem};
 pub fn file_name(file: &ConfigFile) -> String {
     match file {
         ConfigFile::Settings => "config.toml".into(),
-        ConfigFile::Keymap => "keymap.toml".into(),
+        ConfigFile::Keymap(Platform::MacOs) => "keymap.toml".into(),
+        ConfigFile::Keymap(Platform::Windows) => "keymap.windows.toml".into(),
         ConfigFile::Theme(slug) => format!("themes/{slug}.toml"),
         ConfigFile::WindowState => "state.toml".into(),
         ConfigFile::UpdateMemory => "update.toml".into(),
@@ -25,29 +27,34 @@ pub fn file_name(file: &ConfigFile) -> String {
 /// Explains a problem found in a configuration file, with its place.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `problem` - The problem.
 ///
 /// # Returns
 /// Text such as `config.toml, line 4: font.size must be between 8 and 32`.
-pub fn file_problem(language: Language, problem: &FileProblem) -> String {
+pub fn file_problem(platform: Platform, language: Language, problem: &FileProblem) -> String {
     let place = match (problem.line, language) {
         (Some(line), Language::En) => format!("{}, line {line}", file_name(&problem.file)),
         (Some(line), Language::Es) => format!("{}, línea {line}", file_name(&problem.file)),
         (None, _) => file_name(&problem.file),
     };
-    format!("{place}: {}", file_issue(language, &problem.issue))
+    format!(
+        "{place}: {}",
+        file_issue(platform, language, &problem.issue)
+    )
 }
 
 /// Explains what is wrong in a configuration file.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `issue` - The issue.
 ///
 /// # Returns
 /// The explanation without the file's name.
-pub fn file_issue(language: Language, issue: &FileIssue) -> String {
+pub fn file_issue(platform: Platform, language: Language, issue: &FileIssue) -> String {
     match (issue, language) {
         (FileIssue::Unreadable(reason), Language::En) => format!("can't be read ({reason})"),
         (FileIssue::Unreadable(reason), Language::Es) => format!("no se puede leer ({reason})"),
@@ -72,7 +79,7 @@ pub fn file_issue(language: Language, issue: &FileIssue) -> String {
             format!("“{text}” no es un valor válido para “{key}”")
         }
         (FileIssue::Setting(problem), _) => setting_problem(language, problem),
-        (FileIssue::Keymap(problem), _) => keymap_problem(language, problem),
+        (FileIssue::Keymap(problem), _) => keymap_problem(platform, language, problem),
         (FileIssue::Theme(problem), _) => theme_problem(language, problem),
     }
 }
@@ -187,12 +194,13 @@ fn number(language: Language, value: f64) -> String {
 /// Explains why a keymap entry was skipped.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `problem` - The entry's problem.
 ///
 /// # Returns
 /// The explanation.
-pub fn keymap_problem(language: Language, problem: &KeymapProblem) -> String {
+pub fn keymap_problem(platform: Platform, language: Language, problem: &KeymapProblem) -> String {
     match (problem, language) {
         (KeymapProblem::UnknownCommand(id), Language::En) => {
             format!("“{id}” isn't a command; it is ignored")
@@ -208,7 +216,10 @@ pub fn keymap_problem(language: Language, problem: &KeymapProblem) -> String {
             },
             _,
         ) => {
-            format!("{command}: “{text}” {}", shortcut_error(language, error))
+            format!(
+                "{command}: “{text}” {}",
+                shortcut_error(platform, language, error)
+            )
         }
         (
             KeymapProblem::Taken {
@@ -220,8 +231,8 @@ pub fn keymap_problem(language: Language, problem: &KeymapProblem) -> String {
         ) => {
             format!(
                 "{command}: {} {}",
-                shortcut.symbols(),
-                taken_by(language, taken)
+                shortcut.label(platform),
+                taken_by(platform, language, taken)
             )
         }
     }
@@ -230,12 +241,17 @@ pub fn keymap_problem(language: Language, problem: &KeymapProblem) -> String {
 /// Explains why a shortcut text cannot be used.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `error` - The parse error.
 ///
 /// # Returns
 /// A phrase that follows the shortcut text.
-pub fn shortcut_error(language: Language, error: &ShortcutError) -> String {
+pub fn shortcut_error(platform: Platform, language: Language, error: &ShortcutError) -> String {
+    let modifiers = match platform {
+        Platform::MacOs => ("⌘, ⌃ or ⌥", "⌘, ⌃ u ⌥"),
+        Platform::Windows => ("Ctrl or Alt", "Ctrl o Alt"),
+    };
     match (error, language) {
         (ShortcutError::Empty, Language::En) => "has no key".into(),
         (ShortcutError::Empty, Language::Es) => "no tiene tecla".into(),
@@ -251,23 +267,29 @@ pub fn shortcut_error(language: Language, error: &ShortcutError) -> String {
         (ShortcutError::UnknownKey(name), Language::Es) => {
             format!("usa “{name}”, que no es una tecla")
         }
-        (ShortcutError::NeedsModifier, Language::En) => "needs ⌘, ⌃ or ⌥".into(),
-        (ShortcutError::NeedsModifier, Language::Es) => "necesita ⌘, ⌃ u ⌥".into(),
+        (ShortcutError::NeedsModifier, Language::En) => format!("needs {}", modifiers.0),
+        (ShortcutError::NeedsModifier, Language::Es) => format!("necesita {}", modifiers.1),
     }
 }
 
 /// Says who already answers to a shortcut.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `taken` - The owner.
 ///
 /// # Returns
 /// A phrase such as `is used by Split Right`.
-pub fn taken_by(language: Language, taken: &Taken) -> String {
+pub fn taken_by(platform: Platform, language: Language, taken: &Taken) -> String {
+    let system = match platform {
+        Platform::MacOs => "macOS",
+        Platform::Windows => "Windows",
+    };
     match (taken, language) {
         (Taken::Command(id), _) => {
-            let label = find_command(id).map_or(*id, |command| text(language, command.label));
+            let label = find_command(platform, id)
+                .map_or(*id, |command| text(platform, language, command.label));
             match language {
                 Language::En => format!("is used by {label}"),
                 Language::Es => format!("lo usa {label}"),
@@ -275,8 +297,8 @@ pub fn taken_by(language: Language, taken: &Taken) -> String {
         }
         (Taken::Fixed, Language::En) => "is used for editing text or by the terminal".into(),
         (Taken::Fixed, Language::Es) => "se usa para editar texto o en la terminal".into(),
-        (Taken::Reserved, Language::En) => "is reserved by macOS".into(),
-        (Taken::Reserved, Language::Es) => "está reservado por macOS".into(),
+        (Taken::Reserved, Language::En) => format!("is reserved by {system}"),
+        (Taken::Reserved, Language::Es) => format!("está reservado por {system}"),
     }
 }
 
@@ -415,13 +437,18 @@ pub fn with_line(language: Language, line: Option<usize>, body: String) -> Strin
 /// Sums up the problems found in the configuration files for one notice.
 ///
 /// # Arguments
+/// * `platform` - The system the text is shown on.
 /// * `language` - The display language.
 /// * `problems` - The problems, first one shown in full.
 ///
 /// # Returns
 /// The first problem and how many more there are, or `None` when there is none.
-pub fn problems_summary(language: Language, problems: &[FileProblem]) -> Option<String> {
-    let first = file_problem(language, problems.first()?);
+pub fn problems_summary(
+    platform: Platform,
+    language: Language,
+    problems: &[FileProblem],
+) -> Option<String> {
+    let first = file_problem(platform, language, problems.first()?);
     Some(match problems.len() - 1 {
         0 => first,
         more => format!("{first} ({})", and_more(language, more)),
@@ -601,8 +628,8 @@ mod tests {
     #[test]
     fn every_problem_reads_differently_in_english_and_spanish() {
         for issue in every_issue() {
-            let english = file_issue(Language::En, &issue);
-            let spanish = file_issue(Language::Es, &issue);
+            let english = file_issue(Platform::MacOs, Language::En, &issue);
+            let spanish = file_issue(Platform::MacOs, Language::Es, &issue);
             assert!(!english.is_empty() && !spanish.is_empty(), "{issue:?}");
             assert_ne!(english, spanish, "{issue:?}");
         }
@@ -622,11 +649,11 @@ mod tests {
             }),
         };
         assert_eq!(
-            file_problem(Language::En, &problem),
+            file_problem(Platform::MacOs, Language::En, &problem),
             "config.toml, line 4: font.size must be between 8 and 32; the default is used"
         );
         assert!(
-            file_problem(Language::Es, &problem)
+            file_problem(Platform::MacOs, Language::Es, &problem)
                 .starts_with("config.toml, línea 4: font.size debe estar entre 8 y 32")
         );
         let theme = FileProblem {
@@ -635,10 +662,13 @@ mod tests {
             issue: FileIssue::MissingValue("background".into()),
         };
         assert_eq!(
-            file_problem(Language::En, &theme),
+            file_problem(Platform::MacOs, Language::En, &theme),
             "themes/nord.toml: “background” is missing"
         );
-        assert_eq!(file_name(&ConfigFile::Keymap), "keymap.toml");
+        assert_eq!(
+            file_name(&ConfigFile::Keymap(Platform::MacOs)),
+            "keymap.toml"
+        );
         assert_eq!(file_name(&ConfigFile::WindowState), "state.toml");
     }
 
@@ -686,9 +716,12 @@ mod tests {
     #[test]
     fn a_taken_shortcut_names_the_command_in_the_language() {
         let taken = Taken::Command("pane.split_right");
-        assert_eq!(taken_by(Language::En, &taken), "is used by Split Right");
         assert_eq!(
-            taken_by(Language::Es, &taken),
+            taken_by(Platform::MacOs, Language::En, &taken),
+            "is used by Split Right"
+        );
+        assert_eq!(
+            taken_by(Platform::MacOs, Language::Es, &taken),
             "lo usa Dividir a la derecha"
         );
     }
@@ -723,17 +756,17 @@ mod tests {
             line: Some(line),
             issue: FileIssue::UnknownKey("font.colour".into()),
         };
-        assert_eq!(problems_summary(Language::En, &[]), None);
-        let one = problems_summary(Language::En, &[problem(4)]).unwrap();
+        assert_eq!(problems_summary(Platform::MacOs, Language::En, &[]), None);
+        let one = problems_summary(Platform::MacOs, Language::En, &[problem(4)]).unwrap();
         assert!(one.starts_with("config.toml, line 4: "));
         assert!(!one.contains("more"));
         let three = [problem(4), problem(7), problem(9)];
         assert!(
-            problems_summary(Language::En, &three)
+            problems_summary(Platform::MacOs, Language::En, &three)
                 .unwrap()
                 .ends_with("(and 2 more)")
         );
-        let spanish = problems_summary(Language::Es, &three).unwrap();
+        let spanish = problems_summary(Platform::MacOs, Language::Es, &three).unwrap();
         assert!(spanish.starts_with("config.toml, línea 4: "));
         assert!(spanish.ends_with("(y 2 más)"));
     }
@@ -764,5 +797,48 @@ mod tests {
         assert_eq!(ansi_name(Language::En, 9), "Bright Red");
         assert_eq!(ansi_name(Language::Es, 6), "Cian");
         assert_eq!(ansi_name(Language::Es, 15), "Blanco brillante");
+    }
+    #[test]
+    fn windows_explains_shortcuts_with_its_own_keys() {
+        let shortcut = Shortcut::parse("ctrl-shift-d").unwrap();
+        for language in Language::ALL {
+            let shown = [
+                shortcut_error(Platform::Windows, language, &ShortcutError::NeedsModifier),
+                taken_by(Platform::Windows, language, &Taken::Reserved),
+                taken_by(
+                    Platform::Windows,
+                    language,
+                    &Taken::Command("window.full_screen"),
+                ),
+                keymap_problem(
+                    Platform::Windows,
+                    language,
+                    &KeymapProblem::Taken {
+                        command: "session.new",
+                        shortcut: shortcut.clone(),
+                        taken: Taken::Reserved,
+                    },
+                ),
+            ];
+            assert!(shown[0].contains("Ctrl"));
+            assert!(shown[1].ends_with("Windows"));
+            assert!(!shown[2].contains("window.full_screen"));
+            assert!(shown[3].starts_with("session.new: Ctrl+Shift+D "));
+            for text in shown {
+                assert!(!text.contains("macOS") && !text.contains(['⌘', '⌃', '⌥', '⇧']));
+            }
+        }
+        assert_eq!(
+            shortcut_error(Platform::MacOs, Language::En, &ShortcutError::NeedsModifier),
+            "needs ⌘, ⌃ or ⌥"
+        );
+        assert_eq!(
+            taken_by(Platform::MacOs, Language::Es, &Taken::Reserved),
+            "está reservado por macOS"
+        );
+        assert_eq!(
+            file_name(&ConfigFile::Keymap(Platform::Windows)),
+            "keymap.windows.toml"
+        );
     }
 }
