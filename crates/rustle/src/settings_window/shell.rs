@@ -2,7 +2,7 @@ use gpui::{AnyElement, App, Context, IntoElement, ParentElement, SharedString, S
 use rustle_core::format;
 use rustle_core::i18n::Text;
 use rustle_core::settings::SettingChange;
-use rustle_shell::ShellCatalog;
+use rustle_shell::{ShellCatalog, ShellKind};
 use rustle_ui::layout::SettingRow;
 use rustle_ui::overlay::{MenuAction, MenuEntry, PopoverMenu};
 use rustle_ui::picker::Picker;
@@ -88,7 +88,36 @@ impl SettingsView {
                     )
                     .into_any_element()
             })
+            .chain(self.render_exit_codes(&catalog, cx))
             .collect()
+    }
+
+    /// Renders the switch for the hidden line that asks Command Prompt for each exit code.
+    ///
+    /// # Arguments
+    /// * `catalog` - The shells found.
+    /// * `cx` - The view's context.
+    ///
+    /// # Returns
+    /// The row; none without Command Prompt or while it is a plain terminal.
+    fn render_exit_codes(&self, catalog: &ShellCatalog, cx: &Context<Self>) -> Option<AnyElement> {
+        catalog
+            .shells()
+            .iter()
+            .find(|shell| shell.kind == ShellKind::Cmd && wants_blocks(shell, cx))?;
+        let row = SettingRow::new(cx.tr(Text::CmdExitCodes))
+            .description(cx.tr(Text::CmdExitCodesDescription))
+            .control(
+                Switch::new(
+                    "settings-cmd-exit-codes",
+                    SettingsCenter::get(cx).shell.cmd_exit_codes,
+                )
+                .named(cx.tr(Text::CmdExitCodes))
+                .on_toggle(|on, _, cx: &mut App| {
+                    SettingsCenter::change(cx, SettingChange::CmdExitCodes(*on));
+                }),
+            );
+        Some(row.into_any_element())
     }
 
     /// Renders the list of shells under the picker.

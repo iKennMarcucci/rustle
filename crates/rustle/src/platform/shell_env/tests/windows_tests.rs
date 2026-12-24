@@ -1,15 +1,29 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::process::Command;
+use std::time::{Instant, SystemTime};
 
 use rustle_core::i18n::Language;
 use rustle_jobs::{BaseEnvironment, StepShell};
 use rustle_windows::fresh_environment;
 
 use super::super::ShellEnvironment;
+use crate::jobs::environment::EnvCache;
 
 const HELPER: &str = "rustle-helper.exe";
 const ONLY_HERE: &str = "CARGO_PKG_NAME";
+
+struct Unreadable;
+
+impl BaseEnvironment for Unreadable {
+    fn stamps(&self) -> Vec<Option<SystemTime>> {
+        Vec::new()
+    }
+
+    fn read(&self) -> Option<Vec<(String, String)>> {
+        None
+    }
+}
 
 struct Home(PathBuf);
 
@@ -123,4 +137,29 @@ fn a_helper_that_is_gone_gives_nothing() {
         source.helper = home.0.join("no's helper.exe");
         assert_eq!(source.read(), None, "{shell:?}");
     }
+}
+
+#[test]
+fn a_step_without_a_base_environment_does_not_learn_what_started_rustle() {
+    const VARIABLE: &str = "NoDefaultCurrentDirectoryInExePath";
+    if std::env::var_os(VARIABLE).is_none() {
+        let inside = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::shell_env::tests::windows_tests::a_step_without_a_base_environment_does_not_learn_what_started_rustle",
+            ])
+            .env(VARIABLE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&inside.stdout);
+        assert!(
+            inside.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    }
+    let env = EnvCache::default().get(&Unreadable, Instant::now());
+    assert!(!env.captured);
+    assert_eq!(value(&env.vars, VARIABLE), "");
+    assert_eq!(value(&env.vars, ONLY_HERE), "rustle");
 }

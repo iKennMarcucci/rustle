@@ -6,6 +6,7 @@ mod generators;
 mod glyphs;
 mod input;
 mod keys;
+mod macros;
 mod metrics;
 mod names;
 mod open;
@@ -61,6 +62,7 @@ pub struct TerminalSettings {
     pub ligatures: bool,
     pub cursor: CursorSettings,
     pub compact_blocks: bool,
+    pub cmd_exit_codes: bool,
     pub show_stats: bool,
 }
 
@@ -105,6 +107,7 @@ impl TerminalSettings {
             ligatures: settings.font.ligatures,
             cursor: settings.cursor,
             compact_blocks: settings.appearance.compact_blocks,
+            cmd_exit_codes: settings.shell.cmd_exit_codes,
             show_stats: false,
         }
     }
@@ -149,6 +152,7 @@ impl TerminalSettings {
             SettingChange::EditorCursor(style) => settings.cursor.editor = *style,
             SettingChange::CursorBlink(on) => settings.cursor.blink = *on,
             SettingChange::CompactBlocks(on) => settings.compact_blocks = *on,
+            SettingChange::CmdExitCodes(on) => settings.cmd_exit_codes = *on,
             _ => return,
         }
         if settings != Self::get(cx) {

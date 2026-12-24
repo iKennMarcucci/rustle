@@ -143,6 +143,14 @@ mod system {
         None
     }
 
+    /// Reads the variables Rustle itself was started with.
+    ///
+    /// # Returns
+    /// Names and values.
+    pub fn own_environment() -> Vec<(String, String)> {
+        std::env::vars().collect()
+    }
+
     /// Returns where jobs and connections take their environment from.
     ///
     /// # Returns
@@ -270,6 +278,7 @@ mod system {
     use super::shell_env::ShellEnvironment;
     use crate::TEST_SHELL_VARIABLE;
 
+    pub use rustle_pty::own_environment;
     pub use rustle_windows::{
         AskpassEndpoint, ClickPlayer, Download, Feed, INSTALL_COMMAND, Install, LocalClock,
         Preferences, Probe, Relaunch, SecretVault, TITLE_INSETS, Verify, agent_is_running,

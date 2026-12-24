@@ -26,6 +26,7 @@ const COMMAND_PROMPT: &str = "cmd";
 const PROGRAM_EXTENSIONS: [&str; 2] = ["exe", "com"];
 const PATH_VARIABLE: &str = "PATH";
 const VERBATIM: &str = r"\\?\";
+const SKIPS_OWN_FOLDER: &str = "NoDefaultCurrentDirectoryInExePath";
 
 pub struct Launch<'a> {
     pub program: &'a Path,
@@ -265,9 +266,10 @@ fn plain_folder(folder: &Path) -> &Path {
 /// Reads the variables Rustle itself was started with.
 ///
 /// # Returns
-/// Names and values, text that is not Unicode replaced.
+/// Names and values, text that is not Unicode replaced; without the one that keeps cmd from running what is in its folder, which only concerns whoever started Rustle.
 pub fn own_environment() -> Vec<(String, String)> {
     std::env::vars_os()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case(SKIPS_OWN_FOLDER))
         .map(|(name, value)| {
             (
                 name.to_string_lossy().into_owned(),

@@ -237,7 +237,7 @@ pub fn clock(program: &Path, folder: &Path) -> XResult<()> {
     board.press(Text::JobShell)?;
     board.press(Text::CommandPrompt)?;
     board.command(&format!(
-        "echo %TIME% > \"{}\" & echo mañana",
+        "(if defined NoDefaultCurrentDirectoryInExePath (echo seen) else echo %TIME%) >> \"{}\" & echo mañana",
         clock.display()
     ))?;
     board.session.picture("es-jobs-form")?;
@@ -256,6 +256,10 @@ pub fn clock(program: &Path, folder: &Path) -> XResult<()> {
     board.session.picture("es-jobs-log")?;
     board.press(Text::RunAgain)?;
     board.session.picture("es-jobs-run")?;
+    let runs = fs::read_to_string(&clock).map_err(io_context("read the runs"))?;
+    if runs.contains("seen") {
+        return Err("a job sees where Rustle was told to look for programs".to_string());
+    }
     board.session.close_in(Language::Es)?;
     Ok(())
 }

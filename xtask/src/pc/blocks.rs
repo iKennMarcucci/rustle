@@ -48,7 +48,7 @@ struct Step {
     shows: Vec<String>,
 }
 
-const CODES: [(&str, i32, &[&str]); 24] = [
+const CODES: [(&str, i32, &[&str]); 25] = [
     ("cmd /c exit 0", 0, &[]),
     ("Get-Item nofile -ErrorAction Ignore", 1, &[]),
     ("cmd /c exit 3", 3, &[]),
@@ -73,6 +73,11 @@ const CODES: [(&str, i32, &[&str]); 24] = [
     ("cmd /c exit -1", -1, &[]),
     ("git --version", 0, &["git version"]),
     ("git nosuch", 1, &["nosuch"]),
+    (
+        "\"unset: [$env:NoDefaultCurrentDirectoryInExePath]\"",
+        0,
+        &["unset: []"],
+    ),
 ];
 
 const DAILY: [(&str, i32, &[&str]); 9] = [
@@ -181,7 +186,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
 ///
 /// # Returns
 /// The count.
-fn prompt_count(session: &Session<'_>) -> usize {
+pub(super) fn prompt_count(session: &Session<'_>) -> usize {
     let events = session.app.trace(PROMPTS);
     events.iter().filter(|(_, event)| event == "prompt").count()
 }
@@ -195,7 +200,7 @@ fn prompt_count(session: &Session<'_>) -> usize {
 ///
 /// # Errors
 /// Returns an error when no prompt comes.
-fn prompt_after(session: &Session<'_>, before: usize, what: &str) -> XResult<()> {
+pub(super) fn prompt_after(session: &Session<'_>, before: usize, what: &str) -> XResult<()> {
     let ended = wait_for(what, LIMIT, || {
         (prompt_count(session) > before).then_some(())
     });
@@ -305,6 +310,15 @@ fn interrupt(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     session.picture("06-interrupted").map(|_| ())
 }
 
+/// Finds the vim that comes with Git Bash.
+///
+/// # Returns
+/// The program, or `None` when Git Bash is not installed.
+pub(super) fn vim() -> Option<PathBuf> {
+    let bash = shells().into_iter().find(|shell| shell.id == "git-bash")?;
+    std::path::absolute(bash.program.join(VIM)).ok()
+}
+
 /// Opens a full-screen program and leaves it.
 ///
 /// # Arguments
@@ -314,11 +328,7 @@ fn interrupt(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 /// # Errors
 /// Returns an error when it does not end.
 fn full_screen(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
-    let vim = shells()
-        .into_iter()
-        .find(|shell| shell.id == "git-bash")
-        .map(|shell| shell.program.join(VIM));
-    let Some(vim) = vim.and_then(|path| std::path::absolute(path).ok()) else {
+    let Some(vim) = vim() else {
         println!("blocks: vim: not run, Git Bash is not installed");
         return Ok(());
     };
@@ -524,7 +534,7 @@ fn learned(session: &Session<'_>) -> XResult<()> {
 ///
 /// # Errors
 /// Returns an error when nothing was measured.
-fn speed(session: &Session<'_>) -> XResult<()> {
+pub(super) fn speed(session: &Session<'_>) -> XResult<()> {
     let mut sent = None;
     let mut waits = Vec::new();
     for (time, event) in session.app.trace(FRAMES) {
@@ -546,9 +556,9 @@ fn speed(session: &Session<'_>) -> XResult<()> {
     Ok(())
 }
 
-struct Stored {
-    title: String,
-    blocks: Vec<Block>,
+pub(super) struct Stored {
+    pub(super) title: String,
+    pub(super) blocks: Vec<Block>,
 }
 
 /// Reads the session Rustle stored, once it has ended.
@@ -561,7 +571,7 @@ struct Stored {
 ///
 /// # Errors
 /// Returns an error when there is none or it cannot be read.
-fn blocks(root: &Path) -> XResult<Stored> {
+pub(super) fn blocks(root: &Path) -> XResult<Stored> {
     let state: PathBuf = app_dirs().moved_to(root).state;
     let failed = |error| format!("could not read the stored session: {error:?}");
     let limits = Settings::default().limits.sessions;

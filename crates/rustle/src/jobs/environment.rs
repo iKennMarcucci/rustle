@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 use rustle_core::platform::Platform;
 use rustle_jobs::{BaseEnvironment, SECRET_PREFIX, StepShell};
 
-use crate::platform::login_shell;
+use crate::platform::{login_shell, own_environment};
 use crate::terminal::{LOCALE_VARIABLES, REMOVED_ENV, default_locale};
 
 pub const CACHE_AGE: Duration = Duration::from_secs(600);
@@ -84,7 +84,7 @@ impl EnvCache {
                 captured: true,
             },
             None => LoginEnv {
-                vars: std::env::vars().collect(),
+                vars: own_environment(),
                 captured: false,
             },
         };

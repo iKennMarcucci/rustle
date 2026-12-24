@@ -26,6 +26,7 @@ const GONE: Duration = Duration::from_secs(12);
 const MOMENT: Duration = Duration::from_millis(1);
 const SECRETS: &str = "rustle-suites";
 const TEST_SHELL_VARIABLE: &str = "RUSTLE_TEST_SHELL";
+const SKIPS_OWN_FOLDER: &str = "NoDefaultCurrentDirectoryInExePath";
 const START_TRACE: &str = "RUSTLE_TRACE_START";
 const FRAMES_TRACE: &str = "RUSTLE_TRACE_FRAMES";
 
@@ -265,7 +266,7 @@ pub fn variables(root: &Path) -> [(&'static str, OsString); 5] {
 /// Returns an error when it cannot start.
 fn launch(program: &Path, root: &Path, profile: Profile) -> XResult<Child> {
     let mut command = Command::new(program);
-    command.envs(variables(root));
+    command.envs(variables(root)).env(SKIPS_OWN_FOLDER, "1");
     if profile == Profile::User {
         command.env_remove(TEST_SHELL_VARIABLE);
     }

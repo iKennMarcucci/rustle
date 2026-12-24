@@ -28,6 +28,7 @@ use windows_sys::Win32::System::Threading::{
 use crate::{Capture, PtyHandle, PtySize, Purpose, SpawnSpec};
 use host::PseudoConsole;
 use job::{Job, Paused};
+pub use launch::own_environment;
 use launch::{Attributes, Launch, Started, environment_block};
 
 const PIPE_BYTES: u32 = 128 * 1024;
@@ -335,11 +336,7 @@ impl Child {
 /// # Returns
 /// Rustle's own variables, or none.
 fn inherited_environment(clear: bool) -> Vec<(String, String)> {
-    if clear {
-        Vec::new()
-    } else {
-        launch::own_environment()
-    }
+    if clear { Vec::new() } else { own_environment() }
 }
 
 /// Starts a program on a new pseudoconsole, inside a job object of its own unless it is a pane's.

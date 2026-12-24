@@ -25,7 +25,7 @@ use super::paths::PathCache;
 
 const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
-const POWERSHELL_READY_GRACE: Duration = Duration::from_secs(3);
+const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
 const POWERSHELL_STARTUP_GRACE: Duration = Duration::from_secs(20);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
@@ -990,6 +990,19 @@ impl CommandLine {
         std::mem::take(&mut self.held)
     }
 
+    /// Puts a held submission that the shell cannot take back in the editor.
+    ///
+    /// # Arguments
+    /// * `text` - The submission.
+    ///
+    /// # Returns
+    /// The keys typed after it, which belong in the editor too.
+    pub fn give_back(&mut self, text: &str) -> Vec<u8> {
+        self.editor_ready();
+        self.restore(text);
+        self.take_held()
+    }
+
     /// Gives up the editor for good, for a shell that turned out to be a plain terminal.
     ///
     /// # Returns
@@ -1059,10 +1072,10 @@ impl CommandLine {
     /// Returns how long the editor stays up while the shell's line editor is not ready.
     ///
     /// # Returns
-    /// The grace period, longer for PowerShell, whose prompts may run programs.
+    /// The grace period, longer for PowerShell, whose prompts may run programs, and for cmd, which would lose the keys.
     pub fn grace(&self) -> Duration {
         match self.kind {
-            ShellKind::PowerShell => POWERSHELL_READY_GRACE,
+            ShellKind::PowerShell | ShellKind::Cmd => CONSOLE_READY_GRACE,
             _ => READY_GRACE,
         }
     }
@@ -1727,6 +1740,20 @@ mod tests {
         assert_eq!(command.hand_over(), b"cd C:\\work\rdel *.log\r");
         assert!(command.take_queued().is_none() && command.take_held().is_empty());
         assert!(!command.awaiting() && command.buffer().is_empty());
+    }
+
+    #[test]
+    fn a_submission_the_shell_cannot_take_goes_back_with_the_keys_typed_after_it() {
+        let mut command = line(ShellKind::Cmd, "echo too long");
+        let text = command.take();
+        command.queue(text);
+        command.hold(b"dir\r");
+        let text = command.take_queued().unwrap();
+        assert!(command.awaiting() && command.buffer().is_empty());
+        assert_eq!(command.give_back(&text), b"dir\r");
+        assert_eq!(command.buffer().text(), "echo too long");
+        assert_eq!(command.buffer().cursor(), text.len());
+        assert!(!command.awaiting() && command.take_held().is_empty());
     }
 
     #[test]

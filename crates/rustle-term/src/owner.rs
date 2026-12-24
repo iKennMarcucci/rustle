@@ -17,6 +17,22 @@ pub(crate) struct Place {
     pub column: usize,
 }
 
+impl Place {
+    /// Follows the place when the oldest rows leave the grid.
+    ///
+    /// # Arguments
+    /// * `count` - How many rows leave.
+    ///
+    /// # Returns
+    /// The place, or the grid's start when it was in one of them.
+    pub fn after_losing(self, count: usize) -> Self {
+        match self.row.checked_sub(count) {
+            Some(row) => Self { row, ..self },
+            None => Self::default(),
+        }
+    }
+}
+
 /// Finds where the next character goes.
 ///
 /// # Arguments
@@ -92,6 +108,48 @@ fn line_start<T>(term: &Term<T>, mut row: usize) -> usize {
         row -= 1;
     }
     row
+}
+
+/// Finds the row after a logical line.
+///
+/// # Arguments
+/// * `term` - The terminal.
+/// * `row` - Any of its rows, counted from the oldest history row.
+///
+/// # Returns
+/// The first row that is not part of it.
+pub(crate) fn line_end<T>(term: &Term<T>, mut row: usize) -> usize {
+    let last = term.grid().history_size() + term.screen_lines() - 1;
+    while row < last && frozen::wraps(term, grid_line(term, row)) {
+        row += 1;
+    }
+    row + 1
+}
+
+/// Tells whether the oldest row of the grid holds nothing.
+///
+/// # Arguments
+/// * `term` - The terminal.
+///
+/// # Returns
+/// True for a row nothing was written to.
+pub(crate) fn first_row_is_clear<T>(term: &Term<T>) -> bool {
+    term.grid()[grid_line(term, 0)].is_clear()
+}
+
+/// Counts the rows down to the last one that was written to.
+///
+/// # Arguments
+/// * `term` - The terminal.
+///
+/// # Returns
+/// The history rows and the screen rows in use, blank ones between them included.
+pub(crate) fn written_rows<T>(term: &Term<T>) -> usize {
+    let history = term.grid().history_size();
+    (history..history + term.screen_lines())
+        .rev()
+        .find(|row| !term.grid()[grid_line(term, *row)].is_clear())
+        .map_or(history, |row| row + 1)
 }
 
 /// Freezes a range of rows.

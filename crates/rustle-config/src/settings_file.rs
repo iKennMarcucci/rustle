@@ -192,6 +192,7 @@ mod tests {
         expected.font.size = 14.0;
         expected.privacy.redact = vec!["sk_*".into(), "corp \"x\"".into()];
         expected.shell.classic = vec!["powershell".into()];
+        expected.shell.cmd_exit_codes = false;
         expected.cursor.editor = CursorStyle::Block;
         for key in SettingKey::ALL {
             text = write_setting(Some(&text), &expected.get(key)).unwrap();

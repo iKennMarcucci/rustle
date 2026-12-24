@@ -96,10 +96,11 @@ pub struct GeneralSettings {
     pub click_sound: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellSettings {
     pub default: String,
     pub classic: Vec<String>,
+    pub cmd_exit_codes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,7 +177,11 @@ impl Default for Settings {
                 language: LanguagePreference::System,
                 click_sound: true,
             },
-            shell: ShellSettings::default(),
+            shell: ShellSettings {
+                default: String::new(),
+                classic: Vec::new(),
+                cmd_exit_codes: true,
+            },
             appearance: AppearanceSettings {
                 mode: ThemeMode::System,
                 dark_theme: DARK_THEME.into(),
@@ -222,6 +227,7 @@ pub enum SettingKey {
     ClickSound,
     DefaultShell,
     ClassicShells,
+    CmdExitCodes,
     Mode,
     DarkTheme,
     LightTheme,
@@ -246,11 +252,12 @@ pub enum SettingKey {
 }
 
 impl SettingKey {
-    pub const ALL: [SettingKey; 25] = [
+    pub const ALL: [SettingKey; 26] = [
         SettingKey::Language,
         SettingKey::ClickSound,
         SettingKey::DefaultShell,
         SettingKey::ClassicShells,
+        SettingKey::CmdExitCodes,
         SettingKey::Mode,
         SettingKey::DarkTheme,
         SettingKey::LightTheme,
@@ -281,7 +288,9 @@ impl SettingKey {
     pub fn table(self) -> &'static [&'static str] {
         match self {
             SettingKey::Language | SettingKey::ClickSound => &["general"],
-            SettingKey::DefaultShell | SettingKey::ClassicShells => &["shell"],
+            SettingKey::DefaultShell | SettingKey::ClassicShells | SettingKey::CmdExitCodes => {
+                &["shell"]
+            }
             SettingKey::Mode
             | SettingKey::DarkTheme
             | SettingKey::LightTheme
@@ -315,6 +324,7 @@ impl SettingKey {
             SettingKey::ClickSound => "click_sound",
             SettingKey::DefaultShell => "default",
             SettingKey::ClassicShells => "classic",
+            SettingKey::CmdExitCodes => "cmd_exit_codes",
             SettingKey::Mode => "mode",
             SettingKey::DarkTheme => "dark_theme",
             SettingKey::LightTheme => "light_theme",
@@ -431,6 +441,7 @@ pub enum SettingChange {
     ClickSound(bool),
     DefaultShell(String),
     ClassicShells(Vec<String>),
+    CmdExitCodes(bool),
     Mode(ThemeMode),
     DarkTheme(String),
     LightTheme(String),
@@ -465,6 +476,7 @@ impl SettingChange {
             SettingChange::ClickSound(_) => SettingKey::ClickSound,
             SettingChange::DefaultShell(_) => SettingKey::DefaultShell,
             SettingChange::ClassicShells(_) => SettingKey::ClassicShells,
+            SettingChange::CmdExitCodes(_) => SettingKey::CmdExitCodes,
             SettingChange::Mode(_) => SettingKey::Mode,
             SettingChange::DarkTheme(_) => SettingKey::DarkTheme,
             SettingChange::LightTheme(_) => SettingKey::LightTheme,
@@ -508,6 +520,7 @@ impl SettingChange {
             | SettingChange::FontFamily(text) => SettingValue::Text(text.clone()),
             SettingChange::UpdateChannel(channel) => SettingValue::Text(channel.id().into()),
             SettingChange::ClickSound(on)
+            | SettingChange::CmdExitCodes(on)
             | SettingChange::CompactBlocks(on)
             | SettingChange::Ligatures(on)
             | SettingChange::CursorBlink(on)
@@ -574,6 +587,7 @@ impl SettingChange {
             SettingKey::LightTheme => Self::LightTheme(expect_text(value).map_err(problem)?.into()),
             SettingKey::FontFamily => Self::FontFamily(expect_text(value).map_err(problem)?.into()),
             SettingKey::ClickSound => Self::ClickSound(expect_bool(value).map_err(problem)?),
+            SettingKey::CmdExitCodes => Self::CmdExitCodes(expect_bool(value).map_err(problem)?),
             SettingKey::CompactBlocks => Self::CompactBlocks(expect_bool(value).map_err(problem)?),
             SettingKey::Ligatures => Self::Ligatures(expect_bool(value).map_err(problem)?),
             SettingKey::CursorBlink => Self::CursorBlink(expect_bool(value).map_err(problem)?),
@@ -647,6 +661,7 @@ impl Settings {
             SettingChange::ClickSound(value) => self.general.click_sound = value,
             SettingChange::DefaultShell(value) => self.shell.default = value,
             SettingChange::ClassicShells(value) => self.shell.classic = value,
+            SettingChange::CmdExitCodes(value) => self.shell.cmd_exit_codes = value,
             SettingChange::Mode(value) => self.appearance.mode = value,
             SettingChange::DarkTheme(value) => self.appearance.dark_theme = value,
             SettingChange::LightTheme(value) => self.appearance.light_theme = value,
@@ -684,6 +699,7 @@ impl Settings {
             SettingKey::ClickSound => SettingChange::ClickSound(self.general.click_sound),
             SettingKey::DefaultShell => SettingChange::DefaultShell(self.shell.default.clone()),
             SettingKey::ClassicShells => SettingChange::ClassicShells(self.shell.classic.clone()),
+            SettingKey::CmdExitCodes => SettingChange::CmdExitCodes(self.shell.cmd_exit_codes),
             SettingKey::Mode => SettingChange::Mode(self.appearance.mode),
             SettingKey::DarkTheme => SettingChange::DarkTheme(self.appearance.dark_theme.clone()),
             SettingKey::LightTheme => {

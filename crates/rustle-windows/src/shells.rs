@@ -46,7 +46,7 @@ impl Known {
     /// * `program` - The program.
     ///
     /// # Returns
-    /// The shell, started as a person would; only PowerShell has blocks.
+    /// The shell, started as a person would.
     fn profile(self, program: PathBuf) -> ShellProfile {
         let (id, name, kind, args): (&str, &str, ShellKind, &[&str]) = match self {
             Known::PowerShell => ("pwsh", "PowerShell", ShellKind::PowerShell, &["-NoLogo"]),
@@ -56,7 +56,7 @@ impl Known {
                 ShellKind::PowerShell,
                 &["-NoLogo"],
             ),
-            Known::CommandPrompt => ("cmd", "Command Prompt", ShellKind::Other, &[]),
+            Known::CommandPrompt => ("cmd", "Command Prompt", ShellKind::Cmd, &[]),
             Known::GitBash => ("git-bash", "Git Bash", ShellKind::Other, &["--login", "-i"]),
         };
         ShellProfile {
