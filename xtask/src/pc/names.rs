@@ -33,7 +33,8 @@ const LONG: usize = 100_000;
 const HANDS: usize = 8;
 const SILENT: &str = r"\\192.0.2.1\tools\x";
 const LINE: &str = "photo0999 ph01";
-const NAMES: [(&str, &str); 23] = [
+const RUNS_HERE: &str = "run (me) & go.exe";
+const NAMES: [(&str, &str); 25] = [
     ("01", "01 my file.txt"),
     ("02", "02 a&b.txt"),
     ("03", "03 100%.txt"),
@@ -55,6 +56,8 @@ const NAMES: [(&str, &str); 23] = [
     ("19", "19_(y).txt"),
     ("20", "20_$HOME.txt"),
     ("21", "21_it's[1].txt"),
+    ("22", "22_a+b.txt"),
+    ("-d", "-dash.txt"),
     ("[z", "[z] `first`.txt"),
     ("ña", "ñañ 漢字.txt"),
 ];
@@ -127,7 +130,9 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     let folder = folder.join(format!("names-{shell}"));
     let mut typist = Typist::open(program, shell, &desktop, &folder)?;
     let drive = Drive::of(&typist.work.join("drive"))?;
+    typist.shown_by_the_shell()?;
     typist.names()?;
+    typist.runs_here()?;
     typist.picked()?;
     typist.paths(&drive)?;
     typist.places(&drive)?;
@@ -147,7 +152,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
 /// * `folder` - Where the pictures go.
 ///
 /// # Errors
-/// Returns an error when keys take a frame more than in a short folder.
+/// Returns an error when a key waits a frame longer than any does in a short folder.
 pub fn long(program: &Path, folder: &Path) -> XResult<()> {
     only_on_a_runner()?;
     let desktop = Desktop::connect()?;
@@ -172,28 +177,35 @@ pub fn long(program: &Path, folder: &Path) -> XResult<()> {
     if !filled {
         return Err("the long folder could not be filled".to_string());
     }
-    let short = typist.keys("type ", LINE)?;
+    let short = [typist.keys("type ", LINE)?, typist.keys("type ", LINE)?];
+    println!("names-long: from a key to its frame, median and worst in ms:");
+    println!("names-long: short: {short:.1?}");
+    let limit = short[0].1.min(short[1].1) + FRAME_MS;
     typist.run("cd many")?;
-    let first = typist.keys("type ", LINE)?;
-    let again = typist.keys("type ", LINE)?;
+    typist.quick("long", limit, |typist, again| {
+        if again {
+            typist.run("cd ..")?;
+            fs::rename(&many, typist.work.join("more")).map_err(io_context("rename a folder"))?;
+            typist.run("cd more")?;
+        }
+        typist.keys("type ", LINE)
+    })?;
+    typist.quick("long again", limit, |typist, _| typist.keys("type ", LINE))?;
+    typist.quick("long, for a program", limit, |typist, _| {
+        typist.keys("", LINE)
+    })?;
     let proved = typist.take(&["photo09999", "photo00000"])?;
     let wanted = ["photo099990.jpg", "photo000000.jpg"];
     if proved != wanted {
         return Err(format!("the long folder gave {proved:?}"));
     }
-    let server = typist.keys(&format!("type {SILENT}"), LINE)?;
-    write(&format!("type {SILENT}"))?;
-    stroke(&[VK_TAB])?;
-    let asked = typist.keys("", LINE)?;
-    let waits = [short, first, again, server, asked];
-    println!("names-long: from a key to its frame, median and worst in ms:");
-    let kinds = ["short", "long", "long again", "server", "server after Tab"];
-    for (kind, (median, worst)) in kinds.iter().zip(waits) {
-        println!("names-long: {kind}: {median:.1} and {worst:.1}");
-    }
-    if waits.iter().any(|wait| wait.0 > short.0 + FRAME_MS) {
-        return Err("a folder held up the keys by more than a frame".to_string());
-    }
+    let server = format!("type {SILENT}");
+    typist.quick("server", limit, |typist, _| typist.keys(&server, LINE))?;
+    typist.quick("server after Tab", limit, |typist, _| {
+        write(&server)?;
+        stroke(&[VK_TAB])?;
+        typist.keys("", LINE)
+    })?;
     typist.session.finish(Language::En)?;
     println!("names-long: everything worked");
     Ok(())
@@ -234,7 +246,9 @@ impl<'a> Typist<'a> {
         }
         let own = std::env::current_exe().map_err(io_context("find this program"))?;
         let copy = root.join(COPY);
-        fs::copy(own, &copy).map_err(io_context("copy this program"))?;
+        for place in [&copy, &work.join(RUNS_HERE)] {
+            fs::copy(&own, place).map_err(io_context("copy this program"))?;
+        }
         prompt_after(&session, 0, "the first prompt")?;
         let cmd = shell == CMD;
         let typist = Self {
@@ -283,6 +297,7 @@ impl<'a> Typist<'a> {
     /// Runs the line and reads what the program got.
     ///
     /// # Arguments
+    /// * `folder` - Where the program is.
     /// * `note` - The name of the note.
     ///
     /// # Returns
@@ -290,11 +305,11 @@ impl<'a> Typist<'a> {
     ///
     /// # Errors
     /// Returns an error when the program leaves no note.
-    fn proved(&self, note: &str) -> XResult<Vec<String>> {
+    fn proved(&self, folder: &Path, note: &str) -> XResult<Vec<String>> {
         let before = prompt_count(&self.session);
         stroke(&[VK_RETURN])?;
         prompt_after(&self.session, before, &format!("ending {note}"))?;
-        let file = self.session.app.root().join(format!("{note}.args"));
+        let file = folder.join(format!("{note}.args"));
         let text = wait_for(&format!("reading {note}"), LIMIT, || {
             fs::read_to_string(&file).ok()
         })?;
@@ -330,7 +345,7 @@ impl<'a> Typist<'a> {
         for part in parts {
             self.pick(part, &[VK_TAB])?;
         }
-        self.proved(&note)
+        self.proved(self.session.app.root(), &note)
     }
 
     /// Completes parts of names and compares what the program got.
@@ -375,6 +390,47 @@ impl<'a> Typist<'a> {
         self.session.picture("01-names").map(|_| ())
     }
 
+    /// Completes names for a command of the shell itself, before PowerShell has told which ones it has.
+    ///
+    /// # Errors
+    /// Returns an error when the command does not open the file.
+    fn shown_by_the_shell(&self) -> XResult<()> {
+        for part in ["06", "-d", "22"] {
+            self.pick(&format!("type {part}"), &[VK_TAB])?;
+            self.run("> shown.txt")?;
+            let shown = self.work.join("shown.txt");
+            let text = fs::read(&shown).map_err(io_context("read the output"))?;
+            if readable(&text).trim() != "x" {
+                self.session.picture("wrong")?;
+                return Err(format!("`type {part}` showed {:?}", readable(&text)));
+            }
+            fs::remove_file(shown).map_err(io_context("remove the output"))?;
+        }
+        Ok(())
+    }
+
+    /// Completes a program of this folder whose name needs quotes, behind `start` in cmd, and a name for it.
+    ///
+    /// # Errors
+    /// Returns an error when it does not run with that name.
+    fn runs_here(&mut self) -> XResult<()> {
+        self.runs += 1;
+        let note = format!("run-{}", self.runs);
+        let typed = if self.cmd {
+            "start /b /wait run"
+        } else {
+            ".\\run"
+        };
+        self.pick(typed, &[VK_TAB])?;
+        self.pick(&format!("pc got {note} 01"), &[VK_TAB])?;
+        let found = self.proved(&self.work, &note)?;
+        if found != [NAMES[0].1] {
+            self.session.picture("wrong")?;
+            return Err(format!("`{RUNS_HERE}` got {found:?}"));
+        }
+        self.session.picture("00-runs-here").map(|_| ())
+    }
+
     /// Picks suggestions with the arrow keys; there are two, so either direction leads to the other one.
     ///
     /// # Errors
@@ -385,7 +441,7 @@ impl<'a> Typist<'a> {
         self.pick("pick", &[VK_DOWN, VK_TAB])?;
         self.pick("pick", &[VK_UP, VK_TAB])?;
         self.pick("pick", &[VK_DOWN, VK_DOWN, VK_TAB])?;
-        let found = self.proved(&note)?;
+        let found = self.proved(self.session.app.root(), &note)?;
         if found != ["pick-2.txt", "pick-2.txt", "pick-1.txt"] {
             return Err(format!("the arrow keys picked {found:?}"));
         }
@@ -438,7 +494,7 @@ impl<'a> Typist<'a> {
         self.pick("Big", &[VK_TAB])?;
         self.pick("in", &[VK_TAB])?;
         self.session.picture("02-inside")?;
-        let found = self.proved(&note)?;
+        let found = self.proved(self.session.app.root(), &note)?;
         if found != [format!("{BIG}\\in side.txt")] {
             return Err(format!("going on after a folder gave {found:?}"));
         }
@@ -541,6 +597,33 @@ impl<'a> Typist<'a> {
             return Err(format!("the completed branch left {head:?}"));
         }
         self.run("cd ..")
+    }
+
+    /// Checks that no key waits too long, measuring twice where the first time one did, as on a busy machine.
+    ///
+    /// # Arguments
+    /// * `kind` - Where the keys are typed, for the messages.
+    /// * `limit` - The longest wait in milliseconds.
+    /// * `measure` - Types and gives the median and the longest wait; gets true the second time.
+    ///
+    /// # Errors
+    /// Returns an error when a key waited too long both times.
+    fn quick(
+        &self,
+        kind: &str,
+        limit: f64,
+        measure: impl Fn(&Self, bool) -> XResult<(f64, f64)>,
+    ) -> XResult<()> {
+        for again in [false, true] {
+            let (median, worst) = measure(self, again)?;
+            println!("names-long: {kind}: {median:.1} and {worst:.1}");
+            if worst <= limit {
+                return Ok(());
+            }
+        }
+        Err(format!(
+            "{kind}: a key waited more than {limit:.1} ms, twice"
+        ))
     }
 
     /// Types a line and measures how long each of its last keys waits for its frame.
