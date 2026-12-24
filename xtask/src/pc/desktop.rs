@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, Error};
 
-use super::front::{keyboard_is_ours, pointer_is_ours};
+use super::front::may_send;
 use crate::util::XResult;
 
 const POLL: Duration = Duration::from_millis(100);
@@ -76,9 +76,7 @@ pub fn failed(call: &str) -> impl Fn(Error) -> String {
 /// Always true, to see every window.
 unsafe extern "system" fn collect(window: HWND, search: LPARAM) -> BOOL {
     let search = unsafe { &mut *(search.0 as *mut Search) };
-    let mut process = 0;
-    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
-    if process == search.process && unsafe { IsWindowVisible(window) }.as_bool() {
+    if owner(window) == search.process && unsafe { IsWindowVisible(window) }.as_bool() {
         search.found.push(window);
     }
     true.into()
@@ -109,6 +107,19 @@ fn identify(element: &IUIAutomationElement) -> windows::core::Result<Vec<i32>> {
         SafeArrayDestroy(parts)?;
         read
     }
+}
+
+/// Finds the process a window belongs to.
+///
+/// # Arguments
+/// * `window` - The window.
+///
+/// # Returns
+/// The process id, 0 when there is no such window.
+pub fn owner(window: HWND) -> u32 {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    process
 }
 
 /// Reads what a screen reader says of an element.
@@ -323,8 +334,9 @@ pub fn capture(area: RECT) -> XResult<(usize, Vec<u8>)> {
 /// * `events` - The events.
 ///
 /// # Errors
-/// Returns an error when Windows does not take them all.
+/// Returns an error when another program would get one or Windows does not take them all.
 pub fn send(events: &[INPUT]) -> XResult<()> {
+    events.iter().try_for_each(may_send)?;
     let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
     if sent as usize == events.len() {
         Ok(())
@@ -383,7 +395,6 @@ fn press_button(down: MOUSE_EVENT_FLAGS, up: MOUSE_EVENT_FLAGS) -> XResult<()> {
             },
         },
     };
-    pointer_is_ours()?;
     send(&[event(down)])?;
     thread::sleep(POLL);
     send(&[event(up)])?;
@@ -411,7 +422,6 @@ pub fn strike(keys: &[VIRTUAL_KEY]) -> XResult<()> {
     };
     let down = keys.iter().map(|key| event(*key, KEYBD_EVENT_FLAGS(0)));
     let up = keys.iter().rev().map(|key| event(*key, KEYEVENTF_KEYUP));
-    keyboard_is_ours()?;
     send(&down.chain(up).collect::<Vec<_>>())?;
     thread::sleep(SETTLE);
     Ok(())

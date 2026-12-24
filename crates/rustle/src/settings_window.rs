@@ -41,6 +41,7 @@ use crate::chrome::{TITLEBAR_HEIGHT, drag_area, title_insets, traffic_light_posi
 use crate::platform::{PLATFORM, home_dir};
 use crate::settings::SettingsCenter;
 use crate::shells::Shells;
+use crate::trace;
 use crate::update::UpdateCenter;
 use crate::workspace::Workspace;
 
@@ -723,6 +724,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        trace::presented("settings", window, cx);
         let theme = cx.theme().clone();
         div()
             .id("settings")

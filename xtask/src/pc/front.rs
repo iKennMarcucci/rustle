@@ -7,18 +7,50 @@ use windows::Win32::Foundation::{CloseHandle, HWND, POINT};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_WHEEL,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
-    WindowFromPoint,
+    GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, WindowFromPoint,
 };
 use windows::core::PWSTR;
 
-use super::desktop::wait_for;
+use super::desktop::{owner, wait_for};
 use crate::util::XResult;
 
 const PROGRAM: &str = "rustle.exe";
 const PATIENCE: Duration = Duration::from_secs(3);
 const LONGEST_PATH: usize = 32_768;
+
+/// Waits until an event would reach Rustle; letting go of a key or a button is always right.
+///
+/// # Arguments
+/// * `event` - The event.
+///
+/// # Errors
+/// Returns an error naming the program that would get it when it is another one.
+pub fn may_send(event: &INPUT) -> XResult<()> {
+    if event.r#type == INPUT_KEYBOARD {
+        let flags = unsafe { event.Anonymous.ki }.dwFlags;
+        return if flags.contains(KEYEVENTF_KEYUP) {
+            Ok(())
+        } else {
+            keyboard_is_ours()
+        };
+    }
+    let flags = unsafe { event.Anonymous.mi }.dwFlags;
+    let used = [
+        MOUSEEVENTF_LEFTDOWN,
+        MOUSEEVENTF_RIGHTDOWN,
+        MOUSEEVENTF_WHEEL,
+    ];
+    if used.iter().any(|flag| flags.contains(*flag)) {
+        pointer_is_ours()
+    } else {
+        Ok(())
+    }
+}
 
 /// Waits until Rustle has the keyboard, so that no key reaches another program.
 ///
@@ -28,7 +60,7 @@ pub fn keyboard_is_ours() -> XResult<()> {
     ours("no key was sent", || unsafe { GetForegroundWindow() })
 }
 
-/// Waits until the pointer is over Rustle, so that no click reaches another program.
+/// Waits until the pointer is over Rustle or a window of this program, so that no click reaches another one.
 ///
 /// # Errors
 /// Returns an error naming the program under the pointer when it is another one.
@@ -51,24 +83,23 @@ pub fn pointer_is_ours() -> XResult<()> {
 /// # Errors
 /// Returns an error when it stays another program's.
 fn ours(held: &str, window: impl Fn() -> HWND) -> XResult<()> {
-    let mut owner = String::new();
+    let mut program = String::new();
     wait_for("", PATIENCE, || {
-        owner = program_of(window()).unwrap_or_else(|| "no program".to_string());
-        owner.eq_ignore_ascii_case(PROGRAM).then_some(())
+        let id = owner(window());
+        program = program_of(id).unwrap_or_else(|| "no program".to_string());
+        (id == std::process::id() || program.eq_ignore_ascii_case(PROGRAM)).then_some(())
     })
-    .map_err(|_| format!("{held}: {owner} is there instead of {PROGRAM}"))
+    .map_err(|_| format!("{held}: {program} is there instead of {PROGRAM}"))
 }
 
-/// Names the program a window belongs to.
+/// Names the program of a process.
 ///
 /// # Arguments
-/// * `window` - The window.
+/// * `id` - The process.
 ///
 /// # Returns
-/// The name of its file, or `None` when there is no window or Windows does not tell.
-fn program_of(window: HWND) -> Option<String> {
-    let mut id = 0;
-    unsafe { GetWindowThreadProcessId(window, Some(&mut id)) };
+/// The name of its file, or `None` when there is no such process or Windows does not tell.
+fn program_of(id: u32) -> Option<String> {
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) }.ok()?;
     let mut path = vec![0u16; LONGEST_PATH];
     let mut length = path.len() as u32;
@@ -85,6 +116,9 @@ fn program_of(window: HWND) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_F24;
+
+    use super::super::desktop::{click, strike};
     use super::*;
 
     #[test]
@@ -94,7 +128,9 @@ mod tests {
             ours("no key was sent", nowhere).unwrap_err(),
             "no key was sent: no program is there instead of rustle.exe"
         );
-        assert!(keyboard_is_ours().is_err());
-        assert!(pointer_is_ours().is_err());
+        let typed = strike(&[VK_F24]).unwrap_err();
+        assert!(typed.starts_with("no key was sent: "), "{typed}");
+        let clicked = click().unwrap_err();
+        assert!(clicked.starts_with("the mouse was not used: "), "{clicked}");
     }
 }

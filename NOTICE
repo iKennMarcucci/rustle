@@ -8,6 +8,10 @@ GPUI
   Copyright Zed Industries, Inc.
   Licensed under the Apache License, Version 2.0.
   https://github.com/zed-industries/gpui
+  vendor/gpui_platform_windows is version 0.3.0 with changes made for Rustle in
+  these files of its src folder: direct_manipulation.rs, events.rs, platform.rs,
+  vsync.rs and window.rs. They draw a window only when it asks for it and keep
+  drawing while a key is held.
 
 alacritty_terminal and vte
   Copyright The Alacritty Project Contributors.

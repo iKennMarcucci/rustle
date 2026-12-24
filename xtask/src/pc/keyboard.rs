@@ -16,7 +16,6 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_INPUTLANGCHANGERE
 use windows::core::{HSTRING, PCWSTR};
 
 use super::desktop::{Shown, failed, send};
-use super::front::keyboard_is_ours;
 use crate::util::XResult;
 
 const SETTLE: Duration = Duration::from_millis(500);
@@ -42,7 +41,7 @@ pub const fn letter(key: u8) -> VIRTUAL_KEY {
 /// * `keys` - The keys, modifiers first.
 ///
 /// # Errors
-/// Returns an error when another program would get the events or Windows does not take them.
+/// Returns an error when another program would get the events or Windows does not take them, with every key released.
 pub fn stroke(keys: &[VIRTUAL_KEY]) -> XResult<()> {
     let event = |key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| {
         let place = unsafe { MapVirtualKeyW(u32::from(key.0), MAPVK_VK_TO_VSC) };
@@ -63,16 +62,21 @@ pub fn stroke(keys: &[VIRTUAL_KEY]) -> XResult<()> {
             },
         }
     };
-    keyboard_is_ours()?;
+    let mut down = Vec::new();
+    let mut done = Ok(());
     for key in keys {
-        send(&[event(*key, KEYBD_EVENT_FLAGS(0))])?;
+        done = send(&[event(*key, KEYBD_EVENT_FLAGS(0))]);
+        if done.is_err() {
+            break;
+        }
+        down.push(*key);
         thread::sleep(STROKE);
     }
-    for key in keys.iter().rev() {
-        send(&[event(*key, KEYEVENTF_KEYUP)])?;
+    for key in down.into_iter().rev() {
+        done = done.and(send(&[event(key, KEYEVENTF_KEYUP)]));
         thread::sleep(STROKE);
     }
-    Ok(())
+    done
 }
 
 /// Reads the text of the clipboard.

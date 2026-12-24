@@ -2,6 +2,7 @@
 resolver = "3"
 members = ["crates/*", "xtask"]
 default-members = ["crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.0.0"
@@ -47,6 +48,9 @@ rustle-config = { path = "crates/rustle-config" }
 rustle-remote = { path = "crates/rustle-remote" }
 rustle-update = { path = "crates/rustle-update" }
 rustle-windows = { path = "crates/rustle-windows" }
+
+[patch.crates-io]
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

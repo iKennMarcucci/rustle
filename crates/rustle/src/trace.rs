@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
-use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use gpui::{App, Window, WindowId};
 
 use crate::platform::process_started;
 
@@ -12,11 +15,11 @@ pub const FRAMES_VARIABLE: &str = "RUSTLE_TRACE_FRAMES";
 
 static START: LazyLock<Option<Trace>> = LazyLock::new(|| Trace::from_variable(START_VARIABLE));
 static FRAMES: LazyLock<Option<Trace>> = LazyLock::new(|| Trace::from_variable(FRAMES_VARIABLE));
+static UNSEEN: Mutex<BTreeMap<&'static str, String>> = Mutex::new(BTreeMap::new());
 
 struct Trace {
     file: Mutex<File>,
-    opened: Instant,
-    age: Duration,
+    started: SystemTime,
 }
 
 /// Records a step of the start, such as the first window or a prompt, when `RUSTLE_TRACE_START` names a file.
@@ -27,12 +30,88 @@ pub fn start(event: impl Display) {
     record(START.as_ref(), event);
 }
 
-/// Records a drawn frame, or what one should answer to, when `RUSTLE_TRACE_FRAMES` names a file.
+/// Records what the next frame should answer to when `RUSTLE_TRACE_FRAMES` names a file.
 ///
 /// # Arguments
-/// * `event` - `frame`, or the event.
+/// * `event` - The event.
 pub fn frame(event: impl Display) {
     record(FRAMES.as_ref(), event);
+}
+
+/// Records the frame a window is drawing once it reaches the screen, when `RUSTLE_TRACE_FRAMES` names a file.
+///
+/// # Arguments
+/// * `name` - The window's name in the trace, written before the frame's size in pixels.
+/// * `window` - The window.
+/// * `cx` - Application context.
+pub fn presented(name: &'static str, window: &Window, cx: &mut App) {
+    if FRAMES.is_none() {
+        return;
+    }
+    let size = window.viewport_size();
+    let [width, height] =
+        [size.width, size.height].map(|side| (side.as_f32() * window.scale_factor()).round());
+    let event = format!("{name} {width}x{height}");
+    let drawn = window.window_handle();
+    unseen().remove(name);
+    cx.defer(move |cx| {
+        if is_presented(drawn.window_id(), cx) {
+            return frame(event);
+        }
+        frame(format_args!("unseen {event}"));
+        unseen().insert(name, event);
+        drawn
+            .update(cx, |_, window, _| await_present(name, window))
+            .ok();
+    });
+}
+
+/// Records a frame that a key drew without presenting it, once the window's next turn has presented it.
+///
+/// # Arguments
+/// * `name` - The window's name in the trace.
+/// * `window` - The window.
+fn await_present(name: &'static str, window: &Window) {
+    window.on_next_frame(move |_, cx| {
+        cx.spawn(async move |_| {
+            if let Some(event) = unseen().remove(name) {
+                frame(event);
+            }
+        })
+        .detach();
+    });
+}
+
+/// Locks the frames that were drawn and not presented yet, one for each window's name.
+///
+/// # Returns
+/// The frames.
+fn unseen() -> MutexGuard<'static, BTreeMap<&'static str, String>> {
+    UNSEEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Asks GPUI whether a window has presented the last frame it drew.
+///
+/// # Arguments
+/// * `window` - The window.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// False also when GPUI does not say, so that a changed answer never counts as a frame.
+fn is_presented(window: WindowId, cx: &App) -> bool {
+    let state = cx.debug_state();
+    let mut windows = state["windows"].as_array().into_iter().flatten();
+    windows.any(|it| it["id"] == window.as_u64() && it["frame"]["needs_present"] == false)
+}
+
+/// Records every key when it reaches a window, when `RUSTLE_TRACE_FRAMES` names a file.
+///
+/// # Arguments
+/// * `cx` - Application context.
+pub fn keys(cx: &mut App) {
+    if FRAMES.is_some() {
+        cx.intercept_keystrokes(|_, _, _| frame("key")).detach();
+    }
 }
 
 /// Adds an event to a trace that is on.
@@ -74,10 +153,11 @@ impl Trace {
     /// # Errors
     /// Returns the I/O error.
     fn open(path: &Path, age: Duration) -> io::Result<Self> {
+        let started = SystemTime::now() - age;
+        let file = OpenOptions::new().append(true).create(true).open(path)?;
         Ok(Self {
-            file: Mutex::new(OpenOptions::new().append(true).create(true).open(path)?),
-            opened: Instant::now(),
-            age,
+            file: Mutex::new(file),
+            started,
         })
     }
 
@@ -89,7 +169,7 @@ impl Trace {
     /// # Errors
     /// Returns the I/O error.
     fn write(&self, event: impl Display) -> io::Result<()> {
-        let elapsed = (self.age + self.opened.elapsed()).as_secs_f64() * 1000.0;
+        let elapsed = self.started.elapsed().unwrap_or_default().as_secs_f64() * 1000.0;
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         file.write_all(format!("{elapsed:.3} {event}\n").as_bytes())
     }

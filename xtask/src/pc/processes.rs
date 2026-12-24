@@ -1,7 +1,7 @@
 #![allow(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -13,6 +13,7 @@ use windows::Win32::System::ProcessStatus::{
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::WindowsProgramming::QueryProcessCycleTime;
 
 use crate::util::XResult;
 
@@ -223,6 +224,41 @@ pub fn private_memory(id: u32) -> XResult<[usize; 2]> {
     Ok([counters.PrivateWorkingSetSize, counters.PrivateUsage])
 }
 
+/// Reads when a process was created, from which Rustle counts the times of its traces.
+///
+/// # Arguments
+/// * `id` - The process.
+///
+/// # Returns
+/// The moment.
+///
+/// # Errors
+/// Returns an error when it is gone.
+pub fn created(id: u32) -> XResult<SystemTime> {
+    const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+    let [created, ..] = times(id)?;
+    let since_epoch = created.saturating_sub(UNIX_EPOCH_TICKS) * 100;
+    Ok(SystemTime::UNIX_EPOCH + Duration::from_nanos(since_epoch))
+}
+
+/// Reads the processor cycles a process has used, which are finer than its processor time.
+///
+/// # Arguments
+/// * `id` - The process.
+///
+/// # Returns
+/// The cycles of all its threads.
+///
+/// # Errors
+/// Returns an error when it is gone.
+pub fn cycles(id: u32) -> XResult<u64> {
+    let process = open(id)?;
+    let mut cycles = 0;
+    unsafe { QueryProcessCycleTime(process.0, &mut cycles) }
+        .map_err(|error| format!("could not read the cycles of process {id}: {error}"))?;
+    Ok(cycles)
+}
+
 #[cfg(test)]
 mod tests {
     use std::process::Command;
@@ -268,6 +304,9 @@ mod tests {
         child.wait().unwrap();
         assert!(left(&found).unwrap().is_empty());
         assert!(processor_time(own).unwrap() > Duration::ZERO);
+        assert!(cycles(own).unwrap() > 0);
+        let age = created(own).unwrap().elapsed().unwrap();
+        assert!(age < Duration::from_secs(3_600), "{age:?}");
         assert!(
             private_memory(own)
                 .unwrap()

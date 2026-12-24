@@ -69,6 +69,7 @@ use crate::settings::SettingsCenter;
 use crate::settings_window;
 use crate::shells::{Shells, shell_catalog};
 use crate::terminal::{PaneEvent, PaneStatus, TerminalPane};
+use crate::trace;
 use crate::update::{ToastAction, UpdateCenter};
 
 use aliases::AliasTab;
@@ -1899,6 +1900,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        trace::presented("frame", window, cx);
         let theme = cx.theme().clone();
         let viewport = window.viewport_size().width;
         let insets = title_insets(window);

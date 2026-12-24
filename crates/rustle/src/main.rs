@@ -268,6 +268,7 @@ fn main() {
         cx.set_global(center);
         rustle_ui::init(cx, ui_config(&settings, themes), appearance);
         fonts::register(cx).ok();
+        trace::keys(cx);
         terminal::init(cx, &settings);
         aliases::init(cx);
         actions::register(cx);
