@@ -25,10 +25,23 @@ jobs:
           persist-credentials: false
       - name: Run the command for the PC as it is, in Windows PowerShell
         run: |
-          $command = Get-Content -Raw builds/6a8d15e/late.ps1
+          $command = Get-Content -Raw builds/0ef061b/late.ps1
           $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+          $begun = Get-Date
           $time = Measure-Command { powershell -NoProfile -EncodedCommand $encoded | Out-Default }
           "It took $([int]$time.TotalSeconds) s"
-          Get-Process rustle-check, OpenConsole, bash -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, StartTime
           if ($time.TotalSeconds -gt 600) { throw 'more than ten minutes' }
-          Get-ChildItem C:\rustle-pruebas\6a8d15e-late\check-*.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 3 }
+          Get-ChildItem C:\rustle-pruebas\0ef061b-late\check-*.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 3 }
+          $left = Get-Process rustle-check, OpenConsole, conhost, bash, perl -ErrorAction SilentlyContinue | Where-Object StartTime -ge $begun
+          $left | Format-Table Id, ProcessName, StartTime, Path
+          if ($left) { throw 'something is still running' }
+      - name: Nothing stays when the clock cuts it off
+        if: always()
+        run: |
+          $command = (Get-Content -Raw builds/0ef061b/late.ps1).Replace('AddSeconds(575)', 'AddSeconds(70)')
+          $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+          $begun = Get-Date
+          powershell -NoProfile -EncodedCommand $encoded | Select-Object -Last 14
+          $left = Get-Process rustle-check, OpenConsole, conhost, bash, perl -ErrorAction SilentlyContinue | Where-Object StartTime -ge $begun
+          $left | Format-Table Id, ProcessName, StartTime, Path
+          if ($left) { throw 'something is still running' }
