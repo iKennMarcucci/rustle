@@ -34,6 +34,7 @@ use crate::shells::{Shells, shell_catalog};
 
 const FORM_CONTEXT: &str = "AliasForm";
 const FOLD_AT: usize = 20;
+const CMD: &str = "cmd";
 
 actions!(aliases, [SaveAlias, CancelAlias, NextField, PreviousField]);
 
@@ -1374,7 +1375,10 @@ impl Workspace {
         let what = alias.description.as_ref().unwrap_or(&alias.value);
         let shells = alias.shells.iter();
         let subtitle = std::iter::once(what.as_str())
-            .chain(shells.map(|shell| shell_label(cx.language(), *shell)))
+            .chain(shells.map(|shell| match shell {
+                AliasShell::CommandPrompt => CMD,
+                _ => shell_label(cx.language(), *shell),
+            }))
             .collect::<Vec<_>>()
             .join(" · ");
         let (edit, play, menu_row, menu_more) = (

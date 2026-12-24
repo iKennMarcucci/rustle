@@ -89,7 +89,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     board.press(Text::NewAlias)?;
     write("if")?;
     strike(&[VK_TAB])?;
-    write("Write-Output 'pushed")?;
+    write("echo 'pushed")?;
     board.session.picture("aliases-problems")?;
     write("'")?;
     board.fill(Text::AliasNamePlaceholder, "if", "gp")?;
@@ -117,8 +117,8 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     board.open_row("gp")?;
     board.fill(
         Text::AliasCommandPlaceholder,
-        "Write-Output 'pushed'",
-        "Write-Output pulled",
+        "echo 'pushed'",
+        "echo pulled",
     )?;
     strike(&[VK_RETURN])?;
     board.shows("gp")?;

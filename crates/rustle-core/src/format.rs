@@ -918,6 +918,22 @@ pub fn alias_replaces_shell_alias(language: Language, name: &str) -> String {
     }
 }
 
+/// Counts part of a few things.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `part` - How many.
+/// * `total` - Of how many.
+///
+/// # Returns
+/// Such as `1 of 3`.
+pub fn part_of(language: Language, part: usize, total: usize) -> String {
+    match language {
+        Language::En => format!("{part} of {total}"),
+        Language::Es => format!("{part} de {total}"),
+    }
+}
+
 /// Explains that a shell cannot run a command by an alias's name.
 ///
 /// # Arguments
@@ -1631,6 +1647,8 @@ mod tests {
         assert!(alias_hides_command(Language::Es, "ls").contains("“ls”"));
         assert!(alias_replaces_shell_alias(Language::En, "ll").contains("“ll”"));
         assert!(alias_unusable(Language::Es, "PowerShell").starts_with("PowerShell no puede"));
+        assert_eq!(part_of(Language::En, 1, 3), "1 of 3");
+        assert_eq!(part_of(Language::Es, 0, 3), "0 de 3");
         assert!(alias_unfinished(Language::En, "Git Bash").contains("Git Bash"));
     }
 

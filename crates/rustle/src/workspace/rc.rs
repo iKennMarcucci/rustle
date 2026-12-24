@@ -11,6 +11,7 @@ use rustle_alias::{
     StartupError, StartupFs, WindowsAliases, loader_line, offer_rc, policy_question, set_rc,
     set_startup,
 };
+use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, radius, spacing, terminal_font};
 use rustle_core::platform::Platform;
@@ -98,6 +99,18 @@ impl RcPanel {
     pub(super) fn can_change(&self) -> bool {
         let shown = |entry: &RcEntry| entry.status.is_err() || self.switchable(entry);
         self.entries.iter().any(shown)
+    }
+
+    /// Counts the files that bring the aliases to their shell, which one kept back by a policy does not.
+    ///
+    /// # Returns
+    /// How many files do.
+    fn in_use(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.state(), Some(RcState::Installed | RcState::Manual)))
+            .filter(|entry| self.blocked(entry.target.shell).is_none())
+            .count()
     }
 
     /// Switches off, in the open dialog, the files a policy keeps from working.
@@ -310,6 +323,22 @@ fn shell_name(shell: RcShell) -> &'static str {
 /// # Returns
 /// The shell and the path under `~`, with the real file after an arrow when it is a link.
 pub(super) fn rc_label(entry: &RcEntry, home: &str) -> String {
+    format!(
+        "{} · {}",
+        shell_name(entry.target.shell),
+        rc_path(entry, home)
+    )
+}
+
+/// Shows where a startup file is.
+///
+/// # Arguments
+/// * `entry` - The file.
+/// * `home` - The home folder.
+///
+/// # Returns
+/// The path under `~`, with the real file after an arrow when it is a link.
+fn rc_path(entry: &RcEntry, home: &str) -> String {
     let path = display_path(&entry.target.path.to_string_lossy(), home);
     let real = entry
         .status
@@ -319,8 +348,8 @@ pub(super) fn rc_label(entry: &RcEntry, home: &str) -> String {
         .filter(|real| *real != entry.target.path)
         .map(|real| display_path(&real.to_string_lossy(), home));
     match real {
-        Some(real) => format!("{} · {path} → {real}", shell_name(entry.target.shell)),
-        None => format!("{} · {path}", shell_name(entry.target.shell)),
+        Some(real) => format!("{path} → {real}"),
+        None => path,
     }
 }
 
@@ -614,7 +643,11 @@ impl Workspace {
     /// The footer.
     pub(super) fn render_rc_footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let summary = rc_summary(self.aliases.rc().entries());
+        let rc = self.aliases.rc();
+        let summary = match PLATFORM {
+            Platform::MacOs => rc_summary(rc.entries()),
+            Platform::Windows => format::part_of(cx.language(), rc.in_use(), rc.entries().len()),
+        };
         let label = if summary.is_empty() {
             cx.tr(Text::OtherTerminals).to_string()
         } else {
@@ -688,11 +721,19 @@ impl Workspace {
         let line = line_for(entry.target.shell);
         let copy_line = |id: &'static str| copy_button((id, index), Text::CopyLine, &line, cx);
         let entity = cx.entity().downgrade();
-        let small = |text: Text| {
+        let dim = |text: String| {
             div()
                 .text_size(px(font_size::SM))
                 .text_color(theme.text.tertiary.hsla())
-                .child(cx.tr(text))
+                .child(text)
+        };
+        let small = |text: Text| dim(cx.tr(text).to_string());
+        let (name, path) = match PLATFORM {
+            Platform::MacOs => (rc_label(entry, &home), None),
+            Platform::Windows => (
+                shell_name(entry.target.shell).to_string(),
+                Some(rc_path(entry, &home)),
+            ),
         };
         div()
             .flex()
@@ -700,7 +741,8 @@ impl Workspace {
             .gap(px(spacing::S4))
             .child(
                 Switch::new(("rc-switch", index), on)
-                    .label(rc_label(entry, &home))
+                    .label(name)
+                    .named(rc_label(entry, &home))
                     .disabled(dialog.applying || !self.aliases.rc().switchable(entry))
                     .on_toggle(move |on, _, cx| {
                         let on = *on;
@@ -709,6 +751,7 @@ impl Workspace {
                             .ok();
                     }),
             )
+            .children(path.map(dim))
             .children(note.map(small))
             .when(by_hand, |el| {
                 el.child(small(Text::RcByHand))
@@ -972,10 +1015,7 @@ mod tests {
         };
         assert_eq!(switchable(&panel), [false, true, false]);
         assert!(panel.can_change());
-        assert_eq!(
-            rc_summary(&panel.entries),
-            "PowerShell 7 — · Windows PowerShell ✓ · Git Bash !"
-        );
+        assert_eq!(panel.in_use(), 0);
         let choices = initial_choices(&panel.entries, true);
         assert_eq!(choices, [true, true, false]);
         panel.dialog = Some(RcDialog {
@@ -989,6 +1029,7 @@ mod tests {
         assert!(rc_changes(&panel.entries, &kept).is_empty());
         panel.policies = Some(vec![(PowerShell, ScriptPolicy::Allowed)]);
         assert_eq!(switchable(&panel), [true, true, false]);
+        assert_eq!(panel.in_use(), 1);
         panel.entries.drain(..2);
         assert!(!panel.can_change());
     }
