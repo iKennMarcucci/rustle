@@ -15,10 +15,10 @@
     "$bash plain --after prompt --delay 0 --seconds 30"
     "$bash blocks --late --repair no --seconds 25"
     "$bash blocks --late --seconds 25"
-    "$bash blocks $growing --repair no --seconds 55"
-    "$bash blocks $growing --seconds 40"
     'resize --shell powershell --layer blocks --count 9999 --seconds 10'
     'resize --shell cmd --layer blocks --count 9999 --seconds 10'
+    "$bash blocks $growing --repair no --seconds 55"
+    "$bash blocks $growing --seconds 40"
   )
   $end = (Get-Date).AddSeconds(290)
   $number = 0
