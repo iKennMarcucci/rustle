@@ -58,6 +58,7 @@ use crate::actions::{
 use crate::aliases::AliasBook;
 use crate::chrome::{
     TITLEBAR_HEIGHT, administrator_mark, drag_area, sidebar_beside_captions, title_insets,
+    title_text,
 };
 use crate::jobs::center::JobCenter;
 use crate::menu::MenuButton;
@@ -1688,7 +1689,7 @@ impl Workspace {
                             .text_size(px(font_size::SM))
                             .text_color(theme.text.tertiary.hsla())
                             .children(self.elevated.then(|| administrator_mark(cx)))
-                            .child(div().truncate().child(title)),
+                            .child(title_text(title)),
                     )
                     .when(collapsed, |el| el.child(div().w(px(size::CONTROL_SM))))
                     .relative()

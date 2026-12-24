@@ -10,6 +10,7 @@ use rustle_ui::state::{ToHsla, UiExt};
 use crate::platform::TITLE_INSETS;
 
 pub const TITLEBAR_HEIGHT: f32 = size::TITLEBAR;
+const TITLE_YIELD: f32 = 1_000.0;
 
 /// Places the traffic lights so they share the custom titlebar's vertical center.
 ///
@@ -65,6 +66,19 @@ pub fn minimum_width(platform: Platform) -> f32 {
     }
 }
 
+/// Shows a window's title, which gives up its room before a mark beside it does.
+///
+/// # Arguments
+/// * `title` - The title.
+///
+/// # Returns
+/// The title, cut when it does not fit.
+pub fn title_text(title: String) -> Div {
+    let mut text = div().truncate().child(title);
+    text.style().flex_shrink = Some(TITLE_YIELD);
+    text
+}
+
 /// Marks the window of a copy that runs as administrator, whose shells can change the whole computer.
 ///
 /// # Arguments
@@ -75,7 +89,8 @@ pub fn minimum_width(platform: Platform) -> f32 {
 pub fn administrator_mark(cx: &App) -> Div {
     let theme = cx.theme();
     div()
-        .flex_none()
+        .min_w_0()
+        .truncate()
         .px(px(spacing::S6))
         .py(px(1.0))
         .rounded(px(radius::CHIP))
