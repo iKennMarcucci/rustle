@@ -186,7 +186,6 @@ fn installer(
     let numbers = version.split('-').next().unwrap_or(version);
     let mut compiler = Command::new(compiler()?);
     compiler
-        .arg("/Qp")
         .arg(format!("/DVersion={version}"))
         .arg(format!("/DNumbers={numbers}"))
         .arg(format!("/DFolder={}", folder.display()))
