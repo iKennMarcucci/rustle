@@ -24,14 +24,17 @@ const BEAT: Duration = Duration::from_millis(30);
 const SESSIONS: usize = 40;
 const LINES: usize = 4;
 const SECRET: &str = "hunter2";
+const AT_ONCE: usize = 2;
 
 fn everywhere(check: impl Fn(Start) + Sync) {
-    thread::scope(|scope| {
-        for &start in shells() {
-            let check = &check;
-            scope.spawn(move || check(start));
-        }
-    });
+    for pair in shells().chunks(AT_ONCE) {
+        thread::scope(|scope| {
+            for &start in pair {
+                let check = &check;
+                scope.spawn(move || check(start));
+            }
+        });
+    }
 }
 
 fn waiting(start: Start, prints: bool) -> Rig {
