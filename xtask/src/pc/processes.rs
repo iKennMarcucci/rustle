@@ -33,7 +33,7 @@ impl Drop for Open {
     }
 }
 
-/// Lists a process and everything it started that still runs.
+/// Lists a process and everything it started that still runs; an older process only has a parent whose id was used before.
 ///
 /// # Arguments
 /// * `root` - The process.
@@ -52,8 +52,15 @@ pub fn family(root: u32) -> XResult<Vec<Process>> {
         .collect();
     let mut parents = vec![root];
     while let Some(parent) = parents.pop() {
+        let Ok([parent_start, ..]) = times(parent) else {
+            continue;
+        };
         for (id, (above, _)) in &running {
-            if *above == parent && *id != root && !found.contains(id) {
+            if *above == parent
+                && *id != root
+                && !found.contains(id)
+                && times(*id).is_ok_and(|[start, ..]| start >= parent_start)
+            {
                 found.push(*id);
                 parents.push(*id);
             }
@@ -172,14 +179,28 @@ fn open(id: u32) -> XResult<Open> {
 /// # Errors
 /// Returns an error when it is gone.
 pub fn processor_time(id: u32) -> XResult<Duration> {
+    let [_, kernel, user] = times(id)?;
+    Ok(Duration::from_nanos((kernel + user) * 100))
+}
+
+/// Reads when a process started and how much processor time it has used.
+///
+/// # Arguments
+/// * `id` - The process.
+///
+/// # Returns
+/// Its start, its time inside Windows and its time in its own code, in units of 100 ns.
+///
+/// # Errors
+/// Returns an error when it is gone or belongs to the system.
+fn times(id: u32) -> XResult<[u64; 3]> {
     let process = open(id)?;
     let mut times = [FILETIME::default(); 4];
     let [created, ended, kernel, user] = &mut times;
     unsafe { GetProcessTimes(process.0, created, ended, kernel, user) }
         .map_err(|error| format!("could not read the time of process {id}: {error}"))?;
-    let ticks =
-        |time: &FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
-    Ok(Duration::from_nanos((ticks(kernel) + ticks(user)) * 100))
+    Ok([*created, *kernel, *user]
+        .map(|time| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)))
 }
 
 /// Reads how much memory belongs to a process alone.
