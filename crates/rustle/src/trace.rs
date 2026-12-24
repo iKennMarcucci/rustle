@@ -144,7 +144,7 @@ impl Trace {
         Self::open(Path::new(&path), age).ok()
     }
 
-    /// Opens a trace, written by a thread of its own because a busy disk may hold a write back for a second.
+    /// Opens a trace.
     ///
     /// # Arguments
     /// * `path` - The file, which later runs add to.
@@ -157,7 +157,22 @@ impl Trace {
     /// Returns the I/O error.
     fn open(path: &Path, age: Duration) -> io::Result<Self> {
         let started = SystemTime::now() - age;
-        let mut file = OpenOptions::new().append(true).create(true).open(path)?;
+        let file = OpenOptions::new().append(true).create(true).open(path)?;
+        Self::to(file, started)
+    }
+
+    /// Writes events from a thread of its own, because a busy disk may hold a write back for a second.
+    ///
+    /// # Arguments
+    /// * `file` - Where the events go.
+    /// * `started` - When the process was created.
+    ///
+    /// # Returns
+    /// The trace.
+    ///
+    /// # Errors
+    /// Returns the OS error when the thread cannot be created.
+    fn to(mut file: impl Write + Send + 'static, started: SystemTime) -> io::Result<Self> {
         let (lines, inbox) = mpsc::channel::<String>();
         thread::Builder::new()
             .name(THREAD_NAME.to_string())
@@ -180,8 +195,55 @@ impl Trace {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::time::Instant;
+
     use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    struct StuckDisk {
+        freed: mpsc::Receiver<()>,
+        written: Sender<Vec<u8>>,
+    }
+
+    impl Write for StuckDisk {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.freed.recv_timeout(LIMIT).ok();
+            self.written.send(bytes.to_vec()).ok();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Waits until a trace has written its events to the file.
+    ///
+    /// # Arguments
+    /// * `path` - The file.
+    /// * `count` - How many events there are.
+    ///
+    /// # Returns
+    /// Each event with its milliseconds.
+    pub(crate) fn written(path: &Path, count: usize) -> Vec<(f64, String)> {
+        let asked = Instant::now();
+        loop {
+            let text = std::fs::read_to_string(path).unwrap();
+            if text.lines().count() >= count && text.ends_with('\n') {
+                return text
+                    .lines()
+                    .map(|line| {
+                        let (time, event) = line.split_once(' ').unwrap();
+                        (time.parse().unwrap(), event.to_string())
+                    })
+                    .collect();
+            }
+            assert!(asked.elapsed() < LIMIT, "{text}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     #[test]
     fn events_count_from_the_start_of_the_process() {
@@ -191,17 +253,28 @@ mod tests {
         record(Some(&trace), "window");
         record(Some(&trace), format_args!("resize {}x{}", 80, 24));
         record(None, "nothing");
-        let text = std::fs::read_to_string(&path).unwrap();
-        let events: Vec<(f64, &str)> = text
-            .lines()
-            .map(|line| {
-                let (time, event) = line.split_once(' ').unwrap();
-                (time.parse().unwrap(), event)
-            })
-            .collect();
+        let events = written(&path, 2);
         assert_eq!(events.len(), 2);
-        assert_eq!((events[0].1, events[1].1), ("window", "resize 80x24"));
+        assert_eq!(
+            (events[0].1.as_str(), events[1].1.as_str()),
+            ("window", "resize 80x24")
+        );
         assert!(events[0].0 >= 250.0 && events[0].0 <= events[1].0);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_disk_that_stands_still_keeps_no_one_waiting() {
+        let (free, freed) = mpsc::channel();
+        let (written, lines) = mpsc::channel();
+        let trace = Trace::to(StuckDisk { freed, written }, SystemTime::now()).unwrap();
+        trace.write("title");
+        trace.write("frame");
+        assert!(lines.try_recv().is_err());
+        for event in ["title\n", "frame\n"] {
+            free.send(()).unwrap();
+            let line = String::from_utf8(lines.recv_timeout(LIMIT).unwrap()).unwrap();
+            assert!(line.ends_with(event), "{line}");
+        }
     }
 }
