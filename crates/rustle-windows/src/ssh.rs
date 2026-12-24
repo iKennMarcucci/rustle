@@ -238,7 +238,11 @@ mod tests {
     #[test]
     fn the_inbox_ssh_is_found_by_its_full_path() {
         let ssh = ssh_program().unwrap();
-        assert!(ssh.is_absolute() && ssh.ends_with(r"System32\OpenSSH\ssh.exe"));
+        let place = ssh.to_string_lossy().to_lowercase();
+        assert!(
+            place.ends_with(r":\windows\system32\openssh\ssh.exe"),
+            "{place}"
+        );
         let shown = Command::new(ssh).arg("-V").output().unwrap();
         let version = String::from_utf8_lossy(&shown.stderr).into_owned();
         assert!(version.starts_with("OpenSSH_for_Windows"), "{version}");
