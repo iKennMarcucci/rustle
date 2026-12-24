@@ -253,10 +253,10 @@ fn windows_writes_a_placeholder_with_doubled_braces_because_a_backslash_is_a_pat
 fn each_shell_gets_its_own_reference_to_a_secret() {
     let bindings = [bind("token", "s3cr3t!", true)];
     for (shell, expected) in [
-        (StepShell::PowerShell, "tool ${env:RUSTLE_SECRET_token}"),
+        (StepShell::PowerShell, "tool \"${env:RUSTLE_SECRET_token}\""),
         (
             StepShell::WindowsPowerShell,
-            "tool ${env:RUSTLE_SECRET_token}",
+            "tool \"${env:RUSTLE_SECRET_token}\"",
         ),
         (StepShell::CommandPrompt, "tool %RUSTLE_SECRET_token%"),
         (StepShell::GitBash, "tool ${RUSTLE_SECRET_token}"),
@@ -273,6 +273,29 @@ fn each_shell_gets_its_own_reference_to_a_secret() {
         );
     }
     assert!(render_command("tool {{TOKEN}}", &bindings, None).is_err());
+}
+
+#[test]
+fn powershell_reads_a_secret_and_the_text_around_it_as_one_argument() {
+    let bindings = [bind("a", "s3cr3t", true), bind("b", "plain", false)];
+    for (command, expected) in [
+        ("tool -p{{a}} x", "tool -p\"A\" x"),
+        ("tool --user=me:{{a}}@host", "tool --user=me:\"A@host\""),
+        (r"type {{a}}\{{b}}.txt;ls", "type \"A\\plain.txt\";ls"),
+        ("tool {{a}}{{a}}", "tool \"AA\""),
+        ("tool \"{{a}} b\" 'c' {{b}}", "tool \"A b\" 'c' plain"),
+        ("$x = {{a}}, ({{a}})", "$x = \"A\", (\"A\")"),
+        ("echo `\"{{a}}", "echo `\"\"A\""),
+        ("tool {{b}}", "tool plain"),
+    ] {
+        for shell in [StepShell::PowerShell, StepShell::WindowsPowerShell] {
+            assert_eq!(
+                render_command(command, &bindings, Some(shell)).unwrap(),
+                expected.replace('A', "${env:RUSTLE_SECRET_a}"),
+                "{command}"
+            );
+        }
+    }
 }
 
 #[test]

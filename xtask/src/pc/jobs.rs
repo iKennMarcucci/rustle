@@ -159,7 +159,7 @@ fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
     let board = Board::open(program, &desktop, folder, Language::En)?;
     let length = board.file("length.txt");
     board.press(Text::NewJob)?;
-    write("Secret")?;
+    write("Vault")?;
     board.command(&format!(
         "\"{{{{token}}}}\".Length | Out-File '{}'; \"it is {{{{token}}}}\"",
         length.display()
@@ -169,7 +169,7 @@ fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
     write(SECRET)?;
     board.session.picture("job-secret-form")?;
     strike(&[VK_CONTROL, VK_RETURN])?;
-    board.play("Secret")?;
+    board.play("Vault")?;
     let said = board.reads(&length, FIRST_RUN)?;
     let expected = SECRET.chars().count().to_string();
     if said != expected {
@@ -177,7 +177,7 @@ fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
     }
     println!("job-secret: the step got the whole secret without a question");
     thread::sleep(MOMENT);
-    board.press_named("Secret")?;
+    board.press_named("Vault")?;
     board.session.picture("job-secret-history")?;
     board.newest_run()?;
     board.session.picture("job-secret-log")?;
@@ -188,11 +188,11 @@ fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
     }
     println!("job-secret: no file of Rustle holds the secret");
     board.press(Text::Back)?;
-    board.button("Secret", Text::JobOptions)?;
+    board.button("Vault", Text::JobOptions)?;
     board.press(Text::Delete)?;
     board.press(Text::Delete)?;
     wait_for("deleting the job", REPLY, || {
-        board.find("Secret").ok()?.is_empty().then_some(())
+        board.find("Vault").ok()?.is_empty().then_some(())
     })?;
     board.session.close()?;
     Ok(())

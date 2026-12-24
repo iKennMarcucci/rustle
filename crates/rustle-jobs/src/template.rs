@@ -18,6 +18,7 @@ const LITERAL_OPEN: &str = "{{{{";
 const LITERAL_CLOSE: &str = "}}}}";
 const SINGLE_QUOTES: [char; 5] = ['\'', '‘', '’', '‚', '‛'];
 const DOUBLE_QUOTES: [char; 4] = ['"', '“', '”', '„'];
+const PLAIN_IN_POWERSHELL: &str = "-_./\\:=+@%~^!*?";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueProblem {
@@ -70,6 +71,47 @@ enum Quote {
     Single,
     Double,
     Dollar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PowerShellText {
+    quote: Quote,
+    escaped: bool,
+}
+
+impl PowerShellText {
+    /// Starts at the beginning of a command, outside quotes.
+    ///
+    /// # Returns
+    /// The state.
+    fn new() -> Self {
+        Self {
+            quote: Quote::None,
+            escaped: false,
+        }
+    }
+
+    /// Moves over one character as PowerShell does.
+    ///
+    /// # Arguments
+    /// * `c` - The character.
+    fn read(&mut self, c: char) {
+        if std::mem::take(&mut self.escaped) {
+            return;
+        }
+        self.quote = match self.quote {
+            Quote::Single if SINGLE_QUOTES.contains(&c) => Quote::None,
+            Quote::Single => Quote::Single,
+            quote if c == '`' => {
+                self.escaped = true;
+                quote
+            }
+            Quote::Double if DOUBLE_QUOTES.contains(&c) => Quote::None,
+            Quote::None if SINGLE_QUOTES.contains(&c) => Quote::Single,
+            Quote::None if DOUBLE_QUOTES.contains(&c) => Quote::Double,
+            quote => quote,
+        };
+    }
 }
 
 /// Splits a text into literal text and placeholders, turning `\{{name}}`, or `{{{{name}}}}` on Windows, into the literal `{{name}}`.
@@ -201,37 +243,17 @@ pub fn single_quoted_placeholders(command: &str, shell: Option<StepShell>) -> Ve
 /// # Returns
 /// Their names in order.
 fn quoted_for_powershell(command: &str, shell: StepShell) -> Vec<&str> {
-    let mut quote = Quote::None;
-    let mut escaped = false;
+    let mut state = PowerShellText::new();
     let mut found = Vec::new();
     for piece in pieces(command, Some(shell)) {
         match piece {
             Piece::Placeholder(name) => {
-                if quote == Quote::Single {
+                if state.quote == Quote::Single {
                     found.push(name);
                 }
-                escaped = false;
+                state.escaped = false;
             }
-            Piece::Text(text) => {
-                for c in text.chars() {
-                    if escaped {
-                        escaped = false;
-                        continue;
-                    }
-                    quote = match quote {
-                        Quote::Single if SINGLE_QUOTES.contains(&c) => Quote::None,
-                        Quote::Single => quote,
-                        _ if c == '`' => {
-                            escaped = true;
-                            quote
-                        }
-                        Quote::Double if DOUBLE_QUOTES.contains(&c) => Quote::None,
-                        Quote::None if SINGLE_QUOTES.contains(&c) => Quote::Single,
-                        Quote::None if DOUBLE_QUOTES.contains(&c) => Quote::Double,
-                        _ => quote,
-                    };
-                }
-            }
+            Piece::Text(text) => text.chars().for_each(|c| state.read(c)),
         }
     }
     found
@@ -321,7 +343,61 @@ pub fn render_command(
     bindings: &[Binding],
     shell: Option<StepShell>,
 ) -> Result<String, Missing> {
-    render(text, bindings, shell, true)
+    match shell {
+        Some(shell) if shell.is_powershell() => render_for_powershell(text, bindings, shell),
+        _ => render(text, bindings, shell, true),
+    }
+}
+
+/// Fills in a command for PowerShell, which reads a variable beside other text as text or as a member unless both are inside one pair of quotes.
+///
+/// # Arguments
+/// * `text` - The command.
+/// * `bindings` - The values.
+/// * `shell` - Which PowerShell.
+///
+/// # Returns
+/// The command, with a secret outside quotes and what touches it on the right in quotes of their own.
+///
+/// # Errors
+/// `Missing` with the first placeholder that has no value or an empty one.
+fn render_for_powershell(
+    text: &str,
+    bindings: &[Binding],
+    shell: StepShell,
+) -> Result<String, Missing> {
+    let mut out = String::with_capacity(text.len());
+    let mut state = PowerShellText::new();
+    let mut quoted = false;
+    for piece in pieces(text, Some(shell)) {
+        let text = match piece {
+            Piece::Text(text) => text,
+            Piece::Placeholder(name) => {
+                let binding = bound(bindings, Some(shell), name)?;
+                if binding.secret {
+                    if state.quote == Quote::None && !quoted {
+                        out.push('"');
+                        quoted = true;
+                    }
+                    out.push_str(&secret_reference(Some(shell), &binding.name));
+                    continue;
+                }
+                binding.value.as_str()
+            }
+        };
+        for c in text.chars() {
+            if quoted && !c.is_alphanumeric() && !PLAIN_IN_POWERSHELL.contains(c) {
+                out.push('"');
+                quoted = false;
+            }
+            state.read(c);
+            out.push(c);
+        }
+    }
+    if quoted {
+        out.push('"');
+    }
+    Ok(out)
 }
 
 /// Fills in a text with every value as text, secrets included.
@@ -368,12 +444,7 @@ fn render(
         match piece {
             Piece::Text(text) => out.push_str(text),
             Piece::Placeholder(name) => {
-                let binding = bindings
-                    .iter()
-                    .find(|binding| {
-                        same_variable(shell, &binding.name, name) && !binding.value.is_empty()
-                    })
-                    .ok_or_else(|| Missing(name.to_string()))?;
+                let binding = bound(bindings, shell, name)?;
                 if binding.secret && hide_secrets {
                     out.push_str(&secret_reference(shell, &binding.name));
                 } else {
@@ -383,6 +454,29 @@ fn render(
         }
     }
     Ok(out)
+}
+
+/// Finds the value of a placeholder.
+///
+/// # Arguments
+/// * `bindings` - The values.
+/// * `shell` - The job's shell, `None` for the login shell of macOS.
+/// * `name` - The placeholder's name.
+///
+/// # Returns
+/// The value.
+///
+/// # Errors
+/// `Missing` when it has none or an empty one.
+fn bound<'a>(
+    bindings: &'a [Binding],
+    shell: Option<StepShell>,
+    name: &str,
+) -> Result<&'a Binding, Missing> {
+    bindings
+        .iter()
+        .find(|binding| same_variable(shell, &binding.name, name) && !binding.value.is_empty())
+        .ok_or_else(|| Missing(name.to_string()))
 }
 
 /// Names the environment variable that carries a secret to a step.
