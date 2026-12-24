@@ -444,6 +444,14 @@ pub(crate) fn spawn_hidden(request: &Capture<'_>) -> io::Result<Hidden> {
     })
 }
 
+/// Tells whether this Windows can pause a process tree.
+///
+/// # Returns
+/// False when it lacks the functions, so `suspend` answers `Unsupported`.
+pub fn can_pause() -> bool {
+    job::can_pause()
+}
+
 /// Tells whether a process id still refers to a live process.
 ///
 /// # Arguments

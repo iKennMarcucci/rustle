@@ -1,3 +1,4 @@
+use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -7,6 +8,7 @@ use std::sync::Once;
 use std::thread;
 use std::time::Duration;
 
+use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
@@ -19,7 +21,7 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, PROCESS_TERMINATE, TerminateProcess,
+    CREATE_NEW_CONSOLE, GetCurrentProcess, OpenProcess, PROCESS_TERMINATE, TerminateProcess,
 };
 
 const TICK: Duration = Duration::from_millis(50);
@@ -97,6 +99,9 @@ pub fn run() {
         }
         "show" => show(word(1)),
         "stdin" => stdin(),
+        "clock" => clock(word(1)),
+        "open" => open(word(1)),
+        "hold" => hold(word(1)),
         _ => exit(BAD_USAGE),
     }
     exit(0);
@@ -229,6 +234,80 @@ fn stdin() {
     let mut input = Vec::new();
     let read = io::stdin().read_to_end(&mut input);
     println!("{} {}", read.is_ok(), input.len());
+}
+
+/// Names the file a clock writes to.
+///
+/// # Arguments
+/// * `name` - The clock.
+///
+/// # Returns
+/// Its path in the folder for temporary files.
+pub fn clock_file(name: &str) -> PathBuf {
+    std::env::temp_dir().join(name)
+}
+
+/// Writes its id and then a tick over and over to a file.
+///
+/// # Arguments
+/// * `name` - The clock.
+fn clock(name: &str) {
+    let mut file = File::create(clock_file(name)).unwrap();
+    let _ = write!(file, "{};", std::process::id());
+    loop {
+        let _ = file.write_all(b".");
+        thread::sleep(TICK);
+    }
+}
+
+/// Runs a clock in this console and another in a window of its own.
+///
+/// # Arguments
+/// * `name` - What both clocks are called, followed by `-inside` and `-outside`.
+fn open(name: &str) {
+    let (program, args, (variable, words)) = command(&format!("clock {name}-outside"));
+    let _ = Command::new(program)
+        .args(args)
+        .env(variable, words)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn();
+    clock(&format!("{name}-inside"));
+}
+
+/// Pauses a job step the way Rustle does and waits to be ended.
+///
+/// # Arguments
+/// * `name` - What its clocks are called.
+fn hold(name: &str) {
+    let (program, args, variable) = command(&format!("open {name}"));
+    let step = SpawnSpec {
+        purpose: Purpose::JobStep,
+        program,
+        argv0: None,
+        args,
+        cwd: std::env::temp_dir(),
+        env: vec![variable],
+        env_remove: Vec::new(),
+        clear_env: false,
+        size: PtySize {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        },
+    };
+    let callbacks = PtyCallbacks {
+        output: Box::new(|_, _| {}),
+        closed: Box::new(|| {}),
+        exited: Box::new(|_| {}),
+    };
+    let step = PtyHandle::spawn(step, callbacks).unwrap();
+    let mut line = String::new();
+    println!("holding");
+    io::stdin().read_line(&mut line).unwrap();
+    step.tree().suspend().unwrap();
+    println!("paused");
+    thread::sleep(Duration::from_secs(60));
 }
 
 /// Makes the console host hand every byte on as it is.

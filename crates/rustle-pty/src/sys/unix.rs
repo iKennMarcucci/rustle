@@ -420,6 +420,14 @@ fn signal_group(group: i32, signal: libc::c_int) -> io::Result<()> {
     Ok(())
 }
 
+/// Tells whether a process tree can be paused.
+///
+/// # Returns
+/// Always true: `SIGSTOP` reaches the whole group.
+pub fn can_pause() -> bool {
+    true
+}
+
 /// Tells whether a process exists and can be signaled.
 ///
 /// # Arguments
