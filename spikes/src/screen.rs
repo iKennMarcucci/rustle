@@ -639,20 +639,12 @@ impl Screen {
         self.unanswered = None;
     }
 
-    /// Tells whether a key typed now must wait until cmd's prompt is settled.
+    /// Tells whether a key or a new size must wait until cmd's prompt is settled.
     ///
     /// # Returns
     /// True while a candidate is pending.
     pub fn holds_keys(&self) -> bool {
         self.candidate.is_some() || self.asked.is_some()
-    }
-
-    /// Tells whether the hidden line was sent and its answer is on its way.
-    ///
-    /// # Returns
-    /// True until the answer comes or its time is over.
-    pub fn asking(&self) -> bool {
-        self.asked.is_some()
     }
 
     /// Changes the size after moving live history out of the grid, so nothing is pulled back.
@@ -1142,6 +1134,24 @@ mod tests {
         assert_eq!(screen.tick(later(60)), Some(Action::AskCode));
         answer(&mut screen, 0);
         assert_eq!(screen.blocks[0].lines, ["hi"]);
+    }
+
+    #[test]
+    fn cmd_holds_a_new_size_until_the_prompt_it_wrapped_is_settled() {
+        let long = "C:\\a folder with a name\\longer than the window";
+        for waits in [true, false] {
+            let mut screen = screen(Family::Cmd);
+            start(&mut screen, "echo hi");
+            screen.feed(format!("hi\r\n\r\n{}", prompt(long)).as_bytes());
+            let (column, row) = screen.picture().cursor;
+            assert!(screen.holds_keys());
+            if !waits {
+                screen.resize((80, 6));
+            }
+            screen.feed(format!("\x1b[{};{}H", row + 1, column + 1).as_bytes());
+            let asked = screen.tick(later(60)) == Some(Action::AskCode);
+            assert_eq!(asked, waits);
+        }
     }
 
     #[test]

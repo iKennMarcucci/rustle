@@ -69,23 +69,43 @@ impl Settling {
     /// # Returns
     /// The step; a nudge counts as sent.
     pub fn step(&mut self, now: Instant) -> Step {
-        let since = |at: Instant| now.saturating_duration_since(at);
-        let (Some(first), Some(last)) = (self.first_answer, self.last_answer) else {
-            return Step::Wait;
-        };
-        let due = match self.nudged {
-            Some(at) => since(at) >= SILENCE,
-            None => since(last) >= PAUSE && since(self.resized) >= QUIET,
-        };
-        if !due {
+        if self.next_step().is_none_or(|due| now < due) {
             return Step::Wait;
         }
         self.silent += u32::from(self.nudged.is_some());
-        if self.silent >= SILENT_NUDGES || since(first) >= LONGEST {
+        let late = self
+            .first_answer
+            .is_some_and(|first| now >= first + LONGEST);
+        if self.silent >= SILENT_NUDGES || late {
             return Step::Finished;
         }
         self.nudged = Some(now);
         Step::Nudge
+    }
+
+    /// Finds when to act next.
+    ///
+    /// # Returns
+    /// The time, or `None` as long as no question was answered.
+    fn next_step(&self) -> Option<Instant> {
+        match self.nudged {
+            Some(at) => Some(at + SILENCE),
+            None => self
+                .last_answer
+                .map(|last| (last + PAUSE).max(self.resized + QUIET)),
+        }
+    }
+
+    /// Finds when to look again if nothing else happens.
+    ///
+    /// # Arguments
+    /// * `input` - Whether input waits.
+    ///
+    /// # Returns
+    /// The time, or `None` when only an answer can change anything.
+    pub fn due(&self, input: bool) -> Option<Instant> {
+        let release = input.then_some(self.resized + LONGEST);
+        self.next_step().into_iter().chain(release).min()
     }
 
     /// Tells whether input still waits.
@@ -112,6 +132,8 @@ mod tests {
         let mut settling = Settling::new(start);
         assert_eq!(settling.step(start + 900 * MILLISECOND), Step::Wait);
         assert!(settling.holds(start + 900 * MILLISECOND));
+        assert_eq!(settling.due(false), None);
+        assert_eq!(settling.due(true), Some(start + LONGEST));
         assert!(!settling.holds(start + 1_000 * MILLISECOND));
     }
 
@@ -144,13 +166,12 @@ mod tests {
         let start = Instant::now();
         let mut settling = Settling::new(start);
         settling.answered(start);
-        let mut nudges = 0;
-        let mut now = start;
-        while settling.step(now) != Step::Finished {
-            now += MILLISECOND;
-            nudges += u32::from(settling.nudged == Some(now - MILLISECOND));
+        for nudge in 0..SILENT_NUDGES {
+            let due = start + QUIET + nudge * SILENCE;
+            assert_eq!(settling.due(false), Some(due));
+            assert_eq!(settling.step(due), Step::Nudge);
         }
-        assert_eq!(nudges, SILENT_NUDGES);
-        assert_eq!(now - start, QUIET + SILENT_NUDGES * SILENCE);
+        let end = start + QUIET + SILENT_NUDGES * SILENCE;
+        assert_eq!(settling.step(end), Step::Finished);
     }
 }

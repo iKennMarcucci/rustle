@@ -189,8 +189,13 @@ impl Pane {
     /// # Arguments
     /// * `until` - When to give up.
     pub fn pump(&mut self, until: Instant) {
+        let due = self
+            .settling
+            .as_ref()
+            .and_then(|settling| settling.due(!self.input.is_empty()));
+        let until = due.map_or(until, |due| due.min(until));
         let left = until.saturating_duration_since(Instant::now());
-        let waits = !self.answers.is_empty() || self.later.is_some() || self.settling.is_some();
+        let waits = !self.answers.is_empty() || self.later.is_some();
         let wait = if self.screen.shell == Family::Cmd || waits {
             left.min(TICK)
         } else {
@@ -398,7 +403,7 @@ impl Pane {
         Ok(self.screen.blocks[start..].to_vec())
     }
 
-    /// Asks for another size, which waits while the hidden line or typed text is on its way.
+    /// Asks for another size, which waits while cmd's prompt or typed text is on its way.
     ///
     /// # Arguments
     /// * `size` - Columns and rows.
@@ -413,7 +418,7 @@ impl Pane {
         let typing = self.screen.shell == Family::PowerShell
             && self.last_input.elapsed() < LONGEST_HOLD
             && self.last_input.max(self.last_output).elapsed() < QUIET_KEYS;
-        if self.repaired && (typing || self.screen.asking()) {
+        if self.repaired && (typing || self.screen.holds_keys()) {
             return;
         }
         let Some(size) = self.later.take() else {
