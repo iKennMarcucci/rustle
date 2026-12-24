@@ -149,7 +149,7 @@ pub struct Screen {
     unanswered: Option<Candidate>,
     asked: Option<Instant>,
     without_code: bool,
-    line_ahead: bool,
+    typed: String,
     last_text: Instant,
 }
 
@@ -196,7 +196,7 @@ impl Screen {
             unanswered: None,
             asked: None,
             without_code: false,
-            line_ahead: false,
+            typed: String::new(),
             last_text: Instant::now(),
         }
     }
@@ -223,7 +223,7 @@ impl Screen {
                 self.last_text = Instant::now();
                 if let Some(candidate) = self.candidate.as_mut() {
                     if let Some(question) = candidate.question
-                        && self.line_ahead
+                        && self.asked.is_none()
                         && !candidate.text
                     {
                         self.prompts.echoes.push(question.elapsed());
@@ -280,9 +280,10 @@ impl Screen {
             b'B' => self.editor_ready(),
             b'C' => self.command_start(&marker.text()),
             b'E' => {
+                self.recorded.column = 0;
                 let mut lines = self.take_all();
                 let text = self.submitted.take().unwrap_or_else(|| marker.text());
-                if lines.first() == Some(&text) {
+                if lines.first().is_some_and(|line| line.contains(&text)) {
                     lines.remove(0);
                 }
                 self.begin(text, true);
@@ -419,21 +420,26 @@ impl Screen {
     /// # Arguments
     /// * `text` - The submitted text.
     pub fn submit(&mut self, text: &str) {
-        let above = self.rows_between(self.recorded, self.cursor_row() + 1);
+        let mut above = self.rows_between(self.recorded, self.cursor_row() + 1);
+        if let Some(last) = above.last()
+            && self.typed.contains(last.as_str())
+        {
+            above.pop();
+        }
         self.push_background(above);
         self.recorded = self.cursor_place();
         self.submitted = Some(text.to_string());
         self.phase = Phase::Submitted;
         self.without_code = false;
-        self.line_ahead = false;
+        self.typed.clear();
     }
 
-    /// Notes keys that went to the program: an Enter may leave a whole line for cmd to read later.
+    /// Notes keys that went to the program, because the shell may show or run what it did not read.
     ///
     /// # Arguments
     /// * `keys` - The keys.
     pub fn keys_sent(&mut self, keys: &[u8]) {
-        self.line_ahead |= keys.contains(&b'\r');
+        self.typed.push_str(&String::from_utf8_lossy(keys));
     }
 
     /// Notes that the host's cursor question was answered now; only then does it echo a line.
@@ -506,7 +512,7 @@ impl Screen {
             .max(candidate.question.unwrap_or(candidate.at));
         let patience = match candidate.question {
             _ if !self.trust_question || self.without_code => self.patience(),
-            Some(_) if self.line_ahead => QUIET_LINE_AHEAD,
+            Some(_) if self.typed.contains('\r') => QUIET_LINE_AHEAD,
             Some(_) => QUIET_ASKED,
             None => QUIET_WITHOUT_CODE,
         };
@@ -777,43 +783,51 @@ impl Screen {
         self.term.mode().contains(TermMode::ALT_SCREEN)
     }
 
-    /// Reads what the screen shows, to compare it with the host's.
+    /// Reads what the screen shows, the way Windows can read it back from the host.
     ///
     /// # Returns
-    /// The cursor and the visible rows without trailing blanks.
+    /// The cursor and the visible rows without trailing blanks; `U+FFFD` stands for longer characters.
     pub fn picture(&self) -> Picture {
         let cursor = self.term.grid().cursor.point;
         Picture {
             cursor: (cursor.column.0, usize::try_from(cursor.line.0).unwrap_or(0)),
             rows: (0..self.term.screen_lines())
-                .map(|row| self.row(Line(signed(row)), 0).trim_end().to_string())
+                .map(|row| {
+                    self.cells(Line(signed(row)), 0)
+                        .map(|cell| match cell.encode_utf16().count() {
+                            1 => cell,
+                            _ => "\u{fffd}".to_string(),
+                        })
+                        .collect::<String>()
+                        .trim_end()
+                        .to_string()
+                })
                 .collect(),
         }
     }
 
-    /// Reads one row as it is, with blanks.
+    /// Reads the characters of one row, blanks included, skipping the second half of wide ones.
     ///
     /// # Arguments
     /// * `line` - The grid line.
     /// * `from` - The first column.
     ///
     /// # Returns
-    /// Its characters, skipping the second half of wide ones.
-    fn row(&self, line: Line, from: usize) -> String {
+    /// The text of each cell.
+    fn cells(&self, line: Line, from: usize) -> impl Iterator<Item = String> {
         let row = &self.term.grid()[line];
-        let mut text = String::new();
-        for column in from..self.term.columns() {
-            let cell = &row[Column(column)];
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
-                continue;
-            }
-            text.push(if cell.c == '\t' { ' ' } else { cell.c });
-            text.extend(cell.zerowidth().into_iter().flatten());
-        }
-        text
+        (from..self.term.columns())
+            .map(move |column| &row[Column(column)])
+            .filter(|cell| {
+                !cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            })
+            .map(|cell| {
+                std::iter::once(if cell.c == '\t' { ' ' } else { cell.c })
+                    .chain(cell.zerowidth().into_iter().flatten().copied())
+                    .collect()
+            })
     }
 
     /// Tells whether a row continues on the next one.
@@ -848,7 +862,7 @@ impl Screen {
         for row in from.row..to.min(self.bottom()) {
             let line = self.line_of(row);
             let column = if row == from.row { from.column } else { 0 };
-            let text = self.row(line, column);
+            let text: String = self.cells(line, column).collect();
             let wraps = self.wraps(line);
             let text = if wraps {
                 text.as_str()
@@ -1227,7 +1241,12 @@ mod tests {
 
     #[test]
     fn background_text_before_a_late_start_is_stored_once() {
-        for (text, wanted) in [("late\r\n", "late"), ("50 %", "50 %")] {
+        for (text, wanted) in [
+            ("late\r\n", "late"),
+            ("50 %", "50 %"),
+            ("50 %\r", "50 %"),
+            ("50 % of a long line\r", "50 % of a long line"),
+        ] {
             let mut screen = screen(Family::Bash);
             screen.feed(text.as_bytes());
             screen.submit("(echo a)");
@@ -1261,6 +1280,17 @@ mod tests {
             lines(&screen),
             [(None, vec!["50 %"]), (Some("dir"), vec![])]
         );
+    }
+
+    #[test]
+    fn text_typed_ahead_in_the_shells_own_line_is_not_background() {
+        for shell in [Family::PowerShell, Family::Bash] {
+            let mut screen = screen(shell);
+            screen.keys_sent(b"dir");
+            screen.feed(b"late\r\ndir");
+            screen.submit("echo a");
+            assert_eq!(lines(&screen), [(None, vec!["late"])]);
+        }
     }
 
     #[test]

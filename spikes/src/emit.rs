@@ -59,11 +59,7 @@ pub fn run(args: &[String]) -> Result<i32> {
             std::thread::sleep(Duration::from_secs(60));
         }
         ["mixed", id] => mixed(id)?,
-        ["sample", number] => print_vt(
-            SAMPLES
-                .get(self::number::<usize>(number))
-                .map_or("", |sample| sample.1),
-        )?,
+        ["sample", number] => sample(self::number(number))?,
         ["late", pause, text] => {
             std::thread::sleep(Duration::from_millis(number(pause)));
             print_vt(if text == "line" { "late\n" } else { UNFINISHED })?;
@@ -233,6 +229,19 @@ pub fn api_lines(id: &str) -> Vec<String> {
         "=".repeat(12),
         "done".to_string(),
     ]
+}
+
+/// Prints a text whose width terminals count in different ways.
+///
+/// # Arguments
+/// * `number` - Its place in `SAMPLES`.
+///
+/// # Errors
+/// Returns the console's error.
+fn sample(number: usize) -> Result<()> {
+    let output = console::open("CONOUT$")?;
+    console::write_text(&output, SAMPLES.get(number).map_or("", |sample| sample.1));
+    Ok(())
 }
 
 /// Prints what a screen can get wrong: scrolled rows, wrapped lines, wide characters and colours.

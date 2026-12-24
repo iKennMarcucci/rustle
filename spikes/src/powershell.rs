@@ -259,17 +259,20 @@ fn history_entries(pane: &mut Pane) -> i32 {
 /// Returns the system error.
 fn vi_command_mode(report: &mut Report, lab: &Lab<'_>) -> Result<()> {
     let mut pane = lab.open(VI)?;
-    let mut right = 0;
-    for _ in 0..20 {
+    let mut wrong = Vec::new();
+    for round in 0..20 {
         pane.press(b"zz");
         pane.press(crate::shells::ESCAPE_KEY);
         pane.idle(Duration::from_millis(60));
-        right += usize::from(gave(&pane.run("'vi'"), &["vi"], Some(0)));
+        let ran = pane.run("'vi'");
+        if !gave(&ran, &["vi"], Some(0)) {
+            wrong.push(format!("round {round}: {ran:?}"));
+        }
     }
     report.check(
         "submission from vi command mode, with text typed before",
-        right == 20,
-        &format!("{right} of 20 right"),
+        wrong.is_empty(),
+        &format!("{} of 20 wrong {}", wrong.len(), sample(&wrong)),
     );
     Ok(())
 }

@@ -740,6 +740,25 @@ fn background_text(
         wrong.is_empty(),
         &format!("{} of 4 wrong {}", wrong.len(), sample(&wrong)),
     );
+    let before = pane.screen.blocks.len();
+    pane.submit(&bench.call(shell, "emit sleep 400"));
+    pane.wait(LIMIT, |screen| screen.phase == Phase::Running);
+    pane.press(b"dir");
+    let slept = pane.finish(before, LIMIT);
+    pane.idle(Duration::from_millis(300));
+    let shown = pane.screen.picture().rows;
+    let expected = command(bench, shell, 0);
+    let ran = pane.run(&expected.text);
+    let problem = mismatch(&expected, &ran);
+    report.check(
+        "text typed ahead without Enter is in no block",
+        slept.is_ok_and(|blocks| blocks.len() == 1) && problem.is_none(),
+        &format!(
+            "the shell's line showed {:?} {}",
+            shown.iter().find(|row| !row.is_empty()),
+            problem.unwrap_or_default()
+        ),
+    );
     Ok(())
 }
 
