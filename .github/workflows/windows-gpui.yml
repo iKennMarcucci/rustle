@@ -62,6 +62,20 @@ jobs:
         run: |
           target/release/gpui-bench-patched.exe | Tee-Object patched-2.log
           exit $LASTEXITCODE
+      - name: The program ends when another window takes the keyboard
+        timeout-minutes: 3
+        run: |
+          $path = Resolve-Path target/release/gpui-bench-patched.exe
+          $program = Start-Process $path -ArgumentList '--only', 'key' -PassThru -NoNewWindow -RedirectStandardOutput lost.log
+          $null = $program.Handle
+          Start-Sleep 8
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          $ended = $program.WaitForExit(30000)
+          Get-Content lost.log
+          "ended: $ended, code $($program.ExitCode)"
+          if (-not $ended -or $program.ExitCode -ne 2) { exit 1 }
+          if (-not (Select-String -Quiet 'another window took the keyboard' lost.log)) { exit 1 }
+          exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -88,5 +102,5 @@ jobs:
         with:
           workspaces: spikes-gpui
       - run: cargo fmt --check
-      - run: cargo clippy --locked -- -D warnings
-      - run: cargo test --locked -p gpui_platform_windows
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked -p gpui-bench -p gpui_platform_windows
