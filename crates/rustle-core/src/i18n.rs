@@ -1001,7 +1001,7 @@ fn english(key: Text) -> &'static str {
         Text::JobSteps => "Steps",
         Text::JobShell => "Shell",
         Text::JobProgramsHint => {
-            "When a step ends, the programs it left in its console close within about 5 seconds. The ones with a window of their own stay open, such as those opened with start or Start-Process. Stop closes them all."
+            "When a step ends, the programs it left in its console close within about 5 seconds. The ones with a window of their own stay open, such as those opened with start or Start-Process. Stop also closes those of the step that is running."
         }
         Text::AddStep => "Add step",
         Text::IfItFails => "If it fails",
@@ -1624,7 +1624,7 @@ fn spanish(key: Text) -> &'static str {
         Text::JobSteps => "Pasos",
         Text::JobShell => "Shell",
         Text::JobProgramsHint => {
-            "Cuando un paso termina, los programas que dejó en su consola se cierran en unos 5 segundos. Los que tienen su propia ventana siguen abiertos, como los que abres con start o Start-Process. Detener los cierra todos."
+            "Cuando un paso termina, los programas que dejó en su consola se cierran en unos 5 segundos. Los que tienen su propia ventana siguen abiertos, como los que abres con start o Start-Process. Detener cierra también los del paso en curso."
         }
         Text::AddStep => "Añadir paso",
         Text::IfItFails => "Si falla",

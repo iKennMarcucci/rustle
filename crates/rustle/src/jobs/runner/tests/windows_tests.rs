@@ -638,6 +638,24 @@ fn a_step_that_ends_leaves_windowed_programs_open_and_attached_ones_close() {
 }
 
 #[test]
+fn stop_ends_the_programs_of_the_running_step_and_not_those_an_earlier_one_left_open() {
+    for shell in StepShell::ALL {
+        let lab = Lab::new();
+        let leave = probe::line(shell, "leave");
+        let stay = probe::line(shell, "stay second");
+        let mut watch =
+            Watch::start(lab.spec(shell, &[(&leave, Policy::Stop), (&stay, Policy::Stop)]));
+        let (second, windowed) = (lab.pid("second"), lab.pid("windowed"));
+        watch.handle.stop();
+        let outcome = watch.outcome();
+        let left = [second, windowed].map(process_alive);
+        end(windowed);
+        assert_eq!(outcome, Outcome::Stopped { step: 1 }, "{shell:?}");
+        assert_eq!(left, [false, true], "{shell:?}");
+    }
+}
+
+#[test]
 fn modes_a_step_leaves_on_do_not_reach_the_next_one() {
     for shell in StepShell::ALL {
         let lab = Lab::new();
