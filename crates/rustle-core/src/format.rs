@@ -9,6 +9,7 @@ const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
 const DAY_MS: i64 = 24 * HOUR_MS;
+const NOTICE_PATH: usize = 120;
 const LAST_WINDOWS_CODE: i32 = -0x1_0000;
 const WINDOWS_CODES: [(u32, &str, &str); 5] = [
     (0xC000_013A, "interrupted", "interrumpido"),
@@ -1118,6 +1119,41 @@ pub fn shell_replaced(language: Language, name: &str) -> String {
     }
 }
 
+/// Tells that Rustle was asked to open something that is not a folder it can start a session in.
+///
+/// # Arguments
+/// * `language` - The display language.
+/// * `asked` - The folder or the arguments; the middle of a long text is left out.
+///
+/// # Returns
+/// The notice.
+pub fn not_a_folder(language: Language, asked: &str) -> String {
+    let asked = without_middle(asked, NOTICE_PATH);
+    match language {
+        Language::En => format!("Couldn't open “{asked}”. It isn't a folder Rustle can use."),
+        Language::Es => {
+            format!("No se pudo abrir «{asked}». No es una carpeta que Rustle pueda usar.")
+        }
+    }
+}
+
+/// Leaves out the middle of a long text.
+///
+/// # Arguments
+/// * `text` - The text.
+/// * `most` - How many characters may stay.
+///
+/// # Returns
+/// The text, with `…` in the middle when it was longer.
+fn without_middle(text: &str, most: usize) -> String {
+    let letters: Vec<char> = text.chars().collect();
+    if letters.len() <= most {
+        return text.to_string();
+    }
+    let (start, end) = (&letters[..most / 2], &letters[letters.len() - most / 2..]);
+    start.iter().chain(&['…']).chain(end).collect()
+}
+
 /// Reports a path the purge removed.
 ///
 /// # Arguments
@@ -1648,6 +1684,24 @@ mod tests {
             "No se pudo borrar /b: denied"
         );
         assert_eq!(freed(Language::Es, 1536), "Se liberaron 1,5 KB");
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_opened_is_named_without_filling_the_window() {
+        assert_eq!(
+            not_a_folder(Language::En, r"C:\it's 100% ñ"),
+            r"Couldn't open “C:\it's 100% ñ”. It isn't a folder Rustle can use."
+        );
+        assert_eq!(
+            not_a_folder(Language::Es, ""),
+            "No se pudo abrir «». No es una carpeta que Rustle pueda usar."
+        );
+        let whole = "ñ".repeat(NOTICE_PATH);
+        assert!(not_a_folder(Language::En, &whole).contains(&whole));
+        let long = format!(r"C:\{}\the end", "deep 😀".repeat(5000));
+        let notice = not_a_folder(Language::En, &long);
+        assert!(notice.contains(r"“C:\deep 😀") && notice.contains(r"\the end”"));
+        assert!(notice.contains('…') && notice.chars().count() < 180);
     }
 
     #[test]

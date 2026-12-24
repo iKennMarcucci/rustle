@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use rustle_core::opening::Opening;
 use rustle_core::ports::SecretStore;
 use rustle_core::secret::{KEYCHAIN_VARIABLE, Secret, SecretId};
 use rustle_windows::{Launch, SecretVault, claim, decode_environment};
@@ -99,7 +100,7 @@ fn a_purge_removes_folders_and_secrets_and_only_those() {
 fn a_purge_touches_nothing_while_rustle_is_open() {
     let isolated = Isolated::new("open");
     let state = isolated.root.join("state");
-    let open = claim(&state, || {}).unwrap();
+    let open = claim(&state, &Opening::Nothing, |_, _| {}).unwrap();
     assert!(matches!(open, Launch::First(_)));
     fs::write(state.join("index.sqlite"), "x").unwrap();
     let output = isolated.run(&["--purge-all-data"], &[]);

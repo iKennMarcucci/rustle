@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use rustle_core::opening::Opening;
 use rustle_windows::{Launch, claim, sha256, signature_of};
 use serde_json::{Value, json};
 
@@ -422,7 +423,10 @@ fn run(
     fs::write(&file, session).map_err(io_context("write the session"))?;
     let rustle = case
         .open
-        .then(|| claim(&folder.join("open"), || {}).map_err(io_context("stand in for Rustle")))
+        .then(|| {
+            claim(&folder.join("open"), &Opening::Nothing, |_, _| {})
+                .map_err(io_context("stand in for Rustle"))
+        })
         .transpose()?;
     if rustle
         .as_ref()

@@ -50,6 +50,22 @@ pub struct Session<'a> {
 }
 
 impl App {
+    /// Takes charge of a copy that a suite started by itself.
+    ///
+    /// # Arguments
+    /// * `child` - The program.
+    /// * `root` - Its folders.
+    ///
+    /// # Returns
+    /// The running program, stopped and cleaned up when dropped.
+    pub fn of(child: Child, root: PathBuf) -> Self {
+        Self {
+            child,
+            root,
+            profile: Profile::None,
+        }
+    }
+
     /// Starts Rustle on folders of its own.
     ///
     /// # Arguments
@@ -317,8 +333,23 @@ impl<'a> Session<'a> {
         desktop: &'a Desktop,
         folder: &'a Path,
     ) -> XResult<Self> {
+        Self::of(App::start(program, shell, profile)?, desktop, folder)
+    }
+
+    /// Waits for the window of a running copy and puts it at a known place.
+    ///
+    /// # Arguments
+    /// * `app` - The copy.
+    /// * `desktop` - The connection to UI Automation.
+    /// * `folder` - Where pictures go.
+    ///
+    /// # Returns
+    /// The session.
+    ///
+    /// # Errors
+    /// Returns an error when the window does not open.
+    pub fn of(app: App, desktop: &'a Desktop, folder: &'a Path) -> XResult<Self> {
         fs::create_dir_all(folder).map_err(io_context("create the picture folder"))?;
-        let app = App::start(program, shell, profile)?;
         let window = app.window()?;
         window.place(AREA)?;
         Ok(Self {
@@ -473,13 +504,24 @@ impl<'a> Session<'a> {
             thread::sleep(MOMENT);
         }
         let next = launch(program, &self.app.root, self.app.profile)?;
+        self.follow(next)?;
+        all_gone(&family)
+    }
+
+    /// Goes on with the copy that takes the place of this one, which is ending.
+    ///
+    /// # Arguments
+    /// * `next` - The new copy.
+    ///
+    /// # Errors
+    /// Returns an error when the first copy stays or the new one opens no window.
+    pub fn follow(&mut self, next: Child) -> XResult<()> {
         let ended = self.app.ended();
         if ended.is_err() {
             let _ = self.app.child.kill();
         }
         self.app.child = next;
         ended?;
-        all_gone(&family)?;
         self.window = self.app.window()?;
         self.window.place(AREA)
     }

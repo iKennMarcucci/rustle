@@ -12,20 +12,25 @@ use std::process::{Child, Command};
 use std::thread;
 use std::time::Duration;
 
+use rustle_core::dirs::CONFIG_DIR;
+use rustle_core::i18n::Text;
 use rustle_core::ports::SecretStore;
-use rustle_core::secret::{Secret, SecretId};
+use rustle_core::secret::{KEYCHAIN_VARIABLE, Secret, SecretId};
 use rustle_windows::{Folder, SecretVault, TEST_COPY_NAME, known_folder};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_COMMA};
 
 use super::desktop::{Desktop, Shown, capture, wait_for};
 use super::hands::ask_to_close;
-use super::live::all_gone;
+use super::keyboard::stroke;
+use super::live::{App, Session, all_gone, folders, label, variables};
+use super::open_folder::{self, Verb};
 use super::png;
-use super::processes::{family, left};
+use super::processes::{Process, family, left, of_sessions};
 use super::runner::only_on_a_runner;
 use crate::conpty::system_tool;
 use crate::util::{XResult, io_context, output};
 use product::Product;
-use snapshot::{Scope, Snapshot};
+use snapshot::{Scope, Snapshot, registry};
 use user_path::Kind;
 
 pub const USAGE: &str = "  install cycle <setup.exe> <folder> <en|es>   installs, opens, updates and removes it silently and compares this PC before and after
@@ -36,6 +41,8 @@ these parts of `install` only run on a CI runner, like every use of the real ins
   install versions <setup.exe> <folder>            refuses to replace a newer version
   install pages <setup.exe> <folder> <en|es>       walks through every page and question with pictures
   install beside <setup.exe> <test setup.exe> <folder>  keeps Rustle and \"Rustle Test\" apart
+  install open-folder <setup.exe> <folder> <en|es> <shells|quick|odd>  opens folders with the lines it wrote for Explorer
+  install reset <test setup.exe> <folder>          deletes everything of \"Rustle Test\" from its Settings
   install script <setup.exe> <install.ps1> <certificate.der> <folder> <powershell|pwsh>  runs the install command
   ordinary-user <folder> <suite...>                runs a suite as a user without administrator rights";
 const START: Duration = Duration::from_secs(30);
@@ -66,6 +73,10 @@ const MOVED_DESKTOP: &str = r"OneDrive - Compañía\Escritorio";
 const FOLDERS_KEY: &str =
     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
 const VERB_PLACE: &str = r"registry HKEY_CURRENT_USER\Software\Classes\Directory\";
+const VERBS: [&str; 2] = [
+    r"HKCU\Software\Classes\Directory\shell",
+    r"HKCU\Software\Classes\Directory\Background\shell",
+];
 const PATH_PLACE: &str = r"registry HKEY_CURRENT_USER\Environment\Path";
 
 struct Tree(u32);
@@ -95,6 +106,10 @@ pub fn run(args: &[&str]) -> XResult<()> {
         ["beside", setup, test, folder] => {
             beside(Path::new(setup), Path::new(test), Path::new(folder))
         }
+        ["open-folder", setup, folder, language, part] => {
+            open_folders(Path::new(setup), Path::new(folder), language, part)
+        }
+        ["reset", setup, folder] => reset(Path::new(setup), Path::new(folder)),
         ["script", setup, file, certificate, folder, shell] => script::check(
             Path::new(setup),
             Path::new(file),
@@ -598,6 +613,112 @@ fn everything(setup: &Path, folder: &Path, language: &str) -> XResult<()> {
     Ok(())
 }
 
+/// Opens folders with the command lines that the installer wrote for Explorer.
+///
+/// # Arguments
+/// * `setup` - The installer.
+/// * `folder` - Where logs and pictures go.
+/// * `language` - `en` or `es`.
+/// * `part` - The part of the suite `open-folder`.
+///
+/// # Errors
+/// Returns the first thing that did not work.
+fn open_folders(setup: &Path, folder: &Path, language: &str, part: &str) -> XResult<()> {
+    only_on_a_runner()?;
+    let product = product(setup, folder, language)?;
+    worked("the installation", product.install(&["/TASKS=openin"])?)?;
+    let lines = VERBS
+        .iter()
+        .map(|verb| {
+            let written = registry(&format!(r"{verb}\Rustle\command"))?;
+            let line = written
+                .iter()
+                .find_map(|(place, data)| place.ends_with(r"\@").then(|| unquoted(data)));
+            line.ok_or_else(|| format!("{verb} has no command"))
+        })
+        .collect::<XResult<Vec<String>>>()?;
+    println!("install: Explorer runs {} for a folder", lines[0]);
+    if lines[0] != lines[1] {
+        return Err(format!("and {} for its background", lines[1]));
+    }
+    let verb = Verb::read(&lines[0])?.named("Rustle");
+    open_folder::check(&verb, folder, language, part)?;
+    worked("the removal", product.uninstall()?)
+}
+
+/// Reads a text of a registry export.
+///
+/// # Arguments
+/// * `data` - The text between quotes.
+///
+/// # Returns
+/// The text as it is in the registry.
+fn unquoted(data: &str) -> String {
+    let data = data
+        .strip_prefix('"')
+        .and_then(|data| data.strip_suffix('"'))
+        .unwrap_or(data);
+    let mut text = String::new();
+    let mut letters = data.chars();
+    while let Some(letter) = letters.next() {
+        text.extend(if letter == '\\' {
+            letters.next()
+        } else {
+            Some(letter)
+        });
+    }
+    text
+}
+
+/// Deletes everything of the test copy from its own Settings and checks that its password went and that of Rustle did not.
+///
+/// # Arguments
+/// * `setup` - The installer of the test copy.
+/// * `folder` - Where logs and pictures go.
+///
+/// # Errors
+/// Returns an error when something of it stays.
+fn reset(setup: &Path, folder: &Path) -> XResult<()> {
+    only_on_a_runner()?;
+    let product = product(setup, folder, "en")?;
+    if !product.is_test_copy() {
+        return Err("this part deletes everything of the test copy only".to_string());
+    }
+    let desktop = Desktop::connect()?;
+    worked("the installation", product.install(&[])?)?;
+    let own = Saved::create(&product)?;
+    let other = Saved::beside(&format!("RustleTest-reset-{}/", std::process::id()))?;
+    let root = folders("cmd")?;
+    let child = Command::new(product.program())
+        .envs(variables(&root))
+        .env_remove(KEYCHAIN_VARIABLE)
+        .spawn()
+        .map_err(io_context("start the test copy"))?;
+    let mut session = Session::of(App::of(child, root), &desktop, folder)?;
+    let main = session.window;
+    stroke(&[VK_CONTROL, VK_OEM_COMMA])?;
+    session.window = session
+        .app
+        .window_titled(label(Text::SettingsWindowTitle))?;
+    session.window.place(AREA)?;
+    session.press(label(Text::SectionData))?;
+    session.picture("reset-settings")?;
+    session.press(label(Text::ResetButton))?;
+    session.window = main;
+    session.named(label(Text::ResetConfirm))?;
+    session.picture("reset-question")?;
+    session.press(label(Text::ResetConfirm))?;
+    session.app.ended()?;
+    if own.exists()? || !other.exists()? {
+        return Err("the reset left the password of the test copy or took another one".to_string());
+    }
+    if session.app.root().join(CONFIG_DIR).exists() {
+        return Err("the reset left the settings of the test copy".to_string());
+    }
+    println!("install: the reset of Rustle Test took its password and settings and no other");
+    worked("the removal", product.uninstall()?)
+}
+
 struct Saved {
     vault: SecretVault,
     id: SecretId,
@@ -615,11 +736,38 @@ impl Saved {
     /// # Errors
     /// Returns an error when Credential Manager refuses.
     fn create(product: &Product) -> XResult<Self> {
-        let vault = if product.is_test_copy() {
-            SecretVault::throwaway(&format!("{TEST_COPY_NAME}/"))
+        if product.is_test_copy() {
+            Self::beside(&format!("{TEST_COPY_NAME}/"))
         } else {
-            SecretVault::from_env()
-        };
+            Self::in_vault(SecretVault::from_env())
+        }
+    }
+
+    /// Saves a password under a prefix of its own.
+    ///
+    /// # Arguments
+    /// * `prefix` - What its name starts with.
+    ///
+    /// # Returns
+    /// The saved password, removed when dropped.
+    ///
+    /// # Errors
+    /// Returns an error when Credential Manager refuses.
+    fn beside(prefix: &str) -> XResult<Self> {
+        Self::in_vault(SecretVault::throwaway(prefix))
+    }
+
+    /// Saves a password.
+    ///
+    /// # Arguments
+    /// * `vault` - Where.
+    ///
+    /// # Returns
+    /// The saved password, removed when dropped.
+    ///
+    /// # Errors
+    /// Returns an error when Credential Manager refuses.
+    fn in_vault(vault: SecretVault) -> XResult<Self> {
         let id = SecretId::host("installer-suite");
         let secret = Secret::from_text("not a password").map_err(|error| format!("{error:?}"))?;
         vault
@@ -821,13 +969,22 @@ fn pages(setup: &Path, folder: &Path, language: &str) -> XResult<()> {
     })?;
     thread::sleep(SETTLE);
     let opened = Tree(id);
-    let started = family(id)?;
+    let started = of_sessions(&family(id)?);
     let installer = product.open_installer()?;
     wizard::cancel_while_open(&product, installer, false, &desktop, folder)?;
     let uninstaller = product.open_uninstaller()?;
     wizard::cancel_while_open(&product, uninstaller, true, &desktop, folder)?;
-    if left(&started)?.len() != started.len() || !window.is_open() {
-        return Err("the open program was closed".to_string());
+    let stayed = left(&started)?;
+    if stayed.len() != started.len() || !window.is_open() {
+        let names = |found: &[Process]| {
+            let names: Vec<&str> = found.iter().map(|one| one.name.as_str()).collect();
+            names.join(", ")
+        };
+        return Err(format!(
+            "the open program was closed: of {} there is {}",
+            names(&started),
+            names(&stayed)
+        ));
     }
     ask_to_close(window);
     all_gone(&started)?;

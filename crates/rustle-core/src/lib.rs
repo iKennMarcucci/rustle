@@ -9,6 +9,7 @@ pub mod i18n;
 pub mod ids;
 pub mod keymap;
 pub mod metrics;
+pub mod opening;
 pub mod path_style;
 pub mod platform;
 pub mod ports;

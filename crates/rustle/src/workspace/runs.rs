@@ -1298,6 +1298,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.runs.after_stop = Some(after);
+        self.ending = true;
         let uids: Vec<RunUid> = self
             .runs
             .list
@@ -1359,6 +1360,7 @@ impl Workspace {
     /// * `cx` - The view's context.
     pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() == 0 {
+            self.ending = true;
             cx.quit();
         } else {
             self.ask_run(RunConfirm::Quit, window, cx);

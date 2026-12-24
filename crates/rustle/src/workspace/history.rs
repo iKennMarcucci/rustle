@@ -711,6 +711,7 @@ impl Workspace {
     /// # Arguments
     /// * `cx` - The view's context.
     pub(super) fn reset_all(&mut self, cx: &mut Context<Self>) {
+        self.ending = true;
         self.sessions.clear();
         self.active = None;
         self.history = History::new(self.history.modal_focus.clone());
@@ -728,6 +729,7 @@ impl Workspace {
                     cx.quit();
                     return;
                 }
+                this.ending = false;
                 let message = purge::describe(PLATFORM, cx.language(), &report).join("\n");
                 this.toasts
                     .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));

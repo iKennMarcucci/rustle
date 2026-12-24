@@ -588,6 +588,7 @@ impl Shared {
                     let alive = self.with_live(id, |_| ()).is_some();
                     if !alive || stream.peer_left() {
                         self.with_live(id, |live| live.machine.cancelled());
+                        drop(receiver);
                         self.emit(BrokerEvent::DialogClosed {
                             connection: id,
                             id: dialog,
