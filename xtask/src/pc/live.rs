@@ -395,7 +395,7 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Types a command that leaves a file and waits for the file.
+    /// Types a command that leaves a file and waits for the file, with a picture when it does not come.
     ///
     /// # Arguments
     /// * `line` - The command.
@@ -412,6 +412,10 @@ impl<'a> Session<'a> {
         wait_for(&format!("running `{line}`"), limit, || {
             let text = fs::read(proof).ok().map(|bytes| readable(&bytes))?;
             (!text.trim().is_empty()).then(|| text.trim().to_string())
+        })
+        .inspect_err(|_| {
+            let name = proof.file_stem().unwrap_or_default().to_string_lossy();
+            let _ = self.picture(&format!("not-run-{name}"));
         })
     }
 
