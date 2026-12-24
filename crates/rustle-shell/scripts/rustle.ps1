@@ -5,7 +5,7 @@ if ($env:RUSTLE_NONCE) {
     Out     = [Console]::OpenStandardOutput()
     Clear   = '{0}[H{0}[2J{0}[3J' -f [char]27
     Reset   = '{0}[?1049l{0}[?9l{0}[?1000l{0}[?1002l{0}[?1003l{0}[?1005l{0}[?1006l{0}[?1l{0}[?66l{0}[?25h{0}[m{0}[r' -f [char]27
-    Prompts = New-Object System.Collections.ArrayList
+    Prompts = [System.Collections.ArrayList]::new()
     Read    = $null
     Cls     = ${function:Clear-Host}
     Text    = $null
@@ -29,7 +29,8 @@ if ($env:RUSTLE_NONCE) {
       }
     }
   }
-  Remove-Item env:RUSTLE_NONCE, env:RUSTLE_RUN
+  $env:RUSTLE_NONCE = $null
+  $env:RUSTLE_RUN = $null
 
   function Global:__Rustle-Mark([string]$Kind, [string]$Payload) {
     $hex = [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($Payload)).Replace('-', '')
@@ -87,11 +88,12 @@ if ($env:RUSTLE_NONCE) {
     $state = $Global:__Rustle
     $us = [string][char]31
     $rs = [string][char]30
-    $names = New-Object System.Text.StringBuilder
-    foreach ($alias in Get-ChildItem alias:) {
+    $names = [System.Text.StringBuilder]::new()
+    $drives = $ExecutionContext.InvokeProvider.ChildItem
+    foreach ($alias in $drives.Get('alias:', $false)) {
       [void]$names.Append('a').Append($us).Append($alias.Name).Append($us).Append($alias.Definition).Append($rs)
     }
-    foreach ($function in Get-ChildItem function:) {
+    foreach ($function in $drives.Get('function:', $false)) {
       if (-not $function.Name.StartsWith('__Rustle-')) {
         [void]$names.Append('f').Append($us).Append($function.Name).Append($rs)
       }
@@ -111,14 +113,14 @@ if ($env:RUSTLE_NONCE) {
     $state = $Global:__Rustle
     if ("$function:prompt" -notmatch '^__Rustle-Prompt \$\? \d+$') {
       $level = $state.Prompts.Add($function:prompt)
-      Set-Item function:global:prompt ([scriptblock]::Create("__Rustle-Prompt `$? $level"))
+      $function:global:prompt = [scriptblock]::Create("__Rustle-Prompt `$? $level")
     }
   }
 
   function Global:__Rustle-WrapRead {
     if ("$function:PSConsoleHostReadLine" -ne '__Rustle-Read') {
       $Global:__Rustle.Read = $function:PSConsoleHostReadLine
-      Set-Item function:global:PSConsoleHostReadLine ([scriptblock]::Create('__Rustle-Read'))
+      $function:global:PSConsoleHostReadLine = [scriptblock]::Create('__Rustle-Read')
     }
   }
 
