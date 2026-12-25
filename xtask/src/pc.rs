@@ -57,6 +57,7 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   memory <rustle.exe>              measures the memory of a quiet session
   frames <folder> <rustle.exe>...  compares copies of Rustle: rest, held key, resize and waking up
   held <folder> <rustle.exe>...    watches the screen itself while a key is held with output
+  steady <rustle.exe> <folder>     holds a key beside output and changes the window's size, once each
   speed <rustle.exe> <folder> <short|flood|interrupt|prompts|ends>  measures output, Ctrl+C, first prompts and ends of blocks against their targets, beside Windows Terminal
   inside <part>...                 runs inside a pane for the suite speed
   awake <rustle.exe> <folder>      hides, covers and leaves the window and checks that it draws again
@@ -126,6 +127,7 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["held", folder, programs @ ..] if !programs.is_empty() => {
             frames::check_held(Path::new(folder), programs)
         }
+        ["steady", program, folder] => frames::check_once(Path::new(program), Path::new(folder)),
         ["awake", program, folder] => awake::check(Path::new(program), Path::new(folder)),
         ["contrast", program, folder, contrast::SEEN] => {
             contrast::seen(Path::new(program), Path::new(folder))

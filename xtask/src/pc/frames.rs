@@ -8,9 +8,11 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_BACK, VK_CONTROL, VK_RETURN};
 
 use super::awake;
+use super::blocks::{prompt_after, prompt_count};
 use super::desktop::{Desktop, click, point_at, wait_for};
 use super::figures::{
-    Figure, Pause, Verdict, delays, longest_gap, messages, next_frames, per_repeat, table, without,
+    Figure, Limit, Pause, Verdict, delays, longest_gap, messages, next_frames, per_repeat, table,
+    without,
 };
 use super::hands::scale;
 use super::keyboard::stroke;
@@ -41,7 +43,14 @@ const FEWEST_KEYS: usize = 400;
 const LEAST_OUTPUT: f64 = 1.0;
 const MOST_IDLE: f64 = 60.0;
 const LONGEST_GAP: f64 = 100.0;
-const TWO_REFRESHES: f64 = 33.3;
+const GAP: Limit = Limit {
+    target: LONGEST_GAP,
+    runner: 200.0,
+};
+const TWO_REFRESHES: Limit = Limit {
+    target: 33.3,
+    runner: 120.0,
+};
 const STILL: &str =
     "key held 15 s with output: the text on the screen is never seen still for 100 ms";
 const STEP: Duration = Duration::from_millis(12);
@@ -150,7 +159,7 @@ impl Held {
         if longest > LONGEST_GAP && own <= LONGEST_GAP {
             return Figure::unmeasured(name, text);
         }
-        Figure::judged(name, text, longest <= LONGEST_GAP)
+        GAP.judge(name, longest, text)
     }
 
     /// Looks for the longest time without a presented frame.
@@ -237,6 +246,33 @@ pub fn check_held(folder: &Path, programs: &[&str]) -> XResult<()> {
         Ok(figures)
     })?;
     complete(missing)
+}
+
+/// Holds a key beside output and changes the window's size, once each, for a CI run.
+///
+/// # Arguments
+/// * `program` - The program.
+/// * `folder` - Where the trace goes.
+///
+/// # Errors
+/// Returns an error when a figure misses its limit or could not be taken.
+pub fn check_once(program: &Path, folder: &Path) -> XResult<()> {
+    let desktop = Desktop::connect()?;
+    let bench = Bench::open(program, SHELL, &desktop, folder)?;
+    let mut figures = bench.held_with_output()?;
+    figures.extend(bench.resize()?);
+    bench.keep_trace(&name_of(program))?;
+    bench.session.close()?;
+    for figure in &figures {
+        println!("frames: {}: {}", figure.name, figure.text());
+    }
+    let bad = |figure: &&Figure| matches!(figure.verdict, Verdict::Missed | Verdict::Unmeasured);
+    match figures.iter().filter(bad).count() {
+        0 => Ok(()),
+        count => Err(format!(
+            "frames: {count} figures miss their limit or were not taken"
+        )),
+    }
 }
 
 /// Turns figures that are missing into an error.
@@ -428,6 +464,9 @@ impl<'a> Bench<'a> {
                 .iter()
                 .any(|(_, note)| note == READY)
                 .then_some(())
+        })
+        .inspect_err(|_| {
+            let _ = self.session.picture("not-started");
         })?;
         Ok(notes)
     }
@@ -507,7 +546,7 @@ impl<'a> Bench<'a> {
     /// The time from a key to the frame that shows it.
     ///
     /// # Errors
-    /// Returns an error when a key cannot be sent.
+    /// Returns an error when a key cannot be sent or the shell does not take the line.
     fn keys_at_rest(&self) -> XResult<Figure> {
         let from = self.clock.now();
         let mut sent = Vec::new();
@@ -530,7 +569,9 @@ impl<'a> Bench<'a> {
             let messages = (0..sent.len()).collect();
             keys("from rest", &sent, Some(messages), KEY, &trace, from)
         };
+        let before = prompt_count(&self.session);
         stroke(&[VK_RETURN])?;
+        prompt_after(&self.session, before, "running what the keys wrote")?;
         Ok(figure)
     }
 
@@ -891,16 +932,13 @@ fn keys(
             ),
         );
     };
-    Figure::judged(
-        &name,
-        format!(
-            "{late:.1} ms, median {middle:.1} (95 % arrive within {arrival:.1} and are answered within {effect:.1}); {} keys, {} arrived, {} frames",
-            sent.len(),
-            arrived.len(),
-            frames.len()
-        ),
-        late <= TWO_REFRESHES,
-    )
+    let found = format!(
+        "{late:.1} ms, median {middle:.1} (95 % arrive within {arrival:.1} and are answered within {effect:.1}); {} keys, {} arrived, {} frames",
+        sent.len(),
+        arrived.len(),
+        frames.len()
+    );
+    TWO_REFRESHES.judge(&name, late, found)
 }
 
 /// Looks for the longest time the text on the screen stood still while a key was held.

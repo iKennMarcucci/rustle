@@ -190,6 +190,7 @@ jobs:
           suite start "$program"
           suite memory "$program"
           suite idle "$program"
+          suite steady "$program" target/live/pictures
           echo "== speed"; target/release/xtask.exe pc speed "$program" target/live/pictures short || failed="$failed speed"
           suite ssh "$program" target/live/pictures en
           suite ssh "$program" target/live/pictures es

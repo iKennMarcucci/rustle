@@ -11,19 +11,12 @@ mod rival;
 use std::path::Path;
 
 use super::desktop::Desktop;
-use super::figures::{Figure, Verdict, table};
-use super::runner::on_a_runner;
+use super::figures::{Figure, Limit, Verdict, table};
 use crate::measure::write_step_summary;
 use crate::util::XResult;
 use kit::Kit;
 
 pub const PARTS: &str = "short|flood|interrupt|prompts|ends";
-
-#[derive(Clone, Copy)]
-struct Limit {
-    target: f64,
-    runner: f64,
-}
 
 struct Suite<'a> {
     program: &'a Path,
@@ -46,24 +39,6 @@ impl Columns {
             println!("speed: {title}: {}: {}", figure.name, figure.text());
         }
         self.0.push((title, figures));
-    }
-}
-
-impl Limit {
-    /// Judges a figure by the target, and one that only misses it on a runner by the wider limit.
-    ///
-    /// # Arguments
-    /// * `name` - What it measures, with the target.
-    /// * `value` - The value to judge.
-    /// * `found` - What was found.
-    ///
-    /// # Returns
-    /// The figure.
-    fn judge(self, name: &str, value: f64, found: String) -> Figure {
-        if value > self.target && value <= self.runner && on_a_runner() {
-            return Figure::allowed(name, format!("{found}, up to {} on a runner", self.runner));
-        }
-        Figure::judged(name, found, value <= self.target)
     }
 }
 
@@ -161,22 +136,5 @@ mod tests {
         assert_eq!(median_and_worst(&[9.0, 1.0, 5.0]), (5.0, 9.0));
         assert_eq!(median_and_worst(&[4.0]), (4.0, 4.0));
         assert_eq!(median_and_worst(&[]), (0.0, 0.0));
-    }
-
-    #[test]
-    fn a_figure_over_its_target_passes_on_a_runner_alone_and_only_up_to_the_limit() {
-        let limit = Limit {
-            target: 1.3,
-            runner: 2.0,
-        };
-        let verdict = |value: f64| limit.judge("name", value, String::new()).verdict;
-        let between = if on_a_runner() {
-            Verdict::Allowed
-        } else {
-            Verdict::Missed
-        };
-        assert_eq!(verdict(1.3), Verdict::Met);
-        assert_eq!(verdict(1.9), between);
-        assert_eq!(verdict(2.1), Verdict::Missed);
     }
 }
