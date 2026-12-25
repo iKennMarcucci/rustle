@@ -1,0 +1,122 @@
+name: Git Bash, pack
+
+on:
+  push:
+    branches: ["feature/windows-git-bash"]
+
+concurrency:
+  group: git-bash-pack
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  pack:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - name: Build the tests before and after the repair
+        run: |
+          package=package/git-bash-rounds
+          mkdir -p $package/before/check $package/after/check
+          cp -r target/debug/conpty $package/conpty
+          built() {
+            cargo test --locked "$@" --no-run --message-format=json | jq -r 'select(.executable != null and .profile.test) | .executable' | tail -1 | tr '\\' '/'
+          }
+          cp "$(built -p rustle --bin rustle)" $package/after/check/rustle-tests.exe
+          cp "$(built -p rustle-pty --test git_bash)" $package/after/check/git_bash.exe
+          cp "$(built -p rustle-pty --test conpty)" $package/after/check/conpty.exe
+          rounds=crates/rustle/src/terminal/ahead/tests/windows_tests
+          git worktree add --detach ../before 637bf54
+          cd ../before
+          git apply "$GITHUB_WORKSPACE/.github/before.patch"
+          mkdir -p $rounds
+          cp "$GITHUB_WORKSPACE/$rounds/rounds.rs" $rounds/
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/../before-target"
+          cp "$(built -p rustle --bin rustle)" "$GITHUB_WORKSPACE/$package/before/check/rustle-tests.exe"
+          cd "$GITHUB_WORKSPACE"
+          sed 's/\r*$/\r/' .github/pack/run.cmd > $package/run.cmd
+          (cd package && 7z a -tzip ../git-bash-rounds.zip git-bash-rounds > /dev/null)
+          ls -la git-bash-rounds.zip $package/*/check
+          sha256sum git-bash-rounds.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: git-bash-rounds
+          path: git-bash-rounds.zip
+          retention-days: 14
+      - name: Unpack Git for Windows 2.55.0(5) beside the installed one
+        run: |
+          file=/tmp/PortableGit-2.55.0.5-64-bit.7z.exe
+          curl -fsSL --retry 3 -o "$file" https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.5/PortableGit-2.55.0.5-64-bit.7z.exe
+          echo "5aa8a20f6e9abb2c755f0e73c91c687701a46b309ad84a0ca6509380fa4ae290 *$file" | sha256sum -c -
+          7z x -y -o'C:\old-git' "$file" > /dev/null
+          test "$('/c/old-git/bin/bash.exe' -c 'uname -r' | cut -d. -f1-3)" = 3.6.10-710e5275
+      - name: Start it where it may not run
+        shell: cmd
+        run: |
+          mkdir C:\shared
+          7z x -y -oC:\shared "%GITHUB_WORKSPACE%\git-bash-rounds.zip" > nul
+          cd /d C:\Windows
+          call \\localhost\C$\shared\git-bash-rounds\run.cmd
+          if not %errorlevel%==2 exit /b 1
+          net use Q: \\localhost\C$ > nul
+          call Q:\shared\git-bash-rounds\run.cmd
+          if not %errorlevel%==2 exit /b 1
+          net use Q: /delete /y > nul
+          dir /b C:\shared\git-bash-rounds
+          exit /b 0
+      - name: Run the package as on a PC, with the runner's Git
+        shell: pwsh
+        run: |
+          function Programs { Get-CimInstance Win32_Process | Where-Object Name -Match 'bash|perl|sleep|OpenConsole|conhost|rustle|conpty' | ForEach-Object { "$($_.ProcessId) parent $($_.ParentProcessId) $($_.Name) $($_.CreationDate.ToString('HH:mm:ss')) $($_.ExecutablePath)" } }
+          mkdir 'C:\check it' | Out-Null
+          cd 'C:\check it'
+          mkdir logs, temp | Out-Null
+          Set-Content logs\mine.txt mine
+          7z x -y "$env:GITHUB_WORKSPACE\git-bash-rounds.zip" | Out-Null
+          $files = Get-ChildItem -Name $env:TEMP
+          $before = Programs
+          cmd /d /c 'git-bash-rounds\run.cmd'
+          $after = Programs
+          "== programs before"; $before
+          "== programs after"; $after
+          "== only after"; Compare-Object @($before) @($after) | Where-Object SideIndicator -eq '=>' | ForEach-Object InputObject
+          "== the folder of temporary files"; Compare-Object @($files) @(Get-ChildItem -Name $env:TEMP)
+          "== the folder of the package"; Get-ChildItem -Name; Get-ChildItem -Name git-bash-rounds; Get-Content logs\mine.txt
+      - name: Run it with the old runtime
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          cd /d "C:\check it\git-bash-rounds"
+          mkdir "%GITHUB_WORKSPACE%\logs"
+          xcopy /e /i /q git-bash-rounds-logs "%GITHUB_WORKSPACE%\logs\runner-git"
+          set "TESTED_GIT=C:\old-git"
+          set "TESTED_ROUNDS=2000"
+          call run.cmd
+          xcopy /e /i /q git-bash-rounds-logs "%GITHUB_WORKSPACE%\logs\old-git"
+          exit /b 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: git-bash-rounds-logs
+          path: |
+            logs/runner-git
+            logs/old-git
+          retention-days: 14
