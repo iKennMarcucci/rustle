@@ -135,8 +135,8 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     board
         .session
         .press(&format!("{}: {}", label(Text::AliasShells), words.also))?;
-    board.fill(Text::AliasCommandPlaceholder, "echo 'pushed'")?;
-    board.fill(Text::AliasNamePlaceholder, "gp")?;
+    board.fill(Text::Command, "echo 'pushed'")?;
+    board.fill(Text::Name, "gp")?;
     board.session.picture("aliases-form")?;
     board.press(Text::Save)?;
     board.shows("gp")?;
@@ -154,7 +154,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
 
     board.press(Text::TabAlias)?;
     board.open_row("gp")?;
-    board.fill(Text::AliasCommandPlaceholder, "echo pulled")?;
+    board.fill(Text::Command, "echo pulled")?;
     strike(&[VK_RETURN])?;
     board.shows("gp")?;
     for (index, place) in panes.into_iter().enumerate() {
@@ -414,7 +414,7 @@ pub fn spanish(program: &Path, folder: &Path) -> XResult<()> {
     println!("alias-pictures: the first alias offered the line and nothing changed without a yes");
     board.echoes("GP a", "subido a")?;
     board.open_row("gp")?;
-    board.fill(Text::AliasCommandPlaceholder, "echo traido")?;
+    board.fill(Text::Command, "echo traido")?;
     strike(&[VK_RETURN])?;
     board.shows("gp")?;
     board.echoes("gp b", "traido b")?;
@@ -440,7 +440,7 @@ fn held_back(board: &Board<'_>) -> XResult<()> {
         .open(&made)
         .map_err(io_context("hold the aliases of PowerShell"))?;
     board.open_row("gp")?;
-    board.fill(Text::AliasCommandPlaceholder, "echo otra")?;
+    board.fill(Text::Command, "echo otra")?;
     strike(&[VK_RETURN])?;
     board.named(Text::AliasesOutdated)?;
     board.shows("gp")?;
