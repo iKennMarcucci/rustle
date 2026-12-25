@@ -26,7 +26,7 @@ mod system {
     use rustle_macos::{BundleInstaller, Relaunch};
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
-    use rustle_shell::ShellProfile;
+    use rustle_shell::{ShellKind, ShellProfile};
     use rustle_term::ScreenOwner;
     use rustle_update::Version;
 
@@ -131,7 +131,23 @@ mod system {
     /// # Returns
     /// The user's login shell.
     pub fn shells() -> Vec<ShellProfile> {
-        vec![ShellProfile::login(rustle_pty::user_shell())]
+        vec![login_profile(rustle_pty::user_shell())]
+    }
+
+    /// Describes the login shell, a plain terminal unless it is zsh or bash.
+    ///
+    /// # Arguments
+    /// * `program` - The shell's program.
+    ///
+    /// # Returns
+    /// The shell, of kind `Other` even for one that has an integration on Windows.
+    fn login_profile(program: PathBuf) -> ShellProfile {
+        let shell = ShellProfile::login(program);
+        let kind = match shell.kind {
+            ShellKind::Zsh | ShellKind::Bash => shell.kind,
+            _ => ShellKind::Other,
+        };
+        ShellProfile { kind, ..shell }
     }
 
     /// Finds the folders with the startup files of the shells of Windows.
@@ -335,6 +351,39 @@ mod system {
             let asked = std::env::args().nth(1).as_deref() == Some(PRINT_ENV_FLAG);
             asked.then(print_env)
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use rustle_pty::login_argv0;
+
+        use super::*;
+
+        #[test]
+        fn a_login_shell_that_is_neither_zsh_nor_bash_starts_as_a_plain_terminal() {
+            for name in ["fish", "nu", "pwsh", "powershell", "cmd", "sh"] {
+                let program = PathBuf::from("/opt/homebrew/bin").join(name);
+                let shell = login_profile(program.clone());
+                assert_eq!(shell.kind, ShellKind::Other, "{name}");
+                assert!(!shell.kind.integrated());
+                assert_eq!((shell.id.as_str(), shell.name.as_str()), (name, name));
+                assert_eq!(login_argv0(&shell.program), format!("-{name}"));
+                assert_eq!((shell.program, shell.args), (program, Vec::new()));
+            }
+        }
+
+        #[test]
+        fn zsh_and_bash_keep_their_integration_as_login_shells() {
+            for (program, kind) in [
+                ("/bin/zsh", ShellKind::Zsh),
+                ("/bin/bash", ShellKind::Bash),
+                ("/opt/homebrew/bin/bash", ShellKind::Bash),
+            ] {
+                let shell = login_profile(PathBuf::from(program));
+                assert_eq!(shell.kind, kind, "{program}");
+                assert_eq!(shell, ShellProfile::login(PathBuf::from(program)));
+            }
+        }
     }
 }
 

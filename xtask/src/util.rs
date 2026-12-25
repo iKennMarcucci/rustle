@@ -25,7 +25,6 @@ pub fn workspace_root() -> PathBuf {
 ///
 /// # Returns
 /// `$CARGO_TARGET_DIR`, or `target` in the workspace.
-#[cfg(windows)]
 pub fn target_dir() -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR").map_or(workspace_root().join("target"), PathBuf::from)
 }

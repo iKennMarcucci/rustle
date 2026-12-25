@@ -186,7 +186,7 @@ fn use_secret(program: &Path, folder: &Path) -> XResult<()> {
     println!("job-secret: the step got the whole secret without a question");
     board.button("Vault", Text::JobOptions)?;
     board.press(Text::Edit)?;
-    board.press(Text::StepPlaceholder)?;
+    board.press(Text::Command)?;
     strike(&[VK_CONTROL, VK_A])?;
     write(&command("TOKEN"))?;
     board.session.picture("job-secret-renamed")?;
@@ -386,7 +386,7 @@ impl<'a> Board<'a> {
     /// # Errors
     /// Returns an error when the form does not show it.
     fn command(&self, command: &str) -> XResult<()> {
-        self.press(Text::StepPlaceholder)?;
+        self.press(Text::Command)?;
         write(command)
     }
 
