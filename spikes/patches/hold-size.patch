@@ -180,7 +180,7 @@ index 70dba70..96ba3fe 100644
  fn only_an_msys2_program_makes_a_change_of_size_wait() {
      let session = start(spec(&system32("cmd.exe"), &["/d"]));
 diff --git a/crates/rustle-pty/tests/support/old_msys.rs b/crates/rustle-pty/tests/support/old_msys.rs
-index b5ff345..6c7933f 100644
+index b5ff345..b7b373a 100644
 --- a/crates/rustle-pty/tests/support/old_msys.rs
 +++ b/crates/rustle-pty/tests/support/old_msys.rs
 @@ -1,12 +1,14 @@
@@ -306,7 +306,7 @@ index b5ff345..6c7933f 100644
 +        mark(MarkerKind::EditorReady, "", CLEAR);
 +        let line = input.line(pause);
 +        mark(MarkerKind::LineTaken, "", b"");
-+        mark(MarkerKind::CommandStart, &line, CLEAR);
++        mark(MarkerKind::CommandStart, &line, b"");
 +        match line.strip_prefix("echo ") {
 +            Some(text) => println!("{text}"),
 +            None => println!("<{}>", input.line(pause)),
@@ -532,7 +532,7 @@ index b5dbb99..b678d87 100644
          self.send_submission(text)
      }
 diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
-index 48b373d..3971cbf 100644
+index 48b373d..fcd0ed7 100644
 --- a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
 +++ b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
 @@ -1,4 +1,14 @@
@@ -577,7 +577,7 @@ index 48b373d..3971cbf 100644
 +}
 +
 +fn takes_a_size(folder: &Path, line: &str, answer: Option<(&str, bool)>, waits: bool) -> bool {
-+    let pause = if answer.is_some() { 800 } else { 1_500 };
++    let pause = if answer.is_some() { 500 } else { 1_500 };
 +    let mut rig = old_git_bash(folder, pause);
 +    rig.enter_line(line);
 +    if let Some((text, behind)) = answer {
