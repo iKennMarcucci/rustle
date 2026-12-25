@@ -376,6 +376,24 @@ fn spilled_history_keeps_every_line_in_order() {
 }
 
 #[test]
+fn blanks_at_the_end_of_a_line_stay_only_when_they_show_something() {
+    let mut term = started(12, 6);
+    let output = [
+        "plain   ",
+        "\x1b[44mblue\x1b[m \x1b[44m \x1b[m ",
+        "\x1b[4munder  \x1b[m  ",
+        "\x1b[31mred   \x1b[m",
+        "\x1b]8;;https://a.example\x07link\x1b]8;;\x07  ",
+    ];
+    term.feed(&command("blanks", &(output.join("\r\n") + "\r\n"), "0"));
+    let block = &term.blocks()[0];
+    assert_eq!(texts(block), ["plain", "blue  ", "under  ", "red", "link"]);
+    assert_eq!(block.lines[4].hyperlinks(), ["https://a.example"]);
+    let stored = decode_block(&encode_block(block)).unwrap();
+    assert_eq!(stored.lines, block.lines);
+}
+
+#[test]
 fn a_logical_line_longer_than_history_is_cut_and_marked() {
     let mut term = started(10, 4);
     term.set_spill_limits(20, 10);

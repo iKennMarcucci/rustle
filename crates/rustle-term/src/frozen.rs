@@ -386,7 +386,9 @@ impl LineBuilder {
                 style,
             }),
         }
-        self.push_link(cell, start);
+        if cell.extra.is_some() || self.link.is_some() {
+            self.push_link(cell, start);
+        }
         let blank = matches!(cell.c, ' ' | '\t') && style.blank() && count == 1;
         if !blank {
             self.kept_bytes = self.line.text.len();
@@ -422,33 +424,38 @@ impl LineBuilder {
         }
     }
 
-    /// Finishes the logical line, dropping trailing blanks.
+    /// Finishes the logical line, dropping trailing blanks, and starts the next one.
     ///
     /// # Arguments
     /// * `broken` - Whether the line continues in the next one.
     ///
     /// # Returns
-    /// The frozen line.
-    fn finish(mut self, broken: bool) -> FrozenLine {
+    /// The frozen line, which takes no more memory than it needs.
+    fn finish(&mut self, broken: bool) -> FrozenLine {
         let end = self.chars;
         if broken {
             self.kept_bytes = self.line.text.len();
             self.kept_chars = end;
         }
         self.close_link(end);
-        let mut line = self.line;
-        line.text.truncate(self.kept_bytes);
         let mut remaining = self.kept_chars;
-        line.runs.retain_mut(|run| {
+        self.line.runs.retain_mut(|run| {
             let chars = run.chars.min(remaining);
             remaining -= chars;
             run.chars = chars;
             chars > 0
         });
-        line.links.retain(|link| link.start < self.kept_chars);
-        line.broken = broken;
-        line.text.shrink_to_fit();
-        line.runs.shrink_to_fit();
+        self.line.links.retain(|link| link.start < self.kept_chars);
+        let line = FrozenLine {
+            text: self.line.text[..self.kept_bytes].to_string(),
+            runs: self.line.runs.to_vec(),
+            links: std::mem::take(&mut self.line.links),
+            broken,
+            ..FrozenLine::default()
+        };
+        self.line.text.clear();
+        self.line.runs.clear();
+        (self.chars, self.kept_bytes, self.kept_chars) = (0, 0, 0);
         line.measured()
     }
 }
@@ -472,21 +479,36 @@ pub(crate) fn freeze<T>(term: &Term<T>, top: Line, start: usize, bottom: Line) -
     for line in top.0..=bottom.0 {
         let row = &grid[Line(line)];
         let first = if line == top.0 { start } else { 0 };
-        for column in first..columns {
+        open = row[Column(columns - 1)].flags.contains(Flags::WRAPLINE);
+        let used = (first..columns)
+            .rev()
+            .find(|column| !untouched(&row[Column(*column)]))
+            .map_or(first, |last| last + 1);
+        for column in first..used {
             let cell = &row[Column(column)];
             if !cell.flags.intersects(SPACERS) {
                 builder.push(cell);
             }
         }
-        open = row[Column(columns - 1)].flags.contains(Flags::WRAPLINE);
         if !open {
-            lines.push(std::mem::take(&mut builder).finish(false));
+            lines.push(builder.finish(false));
         }
     }
     if open {
         lines.push(builder.finish(true));
     }
     lines
+}
+
+/// Tells whether nothing was written to a cell, so that it adds nothing to the end of a line.
+///
+/// # Arguments
+/// * `cell` - The cell.
+///
+/// # Returns
+/// True for a blank without colours, attributes or links.
+fn untouched(cell: &Cell) -> bool {
+    cell.c == ' ' && cell.flags.is_empty() && cell.extra.is_none() && cell.bg == PLAIN.bg
 }
 
 /// Joins lines that were cut when the window grew, except those too long to be laid out as one.

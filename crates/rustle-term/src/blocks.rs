@@ -66,7 +66,7 @@ pub(crate) struct Limits {
 impl Limits {
     pub const DEFAULT: Self = Self {
         spill_at: 3_000,
-        keep: 2_000,
+        keep: 2_100,
         chunk: 1_000,
     };
 }

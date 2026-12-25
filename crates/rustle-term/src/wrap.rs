@@ -122,7 +122,25 @@ pub(crate) fn place(
 /// # Returns
 /// Its width in cells and whether it holds a double-width character.
 pub(crate) fn measure(line: &FrozenLine) -> (u32, bool) {
+    if line.text.is_ascii() {
+        return (u32::try_from(line.text.len()).unwrap_or(u32::MAX), false);
+    }
     Clusters::new(line).fold((0, false), |(cells, wide), cluster| {
         (cells + u32::from(cluster.width), wide || cluster.width == 2)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_is_as_wide_as_the_same_text_beside_other_characters() {
+        for character in (0..128).map(char::from) {
+            let plain = FrozenLine::styled(&format!("a{character}b"), PLAIN);
+            let beside = FrozenLine::styled(&format!("a{character}bñ"), PLAIN);
+            assert_eq!(measure(&plain), (3, false), "{character:?}");
+            assert_eq!(measure(&beside), (4, false), "{character:?}");
+        }
+    }
 }
