@@ -278,6 +278,14 @@ impl Console {
         unread.is_some_and(|unread| unread.any(Instant::now()))
     }
 
+    /// Tells whether the program's runtime empties the console when it finds a key that sends a signal.
+    ///
+    /// # Returns
+    /// True for an MSYS2 program.
+    pub(crate) fn flushes_at_signals(&self) -> bool {
+        self.unread.is_some()
+    }
+
     /// Says no, because the console host never gives back a part of a line that a program was reading.
     ///
     /// # Returns

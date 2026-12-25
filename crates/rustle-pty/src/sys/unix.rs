@@ -186,6 +186,14 @@ impl Console {
         false
     }
 
+    /// Says no, because the kernel empties the input queue at the signal key itself, before the next key comes.
+    ///
+    /// # Returns
+    /// Always false.
+    pub(crate) fn flushes_at_signals(&self) -> bool {
+        false
+    }
+
     /// Tells whether a program reads whole lines without echo.
     ///
     /// # Returns

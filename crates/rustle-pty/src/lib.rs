@@ -169,6 +169,14 @@ impl PtyHandle {
         self.console.unread()
     }
 
+    /// Tells whether a key that sends a signal takes the keys right behind it along, even if they come a moment later.
+    ///
+    /// # Returns
+    /// True for an MSYS2 program, whose runtime empties the console when it finds such a key.
+    pub fn flushes_at_signals(&self) -> bool {
+        self.console.flushes_at_signals()
+    }
+
     /// Applies a new grid size and tells the program about it.
     ///
     /// # Arguments

@@ -1112,6 +1112,11 @@ impl CommandLine {
         }
     }
 
+    /// Records that a signal key went to a program whose runtime throws away the keys that come right behind it.
+    pub fn signalled(&mut self) {
+        self.on_its_way = Some(Instant::now() + START_GRACE);
+    }
+
     /// Returns how long keys wait for a shell that does not say whether it started a submission.
     ///
     /// # Returns
