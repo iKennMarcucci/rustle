@@ -2,23 +2,35 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use rustle_core::i18n::Text;
+use rustle_core::i18n::{Language, Text};
 use rustle_windows::shells;
 
 use super::desktop::{Desktop, wait_for};
-use super::live::{Profile, Session, all_gone, label};
+use super::jobs::holding;
+use super::live::{Profile, Session, all_gone, label, says};
 use super::processes::{Process, of_sessions};
 use crate::util::{XResult, io_context};
 
 const FIRST_COMMAND: Duration = Duration::from_secs(45);
-const HELD_KEYS: Duration = Duration::from_secs(15);
+pub const HELD_KEYS: Duration = Duration::from_secs(15);
 const GIT_BASH: &str = "git-bash";
-const BASH_STARTUP: &str = "echo 'Agent pid 1234'\nsleep 2\n";
+pub const BASH_STARTUP: &str = ".bash_profile";
+const BASH_ASKS: &str = r#"echo 'Agent pid 1234'
+sleep 1
+: > "$HOME/asks"
+read -r -s -p 'Password: ' word
+echo
+printf '%s' "${#word}" > "$HOME/length"
+sleep 2
+IFS= read -r -t 1 taken
+printf '%s' "<$taken>" > "$HOME/taken"
+"#;
+const PASSWORD: &str = "Zq7-early-password";
 const HOST: &str = "OpenConsole.exe";
 const ENDLESS: &str = "ping -t 127.0.0.1";
 const ENDLESS_PROGRAM: &str = "PING.EXE";
 
-/// Runs a typed command in every installed shell while it loads, each in a tab of its own, then closes the tabs with a program still running.
+/// Runs a typed command in every installed shell while it loads, in Git Bash behind a password, each in a tab of its own, then closes the tabs with a program still running.
 ///
 /// # Arguments
 /// * `program` - The program.
@@ -29,9 +41,9 @@ const ENDLESS_PROGRAM: &str = "PING.EXE";
 /// Returns the first thing that did not work.
 pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
     let desktop = Desktop::connect()?;
-    let session = Session::open_with(program, "", profile, &desktop, folder)?;
-    let startup = session.app.root().join("state").join(".bash_profile");
-    fs::write(startup, BASH_STARTUP).map_err(io_context("write a startup file"))?;
+    let mut session = Session::open_with(program, "", profile, &desktop, folder)?;
+    let home = session.app.root().join("state");
+    fs::write(home.join(BASH_STARTUP), BASH_ASKS).map_err(io_context("write a startup file"))?;
     let found = shells();
     for (index, shell) in found.iter().enumerate() {
         if index > 0 {
@@ -46,7 +58,19 @@ pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
             GIT_BASH => HELD_KEYS,
             _ => FIRST_COMMAND,
         };
+        let asks = profile == Profile::None && shell.id == GIT_BASH;
+        if asks {
+            wait_for("asking for a password", FIRST_COMMAND, || {
+                home.join("asks").exists().then_some(())
+            })?;
+            session.enter(PASSWORD)?;
+        }
         let said = greet(&session, &shell.id, &shell.id, limit)?;
+        if asks {
+            let length = PASSWORD.len().to_string();
+            says(&home.join("length"), &length, Duration::ZERO)?;
+            says(&home.join("taken"), "<>", Duration::ZERO)?;
+        }
         println!(
             "shells: {}: \"{said}\" after {} ms",
             shell.name,
@@ -86,8 +110,12 @@ pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
     session.press(label(Text::NewSession))?;
     greet(&session, &found[0].id, "last", FIRST_COMMAND)?;
     session.enter(ENDLESS)?;
-    let ended = session.close()?;
+    let ended = session.finish(Language::En)?;
     println!("shells: closing the window ended {ended} programs");
+    let files = holding(session.app.root(), &[PASSWORD.as_bytes()])?;
+    if !files.is_empty() {
+        return Err(format!("the password is in {files:?}"));
+    }
     Ok(())
 }
 
