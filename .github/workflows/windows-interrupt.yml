@@ -33,10 +33,11 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo xtask fetch-conpty
-      - name: Interrupt real shells at every moment
-        timeout-minutes: 60
+      - name: Interrupt real shells right behind a line
+        run: for round in 1 2 3; do cargo test --locked -p rustle --bin rustle an_interrupt; done
+      - name: The test fails without the repair
         run: |
-          probe() { cargo test --locked -p rustle --bin rustle -- --ignored --nocapture --test-threads 1 "$@" || true; }
-          for round in 1 2 3; do probe probe_interrupts; done
-          probe probe_loops_of_bash
-          probe probe_bare
+          sed -i 's/if interrupts \&\& let Some(until) = self.interrupt_limit() {/if false \&\& interrupts \&\& let Some(until) = self.interrupt_limit() {/' crates/rustle/src/terminal/command.rs
+          ! git diff --quiet crates/rustle/src/terminal/command.rs
+          if cargo test --locked -p rustle --bin rustle an_interrupt_right_behind 2>&1 | tee target/red.txt; then exit 1; fi
+          grep "an_interrupt_right_behind_a_line_stops_it ... FAILED" target/red.txt
