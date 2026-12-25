@@ -9,6 +9,7 @@ mod links;
 mod markers;
 mod owner;
 mod palette;
+mod reflow;
 mod shared;
 mod snapshot;
 mod terminal;

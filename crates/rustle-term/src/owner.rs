@@ -1,6 +1,7 @@
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::Line;
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::Term;
+use alacritty_terminal::term::cell::Flags;
 
 use crate::frozen::{self, FrozenLine};
 
@@ -48,39 +49,36 @@ pub(crate) fn cursor_place<T>(term: &Term<T>) -> Place {
     }
 }
 
-/// Describes a place so that it can be found after the rows were wrapped to another width.
+/// Finds where the end of the cursor's line starts to read like a text.
 ///
 /// # Arguments
 /// * `term` - The terminal.
-/// * `place` - A place at or before the cursor's line.
+/// * `text` - The text, without blanks at its end.
 ///
 /// # Returns
-/// How many logical lines it is above the cursor's, and the cells from its line's start.
-pub(crate) fn anchor<T>(term: &Term<T>, place: Place) -> (usize, usize) {
-    let start = line_start(term, place.row);
-    let lines = (start..line_start(term, cursor_row(term)))
-        .filter(|row| !frozen::wraps(term, grid_line(term, *row)))
-        .count();
-    (lines, (place.row - start) * term.columns() + place.column)
-}
-
-/// Finds a described place again.
-///
-/// # Arguments
-/// * `term` - The terminal.
-/// * `anchor` - What [`anchor`] returned.
-///
-/// # Returns
-/// The place.
-pub(crate) fn anchored<T>(term: &Term<T>, (lines, cells): (usize, usize)) -> Place {
-    let mut row = line_start(term, cursor_row(term));
-    for _ in 0..lines {
-        row = line_start(term, row.saturating_sub(1));
-    }
-    Place {
-        row: row + cells / term.columns(),
-        column: cells % term.columns(),
-    }
+/// The cell of its first character; `None` when the line does not end with it.
+pub(crate) fn tail_start<T>(term: &Term<T>, text: &str) -> Option<Point> {
+    let spacers = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+    let row = cursor_row(term);
+    let lines = (line_start(term, row)..line_end(term, row)).map(|row| grid_line(term, row));
+    let mut letters: Vec<(char, Point)> = lines
+        .flat_map(|line| (0..term.columns()).map(move |column| Point::new(line, Column(column))))
+        .map(|point| (&term.grid()[point], point))
+        .filter(|(cell, _)| !cell.flags.intersects(spacers))
+        .flat_map(|(cell, point)| {
+            let marks = cell.zerowidth().unwrap_or_default();
+            std::iter::once(&cell.c)
+                .chain(marks)
+                .map(move |letter| (*letter, point))
+        })
+        .collect();
+    letters.truncate(letters.iter().rposition(|(letter, _)| *letter != ' ')? + 1);
+    let tail = letters.split_off(letters.len().checked_sub(text.chars().count())?);
+    let start = tail.first()?.1;
+    tail.iter()
+        .map(|(letter, _)| *letter)
+        .eq(text.chars())
+        .then_some(start)
 }
 
 /// Counts the rows from the oldest history row to the cursor.

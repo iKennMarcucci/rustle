@@ -9,6 +9,8 @@ mod console_host;
 #[path = "support/pane.rs"]
 #[allow(dead_code)]
 mod pane;
+#[path = "support/random.rs"]
+mod random;
 
 use std::process::Command;
 use std::sync::atomic::Ordering;
@@ -17,11 +19,14 @@ use std::time::{Duration, Instant};
 
 use cmd_pane::{CmdPane, CmdStart, LONG_BATCH_LINES, shows};
 use pane::{describe, texts};
+use random::{Random, rounds};
 use rustle_shell::{CMD_LINE_LIMIT, cmd_submissions, parse_macros};
 use rustle_term::{Block, BlockKind, MouseModes, Phase, Terminal, TerminalEvent};
 
 const SHAPES: &str = include_str!("support/cmd_shapes.txt");
 const INTERRUPTED: i32 = -1_073_741_510;
+const SIZES: u64 = 24;
+const PRINTED: usize = 2_000;
 
 fn without_hidden_line() -> CmdPane {
     CmdStart {
@@ -346,6 +351,66 @@ fn cls_a_nested_cmd_other_code_pages_and_new_sizes_work() {
     for size in [(60, 24), (140, 40), (100, 24), (20, 5)] {
         pane.resize(size);
         pane.gives("cmd /c exit 5", &[], Some(5));
+        clean(&pane);
+    }
+}
+
+#[test]
+fn random_sizes_lose_repeat_and_mix_no_line_of_any_length() {
+    let pane = CmdStart::default().open();
+    let lines: Vec<String> = (1..=PRINTED)
+        .map(|line| format!("line {line} {}end", "- ".repeat(line * 7 % 60)))
+        .collect();
+    let batch = format!("@echo off\r\necho {}\r\n", lines.join("\r\necho "));
+    std::fs::write(pane.folder.join("many.bat"), batch).unwrap();
+    let mut random = Random::new(3);
+    for round in 0..rounds() {
+        let before = pane.count();
+        pane.submit("many");
+        pane.running();
+        for _ in 0..SIZES {
+            thread::sleep(Duration::from_millis(random.below(40)));
+            pane.resize((random.between(20..=160), random.between(4..=50)));
+        }
+        let blocks = pane.finish(before);
+        assert_eq!(texts(&blocks[0]), lines, "{round}");
+        pane.resize((random.between(20..=160), random.between(4..=50)));
+        clean(&pane);
+    }
+}
+
+#[test]
+fn a_list_below_the_cursor_stays_whole_at_random_sizes() {
+    let pane = CmdStart::default().open();
+    let mut wanted: Vec<String> = (1..=30)
+        .map(|line| format!("line {line} {}end", "- ".repeat(line * 7 % 60)))
+        .collect();
+    let list = wanted.join("\r\necho ");
+    wanted.push("done".to_string());
+    let mut random = Random::new(4);
+    for round in 0..rounds() {
+        let up = random.between(1..=40);
+        let batch = format!(
+            "@echo off\r\necho {list}\r\necho \x1b[{up}A\x1b[?1000h\r\npause >nul\r\necho \x1b[?1000l\x1b[99B\r\necho done\r\n"
+        );
+        std::fs::write(pane.folder.join("list.bat"), batch).unwrap();
+        let before = pane.count();
+        pane.submit("list");
+        pane.wait("the cursor above the list", |terminal| {
+            terminal.modes().mouse.click
+        });
+        for _ in 0..random.between(1..=8) {
+            pane.resize((random.between(20..=160), random.between(4..=50)));
+            thread::sleep(Duration::from_millis(random.below(50)));
+        }
+        assert!(pane.press(b"x"));
+        let blocks = pane.finish(before);
+        let shown: Vec<&str> = texts(&blocks[0])
+            .into_iter()
+            .map(str::trim_end)
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(shown, wanted, "{round}");
         clean(&pane);
     }
 }

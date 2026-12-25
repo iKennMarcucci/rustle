@@ -274,6 +274,79 @@ fn a_growing_window_pulls_nothing_back_while_a_program_prints() {
 }
 
 #[test]
+fn an_answer_stays_behind_its_question_when_the_window_gets_narrower() {
+    let mut term = started(40, 10);
+    term.submit("ask");
+    let question = "Should this answer go behind the text?";
+    term.feed(format!("{}first\r\n{question}", begin("ask")).as_bytes());
+    term.resize(grid(20, 10));
+    assert_eq!(live(&mut term), ["first", &question[..20], &question[20..]]);
+    term.feed(b"\x1b[3;19Hyes\r\n");
+    term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+    assert_eq!(
+        texts(&term.blocks()[0]),
+        ["first", &format!("{question}yes")]
+    );
+}
+
+#[test]
+fn a_place_that_the_host_repeats_for_an_older_size_moves_nothing_in_a_block() {
+    let long = "a line that needs more rows in a narrow window";
+    for sizes in [
+        [(20, 10), (60, 10)],
+        [(60, 10), (12, 10)],
+        [(50, 4), (15, 9)],
+    ] {
+        for last in ["", "50 %", &long[..15]] {
+            let mut term = started(40, 10);
+            term.submit("print");
+            term.feed(format!("{}{long}\r\n{long}\r\n{last}", begin("print")).as_bytes());
+            term.resize(grid(sizes[0].0, sizes[0].1));
+            term.feed(QUESTION.as_bytes());
+            let answer = String::from_utf8(term.take_replies()).unwrap();
+            term.resize(grid(sizes[1].0, sizes[1].1));
+            term.feed(format!("{} more\r\nlast\r\n", answer.replace('R', "H")).as_bytes());
+            term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+            assert_eq!(
+                texts(&term.blocks()[0]),
+                [long, long, &format!("{last} more"), "last"],
+                "{sizes:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rows_below_the_cursor_that_find_no_room_stay_in_the_block() {
+    let lines: Vec<String> = (0..10)
+        .map(|line| format!("choice {line}") + &"-abcdefghi"[..line].repeat(3))
+        .collect();
+    for up in [1, 5, 9] {
+        for sizes in [
+            vec![(20, 10)],
+            vec![(20, 10), (40, 10)],
+            vec![(40, 3), (40, 10)],
+            vec![(17, 6), (9, 4), (60, 12)],
+        ] {
+            let mut term = started(40, 10);
+            term.submit("menu");
+            let menu = lines.join("\r\n");
+            term.feed(format!("{}{menu}\x1b[{up}A", begin("menu")).as_bytes());
+            for (columns, rows) in &sizes {
+                term.resize(grid(*columns, *rows));
+            }
+            term.feed(b"\x1b[99B\r\ndone\r\n");
+            term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+            let mut kept = texts(&term.blocks()[0]);
+            assert_eq!(kept.pop(), Some("done"), "{up} {sizes:?}");
+            kept.retain(|line| !line.is_empty());
+            let kept: Vec<_> = kept.into_iter().map(str::trim_end).collect();
+            assert_eq!(kept, lines, "{up} {sizes:?}");
+        }
+    }
+}
+
+#[test]
 fn a_line_cut_by_a_growing_window_is_whole_again_in_its_block() {
     let mut term = started(10, 3);
     term.submit("wide");
@@ -308,6 +381,24 @@ fn a_program_killed_in_full_screen_leaves_no_mode_and_keeps_its_rows() {
             .1
             .is_some()
     );
+}
+
+#[test]
+fn text_after_a_full_screen_program_goes_behind_a_full_row_at_any_size() {
+    for text in ["漢漢", "abcd"] {
+        for sizes in [[(3, 4), (24, 6)], [(24, 6), (3, 4)], [(2, 2), (4, 7)]] {
+            let mut term = started(4, 7);
+            term.submit("menu");
+            term.feed(format!("{}{text}\x1b[?1049h", begin("menu")).as_bytes());
+            for (columns, rows) in sizes {
+                term.resize(grid(columns, rows));
+            }
+            term.feed(b"\x1b[?1049l-tail\r\n");
+            term.feed(format!("{}{}", end("0"), prompt()).as_bytes());
+            let whole = format!("{text}-tail");
+            assert_eq!(texts(&term.blocks()[0]), [whole], "{sizes:?}");
+        }
+    }
 }
 
 #[test]
@@ -664,5 +755,59 @@ fn a_size_that_comes_while_the_screen_is_emptied_leaves_no_empty_line() {
                 "{cut} {columns}x{rows}"
             );
         }
+    }
+}
+
+#[test]
+fn random_sizes_lose_repeat_and_mix_no_text_of_a_block() {
+    let mut random = 7u32;
+    let mut below = |limit: u16| {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        u16::try_from((random >> 16) % u32::from(limit)).unwrap()
+    };
+    let mut term = started(40, 6);
+    for command in 0..200 {
+        let name = format!("command {command}");
+        assert!(term.submit(&name));
+        term.feed(begin(&name).as_bytes());
+        let lines: Vec<String> = (0..1 + below(30))
+            .map(|line| format!("{line}") + &"-漢".repeat(below(40).into()))
+            .collect();
+        let text = lines.join("\n");
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            let cut = rest.char_indices().nth(1 + usize::from(below(300)));
+            let (now, later) = rest.split_at(cut.map_or(rest.len(), |(at, _)| at));
+            term.feed(now.replace('\n', "\r\n").as_bytes());
+            rest = later;
+            let full = below(5) == 0;
+            if full {
+                term.feed(b"\x1b[?1049h\x1b[Hfull");
+            }
+            for _ in 0..below(4) {
+                term.resize(grid(2 + below(90), 1 + below(30)));
+            }
+            if below(2) == 0 {
+                term.feed(QUESTION.as_bytes());
+                let answer = String::from_utf8(term.take_replies()).unwrap();
+                if below(2) == 0 {
+                    term.resize(grid(2 + below(90), 1 + below(30)));
+                }
+                term.feed(answer.replace('R', "H").as_bytes());
+            }
+            if full {
+                term.feed(b"\x1b[?1049l");
+            }
+        }
+        if below(2) == 0 {
+            term.feed(format!("\r\x1b[{}A", 1 + below(30)).as_bytes());
+            for _ in 0..1 + below(4) {
+                term.resize(grid(2 + below(90), 1 + below(30)));
+            }
+        }
+        term.feed(format!("\r\n{}{}", end("0"), prompt()).as_bytes());
+        let blocks = term.blocks();
+        assert_eq!(blocks.len(), command + 1);
+        assert_eq!(texts(&blocks[command]), lines, "{command}");
     }
 }
