@@ -17,7 +17,7 @@ use crate::conpty::system_tool;
 use crate::pc::desktop::{Control, Desktop, Shown, capture, click, point_at, wait_for};
 use crate::pc::hands::{ask_to_close, write};
 use crate::pc::keyboard::stroke;
-use crate::pc::live::{all_gone, readable};
+use crate::pc::live::{all_gone, readable, says};
 use crate::pc::png;
 use crate::pc::processes::{Process, family, running};
 use crate::pc::shells::greeting;
@@ -232,26 +232,25 @@ impl<'a> Player<'a> {
         entries.last().map_or(Ok(()), aim_and_click)
     }
 
-    /// Runs a command in the session with the keyboard and waits for the file it leaves.
+    /// Runs a command in the session with the keyboard and compares the whole file it leaves.
     ///
     /// # Arguments
     /// * `shell` - The id of the shell in that session.
     /// * `step` - What was just done, which names the file.
     ///
     /// # Errors
-    /// Returns an error when the shell does not answer.
+    /// Returns an error when the shell does not answer or a letter is wrong.
     pub fn prove(&self, shell: &str, step: &str) -> XResult<()> {
         let proof = self.root.join(format!("{step}-{shell}.txt"));
         let _ = fs::remove_file(&proof);
-        write(&greeting(shell, &proof))?;
+        let (line, wanted) = greeting(shell, &proof);
+        write(&line)?;
         stroke(&[VK_RETURN])?;
-        let said = wait_for(&format!("answering in {shell} {step}"), LIMIT, || {
-            answer(&self.root, shell, step)
-        })
-        .inspect_err(|_| {
+        says(&proof, wanted, LIMIT).map_err(|error| {
             let _ = self.picture(&format!("silent-{step}-{shell}"));
+            format!("{shell} {step} {error}")
         })?;
-        println!("update: {step}: \"{said}\"");
+        println!("update: {step}: \"{wanted}\"");
         Ok(())
     }
 

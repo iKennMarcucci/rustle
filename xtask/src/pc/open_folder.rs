@@ -16,15 +16,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_RETURN};
 
 use super::blocks::prompt_count;
 use super::desktop::{Control, Desktop, click, point_at, strike, wait_for};
-use super::hands::{ask_to_close, is_in_front, is_minimized, minimize, write};
-use super::live::{App, Session, folders, variables};
+use super::hands::{ask_to_close, is_in_front, is_minimized, minimize, scale, write};
+use super::live::{AREA, App, Session, folders, variables};
 use crate::util::{XResult, io_context, run};
 
 const PLACE: &str = "%V";
 const ASKED: &str = "RUSTLE_SUITE_FOLDER";
 const CMD: &str = "cmd";
 const GIT_BASH: &str = "git-bash";
-const GIT_BASH_TITLE: &str = "64:/";
 const REPLY: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(45);
 const MOMENT: Duration = Duration::from_millis(1);
@@ -452,34 +451,26 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// Finds sessions in the list.
-    ///
-    /// # Arguments
-    /// * `fits` - Tells whether a title is wanted.
+    /// Finds the sessions in the list.
     ///
     /// # Returns
     /// Their rows, from the top.
     ///
     /// # Errors
     /// Returns an error when nothing in the window has such a name.
-    fn rows(&self, fits: impl Fn(&str) -> bool) -> XResult<Vec<Control>> {
-        let mut rows = self.session.matching("the session list", fits)?;
+    fn rows(&self) -> XResult<Vec<Control>> {
+        let mut rows = self.session.matching("the session list", |_| true)?;
         rows.retain(|row| row.kind == UIA_ListItemControlTypeId);
         Ok(rows)
     }
 
-    /// Waits until every shell has shown the prompt it owes, which Git Bash tells only by the title it sets.
+    /// Waits until every shell has shown the prompt it owes.
     ///
     /// # Errors
     /// Returns an error when one does not come.
     fn settle(&self) -> XResult<()> {
         wait_for("showing the prompt", ANSWER, || {
-            let ready = if self.shell == GIT_BASH {
-                self.rows(|name| name.contains(GIT_BASH_TITLE)).ok()?.len() >= self.sessions.get()
-            } else {
-                prompt_count(&self.session) >= self.prompts.get()
-            };
-            ready.then_some(())
+            (prompt_count(&self.session) >= self.prompts.get()).then_some(())
         })
     }
 
@@ -562,7 +553,7 @@ impl<'a> Run<'a> {
     fn answer(&self, line: &str, proof: &Path) -> XResult<String> {
         self.settle()?;
         let _ = fs::remove_file(proof);
-        let said = self.session.prove(line, proof, ANSWER)?;
+        let said = self.session.ask(line, proof, ANSWER)?;
         self.prompts.set(self.prompts.get() + 1);
         self.settle()?;
         Ok(said)
@@ -615,7 +606,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Goes through every open session and checks that each is in a folder of its own.
+    /// Goes through every open session, in a window that shows them all, and checks that each is in a folder of its own.
     ///
     /// # Arguments
     /// * `folders` - The folders, one for each session.
@@ -623,7 +614,11 @@ impl<'a> Run<'a> {
     /// # Errors
     /// Returns an error when one is missing or there twice.
     fn are_in(&self, folders: &[PathBuf]) -> XResult<()> {
-        let rows = self.rows(|_| true)?;
+        let window = self.session.window;
+        let [left, top, width, height] = AREA;
+        let grown = |size: i32| size * scale(window).cast_signed() / 100;
+        window.place([left, top, grown(width), grown(height)])?;
+        let rows = self.rows()?;
         let mut places = Vec::new();
         for (index, row) in rows.iter().take(folders.len()).enumerate() {
             let area = row.area;
@@ -637,7 +632,9 @@ impl<'a> Run<'a> {
         if places == expected {
             Ok(())
         } else {
-            Err(format!("the sessions are in {places:?}"))
+            Err(format!(
+                "the sessions are in {places:?} instead of {expected:?}"
+            ))
         }
     }
 

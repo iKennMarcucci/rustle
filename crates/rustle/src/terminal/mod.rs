@@ -2,6 +2,7 @@ mod ahead;
 mod blocks;
 mod command;
 mod completion;
+mod early;
 mod element;
 mod folders;
 mod generators;

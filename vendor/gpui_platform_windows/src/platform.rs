@@ -1394,7 +1394,7 @@ impl WindowsPlatformInner {
                     if peek_msg(&mut msg, PM_QS_PAINT) {
                         process_message(&msg);
                     }
-                    while peek_msg(&mut msg, PM_QS_INPUT) {
+                    while peek_input_msg(&mut msg) {
                         process_message(&msg);
                     }
                     // Allow the main loop to process other gpui events before going back into `run_foreground_task`
@@ -1547,6 +1547,24 @@ unsafe fn power_saving_status(lparam: LPARAM) -> Option<bool> {
         1 => Some(true),
         _ => None,
     }
+}
+
+/// Takes the next input message. `TranslateMessage` posts characters, which `PM_QS_INPUT` doesn't take, so they go first:
+/// the key that was typed after a character must not overtake it.
+fn peek_input_msg(msg: &mut MSG) -> bool {
+    // These ranges hold everything `TranslateMessage` posts and no hardware input. They are peeked without a `PM_QS_*` flag,
+    // because with one `PeekMessageW` returns nothing after it has handled a sent message, even if a character is waiting.
+    for (first, last) in [(WM_CHAR, WM_DEADCHAR), (WM_SYSCHAR, WM_IME_KEYLAST)] {
+        if unsafe { PeekMessageW(msg, None, first, last, PM_REMOVE) }.as_bool() {
+            if msg.message == WM_QUIT {
+                // `WM_QUIT` ignores the range. It belongs to the main loop.
+                unsafe { PostQuitMessage(msg.wParam.0 as i32) };
+                return false;
+            }
+            return true;
+        }
+    }
+    unsafe { PeekMessageW(msg, None, 0, 0, PM_REMOVE | PM_QS_INPUT) }.as_bool()
 }
 
 impl Drop for WindowsPlatform {
@@ -1962,7 +1980,61 @@ mod tests {
     };
     use windows::core::{PCWSTR, PWSTR};
 
-    use super::{encode_restart_arguments, username_and_password};
+    use super::{encode_restart_arguments, peek_input_msg, username_and_password};
+
+    #[test]
+    fn test_characters_go_before_the_next_input() -> anyhow::Result<()> {
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, HWND_MESSAGE, MSG, PM_REMOVE, PeekMessageW,
+            PostMessageW, PostQuitMessage, SendNotifyMessageW, WINDOW_EX_STYLE, WINDOW_STYLE,
+            WM_APP, WM_CHAR, WM_QUIT,
+        };
+        use windows::core::w;
+
+        let mut msg = MSG::default();
+        unsafe {
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                None,
+                WINDOW_STYLE::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )?;
+            let address = window.0 as usize;
+            let send_from_another_thread = || {
+                std::thread::spawn(move || {
+                    let window = HWND(address as *mut _);
+                    SendNotifyMessageW(window, WM_APP, WPARAM(0), LPARAM(0))
+                })
+                .join()
+                .unwrap()
+            };
+            PostMessageW(Some(window), WM_APP, WPARAM(0), LPARAM(0))?;
+            for letter in *b"ls" {
+                PostMessageW(Some(window), WM_CHAR, WPARAM(letter.into()), LPARAM(0))?;
+            }
+            for letter in *b"ls" {
+                send_from_another_thread()?;
+                assert!(peek_input_msg(&mut msg));
+                assert_eq!((msg.message, msg.wParam.0), (WM_CHAR, letter.into()));
+            }
+            assert!(PeekMessageW(&mut msg, Some(window), WM_APP, WM_APP, PM_REMOVE).as_bool());
+            PostQuitMessage(3);
+            assert!(!peek_input_msg(&mut msg));
+            assert!(PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool());
+            assert_eq!((msg.message, msg.wParam.0), (WM_QUIT, 3));
+            DestroyWindow(window)?;
+        }
+        Ok(())
+    }
 
     #[cfg(not(feature = "d3d11"))]
     #[test]

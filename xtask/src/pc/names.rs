@@ -14,7 +14,7 @@ use super::blocks::{prompt_after, prompt_count};
 use super::desktop::{Desktop, strike, wait_for};
 use super::hands::write;
 use super::keyboard::{letter, stroke};
-use super::live::{Session, readable};
+use super::live::{Session, git, readable};
 use super::runner::only_on_a_runner;
 use crate::util::{XResult, io_context};
 
@@ -609,18 +609,14 @@ impl<'a> Typist<'a> {
     /// Returns an error when Git ends on another branch.
     fn branches(&self) -> XResult<()> {
         let place = self.work.join("repository");
-        let git = |words: &str| {
-            Command::new("git")
-                .args(words.split(' '))
-                .current_dir(&place)
+        let git = |words: &[&str]| {
+            git(&place, words)
                 .status()
                 .is_ok_and(|status| status.success())
         };
-        let ready = git("init -q")
-            && git(
-                "-c user.name=x -c user.email=x -c commit.gpgsign=false commit -q --allow-empty -m x",
-            )
-            && git("branch feature/names");
+        let ready = git(&["init", "-q"])
+            && git(&["commit", "-q", "--allow-empty", "-m", "x"])
+            && git(&["branch", "feature/names"]);
         if !ready {
             println!("names: branches: not run, Git is not installed");
             return Ok(());

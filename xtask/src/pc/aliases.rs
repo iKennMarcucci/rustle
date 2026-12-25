@@ -10,7 +10,7 @@ use rustle_core::i18n::{Language, Text, text};
 use rustle_core::platform::Platform;
 use rustle_windows::shells;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_A, VK_CONTROL, VK_D, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB,
+    VK_A, VK_CONTROL, VK_D, VK_RETURN, VK_SHIFT, VK_TAB,
 };
 
 use super::desktop::{Desktop, click, point_at, strike, wait_for};
@@ -115,7 +115,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
         pane(place)?;
         let opened = board.file(&format!("opened-{index}.txt"));
         let line = words.ready.replace("{}", &opened.display().to_string());
-        board.session.prove(&line, &opened, FIRST_RUN)?;
+        board.session.prove(&line, &opened, "ready", FIRST_RUN)?;
     }
 
     board.press(Text::TabAlias)?;
@@ -651,13 +651,7 @@ impl Board<'_> {
             .says
             .replace("{line}", line)
             .replace("{proof}", &proof.display().to_string());
-        let said = self.session.prove(&line, &proof, FIRST_RUN)?;
-        if said.replace("\r\n", "\n") == wanted {
-            Ok(())
-        } else {
-            strike(&[VK_ESCAPE])?;
-            Err(format!("`{line}` said {said:?}, not {wanted:?}"))
-        }
+        self.session.prove(&line, &proof, wanted, FIRST_RUN)
     }
 
     /// Runs an alias in the open Command Prompt and checks what it prints.
@@ -672,9 +666,6 @@ impl Board<'_> {
         pane(LEFT_PANE)?;
         let proof = self.file(&format!("{wanted}.txt"));
         let line = format!("{line} > \"{}\"", proof.display());
-        match self.session.prove(&line, &proof, FIRST_RUN)? {
-            said if said == wanted => Ok(()),
-            said => Err(format!("`{line}` said {said:?}, not {wanted:?}")),
-        }
+        self.session.prove(&line, &proof, wanted, FIRST_RUN)
     }
 }

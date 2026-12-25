@@ -16,7 +16,7 @@ use crate::pc::desktop::{Desktop, wait_for};
 use crate::pc::hands::write;
 use crate::pc::jobs::holding;
 use crate::pc::keyboard::stroke;
-use crate::pc::live::{Session, label};
+use crate::pc::live::{Session, git, label};
 use crate::util::{XResult, io_context, run as start};
 
 const GIT_BASH: &str = "git-bash";
@@ -213,14 +213,7 @@ fn subshells(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 fn pager(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     let folder = session.app.root().join("repository");
     fs::create_dir_all(&folder).map_err(io_context("create a repository"))?;
-    let git = |words: &[&str]| {
-        start(
-            Command::new("git")
-                .args(["-c", "user.name=Ana", "-c", "user.email=ana@example.com"])
-                .args(words)
-                .current_dir(&folder),
-        )
-    };
+    let git = |words: &[&str]| start(&mut git(&folder, words));
     git(&["init", "-q", "-b", "trunk"])?;
     for number in 0..COMMITS {
         let message = format!("commit number {number}");
@@ -294,7 +287,7 @@ pub(super) fn places(program: &Path, desktop: &Desktop, folder: &Path) -> XResul
     let is_there = |session: &Session<'_>, step: &str| -> XResult<()> {
         let proof = session.app.root().join(format!("{step}.txt"));
         let line = format!("pwd -W | tee '{}'", proof.display());
-        let said = session.prove(&line, &proof, LIMIT)?;
+        let said = session.ask(&line, &proof, LIMIT)?;
         println!("blocks: {step}: {said}");
         session.picture(&format!("17-{step}"))?;
         if real(Path::new(&said))? == real(&place)? {

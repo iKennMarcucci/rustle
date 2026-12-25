@@ -77,11 +77,7 @@ if [ -n "$__rustle_nonce" ]; then
   }
 
   __rustle_print() {
-    if [ "$__rustle_sync" = 1 ]; then
-      builtin printf "$@" 2>/dev/null > /dev/tty
-    else
-      builtin printf "$@"
-    fi
+    builtin printf "$@" 2>/dev/null > /dev/tty
   }
 
   __rustle_mark() {
@@ -354,7 +350,7 @@ __rustle_ready" ;;
       case $part in
         *"$end")
           REPLY=$REPLY${part%"$end"}
-          builtin read -r -s -t 1 part
+          builtin read -r -s -n 1 -t 1 part
           break
           ;;
       esac

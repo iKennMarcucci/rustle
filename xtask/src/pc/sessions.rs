@@ -82,16 +82,12 @@ fn runs_other(session: &Session<'_>, step: &str, panes: usize) -> XResult<()> {
     count(session, panes)?;
     let proof = session.app.root().join(format!("{step}.txt"));
     let line = format!(
-        "echo {step} %COMSPEC% > \"{0}\" & type \"{0}\"",
+        "echo {step} %CMDEXTVERSION% > \"{0}\" & type \"{0}\"",
         proof.display()
     );
-    let said = session.prove(&line, &proof, LIMIT)?;
-    println!("sessions: {step}: \"{said}\", {panes} panes");
-    if said.to_lowercase().ends_with(OTHER_PROGRAM) {
-        Ok(())
-    } else {
-        Err(format!("the {step} session runs another shell"))
-    }
+    session.prove(&line, &proof, &format!("{step} 2"), LIMIT)?;
+    println!("sessions: {step}: {OTHER} answered, {panes} panes");
+    Ok(())
 }
 
 /// Makes the other shell the default one in Settings.

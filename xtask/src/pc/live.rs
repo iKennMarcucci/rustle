@@ -18,7 +18,7 @@ use super::png;
 use super::processes::{Process, family, left};
 use crate::util::{XResult, io_context};
 
-const AREA: [i32; 4] = [10, 10, 1000, 700];
+pub const AREA: [i32; 4] = [10, 10, 1000, 700];
 const START: Duration = Duration::from_secs(30);
 const REPLY: Duration = Duration::from_secs(10);
 const ENTERED: Duration = Duration::from_millis(300);
@@ -297,6 +297,24 @@ pub fn variables(root: &Path) -> [(&'static str, OsString); 5] {
     ]
 }
 
+/// Prepares Git for a repository of a suite, without the settings of the user.
+///
+/// # Arguments
+/// * `folder` - The repository.
+/// * `words` - What Git is told to do.
+///
+/// # Returns
+/// The command.
+pub fn git(folder: &Path, words: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "user.name=Ana", "-c", "user.email=ana@example.com"])
+        .args(words)
+        .current_dir(folder);
+    command
+}
+
 /// Starts a copy of Rustle on given folders.
 ///
 /// # Arguments
@@ -456,7 +474,26 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Types a command that leaves a file and waits for the file, with a picture when it does not come.
+    /// Types a command that leaves a file and compares the whole file with what the command has to print, with a picture when they differ.
+    ///
+    /// # Arguments
+    /// * `line` - The command.
+    /// * `proof` - The file.
+    /// * `wanted` - All that the file must say.
+    /// * `limit` - How long the command may take.
+    ///
+    /// # Errors
+    /// Returns an error with both texts when a letter is wrong or missing, or when nothing comes.
+    pub fn prove(&self, line: &str, proof: &Path, wanted: &str, limit: Duration) -> XResult<()> {
+        self.enter(line)?;
+        says(proof, wanted, limit).map_err(|error| {
+            let name = proof.file_stem().unwrap_or_default().to_string_lossy();
+            let _ = self.picture(&format!("not-run-{name}"));
+            format!("`{line}` {error}")
+        })
+    }
+
+    /// Types a command that leaves a file and reads an answer that is not known beforehand, with a picture when none comes.
     ///
     /// # Arguments
     /// * `line` - The command.
@@ -467,8 +504,8 @@ impl<'a> Session<'a> {
     /// What the file says.
     ///
     /// # Errors
-    /// Returns an error when the file does not appear.
-    pub fn prove(&self, line: &str, proof: &Path, limit: Duration) -> XResult<String> {
+    /// Returns an error when nothing comes.
+    pub fn ask(&self, line: &str, proof: &Path, limit: Duration) -> XResult<String> {
         self.enter(line)?;
         wait_for(&format!("running `{line}`"), limit, || {
             let text = fs::read(proof).ok().map(|bytes| readable(&bytes))?;
@@ -641,6 +678,26 @@ pub fn all_gone(processes: &[Process]) -> XResult<()> {
     })
 }
 
+/// Waits until a file says exactly what it has to.
+///
+/// # Arguments
+/// * `proof` - The file.
+/// * `wanted` - The text, without what surrounds it.
+/// * `limit` - How long it may take.
+///
+/// # Errors
+/// Returns what was expected and what the file said last.
+pub fn says(proof: &Path, wanted: &str, limit: Duration) -> XResult<()> {
+    let mut said = String::new();
+    wait_for("the answer", limit, || {
+        said = fs::read(proof)
+            .map(|bytes| readable(&bytes).trim().to_string())
+            .unwrap_or_default();
+        (said == wanted).then_some(())
+    })
+    .map_err(|_| format!("had to say {wanted:?} and said {said:?}"))
+}
+
 /// Reads the text a shell wrote, whatever its encoding.
 ///
 /// # Arguments
@@ -667,6 +724,21 @@ pub fn readable(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wrong_letter_in_an_answer_is_an_error_with_both_texts() {
+        let proof = std::env::temp_dir().join(format!("rustle-says-{}.txt", std::process::id()));
+        fs::write(&proof, "Hello from Msys\r\n").unwrap();
+        let says = |wanted: &str| says(&proof, wanted, Duration::ZERO);
+        assert_eq!(says("Hello from Msys"), Ok(()));
+        fs::write(&proof, "Hllo from Msys\r\n").unwrap();
+        let error = says("Hello from Msys").unwrap_err();
+        assert!(error.contains("\"Hello from Msys\"") && error.contains("\"Hllo from Msys\""));
+        fs::write(&proof, "Hello from Msys, twice").unwrap();
+        assert!(says("Hello from Msys").is_err());
+        fs::remove_file(&proof).unwrap();
+        assert!(says("Hello from Msys").is_err());
+    }
 
     #[test]
     fn a_shells_file_reads_in_every_encoding() {

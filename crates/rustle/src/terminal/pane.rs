@@ -50,9 +50,7 @@ use rustle_ui::state::{ToHsla, UiExt, UiState};
 use crate::aliases::{AliasBook, alias_file, described, with_managed};
 use crate::jobs::runner::RunHandle;
 use crate::logs;
-use crate::platform::{
-    PLATFORM, Preferences, SCREEN_OWNER, app_dirs, has_own_console, home_dir, session_environment,
-};
+use crate::platform::{PLATFORM, Preferences, SCREEN_OWNER, app_dirs, has_own_console, home_dir};
 use crate::remote::connection::ConnectionHandle;
 use crate::shells::{shell_name, wants_blocks};
 use crate::trace;
@@ -60,6 +58,7 @@ use crate::{HOOK_VARIABLES, TEST_SHELL_VARIABLE};
 
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
+use super::early::{EarlyKeys, QUIET};
 use super::element::TerminalElement;
 use super::generators;
 use super::git_bash::{self, delivery, is_git_bash, keys_that_run};
@@ -72,7 +71,7 @@ use super::open::open_link;
 use super::paths::{folder_of_disk, local_folders};
 use super::shell::{
     install_integration, nonce, read_history, readable_title, run_path, shield_user_files,
-    terminal_variables, write_run_file,
+    start_shell, terminal_variables, write_run_file,
 };
 use super::wake::{self, Wake};
 use super::{
@@ -115,6 +114,7 @@ const INTEGRATION_VARIABLES: [&str; 5] = [
 ];
 pub(crate) const LOCALE_VARIABLES: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 const EOF: u8 = 0x04;
+const GIT_BASH: &str = "git-bash";
 pub const INTERRUPT: u8 = 0x03;
 const SEARCH_ROWS: usize = 8;
 const SEARCH_MAX_WIDTH: f32 = 720.0;
@@ -211,6 +211,7 @@ pub struct TerminalPane {
     has_focus: bool,
     cursor_style: CursorStyle,
     grace_timer: Option<Task<()>>,
+    quiet_timer: Option<Task<()>>,
     index_task: Option<Task<()>>,
     history_task: Option<Task<()>>,
     generator_tasks: HashMap<Vec<String>, Task<()>>,
@@ -224,7 +225,7 @@ pub struct TerminalPane {
     finished: Vec<(Block, Option<String>)>,
     restored: Option<Vec<Block>>,
     typed_later: Option<String>,
-    typed_early: Vec<u8>,
+    early: EarlyKeys,
     run_file: Option<PathBuf>,
     plain: bool,
     launch: Option<Task<()>>,
@@ -598,6 +599,7 @@ impl TerminalPane {
             has_focus: false,
             cursor_style: settings.cursor.terminal,
             grace_timer: None,
+            quiet_timer: None,
             index_task: None,
             history_task: None,
             generator_tasks: HashMap::new(),
@@ -611,7 +613,7 @@ impl TerminalPane {
             finished: Vec::new(),
             restored: None,
             typed_later: None,
-            typed_early: Vec::new(),
+            early: EarlyKeys::default(),
             run_file: None,
             plain: false,
             launch: None,
@@ -1106,12 +1108,8 @@ impl TerminalPane {
         self.command.set_kind(ShellKind::Other);
         let mut shell = self.shell.clone();
         let blocks = shell.kind.integrated() && !self.plain && wants_blocks(&shell, cx);
-        let cwd = self
-            .start_cwd
-            .clone()
-            .filter(|folder| folder.is_dir())
-            .unwrap_or_else(home_dir);
-        let mut env = session_env(&cwd);
+        let home = home_dir();
+        let mut env = session_env(&home);
         if std::env::var_os(TEST_SHELL_VARIABLE).is_some_and(|value| value == "1") {
             shield_user_files(&mut shell, &mut env, &app_dirs().state);
         }
@@ -1120,7 +1118,7 @@ impl TerminalPane {
             argv0: Some(login_argv0(&shell.program)),
             program: shell.program,
             args: shell.args,
-            cwd,
+            cwd: home,
             env,
             env_remove: REMOVED_ENV
                 .iter()
@@ -1134,6 +1132,8 @@ impl TerminalPane {
         if blocks {
             self.integrate(&mut spec, cx);
         }
+        let plain = self.command.kind() == ShellKind::Other;
+        self.early.shell_starts(plain && self.shell.id == GIT_BASH);
         let (sender, mut receiver) = wake::channel();
         let mut feed = OutputFeed::new(self.terminal.clone());
         let output_sender = sender.clone();
@@ -1151,16 +1151,10 @@ impl TerminalPane {
             exited: Box::new(move |code| sender.exited(code)),
         };
         self.status = PaneStatus::Running;
-        self.command.shell_started();
-        self.arm_grace(self.command.startup_grace(), cx);
-        let starting = cx.background_executor().spawn(async move {
-            if let Some(mut fresh) = session_environment() {
-                fresh.append(&mut spec.env);
-                spec.env = fresh;
-                spec.clear_env = true;
-            }
-            PtyHandle::spawn(spec, callbacks)
-        });
+        self.command.shell_launches();
+        let folder = self.start_cwd.clone();
+        let executor = cx.background_executor();
+        let starting = start_shell(executor, spec, folder, Path::is_dir, callbacks);
         self.launch = Some(cx.spawn(async move |this, cx| {
             let started = starting.await;
             this.update(cx, |this, cx| this.launched(started, size, cx))
@@ -1197,7 +1191,7 @@ impl TerminalPane {
         self.plain = true;
         self.terminal = shell_terminal(size, cx.theme());
         let typed = self.command.hand_over();
-        self.typed_early.extend(typed);
+        self.early.push(typed);
         self.spawn(size, cx);
     }
 
@@ -1220,11 +1214,14 @@ impl TerminalPane {
                     }
                 }
                 let channel = Channel::Pty(pty);
-                channel.write(std::mem::take(&mut self.typed_early));
                 if let Some(current) = self.resize.applied.filter(|current| *current != size) {
                     channel.resize(current);
                 }
                 self.channel = Some(channel);
+                self.command.shell_started();
+                self.arm_grace(self.command.startup_grace(), cx);
+                let terminal = self.terminal.clone();
+                self.send_early(&terminal.lock());
             }
             Err(error) => {
                 logs::note(format_args!("{} could not start: {error}", self.shell.name));
@@ -1307,6 +1304,27 @@ impl TerminalPane {
             }
         }
         self.sync_terminal(cx);
+        self.quiet_timer = self.early.loading().then(|| self.await_quiet(cx));
+    }
+
+    /// Looks at a shell that loads once it has shown nothing new for a while.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    ///
+    /// # Returns
+    /// The timer, started again with everything the shell shows.
+    fn await_quiet(&self, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(QUIET).await;
+            this.update(cx, |this, _| {
+                let terminal = this.terminal.clone();
+                let terminal = terminal.lock();
+                this.early.went_quiet(&terminal);
+                this.send_early(&terminal);
+            })
+            .ok();
+        })
     }
 
     /// Pulls title, clipboard and redraw requests out of the terminal.
@@ -1319,6 +1337,7 @@ impl TerminalPane {
         let (events, dirty, deadline, markers, finished) = {
             let mut terminal = terminal.lock();
             let finished = self.collect_finished(&terminal);
+            self.send_early(&terminal);
             (
                 terminal.take_events(),
                 terminal.take_dirty(),
@@ -1415,6 +1434,8 @@ impl TerminalPane {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
                 this.grace_timer = None;
+                let terminal = this.terminal.clone();
+                this.send_early(&terminal.lock());
                 this.send_waiting(cx);
                 cx.notify();
             })
@@ -1624,7 +1645,8 @@ impl TerminalPane {
             self.view.scroll_to_bottom();
             cx.notify();
         }
-        self.transmit(bytes);
+        self.early.push(bytes);
+        self.send_early(terminal);
     }
 
     /// Writes bytes to the shell, or keeps them until it has started.
@@ -1634,7 +1656,20 @@ impl TerminalPane {
     fn transmit(&mut self, bytes: Vec<u8>) {
         match &self.channel {
             Some(channel) => channel.write(bytes),
-            None => self.typed_early.extend(bytes),
+            None => self.early.push(bytes),
+        }
+    }
+
+    /// Writes what was typed before the shell could take it in order, unless it still cannot.
+    ///
+    /// # Arguments
+    /// * `terminal` - The locked terminal.
+    fn send_early(&mut self, terminal: &Terminal) {
+        if let Some(channel) = &self.channel {
+            let keys = self.early.take(terminal, self.command.starting());
+            if !keys.is_empty() {
+                channel.write(keys);
+            }
         }
     }
 
@@ -2357,7 +2392,7 @@ impl TerminalPane {
         self.recorded_through = 0;
         self.channel = None;
         self.launch = None;
-        self.typed_early.clear();
+        self.early = EarlyKeys::default();
         self.io = None;
         self.title = None;
         self.hovered_link = None;
@@ -3497,8 +3532,8 @@ impl Render for TerminalPane {
             .bg(background)
             .child(TerminalElement::new(cx.entity()))
             .children(search)
-            .children(completions)
             .children(toggle)
+            .children(completions)
             .children(banner)
             .children(menu)
     }

@@ -591,6 +591,22 @@ fn a_strict_startup_file_leaves_bash_a_plain_terminal() {
 }
 
 #[test]
+fn what_bash_writes_to_a_file_holds_nothing_of_rustle() {
+    let mut shell = Shell::start(Options::new("/bin/bash"));
+    for text in [
+        "{ echo a; echo b; } > \"$HOME/saved\"",
+        "for name in a b; do echo $name; done > \"$HOME/saved\"",
+        "if true; then echo a; echo b; fi > \"$HOME/saved\"",
+        "exec > \"$HOME/saved\"; echo a; echo b; exec > /dev/tty",
+    ] {
+        let markers = shell.run(text);
+        assert_eq!(payload(&markers, MarkerKind::CommandStart).unwrap(), text);
+        let saved = fs::read_to_string(shell.path("home/saved")).unwrap();
+        assert_eq!(saved, "a\nb\n", "{text}");
+    }
+}
+
+#[test]
 fn zsh_lint_knows_path_aliases_functions_builtins_and_options() {
     let rc = "alias ll='ls -l'\nmkcd() { mkdir -p \"$1\" }\n";
     let files = [("conf/.zshrc", rc), ("home/projects/.keep", "")];

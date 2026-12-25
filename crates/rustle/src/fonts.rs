@@ -2,12 +2,13 @@ use std::borrow::Cow;
 
 use gpui::App;
 use miniz_oxide::inflate::decompress_to_vec;
+use rustle_core::repeats::unfold;
 
 const JETBRAINS_MONO: [&[u8]; 4] = [
-    include_bytes!(concat!(env!("OUT_DIR"), "/Regular.deflate")),
-    include_bytes!(concat!(env!("OUT_DIR"), "/Bold.deflate")),
-    include_bytes!(concat!(env!("OUT_DIR"), "/Italic.deflate")),
-    include_bytes!(concat!(env!("OUT_DIR"), "/BoldItalic.deflate")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/Regular.packed")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/Bold.packed")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/Italic.packed")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/BoldItalic.packed")),
 ];
 
 /// Registers the bundled terminal font faces with the text system.
@@ -21,16 +22,18 @@ pub fn register(cx: &App) -> gpui::Result<()> {
     cx.text_system().add_fonts(faces())
 }
 
-/// Unpacks the bundled faces.
+/// Unpacks the bundled faces; each one was packed without what the faces before it hold.
 ///
 /// # Returns
 /// The font files.
 fn faces() -> Vec<Cow<'static, [u8]>> {
-    JETBRAINS_MONO
-        .iter()
-        .filter_map(|packed| decompress_to_vec(packed).ok())
-        .map(Cow::Owned)
-        .collect()
+    let mut known = Vec::new();
+    let unpack = |packed: &&[u8]| {
+        let face = unfold(&known, &decompress_to_vec(packed).ok()?)?;
+        known.extend_from_slice(&face);
+        Some(Cow::Owned(face))
+    };
+    JETBRAINS_MONO.iter().map_while(unpack).collect()
 }
 
 #[cfg(test)]
@@ -47,6 +50,6 @@ mod tests {
         ];
         let packed: usize = JETBRAINS_MONO.iter().map(|face| face.len()).sum();
         assert_eq!(faces(), originals);
-        assert!(packed < 560_000, "{packed} bytes");
+        assert!(packed < 330_000, "{packed} bytes");
     }
 }

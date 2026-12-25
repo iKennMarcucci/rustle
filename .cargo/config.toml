@@ -5,4 +5,9 @@ xtask = "run --quiet --package xtask --"
 MACOSX_DEPLOYMENT_TARGET = "14.0"
 
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/STACK:8388608"]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/NODEFAULTLIB:libucrt.lib",
+    "-C", "link-arg=/DEFAULTLIB:ucrt.lib",
+    "-C", "link-arg=/STACK:8388608",
+]

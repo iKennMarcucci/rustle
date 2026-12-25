@@ -54,6 +54,7 @@ fn repository(folder: &Path, commits: usize) {
     std::fs::create_dir_all(folder).unwrap();
     let git = |arguments: &[&str]| {
         let done = Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .args(["-c", "user.name=Ana", "-c", "user.email=ana@example.com"])
             .args(arguments)
             .current_dir(folder)
@@ -122,10 +123,6 @@ fn the_folder_is_told_the_way_windows_writes_it() {
         ("cd /c", folder(r"C:\")),
         ("cd /c/Windows", folder(r"C:\Windows")),
         ("cd 'C:\\Windows\\System32'", folder(r"C:\Windows\System32")),
-        (
-            "cd //localhost/c$/Windows",
-            folder(r"\\localhost\c$\Windows"),
-        ),
     ] {
         pane.run(go);
         assert_eq!(cwd(), place, "{go}: {}", pane.shown());
@@ -140,6 +137,18 @@ fn the_folder_is_told_the_way_windows_writes_it() {
         scratch.join("a & b")
     );
     other.gives("basename \"$PWD\"", &["a & b"], 0);
+}
+
+#[test]
+fn a_network_folder_is_told_the_way_windows_writes_it() {
+    let pane = Start::new().open();
+    pane.run("cd //localhost/c$/Windows");
+    assert_eq!(
+        PathBuf::from(pane.terminal.lock().cwd()),
+        PathBuf::from(r"\\localhost\c$\Windows"),
+        "{}",
+        pane.shown()
+    );
 }
 
 #[test]
@@ -158,6 +167,7 @@ fn a_full_screen_program_of_git_leaves_the_pane_as_it_was() {
     pane.submit("git log");
     shows("commit number 79");
     pane.resize((110, 40));
+    shows("commit number 74");
     pane.press(b" ");
     shows("commit number 70");
     pane.press(b"q");
@@ -181,10 +191,12 @@ fn a_full_screen_program_of_git_leaves_the_pane_as_it_was() {
     assert_eq!(texts(&blocks[0]), [""; 0]);
     pane.gives("cat notes.txt", &["written in vim ñ €"], 0);
     let before = pane.count();
-    pane.submit("vim -u NONE");
+    pane.submit("vim -u NONE -c \"call writefile(readfile('/proc/self/winpid'), 'vim.pid')\"");
     pane.wait("vim again", |terminal| terminal.modes().alt_screen);
+    let number = || std::fs::read_to_string(folder.join("vim.pid")).unwrap_or_default();
+    pane.wait("its number", |_| number().ends_with('\n'));
     let killed = Command::new("taskkill")
-        .args(["/F", "/IM", "vim.exe"])
+        .args(["/F", "/PID", number().trim()])
         .output()
         .unwrap();
     assert!(killed.status.success(), "{killed:?}");
