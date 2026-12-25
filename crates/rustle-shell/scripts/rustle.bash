@@ -77,11 +77,7 @@ if [ -n "$__rustle_nonce" ]; then
   }
 
   __rustle_print() {
-    if [ "$__rustle_sync" = 1 ]; then
-      builtin printf "$@" 2>/dev/null > /dev/tty
-    else
-      builtin printf "$@"
-    fi
+    builtin printf "$@" 2>/dev/null > /dev/tty
   }
 
   __rustle_mark() {
