@@ -18,7 +18,7 @@ use super::png;
 use super::processes::{Process, family, left};
 use crate::util::{XResult, io_context};
 
-const AREA: [i32; 4] = [10, 10, 1000, 700];
+pub const AREA: [i32; 4] = [10, 10, 1000, 700];
 const START: Duration = Duration::from_secs(30);
 const REPLY: Duration = Duration::from_secs(10);
 const ENTERED: Duration = Duration::from_millis(300);
