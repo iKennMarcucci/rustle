@@ -21,6 +21,7 @@ const PIN: &str = "4db9561d5bacf98a5196ca05518f4ac2055dd312";
 const IDENTITY_VARIABLE: &str = "RUSTLE_TEST_SIGN_IDENTITY";
 const KEYCHAIN_VARIABLE: &str = "RUSTLE_TEST_SIGN_KEYCHAIN";
 const OTHER_PIN_VARIABLE: &str = "RUSTLE_TEST_OTHER_PIN";
+static GO_ON: AtomicBool = AtomicBool::new(false);
 
 struct Scratch(PathBuf);
 
@@ -148,7 +149,7 @@ fn a_feed_file_is_read_and_kept_for_later() {
     let cache = scratch.join("cache");
     let feed = CurlFeed::new(&scratch.url("releases.json"), "0.5.0", &cache);
     assert_eq!(
-        feed.fetch(None),
+        feed.fetch(None, &GO_ON),
         Ok(FeedReply {
             body: "[]".into(),
             etag: None
@@ -165,10 +166,10 @@ fn a_feed_file_is_read_and_kept_for_later() {
         .collect();
     assert_eq!(names, vec!["feed.json"]);
     let missing = CurlFeed::new(&scratch.url("nothing.json"), "0.5.0", &cache);
-    assert_eq!(missing.fetch(None), Err(Problem::FeedUnreadable));
+    assert_eq!(missing.fetch(None, &GO_ON), Err(Problem::FeedUnreadable));
     fs::write(scratch.join("big.json"), vec![b' '; 1024 * 1024 + 1]).unwrap();
     let big = CurlFeed::new(&scratch.url("big.json"), "0.5.0", &cache);
-    assert_eq!(big.fetch(None), Err(Problem::FeedUnreadable));
+    assert_eq!(big.fetch(None, &GO_ON), Err(Problem::FeedUnreadable));
     assert_eq!(fs::read_to_string(cache.join("feed.json")).unwrap(), "[]");
 }
 
@@ -185,13 +186,13 @@ fn an_unchanged_feed_is_answered_from_the_stored_copy() {
         "0.5.0-rc.1",
         &scratch.join("cache"),
     );
-    let first = feed.fetch(Some("\"stale\"")).unwrap();
+    let first = feed.fetch(Some("\"stale\""), &GO_ON).unwrap();
     assert_eq!(first.body, "[1]");
     assert_eq!(first.etag.as_deref(), Some("W/\"one\""));
-    let second = feed.fetch(first.etag.as_deref()).unwrap();
+    let second = feed.fetch(first.etag.as_deref(), &GO_ON).unwrap();
     assert_eq!(second.body, "[1]");
     assert_eq!(second.etag.as_deref(), Some("W/\"one\""));
-    let third = feed.fetch(Some("bad\ntag")).unwrap();
+    let third = feed.fetch(Some("bad\ntag"), &GO_ON).unwrap();
     assert_eq!(third.body, "[2]");
     assert_eq!(third.etag.as_deref(), Some("\"two\""));
     let requests = server.requests();
@@ -217,9 +218,40 @@ fn a_rate_limit_is_respected_without_asking_again() {
         Reply::new("200 OK", "[]"),
     ]);
     let feed = CurlFeed::new(&server.url("releases"), "0.5.0", &scratch.join("cache"));
-    assert_eq!(feed.fetch(None), Err(Problem::RateLimited));
-    assert_eq!(feed.fetch(None), Err(Problem::RateLimited));
+    assert_eq!(feed.fetch(None, &GO_ON), Err(Problem::RateLimited));
+    assert_eq!(feed.fetch(None, &GO_ON), Err(Problem::RateLimited));
     assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn a_check_that_nobody_answers_stops_when_asked_and_keeps_the_stored_copy() {
+    let scratch = Scratch::new("feed-cancel");
+    let server = Server::start(vec![
+        Reply::new("200 OK", "[1]"),
+        Reply::new("200 OK", "[2]").slow(Duration::from_secs(20)),
+    ]);
+    let cache = scratch.join("cache");
+    let feed = CurlFeed::new(&server.url("releases"), "0.5.0", &cache);
+    assert_eq!(feed.fetch(None, &GO_ON).unwrap().body, "[1]");
+    let cancel = AtomicBool::new(false);
+    let started = Instant::now();
+    let outcome = thread::scope(|scope| {
+        scope.spawn(|| {
+            while server.requests().len() < 2 && started.elapsed() < Duration::from_secs(10) {
+                thread::sleep(Duration::from_millis(20));
+            }
+            cancel.store(true, Ordering::Relaxed);
+        });
+        feed.fetch(None, &cancel)
+    });
+    assert_eq!(outcome, Err(Problem::FeedUnreadable));
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let kept: Vec<_> = fs::read_dir(&cache)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(kept, ["feed.json"]);
+    assert_eq!(fs::read_to_string(cache.join("feed.json")).unwrap(), "[1]");
 }
 
 #[test]
@@ -231,8 +263,8 @@ fn server_errors_and_a_dead_address_are_told_apart() {
     ]);
     let cache = scratch.join("cache");
     let feed = CurlFeed::new(&server.url("releases"), "0.5.0", &cache);
-    assert_eq!(feed.fetch(None), Err(Problem::FeedUnreadable));
-    assert_eq!(feed.fetch(None), Err(Problem::FeedUnreadable));
+    assert_eq!(feed.fetch(None, &GO_ON), Err(Problem::FeedUnreadable));
+    assert_eq!(feed.fetch(None, &GO_ON), Err(Problem::FeedUnreadable));
     let closed = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -243,7 +275,7 @@ fn server_errors_and_a_dead_address_are_told_apart() {
         "0.5.0",
         &cache,
     );
-    assert_eq!(dead.fetch(None), Err(Problem::Offline));
+    assert_eq!(dead.fetch(None, &GO_ON), Err(Problem::Offline));
     assert!(!cache.join("feed.json").exists());
 }
 

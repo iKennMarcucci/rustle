@@ -14,17 +14,18 @@ pub struct FeedReply {
 }
 
 pub trait ReleaseFeed: Send + Sync {
-    /// Reads the feed, reusing the stored copy when the server says it has not changed.
+    /// Reads the feed, reusing the stored copy when the server says it has not changed and stopping when asked to.
     ///
     /// # Arguments
     /// * `etag` - The tag of the last reply, if one is remembered.
+    /// * `cancel` - Set to true to stop.
     ///
     /// # Returns
     /// The feed's text and the tag to remember.
     ///
     /// # Errors
-    /// Returns `Offline`, `RateLimited` or `FeedUnreadable`.
-    fn fetch(&self, etag: Option<&str>) -> Result<FeedReply, Problem>;
+    /// Returns `Offline`, `RateLimited` or `FeedUnreadable`, the last one also when it was stopped.
+    fn fetch(&self, etag: Option<&str>, cancel: &AtomicBool) -> Result<FeedReply, Problem>;
 }
 
 pub trait Downloader: Send + Sync {

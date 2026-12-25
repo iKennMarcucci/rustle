@@ -3,6 +3,9 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 pub const CURL: &str = "/usr/bin/curl";
 pub const CODESIGN: &str = "/usr/bin/codesign";
@@ -18,6 +21,7 @@ pub const BINARY: &str = "Contents/MacOS/rustle";
 
 const PIN_LENGTH: usize = 40;
 const PRIVATE_MODE: u32 = 0o700;
+const POLL: Duration = Duration::from_millis(100);
 
 /// Checks that a text is a certificate hash as the pin file writes it.
 ///
@@ -67,6 +71,36 @@ pub fn bundle_requirement(pin: &str) -> String {
 /// Returns the error when the tool cannot start.
 pub fn finish(command: &mut Command) -> io::Result<Output> {
     command.stdin(Stdio::null()).output()
+}
+
+/// Runs a tool that prints little, with no input, to its end or until it is told to stop.
+///
+/// # Arguments
+/// * `command` - The tool and its arguments.
+/// * `cancel` - Set to true to stop it.
+///
+/// # Returns
+/// Its exit status and output, or `None` when it was stopped.
+///
+/// # Errors
+/// Returns the error when the tool cannot start.
+pub fn finish_unless(command: &mut Command, cancel: &AtomicBool) -> io::Result<Option<Output>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        if child.try_wait()?.is_some() {
+            return child.wait_with_output().map(Some);
+        }
+        thread::sleep(POLL);
+    }
 }
 
 /// Tells whether a tool ran and exited with success.

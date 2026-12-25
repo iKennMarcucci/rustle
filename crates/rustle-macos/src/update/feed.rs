@@ -2,11 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustle_update::{FeedReply, MAX_FEED_BYTES, Problem, ReleaseFeed, usable_etag};
 
-use super::tools::{CURL, finish, private_dir};
+use super::tools::{CURL, finish_unless, private_dir};
 
 const CACHED: &str = "feed.json";
 const FRESH: &str = "feed.json.part";
@@ -135,7 +136,7 @@ pub fn protocol(url: &str) -> &'static str {
 }
 
 impl ReleaseFeed for CurlFeed {
-    fn fetch(&self, etag: Option<&str>) -> Result<FeedReply, Problem> {
+    fn fetch(&self, etag: Option<&str>, cancel: &AtomicBool) -> Result<FeedReply, Problem> {
         if self.quiet_until.lock().is_ok_and(|until| now() < *until) {
             return Err(Problem::RateLimited);
         }
@@ -163,9 +164,12 @@ impl ReleaseFeed for CurlFeed {
         }
         command.arg("--").arg(&self.url);
         let _ = fs::remove_file(self.cache.join(FRESH));
-        let output = finish(&mut command).map_err(|_| Problem::FeedUnreadable)?;
-        let status = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let result = match (output.status.code(), status.as_str()) {
+        let ended = finish_unless(&mut command, cancel).ok().flatten();
+        let (code, status) = ended.map_or((None, String::new()), |output| {
+            let status = String::from_utf8_lossy(&output.stdout);
+            (output.status.code(), status.trim().to_string())
+        });
+        let result = match (code, status.as_str()) {
             (Some(0), "200" | "000") => self.keep(),
             (Some(0), "304") => self.stored(etag),
             (Some(0), "403" | "429") => {

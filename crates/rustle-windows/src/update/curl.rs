@@ -85,6 +85,35 @@ fn curl(url: &str, seconds: &str, limit: u64, output: &Path) -> io::Result<Comma
     Ok(command)
 }
 
+/// Runs `curl` to its end or until it is told to stop.
+///
+/// # Arguments
+/// * `command` - The whole command, which prints little.
+/// * `cancel` - Set to true to stop it.
+///
+/// # Returns
+/// What it printed and how it ended, or `None` when it was stopped.
+///
+/// # Errors
+/// Returns the I/O error when it cannot start.
+fn finish_unless(command: &mut Command, cancel: &AtomicBool) -> io::Result<Option<Output>> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        if child.try_wait()?.is_some() {
+            return child.wait_with_output().map(Some);
+        }
+        thread::sleep(POLL);
+    }
+}
+
 /// Names the one protocol `curl` may use for an address.
 ///
 /// # Arguments
@@ -151,13 +180,14 @@ impl Feed {
     ///
     /// # Arguments
     /// * `etag` - The tag of the stored copy, if there is one.
+    /// * `cancel` - Set to true to stop.
     ///
     /// # Returns
-    /// What `curl` printed and how it ended.
+    /// What `curl` printed and how it ended, or `None` when it was stopped.
     ///
     /// # Errors
     /// Returns the I/O error when `curl` cannot start.
-    fn ask(&self, etag: Option<&str>) -> io::Result<Output> {
+    fn ask(&self, etag: Option<&str>, cancel: &AtomicBool) -> io::Result<Option<Output>> {
         let fresh = self.cache.join(FRESH);
         let mut command = curl(&self.url, FEED_SECS, MAX_FEED_BYTES, &fresh)?;
         command
@@ -168,7 +198,7 @@ impl Feed {
         if let Some(etag) = etag {
             command.args(["-H", &format!("If-None-Match: {etag}")]);
         }
-        command.arg("--").arg(&self.url).output()
+        finish_unless(command.arg("--").arg(&self.url), cancel)
     }
 
     /// Reads the reply the server said is still current.
@@ -221,16 +251,19 @@ impl Feed {
 }
 
 impl ReleaseFeed for Feed {
-    fn fetch(&self, etag: Option<&str>) -> Result<FeedReply, Problem> {
+    fn fetch(&self, etag: Option<&str>, cancel: &AtomicBool) -> Result<FeedReply, Problem> {
         if self.quiet_until.lock().is_ok_and(|until| now() < *until) {
             return Err(Problem::RateLimited);
         }
         create_private_folder(&self.cache).map_err(|_| Problem::FeedUnreadable)?;
         let etag = etag.filter(|etag| usable_etag(etag) && self.cache.join(CACHED).is_file());
         let _ = fs::remove_file(self.cache.join(FRESH));
-        let output = self.ask(etag).map_err(|_| Problem::FeedUnreadable)?;
-        let status = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let result = match (output.status.code(), status.as_str()) {
+        let ended = self.ask(etag, cancel).ok().flatten();
+        let (code, status) = ended.map_or((None, String::new()), |output| {
+            let status = String::from_utf8_lossy(&output.stdout);
+            (output.status.code(), status.trim().to_string())
+        });
+        let result = match (code, status.as_str()) {
             (Some(0), "200" | "000") => self.keep(),
             (Some(0), "304") => self.stored(etag),
             (Some(0), "403" | "429") => {
@@ -240,8 +273,9 @@ impl ReleaseFeed for Feed {
             (Some(code), _) if OFFLINE_EXITS.contains(&code) => Err(Problem::Offline),
             _ => Err(Problem::FeedUnreadable),
         };
-        let _ = fs::remove_file(self.cache.join(FRESH));
-        let _ = fs::remove_file(self.cache.join(HEADERS));
+        for left in [FRESH, HEADERS] {
+            let _ = patiently(|| fs::remove_file(self.cache.join(left)));
+        }
         result
     }
 }
@@ -273,28 +307,11 @@ fn bring(url: &str, limit: u64, dest: &Path, cancel: &AtomicBool) -> Result<(), 
     let part = part_of(dest);
     let _ = fs::remove_file(&part);
     let _ = fs::remove_file(dest);
-    let mut child = curl(url, DOWNLOAD_SECS, limit, &part)
-        .and_then(|mut command| {
-            command
-                .args(["--fail", "--", url])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-        })
-        .map_err(|_| Problem::DownloadFailed)?;
-    let status = loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status.code(),
-            Ok(None) => thread::sleep(POLL),
-            Err(_) => break None,
-        }
-    };
-    let outcome = match status {
+    let ended = curl(url, DOWNLOAD_SECS, limit, &part)
+        .and_then(|mut command| finish_unless(command.args(["--fail", "--", url]), cancel))
+        .ok()
+        .flatten();
+    let outcome = match ended.and_then(|output| output.status.code()) {
         Some(0) => patiently(|| fs::rename(&part, dest)).map_err(|_| Problem::DownloadFailed),
         Some(code) if OFFLINE_EXITS.contains(&code) => Err(Problem::Offline),
         Some(WRITE_EXIT) => Err(Problem::NoSpace),
@@ -330,6 +347,10 @@ impl Downloader for Download {
 
 #[cfg(test)]
 mod tests {
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::time::Instant;
+
     use super::super::tests::Scratch;
     use super::*;
 
@@ -344,7 +365,8 @@ mod tests {
         scratch.write("feed/file.zip.p7s", "signature");
         let cache = scratch.0.join("cache");
         let feed = Feed::new(&address("feed/list.json"), "0.6.0", &cache);
-        assert_eq!(feed.fetch(None).unwrap().body, "[]");
+        let cancel = AtomicBool::new(false);
+        assert_eq!(feed.fetch(None, &cancel).unwrap().body, "[]");
         let asset = Asset {
             name: "file.zip".into(),
             url: address("feed/file.zip"),
@@ -352,12 +374,32 @@ mod tests {
             sha256: None,
         };
         let dest = cache.join("file.zip");
-        let cancel = AtomicBool::new(false);
         Download.download(&asset, &dest, &cancel).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"archive");
         assert_eq!(fs::read(signature_of(&dest)).unwrap(), b"signature");
         let kept = ["feed.json", "file.zip", "file.zip.p7s"];
         assert_eq!(scratch.list("cache"), kept);
+    }
+
+    #[test]
+    fn a_check_that_nobody_answers_stops_when_asked_and_leaves_nothing() {
+        let root = std::env::temp_dir().join(format!("rustle-silent-{}", std::process::id()));
+        let scratch = Scratch(root);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/list.json", listener.local_addr().unwrap());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancel);
+        let server = thread::spawn(move || {
+            let connection = listener.accept().unwrap();
+            stop.store(true, Ordering::Relaxed);
+            connection
+        });
+        let started = Instant::now();
+        let feed = Feed::new(&address, "0.6.0", &scratch.0.join("cache"));
+        assert_eq!(feed.fetch(None, &cancel), Err(Problem::FeedUnreadable));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        drop(server.join().unwrap());
+        assert!(scratch.list("cache").is_empty());
     }
 
     #[test]

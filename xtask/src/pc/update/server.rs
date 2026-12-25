@@ -20,6 +20,7 @@ pub enum Pace {
     Whole,
     Slow,
     Cut,
+    Silent,
 }
 
 #[derive(Clone)]
@@ -147,6 +148,10 @@ impl Offer {
         let path = request.split(' ').nth(1).unwrap_or_default();
         let (status, body, pace) = if path == LIST {
             asked.fetch_add(1, Ordering::Relaxed);
+            if self.pace == Pace::Silent {
+                stream.set_read_timeout(None)?;
+                return copy(&mut stream, &mut sink()).map(|_| ());
+            }
             let list = Arc::new(self.releases().to_string().into_bytes());
             ("200 OK", list, Pace::Whole)
         } else if path == archive {
@@ -169,7 +174,7 @@ impl Offer {
                 thread::sleep(PAUSE);
                 stream.write_all(second)?;
             }
-            Pace::Cut => {}
+            Pace::Cut | Pace::Silent => {}
         }
         stream.shutdown(Shutdown::Write)?;
         copy(&mut stream, &mut sink()).map(|_| ())
