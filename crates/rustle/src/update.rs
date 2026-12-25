@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Global, Task};
@@ -33,6 +34,7 @@ const MOUNTS_DIR: &str = "mounts";
 const FEED_COPY: &str = "feed.json";
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 const QUIT_GRACE: Duration = Duration::from_millis(150);
+const LONGEST_WORK: Duration = Duration::from_secs(25);
 
 pub type ToastAction = (String, fn(&mut App));
 
@@ -58,6 +60,9 @@ pub struct UpdateCenter {
     auto_failed: bool,
     announced: Vec<Version>,
     restart: bool,
+    halted: bool,
+    work: Sender<()>,
+    ended: Receiver<()>,
     _ticker: Option<Task<()>>,
 }
 
@@ -165,8 +170,24 @@ impl UpdateCenter {
             memory: Box::new(disk_config(&dirs)),
             probe: Box::new(platform::Probe::current(PIN)),
         });
+        cx.set_global(Self::new(running, origin, ports, updates_dir));
+        Self::look_around(cx);
+    }
+
+    /// Makes an updater that has not looked at anything yet but what it remembers.
+    ///
+    /// # Arguments
+    /// * `running` - The version that is running.
+    /// * `origin` - Where updates come from.
+    /// * `ports` - What it works with.
+    /// * `updates_dir` - Where downloads go.
+    ///
+    /// # Returns
+    /// The updater, idle.
+    fn new(running: Version, origin: Origin, ports: Arc<Ports>, updates_dir: PathBuf) -> Self {
         let memory = ports.memory.load();
-        cx.set_global(Self {
+        let (work, ended) = mpsc::channel();
+        Self {
             state: UpdateState::Idle,
             install: None,
             running,
@@ -179,9 +200,11 @@ impl UpdateCenter {
             auto_failed: false,
             announced: Vec::new(),
             restart: false,
+            halted: false,
+            work,
+            ended,
             _ticker: None,
-        });
-        Self::look_around(cx);
+        }
     }
 
     /// Probes the bundle, tidies the cache and restores an update left ready by the last run, then starts the ticker.
@@ -194,6 +217,7 @@ impl UpdateCenter {
         let updates_dir = center.updates_dir.clone();
         let remembered = center.memory.staged.clone();
         let running = center.running.clone();
+        let work = center.work.clone();
         let found = cx.background_executor().spawn(async move {
             clean_cache(&updates_dir);
             if let Some(verifier) = &ports.verifier {
@@ -233,6 +257,7 @@ impl UpdateCenter {
                 }
                 Self::start_ticker(cx);
             });
+            drop(work);
         })
         .detach();
     }
@@ -292,13 +317,26 @@ impl UpdateCenter {
             }
             _ => {}
         }
-        let center = cx.global_mut::<Self>();
-        let state = std::mem::replace(&mut center.state, UpdateState::Idle);
-        let (next, effects) = step(state, event);
-        center.state = next;
-        for effect in effects {
+        for effect in cx.global_mut::<Self>().advance(event) {
             Self::run(cx, effect);
         }
+    }
+
+    /// Moves the state one step, unless a reset has stopped the updater.
+    ///
+    /// # Arguments
+    /// * `event` - What happened.
+    ///
+    /// # Returns
+    /// What has to be done.
+    fn advance(&mut self, event: Event) -> Vec<Effect> {
+        if self.halted {
+            return Vec::new();
+        }
+        let state = std::mem::replace(&mut self.state, UpdateState::Idle);
+        let (next, effects) = step(state, event);
+        self.state = next;
+        effects
     }
 
     /// Carries out one effect.
@@ -313,37 +351,54 @@ impl UpdateCenter {
             Effect::Verify(release) => Self::verify(cx, release),
             Effect::Abort => cx.global::<Self>().cancel.store(true, Ordering::Relaxed),
             Effect::Clean => {
-                let folder = cx.global::<Self>().updates_dir.clone();
+                let center = cx.global::<Self>();
+                let (folder, work) = (center.updates_dir.clone(), center.work.clone());
                 cx.background_executor()
-                    .spawn(async move { clean_cache(&folder) })
+                    .spawn(async move {
+                        clean_cache(&folder);
+                        drop(work);
+                    })
                     .detach();
             }
             Effect::DiscardStaged => {
-                if let Some(staging) = Self::staging(cx) {
-                    let ports = cx.global::<Self>().ports.clone();
+                let center = cx.global::<Self>();
+                if let Some(staging) = center.staging() {
+                    let (ports, work) = (center.ports.clone(), center.work.clone());
                     cx.background_executor()
-                        .spawn(async move { ports.installer.discard(&staging) })
+                        .spawn(async move {
+                            ports.installer.discard(&staging);
+                            drop(work);
+                        })
                         .detach();
                 }
             }
-            Effect::Checked(at) => Self::remember(cx, |memory| memory.last_check = Some(at)),
-            Effect::Skipped(version) => Self::remember(cx, |memory| memory.skipped = Some(version)),
-            Effect::StagedVersion(version) => Self::remember(cx, |memory| memory.staged = version),
+            Effect::Checked(at) => cx
+                .global_mut::<Self>()
+                .remember(|memory| memory.last_check = Some(at)),
+            Effect::Skipped(version) => cx
+                .global_mut::<Self>()
+                .remember(|memory| memory.skipped = Some(version)),
+            Effect::StagedVersion(version) => cx
+                .global_mut::<Self>()
+                .remember(|memory| memory.staged = version),
             Effect::Announce(notice) => Self::announce(cx, notice),
         }
     }
 
-    /// Changes what the updater remembers and saves it in order with earlier saves.
+    /// Changes what the updater remembers and saves it in order with earlier saves, unless a reset has stopped it.
     ///
     /// # Arguments
-    /// * `cx` - Application context.
     /// * `change` - The change.
-    fn remember(cx: &mut App, change: impl FnOnce(&mut UpdateMemory)) {
-        let center = cx.global_mut::<Self>();
-        change(&mut center.memory);
-        let memory = center.memory.clone();
-        let ports = center.ports.clone();
-        drop(center.writer.run(move || ports.memory.save(&memory)));
+    fn remember(&mut self, change: impl FnOnce(&mut UpdateMemory)) {
+        if self.halted {
+            return;
+        }
+        change(&mut self.memory);
+        let (memory, ports, work) = (self.memory.clone(), self.ports.clone(), self.work.clone());
+        drop(self.writer.run(move || {
+            let _ = ports.memory.save(&memory);
+            drop(work);
+        }));
     }
 
     /// Asks the feed for releases off the main thread.
@@ -358,6 +413,7 @@ impl UpdateCenter {
         let origin = center.origin.clone();
         let memory = center.memory.clone();
         let running = center.running.clone();
+        let work = center.work.clone();
         let channel = Channel::resolve(choice, &running);
         let asked = cx
             .background_executor()
@@ -384,6 +440,7 @@ impl UpdateCenter {
                     Self::handle(cx, Event::CheckFailed(problem));
                 }
             });
+            drop(work);
         })
         .detach();
     }
@@ -396,6 +453,7 @@ impl UpdateCenter {
     fn download(cx: &mut App, release: Release) {
         let center = cx.global::<Self>();
         let ports = center.ports.clone();
+        let work = center.work.clone();
         let cancel = center.cancel.clone();
         cancel.store(false, Ordering::Relaxed);
         let dest = center.updates_dir.join(&release.asset.name);
@@ -434,6 +492,7 @@ impl UpdateCenter {
                     },
                 ),
             });
+            drop(work);
         })
         .detach();
     }
@@ -444,7 +503,7 @@ impl UpdateCenter {
     /// * `cx` - Application context.
     /// * `release` - The release that was downloaded.
     fn verify(cx: &mut App, release: Release) {
-        let Some(staging) = Self::staging(cx) else {
+        let Some(staging) = cx.global::<Self>().staging() else {
             Self::handle(
                 cx,
                 Event::Failed {
@@ -458,6 +517,7 @@ impl UpdateCenter {
         let ports = center.ports.clone();
         let image = center.updates_dir.join(&release.asset.name);
         let running = center.running.clone();
+        let work = center.work.clone();
         let kept = staging.clone();
         let checked = cx.background_executor().spawn(async move {
             let verifier = ports.verifier.as_ref().ok_or(Problem::BadSignature)?;
@@ -484,19 +544,17 @@ impl UpdateCenter {
                     },
                 ),
             });
+            drop(work);
         })
         .detach();
     }
 
     /// Names where an update waits, when this copy may update itself.
     ///
-    /// # Arguments
-    /// * `cx` - Application context.
-    ///
     /// # Returns
     /// The staging path, or `None`.
-    fn staging(cx: &App) -> Option<PathBuf> {
-        match &cx.global::<Self>().install {
+    fn staging(&self) -> Option<PathBuf> {
+        match &self.install {
             Some(Install::Allowed { staging, .. }) => Some(staging.clone()),
             _ => None,
         }
@@ -558,7 +616,7 @@ impl UpdateCenter {
     /// # Arguments
     /// * `cx` - Application context.
     pub fn update(cx: &mut App) {
-        if Self::staging(cx).is_some() {
+        if cx.global::<Self>().staging().is_some() {
             Self::handle(cx, Event::Start);
         }
     }
@@ -634,22 +692,57 @@ impl UpdateCenter {
         let center = cx.try_global::<Self>()?;
         center.cancel.store(true, Ordering::Relaxed);
         let downloading = matches!(center.state, UpdateState::Downloading { .. });
-        if let (Some(_), Some(Install::Allowed { bundle, staging })) =
-            (center.state.ready_version(), &center.install)
-        {
-            let ports = center.ports.clone();
-            let swapped = ports.installer.swap(staging, bundle);
-            if swapped.is_ok() {
-                ports.installer.discard(staging);
-                let mut memory = center.memory.clone();
-                memory.staged = None;
-                let _ = ports.memory.save(&memory);
-            }
-            if center.restart && (swapped.is_ok() || PLATFORM == Platform::Windows) {
-                let _ = ports.installer.relaunch(bundle, staging);
+        center.install_waiting();
+        downloading.then(|| cx.background_executor().timer(QUIT_GRACE))
+    }
+
+    /// Puts a waiting update in place, and starts the new version when a restart was asked.
+    fn install_waiting(&self) {
+        let (Some(_), Some(Install::Allowed { bundle, staging })) =
+            (self.state.ready_version(), &self.install)
+        else {
+            return;
+        };
+        let swapped = self.ports.installer.swap(staging, bundle);
+        if swapped.is_ok() {
+            self.ports.installer.discard(staging);
+            let mut memory = self.memory.clone();
+            memory.staged = None;
+            let _ = self.ports.memory.save(&memory);
+        }
+        if self.restart && (swapped.is_ok() || PLATFORM == Platform::Windows) {
+            let _ = self.ports.installer.relaunch(bundle, staging);
+        }
+    }
+
+    /// Stops the updater for a reset, after which it saves nothing, installs nothing and starts nothing.
+    ///
+    /// # Returns
+    /// Waits, for a bounded time and off the main thread, until what was under way has ended, then removes the update that waits.
+    pub fn halt(&mut self) -> impl FnOnce() + Send + use<> {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.halted = true;
+        self.restart = false;
+        self.state = UpdateState::Idle;
+        let (work, ended) = mpsc::channel();
+        self.work = work;
+        let ended = std::mem::replace(&mut self.ended, ended);
+        let (ports, staging) = (self.ports.clone(), self.staging());
+        move || {
+            let _ = ended.recv_timeout(LONGEST_WORK);
+            if let Some(staging) = staging {
+                ports.installer.discard(&staging);
             }
         }
-        downloading.then(|| cx.background_executor().timer(QUIT_GRACE))
+    }
+
+    /// Goes on after a reset that left something, as an updater that has never found an update.
+    pub fn start_over(&mut self) {
+        self.halted = false;
+        self.memory = UpdateMemory::default();
+        if self.ports.memory.load() != self.memory {
+            self.remember(|_| {});
+        }
     }
 
     /// Reads the updater's state.
@@ -702,7 +795,226 @@ impl UpdateCenter {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::thread;
+
+    use futures::executor::block_on;
+    use rustle_core::dirs::AppDirs;
+    use rustle_core::secret::MemorySecrets;
+    use rustle_store::PurgeReport;
+    use rustle_update::fakes::FakeFeed;
+    use rustle_update::{Asset, BundleFacts};
+
     use super::*;
+    use crate::purge::{PurgeOutcome, purge_home_in};
+
+    struct Tools {
+        home: PathBuf,
+        done: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl Tools {
+        fn note(&self, what: &'static str) {
+            self.done.lock().unwrap().push(what);
+        }
+    }
+
+    impl Installer for Tools {
+        fn swap(&self, _staging: &Path, _installed: &Path) -> Result<(), Problem> {
+            self.note("swap");
+            Ok(())
+        }
+
+        fn discard(&self, path: &Path) {
+            self.note("discard");
+            let _ = fs::remove_dir_all(path);
+        }
+
+        fn relaunch(&self, _bundle: &Path, _leftover: &Path) -> Result<(), Problem> {
+            self.note("relaunch");
+            Ok(())
+        }
+    }
+
+    impl Downloader for Tools {
+        fn download(&self, _: &Asset, _: &Path, _: &AtomicBool) -> Result<(), Problem> {
+            Err(Problem::Offline)
+        }
+
+        fn received(&self, _dest: &Path) -> u64 {
+            0
+        }
+    }
+
+    impl BundleProbe for Tools {
+        fn facts(&self) -> BundleFacts {
+            BundleFacts {
+                bundle: Some(self.home.join("Rustle.app")),
+                read_only_volume: false,
+                folder_writable: true,
+                official: true,
+            }
+        }
+    }
+
+    struct Desk {
+        dirs: AppDirs,
+        staging: PathBuf,
+        done: Arc<Mutex<Vec<&'static str>>>,
+        center: UpdateCenter,
+    }
+
+    impl Desk {
+        fn with_an_update_ready(name: &str) -> Self {
+            let home = std::env::temp_dir().join(format!("rustle-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&home);
+            let dirs = AppDirs::macos(&home);
+            let done = Arc::new(Mutex::new(Vec::new()));
+            let tools = || {
+                let done = Arc::clone(&done);
+                let home = home.clone();
+                Box::new(Tools { home, done })
+            };
+            let ports = Arc::new(Ports {
+                feed: Box::new(FakeFeed::new(Err(Problem::Offline))),
+                downloader: tools(),
+                verifier: None,
+                installer: tools(),
+                memory: Box::new(disk_config(&dirs)),
+                probe: tools(),
+            });
+            let updates = dirs.cache.join(UPDATES_DIR);
+            let version = Version::parse("9.0.0").unwrap();
+            let install = decide(&ports.probe.facts());
+            let mut center =
+                UpdateCenter::new(Version::default(), Origin::github(), ports, updates);
+            center.install = Some(install);
+            let effects = center.advance(Event::Restored(version.clone()));
+            assert!(effects.is_empty() && center.state.ready_version() == Some(&version));
+            center.restart = true;
+            center.remember(|memory| memory.staged = Some(version));
+            let staging = center.staging().unwrap();
+            fs::create_dir_all(&staging).unwrap();
+            Self {
+                dirs,
+                staging,
+                done,
+                center,
+            }
+        }
+
+        fn saved(&self) -> UpdateMemory {
+            block_on(self.center.writer.run(|| ())).unwrap();
+            self.center.ports.memory.load()
+        }
+
+        fn reset(&mut self) -> PurgeOutcome {
+            let settle = self.center.halt();
+            let secrets = MemorySecrets::new();
+            purge_home_in(
+                &self.dirs,
+                Vec::new,
+                settle,
+                PurgeReport::default,
+                &secrets,
+                false,
+            )
+        }
+
+        fn is_gone(&self) -> bool {
+            let places = self.dirs.written();
+            !self.staging.exists() && places.iter().all(|place| !place.exists())
+        }
+
+        fn done(&self) -> Vec<&'static str> {
+            self.done.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for Desk {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dirs.home);
+        }
+    }
+
+    #[test]
+    fn an_update_that_waits_goes_in_at_quit_and_is_forgotten() {
+        let desk = Desk::with_an_update_ready("quit");
+        assert!(desk.saved().staged.is_some());
+        desk.center.install_waiting();
+        assert_eq!(desk.done(), ["swap", "discard", "relaunch"]);
+        assert_eq!(desk.saved().staged, None);
+    }
+
+    #[test]
+    fn nothing_is_installed_or_comes_back_after_a_reset_even_when_a_restart_was_asked() {
+        let mut desk = Desk::with_an_update_ready("reset");
+        let outcome = desk.reset();
+        assert!(!outcome.failed(), "{:?}", outcome.files);
+        assert!(desk.is_gone());
+        desk.center.install_waiting();
+        assert_eq!(desk.done(), ["discard"]);
+        assert!(desk.is_gone());
+    }
+
+    #[test]
+    fn a_reset_waits_for_a_download_that_is_ending() {
+        let mut desk = Desk::with_an_update_ready("ending");
+        let (work, cancel) = (desk.center.work.clone(), desk.center.cancel.clone());
+        let places = [desk.center.updates_dir.clone(), desk.staging.clone()];
+        let ending = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            assert!(cancel.load(Ordering::Relaxed));
+            for place in places {
+                fs::create_dir_all(place.join("late")).unwrap();
+            }
+            drop(work);
+        });
+        let outcome = desk.reset();
+        ending.join().unwrap();
+        assert!(!outcome.failed(), "{:?}", outcome.files);
+        assert!(desk.is_gone());
+    }
+
+    #[test]
+    fn what_ends_after_a_reset_changes_and_saves_nothing() {
+        let mut desk = Desk::with_an_update_ready("over");
+        desk.reset();
+        for event in [
+            Event::Check { manual: true },
+            Event::Start,
+            Event::Downloaded,
+            Event::Staged,
+            Event::Restored(Version::default()),
+            Event::Found {
+                release: None,
+                at: 7,
+            },
+        ] {
+            assert!(desk.center.advance(event).is_empty());
+            assert_eq!(desk.center.state, UpdateState::Idle);
+        }
+        desk.center.remember(|memory| memory.last_check = Some(7));
+        assert_eq!(desk.saved(), UpdateMemory::default());
+        assert!(desk.is_gone());
+    }
+
+    #[test]
+    fn after_a_reset_that_left_something_no_update_waits_and_checks_go_on() {
+        let mut desk = Desk::with_an_update_ready("left");
+        desk.center.halt()();
+        assert!(desk.saved().staged.is_some());
+        desk.center.start_over();
+        assert_eq!(desk.saved(), UpdateMemory::default());
+        desk.center.install_waiting();
+        assert_eq!(desk.done(), ["discard"]);
+        let effects = desk.center.advance(Event::Check { manual: true });
+        assert_eq!(effects, [Effect::Fetch { manual: true }]);
+        desk.reset();
+        desk.center.start_over();
+        assert_eq!(desk.saved(), UpdateMemory::default());
+        assert!(desk.is_gone());
+    }
 
     #[test]
     fn the_pin_is_a_certificate_hash() {

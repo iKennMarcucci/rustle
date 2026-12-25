@@ -64,6 +64,7 @@ fn remove_update(installed: &Path) -> PurgeReport {
 /// # Arguments
 /// * `dirs` - Rustle's folders; an isolated run's leave everything outside them alone.
 /// * `remove_lines` - Takes Rustle's line out of the startup files; an isolated run does not call it.
+/// * `settle` - Waits for what still writes in the folders, which are then removed again.
 /// * `remove_update` - Removes the update that waits; an isolated run does not call it.
 /// * `secrets` - The Keychain.
 /// * `separate` - Whether the Keychain is this run's own, which lets an isolated run empty it.
@@ -73,6 +74,7 @@ fn remove_update(installed: &Path) -> PurgeReport {
 pub fn purge_home_in(
     dirs: &AppDirs,
     remove_lines: impl FnOnce() -> Vec<RcRemoval>,
+    settle: impl FnOnce(),
     remove_update: impl FnOnce() -> PurgeReport,
     secrets: &dyn SecretStore,
     separate: bool,
@@ -88,6 +90,10 @@ pub fn purge_home_in(
     } else {
         Ok(0)
     };
+    settle();
+    let left = purge(&places);
+    files.removed.extend(left.removed);
+    files.failed = left.failed;
     if dirs.is_default() {
         let update = remove_update();
         files.removed.extend(update.removed);
@@ -139,25 +145,30 @@ fn remove_own_lines(home: &Path) -> Vec<RcRemoval> {
 
 /// Purges what this run may remove, and the socket folders left by exited runs.
 ///
+/// # Arguments
+/// * `settle` - Waits for what the running app still writes.
+///
 /// # Returns
 /// What was edited, kept, removed and what could not be.
-pub fn purge_home() -> PurgeOutcome {
+pub fn purge_home(settle: impl FnOnce()) -> PurgeOutcome {
     AskpassEndpoint::sweep();
-    purge_run(&app_dirs(), &SecretVault::from_env())
+    purge_run(&app_dirs(), settle, &SecretVault::from_env())
 }
 
 /// Purges the folders of a run and the secrets that are its own.
 ///
 /// # Arguments
 /// * `dirs` - The run's folders.
+/// * `settle` - Waits for what the running app still writes.
 /// * `vault` - Where it keeps its secrets.
 ///
 /// # Returns
 /// What was edited, kept, removed and what could not be.
-fn purge_run(dirs: &AppDirs, vault: &SecretVault) -> PurgeOutcome {
+fn purge_run(dirs: &AppDirs, settle: impl FnOnce(), vault: &SecretVault) -> PurgeOutcome {
     purge_home_in(
         dirs,
         || remove_own_lines(&dirs.home),
+        settle,
         || installed().map_or_else(PurgeReport::default, |installed| remove_update(&installed)),
         vault,
         vault.is_separate(),
@@ -253,7 +264,7 @@ fn purge_closed(
 /// The exit status: 0 when everything went, 1 when something could not be removed or Rustle is open.
 pub fn run_cli() -> i32 {
     let language = LanguagePreference::System.resolve(&Preferences.preferred_languages());
-    let (lines, failed) = purge_closed(&app_dirs().state, language, purge_home);
+    let (lines, failed) = purge_closed(&app_dirs().state, language, || purge_home(|| {}));
     for line in lines {
         println!("{line}");
     }
@@ -287,6 +298,7 @@ mod tests {
         purge_home_in(
             dirs,
             || remove_rc_lines(&FileAliasFs, &dirs.home, None),
+            || {},
             PurgeReport::default,
             secrets,
             separate,
@@ -447,7 +459,7 @@ mod tests {
         let purge = || {
             let secrets = MemorySecrets::new();
             let update = || remove_update(&bundle);
-            purge_home_in(&dirs, Vec::new, update, &secrets, false)
+            purge_home_in(&dirs, Vec::new, || {}, update, &secrets, false)
         };
         let outcome = purge();
         assert!(!outcome.failed());
@@ -457,6 +469,40 @@ mod tests {
         );
         assert!(!staging.exists() && bundle.exists());
         assert_eq!(purge().files, PurgeReport::default());
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn what_is_written_or_held_until_the_app_has_settled_goes_too() {
+        let home = fresh_home("purge-settle");
+        let dirs = AppDirs::macos(&home);
+        let (held, late) = (dirs.cache.join("held"), dirs.state.join("update.toml"));
+        let purge = |settle: &dyn Fn()| {
+            let secrets = MemorySecrets::new();
+            purge_home_in(
+                &dirs,
+                Vec::new,
+                settle,
+                PurgeReport::default,
+                &secrets,
+                false,
+            )
+        };
+        fs::create_dir_all(&dirs.state).unwrap();
+        fs::create_dir_all(&held).unwrap();
+        fs::write(held.join("part"), "x").unwrap();
+        let free = fs::metadata(&held).unwrap().permissions();
+        let mut locked = free.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&held, locked).unwrap();
+        let outcome = purge(&|| {
+            assert!(!dirs.state.exists(), "the user's own data does not wait");
+            fs::create_dir_all(&dirs.state).unwrap();
+            fs::write(&late, "").unwrap();
+            let _ = fs::set_permissions(&held, free.clone());
+        });
+        assert!(!outcome.failed(), "{:?}", outcome.files);
+        assert!(dirs.written().iter().all(|place| !place.exists()));
         fs::remove_dir_all(&home).unwrap();
     }
 
