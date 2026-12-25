@@ -2359,7 +2359,7 @@ mod tests {
         assert!(command.on_its_way.is_some() && command.on_its_way <= soon());
         command.on_its_way = Some(Instant::now() + INTERRUPT_GRACE);
         assert_eq!(route(&mut command, b"dir\r"), None);
-        command.on_its_way = Some(Instant::now());
+        command.on_its_way = Some(Instant::now() - LAUNCH_TIME);
         assert_eq!(command.interrupt_wait(), None);
         let waited = command.release();
         assert_eq!(waited, b"\x03cls\rdir\r");
@@ -2393,7 +2393,7 @@ mod tests {
         let mut late = CommandLine::new(ShellKind::PowerShell);
         late.submission(b"dir\r".to_vec());
         assert_eq!(late.route(vec![INTERRUPT], false, &terminal), None);
-        late.on_its_way = Some(Instant::now());
+        late.on_its_way = Some(Instant::now() - LAUNCH_TIME);
         let waited = late.release();
         assert_eq!(late.route(waited, false, &terminal), sent);
         late.submission(b"dir\r".to_vec());
