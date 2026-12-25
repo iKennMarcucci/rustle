@@ -489,6 +489,8 @@ fn a_program_whose_start_the_shell_does_not_tell_gets_its_keys_and_a_new_size() 
                         lines.iter().any(|line| line == "Go on?")
                     };
                     assert!(rig.settle(SOON, shows), "{start:?} {line}");
+                    let begun = PLATFORM == Platform::Windows || start == Start::Zsh;
+                    assert_eq!(rig.runs(line), begun, "{start:?} {line}");
                     rig.lay_out((90, 30 - number as u16));
                     let resized = rig.settle(SOON, Rig::has_its_size);
                     assert!(resized, "{start:?} {line}: a new size waits");

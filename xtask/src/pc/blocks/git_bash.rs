@@ -10,7 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use super::{
-    Case, LIMIT, PAUSE, Step, Words, blocks, follow, prompt_after, prompt_count, run, vim,
+    Case, FRAMES, LIMIT, PAUSE, Step, Words, blocks, follow, prompt_after, prompt_count, run, vim,
 };
 use crate::pc::desktop::{Desktop, wait_for};
 use crate::pc::hands::write;
@@ -180,16 +180,27 @@ fn password(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 /// * `steps` - The commands typed so far.
 ///
 /// # Errors
-/// Returns an error when the keys come late or not at all.
+/// Returns an error when the keys come late or not at all, or the block only comes at the end.
 fn subshells(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     let question = "(read -p 'Go on? ' word; echo \"<$word>\")";
     let editor = "(cd /; vim -u NONE -n)";
+    let blocks_begun = || {
+        let events = session.app.trace(FRAMES);
+        events
+            .iter()
+            .filter(|(_, event)| event == "command")
+            .count()
+    };
     for (line, keys, shows) in [(question, "yes", &["<yes>"][..]), (editor, ":q!", &[])] {
         let before = prompt_count(session);
+        let begun = blocks_begun();
         write(line)?;
         stroke(&[VK_RETURN])?;
         thread::sleep(PAUSE * 3);
         session.picture(&format!("08-subshell-{}", steps.len()))?;
+        if blocks_begun() == begun {
+            return Err(format!("`{line}` has no block while it runs"));
+        }
         write(keys)?;
         stroke(&[VK_RETURN])?;
         let typed = Instant::now();
