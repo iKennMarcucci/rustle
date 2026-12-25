@@ -1,15 +1,19 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use miniz_oxide::deflate::compress_to_vec;
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
+use rustle_core::repeats::{fold, put_size, unfold};
 
 use super::Spec;
-use super::codec::{Reader, Writer, put_varint};
+use super::codec::{Reader, Writer};
 
-const MAGIC: &[u8; 5] = b"RSPC\x03";
+const MAGIC: &[u8; 5] = b"RSPC\x04";
 const DEFLATE_LEVEL: u8 = 10;
+const SAMPLE_BYTES: usize = 16;
+const MIN_SAVED_BYTES: usize = 200;
 
 pub type Decompress = fn(&[u8], usize) -> Option<Vec<u8>>;
 
@@ -17,8 +21,15 @@ pub type Decompress = fn(&[u8], usize) -> Option<Vec<u8>>;
 struct Chunk {
     offset: usize,
     stored: usize,
-    raw: usize,
+    folded: usize,
+    base: Option<usize>,
     description: Option<String>,
+}
+
+struct Stored {
+    base: Option<usize>,
+    folded: usize,
+    bytes: Vec<u8>,
 }
 
 pub struct SpecPack {
@@ -72,29 +83,97 @@ pub fn encode(entries: &[(String, Spec)], compress: impl Fn(&[u8]) -> Option<Vec
             names.entry(name.clone()).or_insert(chunk);
         }
     }
-    let mut out = MAGIC.to_vec();
-    put_varint(&mut out, names.len() as u64);
+    let mut index = Vec::new();
+    put_size(&mut index, names.len());
     for (name, chunk) in &names {
-        put_varint(&mut out, name.len() as u64);
-        out.extend_from_slice(name.as_bytes());
-        put_varint(&mut out, *chunk as u64);
+        put_size(&mut index, name.len());
+        index.extend_from_slice(name.as_bytes());
+        put_size(&mut index, *chunk);
     }
-    let mut data = Vec::new();
-    put_varint(&mut out, entries.len() as u64);
-    for (_, spec) in entries {
-        let raw = Writer::chunk(spec);
-        let stored = compress(&raw)
+    let smaller = |raw: &[u8]| {
+        compress(raw)
             .filter(|packed| packed.len() < raw.len())
-            .unwrap_or_else(|| raw.clone());
-        put_varint(&mut out, stored.len() as u64);
-        put_varint(&mut out, raw.len() as u64);
+            .unwrap_or_else(|| raw.to_vec())
+    };
+    let raws: Vec<Vec<u8>> = entries
+        .iter()
+        .map(|(_, spec)| Writer::chunk(spec))
+        .collect();
+    let mut data = Vec::new();
+    put_size(&mut index, entries.len());
+    for ((_, spec), chunk) in entries.iter().zip(store(&raws, smaller)) {
+        let base = chunk.base.map_or(0, |base| base + 1);
+        for number in [base, chunk.bytes.len(), chunk.folded] {
+            put_size(&mut index, number);
+        }
         let description = spec.description.as_deref().unwrap_or_default();
-        put_varint(&mut out, description.len() as u64);
-        out.extend_from_slice(description.as_bytes());
-        data.extend_from_slice(&stored);
+        put_size(&mut index, description.len());
+        index.extend_from_slice(description.as_bytes());
+        data.extend_from_slice(&chunk.bytes);
     }
+    let stored = smaller(&index);
+    let mut out = MAGIC.to_vec();
+    put_size(&mut out, stored.len());
+    put_size(&mut out, index.len());
+    out.extend_from_slice(&stored);
     out.extend_from_slice(&data);
     out
+}
+
+/// Compresses chunks, each on its own or as its differences from the one it repeats most.
+///
+/// # Arguments
+/// * `raws` - The encoded specs.
+/// * `smaller` - Compresses bytes when that makes them smaller.
+///
+/// # Returns
+/// The stored chunks in the same order; the base of a chunk never has a base itself.
+fn store(raws: &[Vec<u8>], smaller: impl Fn(&[u8]) -> Vec<u8>) -> Vec<Stored> {
+    let mut chunks: Vec<Stored> = raws
+        .iter()
+        .map(|raw| Stored {
+            base: None,
+            folded: raw.len(),
+            bytes: smaller(raw),
+        })
+        .collect();
+    let mut holders: HashMap<&[u8], BTreeSet<usize>> = HashMap::new();
+    for (chunk, raw) in raws.iter().enumerate() {
+        for sample in raw.as_chunks::<SAMPLE_BYTES>().0 {
+            holders.entry(sample).or_default().insert(chunk);
+        }
+    }
+    let mut largest_first: Vec<usize> = (0..raws.len()).collect();
+    largest_first.sort_by_key(|chunk| Reverse(raws[*chunk].len()));
+    let mut bases = BTreeSet::new();
+    for chunk in largest_first {
+        let samples: BTreeSet<&[u8]> = raws[chunk].windows(SAMPLE_BYTES).collect();
+        let mut repeats: BTreeMap<usize, usize> = BTreeMap::new();
+        for holder in samples
+            .iter()
+            .filter_map(|sample| holders.get(sample))
+            .flatten()
+        {
+            if *holder != chunk && chunks[*holder].base.is_none() {
+                *repeats.entry(*holder).or_default() += 1;
+            }
+        }
+        let best = repeats.into_iter().max_by_key(|(_, count)| *count);
+        let Some((base, _)) = best.filter(|_| !bases.contains(&chunk)) else {
+            continue;
+        };
+        let folded = fold(&raws[base], &raws[chunk]);
+        let bytes = smaller(&folded);
+        if bytes.len() + MIN_SAVED_BYTES < chunks[chunk].bytes.len() {
+            chunks[chunk] = Stored {
+                base: Some(base),
+                folded: folded.len(),
+                bytes,
+            };
+            bases.insert(base);
+        }
+    }
+    chunks
 }
 
 impl SpecPack {
@@ -108,45 +187,46 @@ impl SpecPack {
     /// The pack, or `None` when the index is damaged.
     pub fn open(data: impl Into<Cow<'static, [u8]>>, decompress: Decompress) -> Option<Self> {
         let data = data.into();
-        let mut reader = Reader::new(&data);
-        if reader.take(MAGIC.len())? != MAGIC {
+        let mut header = Reader::new(&data);
+        if header.take(MAGIC.len())? != MAGIC {
             return None;
         }
+        let (stored, raw) = (header.number()?, header.number()?);
+        let index = restore(header.take(stored)?, raw, decompress)?;
+        let mut offset = data.len() - header.rest().len();
+        let mut reader = Reader::new(&index);
         let count = reader.count()?;
         let mut names = Vec::with_capacity(count);
         for _ in 0..count {
             let len = reader.count()?;
             let name = std::str::from_utf8(reader.take(len)?).ok()?.to_string();
-            let chunk = usize::try_from(reader.varint()?).ok()?;
-            names.push((name, chunk));
+            names.push((name, reader.number()?));
         }
         let count = reader.count()?;
-        let mut sizes = Vec::with_capacity(count);
+        let mut chunks = Vec::with_capacity(count);
         for _ in 0..count {
-            let stored = usize::try_from(reader.varint()?).ok()?;
-            let raw = usize::try_from(reader.varint()?).ok()?;
+            let base = reader.number()?.checked_sub(1);
+            let (stored, folded) = (reader.number()?, reader.number()?);
             let len = reader.count()?;
             let description = std::str::from_utf8(reader.take(len)?).ok()?;
-            sizes.push((
-                stored,
-                raw,
-                (!description.is_empty()).then(|| description.to_string()),
-            ));
-        }
-        let mut offset = reader.position();
-        let mut chunks = Vec::with_capacity(count);
-        for (stored, raw, description) in sizes {
             chunks.push(Chunk {
                 offset,
                 stored,
-                raw,
-                description,
+                folded,
+                base,
+                description: (!description.is_empty()).then(|| description.to_string()),
             });
             offset = offset.checked_add(stored)?;
         }
         let sorted = names.windows(2).all(|pair| pair[0].0 < pair[1].0);
-        let linked = names.iter().all(|(_, chunk)| *chunk < chunks.len());
-        (offset == data.len() && sorted && linked).then(|| Self {
+        let linked = names.iter().all(|(_, chunk)| *chunk < chunks.len())
+            && chunks
+                .iter()
+                .filter_map(|chunk| chunk.base)
+                .all(|base| chunks.get(base).is_some_and(|base| base.base.is_none()));
+        let whole = reader.rest().is_empty() && offset == data.len();
+        drop(index);
+        (whole && sorted && linked).then(|| Self {
             data,
             names,
             chunks,
@@ -226,17 +306,45 @@ impl SpecPack {
     /// # Returns
     /// The spec, or `None` when damaged.
     fn decode(&self, chunk: usize) -> Option<Spec> {
-        let Chunk {
-            offset,
-            stored,
-            raw,
-            ..
-        } = *self.chunks.get(chunk)?;
-        let bytes = self.data.get(offset..offset.checked_add(stored)?)?;
-        if stored == raw {
-            return Reader::chunk(bytes);
-        }
-        let restored = (self.decompress)(bytes, raw)?;
-        Reader::chunk(&restored)
+        let chunk = self.chunks.get(chunk)?;
+        let folded = self.unpack(chunk)?;
+        let Some(base) = chunk.base else {
+            return Reader::chunk(&folded);
+        };
+        let base = self.unpack(self.chunks.get(base)?)?;
+        Reader::chunk(&unfold(&base, &folded)?)
+    }
+
+    /// Decompresses one chunk.
+    ///
+    /// # Arguments
+    /// * `chunk` - The chunk.
+    ///
+    /// # Returns
+    /// Its bytes, still without those it shares with its base, or `None` when damaged.
+    fn unpack(&self, chunk: &Chunk) -> Option<Cow<'_, [u8]>> {
+        let end = chunk.offset.checked_add(chunk.stored)?;
+        restore(
+            self.data.get(chunk.offset..end)?,
+            chunk.folded,
+            self.decompress,
+        )
+    }
+}
+
+/// Decompresses stored bytes unless they were stored as they are.
+///
+/// # Arguments
+/// * `stored` - The bytes in the pack.
+/// * `raw` - Their size before compression.
+/// * `decompress` - Restores compressed bytes of a known size.
+///
+/// # Returns
+/// The bytes, or `None` when damaged.
+fn restore(stored: &[u8], raw: usize, decompress: Decompress) -> Option<Cow<'_, [u8]>> {
+    if stored.len() == raw {
+        Some(Cow::Borrowed(stored))
+    } else {
+        decompress(stored, raw).map(Cow::Owned)
     }
 }

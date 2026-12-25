@@ -187,3 +187,66 @@ fn the_packs_own_codec_restores_chunks_and_refuses_damage() {
     let pack = SpecPack::open(bytes, inflate).unwrap();
     assert_eq!(*pack.get("tool").unwrap(), spec);
 }
+
+fn tool(name: &str, options: std::ops::Range<u32>) -> Spec {
+    Spec {
+        names: vec![name.to_string()],
+        description: Some(format!("The tool {name}")),
+        options: options
+            .map(|number| Opt {
+                names: vec![format!("--{:08x}", number.wrapping_mul(2_654_435_761))],
+                description: Some(format!("What option {number} does\u{1f}and\u{0}not")),
+                ..Opt::default()
+            })
+            .collect(),
+        ..Spec::default()
+    }
+}
+
+#[test]
+fn a_command_much_like_another_is_stored_as_its_differences() {
+    let names = ["alone", "small", "large", "middle"];
+    let specs = [
+        tool("alone", 5_000..5_400),
+        tool("small", 0..500),
+        tool("large", 0..900),
+        tool("middle", 100..800),
+    ];
+    let entries: Vec<(String, Spec)> = names
+        .iter()
+        .map(ToString::to_string)
+        .zip(specs.clone())
+        .collect();
+    let bytes = encode(&entries, deflate);
+    let apart: usize = entries
+        .iter()
+        .map(|entry| encode(std::slice::from_ref(entry), deflate).len())
+        .sum();
+    assert!(
+        bytes.len() * 10 < apart * 7,
+        "{} of {apart} bytes",
+        bytes.len()
+    );
+    let pack = SpecPack::open(bytes.clone(), inflate).unwrap();
+    for (name, spec) in names.iter().zip(&specs) {
+        let restored = pack.get(name).unwrap();
+        assert_eq!(restored.options.len(), spec.options.len());
+        for (restored, original) in restored.options.iter().zip(&spec.options) {
+            assert_eq!(restored.names, original.names);
+            let description = original.description.as_deref().unwrap();
+            assert_eq!(
+                restored.description,
+                Some(description.replace('\u{1f}', " "))
+            );
+        }
+    }
+    for index in (0..bytes.len()).step_by(61) {
+        let mut damaged = bytes.clone();
+        damaged[index] ^= 0x5A;
+        if let Some(pack) = SpecPack::open(damaged, inflate) {
+            for name in names {
+                let _ = pack.get(name);
+            }
+        }
+    }
+}

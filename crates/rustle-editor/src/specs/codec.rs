@@ -1,9 +1,14 @@
 use std::collections::HashMap;
 
+use rustle_core::repeats::{put_size, take_size};
+
 use super::{Arg, Generator, Opt, Spec, Suggestion, Templates};
 
 const MAX_DEPTH: usize = 64;
-const MAX_VARINT_BYTES: usize = 10;
+const TEXT_END: char = '\u{1f}';
+const NO_TEXT: usize = 0;
+const NEXT_TEXT: usize = 1;
+const EARLIER_TEXT: usize = 2;
 
 const SPEC_HIDDEN: u8 = 1;
 const SPEC_POSIX: u8 = 2;
@@ -20,23 +25,6 @@ const TEMPLATE_FILES: u8 = 1;
 const TEMPLATE_FOLDERS: u8 = 2;
 const TEMPLATE_HISTORY: u8 = 4;
 const GENERATOR_POST: u8 = 8;
-
-/// Appends an unsigned LEB128 number.
-///
-/// # Arguments
-/// * `out` - The destination.
-/// * `value` - The number.
-pub fn put_varint(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let byte = (value & 0x7f) as u8;
-        value >>= 7;
-        if value == 0 {
-            out.push(byte);
-            return;
-        }
-        out.push(byte | 0x80);
-    }
-}
 
 /// Packs boolean fields into one byte.
 ///
@@ -84,7 +72,7 @@ fn templates_from(byte: u8) -> Templates {
 #[derive(Default)]
 pub struct Writer {
     strings: Vec<String>,
-    lookup: HashMap<String, u64>,
+    lookup: HashMap<String, usize>,
     body: Vec<u8>,
 }
 
@@ -99,12 +87,14 @@ impl Writer {
     pub fn chunk(spec: &Spec) -> Vec<u8> {
         let mut writer = Self::default();
         writer.spec(spec);
-        let mut out = Vec::new();
-        put_varint(&mut out, writer.strings.len() as u64);
+        let mut table = String::new();
         for text in &writer.strings {
-            put_varint(&mut out, text.len() as u64);
-            out.extend_from_slice(text.as_bytes());
+            table.push_str(&text.replace(TEXT_END, " "));
+            table.push(TEXT_END);
         }
+        let mut out = Vec::new();
+        put_size(&mut out, table.len());
+        out.extend_from_slice(table.as_bytes());
         out.extend_from_slice(&writer.body);
         out
     }
@@ -113,41 +103,32 @@ impl Writer {
     ///
     /// # Arguments
     /// * `value` - The number.
-    fn number(&mut self, value: u64) {
-        put_varint(&mut self.body, value);
+    fn number(&mut self, value: usize) {
+        put_size(&mut self.body, value);
     }
 
-    /// Finds or adds a string in the table.
-    ///
-    /// # Arguments
-    /// * `text` - The string.
-    ///
-    /// # Returns
-    /// Its index.
-    fn intern(&mut self, text: &str) -> u64 {
-        let next = self.strings.len() as u64;
-        *self.lookup.entry(text.to_string()).or_insert_with(|| {
-            self.strings.push(text.to_string());
-            next
-        })
-    }
-
-    /// Writes a reference to an interned string.
+    /// Writes a string as the next one of the table or as a reference to an earlier one.
     ///
     /// # Arguments
     /// * `text` - The string.
     fn text(&mut self, text: &str) {
-        let index = self.intern(text);
-        self.number(index);
+        let known = self.lookup.get(text).copied();
+        self.number(known.map_or(NEXT_TEXT, |index| index + EARLIER_TEXT));
+        if known.is_none() {
+            self.lookup.insert(text.to_string(), self.strings.len());
+            self.strings.push(text.to_string());
+        }
     }
 
-    /// Writes an optional string as 0 or its index plus one.
+    /// Writes an optional string.
     ///
     /// # Arguments
     /// * `text` - The string, if any.
     fn maybe(&mut self, text: Option<&str>) {
-        let value = text.map_or(0, |text| self.intern(text) + 1);
-        self.number(value);
+        match text {
+            Some(text) => self.text(text),
+            None => self.number(NO_TEXT),
+        }
     }
 
     /// Writes a list of strings.
@@ -155,7 +136,7 @@ impl Writer {
     /// # Arguments
     /// * `texts` - The strings.
     fn texts(&mut self, texts: &[String]) {
-        self.number(texts.len() as u64);
+        self.number(texts.len());
         for text in texts {
             self.text(text);
         }
@@ -166,7 +147,7 @@ impl Writer {
     /// # Arguments
     /// * `priority` - The priority, if any.
     fn priority(&mut self, priority: Option<u8>) {
-        self.number(priority.map_or(0, |value| u64::from(value) + 1));
+        self.number(priority.map_or(0, |value| usize::from(value) + 1));
     }
 
     /// Writes a command or subcommand.
@@ -184,13 +165,13 @@ impl Writer {
         self.priority(spec.priority);
         self.maybe(spec.insert.as_deref());
         self.maybe(spec.load.as_deref());
-        self.number(spec.options.len() as u64);
+        self.number(spec.options.len());
         for option in &spec.options {
             self.option(option);
         }
         self.args(&spec.args);
         self.suggestions(&spec.additional);
-        self.number(spec.subcommands.len() as u64);
+        self.number(spec.subcommands.len());
         for sub in &spec.subcommands {
             self.spec(sub);
         }
@@ -220,7 +201,7 @@ impl Writer {
     /// # Arguments
     /// * `args` - The arguments.
     fn args(&mut self, args: &[Arg]) {
-        self.number(args.len() as u64);
+        self.number(args.len());
         for arg in args {
             self.maybe(arg.name.as_deref());
             self.maybe(arg.description.as_deref());
@@ -234,7 +215,7 @@ impl Writer {
             );
             self.maybe(arg.load.as_deref());
             self.suggestions(&arg.suggestions);
-            self.number(arg.generators.len() as u64);
+            self.number(arg.generators.len());
             for generator in &arg.generators {
                 self.generator(generator);
             }
@@ -258,7 +239,7 @@ impl Writer {
     /// # Arguments
     /// * `suggestions` - The suggestions.
     fn suggestions(&mut self, suggestions: &[Suggestion]) {
-        self.number(suggestions.len() as u64);
+        self.number(suggestions.len());
         for suggestion in suggestions {
             self.texts(&suggestion.names);
             self.maybe(suggestion.description.as_deref());
@@ -270,9 +251,9 @@ impl Writer {
 }
 
 pub struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+    rest: &'a [u8],
     strings: Vec<&'a str>,
+    next: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -285,9 +266,9 @@ impl<'a> Reader<'a> {
     /// The reader at the first byte.
     pub fn new(bytes: &'a [u8]) -> Self {
         Self {
-            bytes,
-            pos: 0,
+            rest: bytes,
             strings: Vec::new(),
+            next: 0,
         }
     }
 
@@ -300,23 +281,19 @@ impl<'a> Reader<'a> {
     /// The spec tree, or `None` when the data is damaged.
     pub fn chunk(bytes: &'a [u8]) -> Option<Spec> {
         let mut reader = Self::new(bytes);
-        let count = reader.count()?;
-        let mut strings = Vec::with_capacity(count);
-        for _ in 0..count {
-            let len = reader.count()?;
-            strings.push(std::str::from_utf8(reader.take(len)?).ok()?);
-        }
-        reader.strings = strings;
+        let len = reader.count()?;
+        let table = std::str::from_utf8(reader.take(len)?).ok()?;
+        reader.strings = table.split_terminator(TEXT_END).collect();
         let spec = reader.spec(0)?;
-        (reader.pos == bytes.len()).then_some(spec)
+        reader.rest.is_empty().then_some(spec)
     }
 
-    /// Tells how far the reader got.
+    /// Returns what was not read yet.
     ///
     /// # Returns
-    /// The next byte's offset.
-    pub fn position(&self) -> usize {
-        self.pos
+    /// The bytes.
+    pub fn rest(&self) -> &'a [u8] {
+        self.rest
     }
 
     /// Takes some bytes.
@@ -327,10 +304,9 @@ impl<'a> Reader<'a> {
     /// # Returns
     /// The bytes, or `None` past the end.
     pub fn take(&mut self, len: usize) -> Option<&'a [u8]> {
-        let end = self.pos.checked_add(len)?;
-        let slice = self.bytes.get(self.pos..end)?;
-        self.pos = end;
-        Some(slice)
+        let (taken, rest) = self.rest.split_at_checked(len)?;
+        self.rest = rest;
+        Some(taken)
     }
 
     /// Reads one byte.
@@ -338,25 +314,15 @@ impl<'a> Reader<'a> {
     /// # Returns
     /// The byte, or `None` past the end.
     fn byte(&mut self) -> Option<u8> {
-        let byte = *self.bytes.get(self.pos)?;
-        self.pos += 1;
-        Some(byte)
+        self.take(1).map(|bytes| bytes[0])
     }
 
-    /// Reads an unsigned LEB128 number.
+    /// Reads a size or an index.
     ///
     /// # Returns
-    /// The number, or `None` when it is cut short or too long.
-    pub fn varint(&mut self) -> Option<u64> {
-        let mut value = 0u64;
-        for index in 0..MAX_VARINT_BYTES {
-            let byte = self.byte()?;
-            value |= u64::from(byte & 0x7f) << (7 * index);
-            if byte & 0x80 == 0 {
-                return Some(value);
-            }
-        }
-        None
+    /// The number, or `None` when it is damaged.
+    pub fn number(&mut self) -> Option<usize> {
+        take_size(&mut self.rest)
     }
 
     /// Reads a count that cannot exceed the bytes left, so damaged data never allocates much.
@@ -364,32 +330,33 @@ impl<'a> Reader<'a> {
     /// # Returns
     /// The count, or `None` when it is impossible.
     pub fn count(&mut self) -> Option<usize> {
-        let value = usize::try_from(self.varint()?).ok()?;
-        (value <= self.bytes.len() - self.pos).then_some(value)
+        self.number().filter(|count| *count <= self.rest.len())
     }
 
-    /// Reads a string reference.
+    /// Reads a string.
     ///
     /// # Returns
-    /// The string, or `None` for a bad index.
+    /// The string, or `None` when there is none.
     fn text(&mut self) -> Option<String> {
-        let index = usize::try_from(self.varint()?).ok()?;
-        self.strings.get(index).map(|text| (*text).to_string())
+        self.maybe()?
     }
 
-    /// Reads an optional string reference.
+    /// Reads an optional string.
     ///
     /// # Returns
-    /// `Some(None)` for no string, `None` for a bad index.
+    /// `Some(None)` for no string, `None` for a bad reference.
     fn maybe(&mut self) -> Option<Option<String>> {
-        let index = usize::try_from(self.varint()?).ok()?;
-        match index.checked_sub(1) {
-            None => Some(None),
-            Some(index) => self
-                .strings
-                .get(index)
-                .map(|text| Some((*text).to_string())),
-        }
+        let index = match self.number()? {
+            NO_TEXT => return Some(None),
+            NEXT_TEXT => {
+                self.next += 1;
+                self.next - 1
+            }
+            earlier => earlier - EARLIER_TEXT,
+        };
+        self.strings
+            .get(index)
+            .map(|text| Some((*text).to_string()))
     }
 
     /// Reads a list of string references.
@@ -406,7 +373,7 @@ impl<'a> Reader<'a> {
     /// # Returns
     /// `Some(None)` for none, `None` when out of range.
     fn priority(&mut self) -> Option<Option<u8>> {
-        match self.varint()? {
+        match self.number()? {
             0 => Some(None),
             value => u8::try_from(value - 1).ok().map(Some),
         }

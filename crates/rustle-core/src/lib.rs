@@ -13,6 +13,7 @@ pub mod opening;
 pub mod path_style;
 pub mod platform;
 pub mod ports;
+pub mod repeats;
 pub mod secret;
 pub mod secret_worker;
 pub mod settings;
