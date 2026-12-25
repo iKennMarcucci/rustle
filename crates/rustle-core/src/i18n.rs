@@ -707,8 +707,8 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Rustle no pudo leer tus alias",
         ),
         Text::DeleteAliasBody => (
-            "Rustle removes it from your aliases. Shells that are already open stop using it at their next command.",
-            "Rustle lo quita de tus alias. Los shells que ya están abiertos dejan de usarlo en su siguiente comando.",
+            "Rustle removes it from your aliases. Open sessions in Rustle stop using it at their next command, other terminals in a new shell.",
+            "Rustle lo quita de tus alias. Las sesiones abiertas de Rustle dejan de usarlo en su siguiente comando; las demás terminales, al abrir un shell nuevo.",
         ),
         Text::DeleteRunBody => (
             "Rustle removes this run and its output from this PC.",
@@ -1003,7 +1003,7 @@ fn english(key: Text) -> &'static str {
         Text::AliasOptions => "Alias options",
         Text::DeleteAliasTitle => "Delete this alias?",
         Text::DeleteAliasBody => {
-            "Rustle removes it from aliases.sh. Shells that are already open stop using it at their next command."
+            "Rustle removes it from aliases.sh. Open sessions in Rustle stop using it at their next command, other terminals in a new shell."
         }
         Text::DiscardTitle => "Discard changes?",
         Text::DiscardBody => "What you changed in this form is lost.",
@@ -1663,7 +1663,7 @@ fn spanish(key: Text) -> &'static str {
         Text::AliasOptions => "Opciones del alias",
         Text::DeleteAliasTitle => "¿Borrar este alias?",
         Text::DeleteAliasBody => {
-            "Rustle lo quita de aliases.sh. Los shells que ya están abiertos dejan de usarlo en su siguiente comando."
+            "Rustle lo quita de aliases.sh. Las sesiones abiertas de Rustle dejan de usarlo en su siguiente comando; las demás terminales, al abrir un shell nuevo."
         }
         Text::DiscardTitle => "¿Descartar los cambios?",
         Text::DiscardBody => "Se pierde lo que cambiaste en este formulario.",
