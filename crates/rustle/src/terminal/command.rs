@@ -33,6 +33,7 @@ const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
 const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
 const CONSOLE_STARTUP_GRACE: Duration = Duration::from_secs(20);
+const BUSY_READING_GRACE: Duration = Duration::from_secs(10);
 pub const START_GRACE: Duration = Duration::from_millis(300);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
@@ -1115,7 +1116,7 @@ impl CommandLine {
     pub fn reading_grace(&self) -> Option<Duration> {
         match self.kind {
             ShellKind::PowerShell => Some(CONSOLE_STARTUP_GRACE),
-            kind => git_bash::is_git_bash(kind).then_some(CONSOLE_READY_GRACE),
+            kind => git_bash::is_git_bash(kind).then_some(BUSY_READING_GRACE),
         }
     }
 
