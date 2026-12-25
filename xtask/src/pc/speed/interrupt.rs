@@ -4,7 +4,6 @@ use std::time::Duration;
 use rustle_shell::ShellKind;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL};
 
-use super::super::desktop::Shown;
 use super::super::figures::Figure;
 use super::super::meter::chord;
 use super::super::processes::Watched;
@@ -19,6 +18,8 @@ const NOTES: &str = "endless.txt";
 const START_LIMIT: Duration = Duration::from_secs(30);
 const RUNS: Duration = Duration::from_millis(400);
 const LONGER_EACH: Duration = Duration::from_millis(17);
+const PATIENCE: Duration = Duration::from_secs(3);
+const MOST_PRESSES: usize = 5;
 const SETTLES: Duration = Duration::from_millis(700);
 const STILL: f64 = 300.0;
 const OUTPUT: Limit = Limit {
@@ -28,6 +29,7 @@ const OUTPUT: Limit = Limit {
 const FOX: &str = "the quick brown fox jumps over the lazy dog and runs away";
 
 struct Round {
+    presses: usize,
     ended: Option<f64>,
     last_line: f64,
     prompt: Option<f64>,
@@ -114,17 +116,29 @@ fn stop(
             None
         };
         thread::sleep(RUNS + LONGER_EACH * round as u32);
-        let struck = strike(pane, pane.session.window)?;
-        pane.ended(before)?;
+        let struck = strike(pane)?;
+        let mut presses = 1;
+        while !pane.ended_within(before, PATIENCE) {
+            if presses == MOST_PRESSES {
+                pane.keep("not-stopped")?;
+                return Err(format!("{presses} times Ctrl+C did not stop `{line}`"));
+            }
+            strike(pane)?;
+            presses += 1;
+        }
         thread::sleep(SETTLES);
-        rounds.push(look(pane, struck, watched.as_ref()));
+        rounds.push(look(pane, struck, presses, watched.as_ref()));
     }
+    let once = rounds.iter().filter(|round| round.presses == 1).count();
     let times =
         |time: fn(&Round) -> Option<f64>| -> Vec<f64> { rounds.iter().filter_map(time).collect() };
     let last = times(|round| Some(round.last_line));
     let (middle, _) = median_and_worst(&last);
     let name = format!("Ctrl+C on a flood of {source}: last new line within 100 ms");
     let mut figures = vec![OUTPUT.judge(&name, middle, spread(&last))];
+    let name = format!("Ctrl+C on a flood of {source}: pressed once");
+    let found = format!("was enough {once} of {ROUNDS} times");
+    figures.push(Figure::judged(&name, found, once == ROUNDS));
     if noted {
         let name = format!("Ctrl+C on a flood of {source}: the program is gone");
         figures.push(Figure::plain(&name, spread(&times(|round| round.ended))));
@@ -143,27 +157,27 @@ fn stop(
 ///
 /// # Arguments
 /// * `pane` - The pane that floods.
-/// * `window` - Its window.
 ///
 /// # Returns
 /// When C went down, on Rustle's clock.
 ///
 /// # Errors
 /// Returns an error when Rustle is no longer in front.
-fn strike(pane: &Pane<'_>, window: Shown) -> XResult<f64> {
-    chord(window, VK_CONTROL, VK_C, &pane.clock)
+fn strike(pane: &Pane<'_>) -> XResult<f64> {
+    chord(pane.session.window, VK_CONTROL, VK_C, &pane.clock)
 }
 
 /// Finds when the output stopped after Ctrl+C.
 ///
 /// # Arguments
 /// * `pane` - The pane.
-/// * `struck` - When the key went down.
+/// * `struck` - When the key went down for the first time.
+/// * `presses` - How often it did.
 /// * `watched` - The program that printed, if it is the suite's.
 ///
 /// # Returns
 /// How long after the key the program ended, the last frame with output and the one with the prompt came.
-fn look(pane: &Pane<'_>, struck: f64, watched: Option<&Watched>) -> Round {
+fn look(pane: &Pane<'_>, struck: f64, presses: usize, watched: Option<&Watched>) -> Round {
     let prompt = pane.prompt_since(struck);
     let until = prompt.map_or(f64::INFINITY, |(prompt, _)| prompt);
     let mut last = struck;
@@ -174,6 +188,7 @@ fn look(pane: &Pane<'_>, struck: f64, watched: Option<&Watched>) -> Round {
         last = frame;
     }
     Round {
+        presses,
         ended: watched
             .and_then(Watched::ended)
             .map(|at| pane.clock.of_moment(at) - struck),

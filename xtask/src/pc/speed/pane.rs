@@ -23,6 +23,8 @@ const MOMENT: Duration = Duration::from_millis(5);
 const RECALL: Duration = Duration::from_millis(60);
 const READY: &str = "ready.txt";
 const FRAMES: &str = "frames.txt";
+const STARTS: &str = "starts.txt";
+const AREA: [i32; 4] = [10, 10, 1000, 620];
 const FRAME: &str = "frame ";
 const CMD: &str = "cmd";
 
@@ -38,6 +40,7 @@ pub struct Pane<'a> {
     pub clock: Clock,
     kind: ShellKind,
     blocks: bool,
+    folder: &'a Path,
 }
 
 /// Lists where a flood may run: Command Prompt, the first PowerShell and Git Bash with blocks, and a plain terminal.
@@ -89,7 +92,9 @@ impl<'a> Pane<'a> {
             session,
             kind: place.kind,
             blocks: place.blocks,
+            folder: suite.folder,
         };
+        pane.session.window.place(AREA)?;
         let ready = suite.kit.file(READY);
         let _ = fs::remove_file(&ready);
         let folder = suite.kit.root().display();
@@ -166,6 +171,38 @@ impl<'a> Pane<'a> {
         }
     }
 
+    /// Waits a while for the prompt after a command.
+    ///
+    /// # Arguments
+    /// * `before` - The prompts seen before the command.
+    /// * `limit` - How long.
+    ///
+    /// # Returns
+    /// Whether it came, always true in a plain terminal, which does not tell.
+    pub fn ended_within(&self, before: usize, limit: Duration) -> bool {
+        let came = || Ok((!self.blocks || self.prompts() > before).then_some(()));
+        soon("a prompt", limit, came).is_ok()
+    }
+
+    /// Keeps a picture and Rustle's traces of something that went wrong.
+    ///
+    /// # Arguments
+    /// * `name` - What they are called.
+    ///
+    /// # Errors
+    /// Returns an error when they cannot be written.
+    pub fn keep(&self, name: &str) -> XResult<()> {
+        self.session.picture(name)?;
+        for trace in [FRAMES, STARTS] {
+            fs::copy(
+                self.session.app.root().join(trace),
+                self.folder.join(format!("{name}-{trace}")),
+            )
+            .map_err(io_context("keep a trace"))?;
+        }
+        Ok(())
+    }
+
     /// Lists when frames were presented.
     ///
     /// # Arguments
@@ -197,7 +234,7 @@ impl<'a> Pane<'a> {
     /// # Returns
     /// Both moments, or `None` when one is missing.
     pub fn prompt_since(&self, from: f64) -> Option<(f64, f64)> {
-        let prompts = since(&self.session.app.trace("starts.txt"), "prompt", from);
+        let prompts = since(&self.session.app.trace(STARTS), "prompt", from);
         let prompt = *prompts.first()?;
         Some((prompt, *self.frames(prompt).first()?))
     }

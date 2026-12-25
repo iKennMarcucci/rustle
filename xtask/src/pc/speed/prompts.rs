@@ -9,7 +9,7 @@ use super::super::hands::ask_to_close;
 use super::super::live::{App, Profile, all_gone};
 use super::super::meter::Clock;
 use super::super::processes::{created, of_sessions};
-use super::bare::{CREATED, PROMPT};
+use super::bare::{CREATED, MARKED_PROMPT, PROMPT};
 use super::pane::{forget, soon};
 use super::{Columns, Limit, Suite, median_and_worst};
 use crate::util::XResult;
@@ -51,12 +51,13 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
         if short && shell.kind == ShellKind::Bash {
             continue;
         }
-        let (mut ours, mut bare) = (Vec::new(), Vec::new());
+        let (mut ours, mut bare, mut marked) = (Vec::new(), Vec::new(), Vec::new());
         for _ in 0..rounds {
             ours.push(in_rustle(suite, &shell)?);
-            bare.push(on_bare_host(suite, &shell)?);
+            bare.push(on_bare_host(suite, &shell, PROMPT)?);
+            marked.push(on_bare_host(suite, &shell, MARKED_PROMPT)?);
         }
-        columns.push((shell.name.clone(), compared(&shell, &ours, &bare)));
+        columns.push((shell.name.clone(), compared(&shell, &ours, &bare, &marked)));
     }
     Ok(columns)
 }
@@ -67,17 +68,19 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
 /// * `shell` - The shell.
 /// * `ours` - Those in Rustle.
 /// * `bare` - Those of the bare shell, in milliseconds since it started.
+/// * `marked` - Those of the bare shell with Rustle's integration.
 ///
 /// # Returns
 /// The figures.
-fn compared(shell: &ShellProfile, ours: &[First], bare: &[f64]) -> Vec<Figure> {
+fn compared(shell: &ShellProfile, ours: &[First], bare: &[f64], marked: &[f64]) -> Vec<Figure> {
     let times = |time: fn(&First) -> f64| ours.iter().map(time).collect::<Vec<f64>>();
     let (shown, latest) = median_and_worst(&times(|first| first.from_shell));
     let (alone, slowest) = median_and_worst(bare);
     let (whole, longest) = median_and_worst(&times(|first| first.from_rustle));
     let added = shown - alone;
     let found = format!(
-        "{added:.0} ms more: {shown:.0} ({latest:.0} at most) against {alone:.0} ({slowest:.0}), {} times",
+        "{added:.0} ms more, {:.0} of them for the integration: {shown:.0} ({latest:.0} at most) against {alone:.0} ({slowest:.0}), {} times",
+        median_and_worst(marked).0 - alone,
         bare.len()
     );
     let name = "first prompt, from the start of the shell: 150 ms more than the bare shell";
@@ -138,16 +141,17 @@ fn in_rustle(suite: &Suite<'_>, shell: &ShellProfile) -> XResult<First> {
 /// # Arguments
 /// * `suite` - The run.
 /// * `shell` - The shell.
+/// * `prompt` - `PROMPT`, or `MARKED_PROMPT` for the shell with Rustle's integration.
 ///
 /// # Returns
 /// How long it took from the start of the shell.
 ///
 /// # Errors
 /// Returns an error when the prompt does not come.
-fn on_bare_host(suite: &Suite<'_>, shell: &ShellProfile) -> XResult<f64> {
+fn on_bare_host(suite: &Suite<'_>, shell: &ShellProfile, prompt: &str) -> XResult<f64> {
     let notes = suite.kit.file(NOTES);
     forget(&notes)?;
-    suite.kit.on_bare_host(SIZE, NOTES, &[PROMPT, &shell.id])?;
+    suite.kit.on_bare_host(SIZE, NOTES, &[prompt, &shell.id])?;
     let said = Clock::since_1970().notes(&notes);
     let at = |wanted: &str| {
         said.iter()

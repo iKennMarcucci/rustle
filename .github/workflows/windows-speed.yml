@@ -42,7 +42,8 @@ jobs:
           powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/live/program"
           suite() { echo "== $1 ${4:-} $(date +%T)"; target/release/xtask.exe pc "$@" || failed="$failed $1 ${4:-}"; }
           program=target/live/program/rustle.exe
-          for part in ends prompts interrupt flood; do
+          suite contrast "$program" target/live/pictures
+          for part in prompts interrupt flood; do
             suite speed "$program" target/live/pictures $part
           done
           date +%T

@@ -253,9 +253,7 @@ fn in_pane(
     let watched = pour_in(&pane, &notes, text);
     let pauses = pulse.end()?;
     let flood = watched.inspect_err(|_| {
-        let _ = pane
-            .session
-            .picture(&format!("stuck-{}-{text}", place.name));
+        let _ = pane.keep(&format!("stuck-{}-{text}", place.name));
     })?;
     let shown = soon("showing the last line", SHOWN, || {
         let told = pane.events("title", flood.to).first().copied();

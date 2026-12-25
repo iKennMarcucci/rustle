@@ -1,4 +1,4 @@
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
+use rustle_core::shell::{MARKER_CODE, MarkerKind};
 use rustle_pty::{ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
-use rustle_shell::{ShellKind, ShellProfile};
+use rustle_shell::{INTEGRATION_FILES, LaunchRequest, ShellKind, ShellProfile, launch};
 use rustle_windows::{Folder, fresh_environment, known_folder, shells};
 
 use super::super::load::stamped;
@@ -16,6 +17,7 @@ use crate::util::{XResult, io_context};
 
 pub const CREATED: &str = "created";
 pub const PROMPT: &str = "prompt";
+pub const MARKED_PROMPT: &str = "marked-prompt";
 pub const ASKED: &str = "asked ";
 const CURSOR_QUESTION: &[u8] = b"\x1b[6n";
 const CURSOR: &[u8] = b"\x1b[1;1R";
@@ -23,6 +25,7 @@ const KIND_QUESTION: &[u8] = b"\x1b[c";
 const KIND: &[u8] = b"\x1b[?6c";
 const LIMIT: Duration = Duration::from_secs(120);
 const HISTORY: &str = "bare-history.txt";
+const NONCE: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const POWERSHELL: [&str; 3] = ["-NoProfile", "-NoExit", "-Command"];
 
 #[derive(Default)]
@@ -67,7 +70,7 @@ impl Listener {
 /// * `notes` - Where the times go.
 /// * `columns` - The columns of the console.
 /// * `rows` - Its rows.
-/// * `program` - `prompt` with the id of a shell, or one of the suite's inner programs.
+/// * `program` - `prompt` or `marked-prompt` with the id of a shell, or one of the suite's inner programs.
 ///
 /// # Errors
 /// Returns an error when the host is another one or the program does not do what it should.
@@ -85,6 +88,9 @@ pub fn run(notes: &Path, columns: &str, rows: &str, program: &[&str]) -> XResult
     let folder = std::env::current_dir().map_err(io_context("find the folder"))?;
     let (spec, prompt) = match program {
         [PROMPT, shell] => shell_of(shell, &folder, size).map(|(spec, shown)| (spec, Some(shown))),
+        [MARKED_PROMPT, shell] => shell_of(shell, &folder, size)
+            .and_then(|(spec, _)| marked(spec, &folder))
+            .map(|(spec, shown)| (spec, Some(shown))),
         _ => tool(program, &folder, size).map(|spec| (spec, None)),
     }?;
     let waits = prompt.is_some();
@@ -211,6 +217,46 @@ fn shell_of(id: &str, folder: &Path, size: PtySize) -> XResult<(SpawnSpec, Vec<u
         size,
     };
     Ok((spec, prompt.into_bytes()))
+}
+
+/// Adds Rustle's own integration to a shell, to tell its part of the time from the rest of Rustle.
+///
+/// # Arguments
+/// * `spec` - The shell.
+/// * `folder` - Where the scripts go.
+///
+/// # Returns
+/// How to start it and the marker that comes with its first prompt.
+///
+/// # Errors
+/// Returns an error when a script cannot be written.
+fn marked(mut spec: SpawnSpec, folder: &Path) -> XResult<(SpawnSpec, Vec<u8>)> {
+    let scripts = folder.join("scripts");
+    for file in INTEGRATION_FILES {
+        let place = scripts.join(file.path);
+        fs::create_dir_all(place.parent().unwrap_or(&scripts))
+            .and_then(|()| fs::write(&place, file.contents))
+            .map_err(io_context("write the integration"))?;
+    }
+    let run_file = folder.join("run");
+    let launched = launch(LaunchRequest {
+        program: &spec.program,
+        args: &spec.args,
+        integration_dir: &scripts,
+        nonce: NONCE,
+        inherited_zdotdir: None,
+        aliases: None,
+        run_file: Some(&run_file),
+    });
+    spec.args = launched.args;
+    spec.env.extend(launched.env);
+    let kind = if launched.kind == ShellKind::Cmd {
+        MarkerKind::PromptEnd
+    } else {
+        MarkerKind::EditorReady
+    };
+    let marker = format!("{MARKER_CODE};{NONCE};{}", char::from(kind.code()));
+    Ok((spec, marker.into_bytes()))
 }
 
 /// Tells whether some bytes hold others.

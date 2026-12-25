@@ -2,6 +2,7 @@ mod aliases;
 mod awake;
 mod blocks;
 mod cmd;
+mod contrast;
 mod desktop;
 mod figures;
 mod frames;
@@ -88,6 +89,7 @@ these change the PC or delete everything of a copy, so they only run on a CI run
   blocked <rustle.exe> <folder>    uses aliases while a policy stops the profile of Windows PowerShell
   cmd-macros <rustle.exe> <folder> uses doskey macros that an AutoRun of the user defines
   names-long <rustle.exe> <folder> types in a folder of 100,000 files and the name of a dead server
+  contrast <rustle.exe> <folder> [here]  uses the window while Windows is in high contrast; with the word here also on a PC that somebody uses
   broken <rustle.exe> <folder>     takes Git Bash away and puts a dead server on the search path
   ssh <rustle.exe> <folder> <language>  adds hosts and logs in with a password, a passphrase and a jump host";
 
@@ -104,6 +106,8 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["frames" | "held", _, programs @ ..] => {
             PATIENCE * (frames::ROUNDS * programs.len()) as u32
         }
+        ["contrast", _, _, contrast::SEEN] => PATIENCE * 2,
+        ["contrast", ..] => PATIENCE * 3,
         ["names-long" | "resize-lines", ..] => PATIENCE * 2,
         ["speed", ..] => PATIENCE * 4,
         _ => PATIENCE,
@@ -123,6 +127,12 @@ pub fn run(args: &[String]) -> XResult<()> {
             frames::check_held(Path::new(folder), programs)
         }
         ["awake", program, folder] => awake::check(Path::new(program), Path::new(folder)),
+        ["contrast", program, folder, contrast::SEEN] => {
+            contrast::seen(Path::new(program), Path::new(folder))
+        }
+        ["contrast", program, folder, word @ ..] => {
+            contrast::check(Path::new(program), Path::new(folder), word.first().copied())
+        }
         ["speed", program, folder, part] => {
             speed::check(Path::new(program), Path::new(folder), part)
         }
