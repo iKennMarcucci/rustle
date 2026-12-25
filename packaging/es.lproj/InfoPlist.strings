@@ -1,0 +1,15 @@
+"NSCameraUsageDescription" = "Un programa que se ejecuta en Rustle quiere usar la cámara.";
+"NSMicrophoneUsageDescription" = "Un programa que se ejecuta en Rustle quiere usar el micrófono.";
+"NSAppleEventsUsageDescription" = "Un programa que se ejecuta en Rustle quiere controlar otra aplicación.";
+"NSContactsUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a tus contactos.";
+"NSCalendarsFullAccessUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a tus calendarios.";
+"NSRemindersFullAccessUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a tus recordatorios.";
+"NSPhotoLibraryUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a tu fototeca.";
+"NSLocationUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a tu ubicación.";
+"NSBluetoothAlwaysUsageDescription" = "Un programa que se ejecuta en Rustle quiere usar Bluetooth.";
+"NSLocalNetworkUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a dispositivos de tu red local.";
+"NSDesktopFolderUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a tu carpeta Escritorio.";
+"NSDocumentsFolderUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a tu carpeta Documentos.";
+"NSDownloadsFolderUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a tu carpeta Descargas.";
+"NSRemovableVolumesUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a un disco externo.";
+"NSNetworkVolumesUsageDescription" = "Un programa que se ejecuta en Rustle quiere acceder a un disco de red.";

@@ -4,18 +4,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::conpty::{fetch, file_hash, system_tool};
+use crate::licenses::{System, ship};
 use crate::measure::{Row, folder_bytes, show, write_step_summary};
 use crate::util::{XResult, io_context, output, run, target_dir, workspace_root};
 use crate::version::version;
 
 const PROGRAMS: [&str; 2] = ["rustle.exe", "rustle-helper.exe"];
-const LICENSES: [(&str, &str); 5] = [
-    ("LICENSE-APACHE", "LICENSE-APACHE.txt"),
-    ("LICENSE-MIT", "LICENSE-MIT.txt"),
-    ("NOTICE", "NOTICE.txt"),
-    ("assets/fonts/OFL.txt", "JetBrainsMono-OFL.txt"),
-    ("packaging/windows/conpty-license.txt", "ConPTY-MIT.txt"),
-];
+const LICENSES: &str = "licenses";
 const MAX_FOLDER_BYTES: u64 = 16_000_000;
 const MAX_DOWNLOAD_BYTES: u64 = 10_000_000;
 const SCRIPT: &str = "packaging/windows/rustle.iss";
@@ -83,16 +78,13 @@ pub fn package(edition: Edition) -> XResult<()> {
     if folder.exists() {
         fs::remove_dir_all(&folder).map_err(io_context("remove the previous folder"))?;
     }
-    let licenses = folder.join("licenses");
-    fs::create_dir_all(&licenses).map_err(io_context("create the program folder"))?;
+    fs::create_dir_all(&folder).map_err(io_context("create the program folder"))?;
     let built = target_dir().join("release");
     for program in PROGRAMS {
         fs::copy(built.join(program), folder.join(program))
             .map_err(io_context(format!("copy {program}")))?;
     }
-    for (from, to) in LICENSES {
-        fs::copy(root.join(from), licenses.join(to)).map_err(io_context(format!("copy {from}")))?;
-    }
+    ship(System::Windows, &folder.join(LICENSES))?;
     fetch(&[folder.display().to_string()])?;
     let commit = output(
         Command::new("git")
