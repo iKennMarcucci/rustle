@@ -23,6 +23,7 @@ mod update;
 mod version;
 mod workspace;
 
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
 
@@ -250,6 +251,17 @@ fn bring_forward(cx: &mut App, opening: Opening, answer: &Sender<()>) {
     }
 }
 
+/// Goes home on Windows, which lets nobody rename or delete the folder a program is in.
+///
+/// # Arguments
+/// * `platform` - The system.
+/// * `home` - The user's home folder.
+fn leave_start_folder(platform: Platform, home: &Path) {
+    if platform == Platform::Windows {
+        std::env::set_current_dir(home).ok();
+    }
+}
+
 /// Starts the application and opens the main window.
 fn main() {
     if let Some(code) = platform::run_as_helper() {
@@ -274,9 +286,7 @@ fn main() {
     if update::gives_way(|| instance.leave()) {
         return;
     }
-    if opening != Opening::Nothing {
-        std::env::set_current_dir(&dirs.home).ok();
-    }
+    leave_start_folder(PLATFORM, &dirs.home);
     logs::starting(true);
     application().run(move |cx: &mut App| {
         let search = Shells::search(cx);
@@ -358,4 +368,52 @@ fn main() {
             cx.activate(true);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    use super::*;
+
+    const HOME: &str = "RUSTLE_TEST_START_HOME";
+
+    #[test]
+    fn the_folder_rustle_starts_in_is_free_and_relative_paths_still_start_there() {
+        if let Some(home) = std::env::var_os(HOME).map(PathBuf::from) {
+            let start = std::env::current_dir().unwrap();
+            let dirs = app_dirs();
+            let opening = Opening::asked(Platform::Windows, ["inner".into()]);
+            leave_start_folder(Platform::MacOs, &home);
+            assert_eq!(std::env::current_dir().unwrap(), start);
+            leave_start_folder(Platform::Windows, &home);
+            let now = std::env::current_dir().unwrap();
+            assert_eq!(now.canonicalize().unwrap(), home.canonicalize().unwrap());
+            assert_eq!(opening, Opening::Folder(start.join("inner")));
+            assert_eq!(dirs.state, start.join("data").join("state"));
+            assert_eq!(app_dirs(), dirs);
+            fs::rename(&start, start.with_file_name("renamed")).unwrap();
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("rustle-start-folder-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for name in ["start", "home"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let ran = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::the_folder_rustle_starts_in_is_free_and_relative_paths_still_start_there",
+            ])
+            .env(HOME, root.join("home"))
+            .env(DATA_ROOT_VARIABLE, "data")
+            .current_dir(root.join("start"))
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        assert!(root.join("renamed").is_dir());
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
