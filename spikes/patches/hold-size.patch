@@ -638,10 +638,10 @@ index 48b373d..858970f 100644
 +    let _ = fs::remove_dir_all(&folder);
 +}
 diff --git a/crates/rustle/src/terminal/pane.rs b/crates/rustle/src/terminal/pane.rs
-index 4639b3c..e9e90f8 100644
+index 1b0e322..cfa028b 100644
 --- a/crates/rustle/src/terminal/pane.rs
 +++ b/crates/rustle/src/terminal/pane.rs
-@@ -83,7 +83,6 @@ use super::{
+@@ -82,7 +82,6 @@ use super::{
  const HISTORY_LINES: usize = 10_000;
  const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(3_333);
  const RESIZE_INTERVAL: Duration = Duration::from_millis(33);
@@ -666,7 +666,7 @@ index 4639b3c..e9e90f8 100644
      applied: Option<GridSize>,
      applied_at: Option<Instant>,
      pending: Option<GridSize>,
-@@ -361,7 +360,7 @@ fn shell_terminal(size: GridSize, theme: &Theme) -> SharedTerminal {
+@@ -362,7 +361,7 @@ fn shell_terminal(size: GridSize, theme: &Theme) -> SharedTerminal {
  ///
  /// # Returns
  /// The same dimensions for `TIOCSWINSZ`.
@@ -675,7 +675,7 @@ index 4639b3c..e9e90f8 100644
      PtySize {
          cols: size.columns,
          rows: size.rows,
-@@ -408,13 +407,41 @@ impl Channel {
+@@ -409,13 +408,41 @@ impl Channel {
  }
  
  impl ResizeState {
@@ -718,7 +718,7 @@ index 4639b3c..e9e90f8 100644
          terminal.lock().resize(size);
          if let Some(channel) = channel {
              channel.resize(size);
-@@ -1026,76 +1053,6 @@ impl TerminalPane {
+@@ -1028,76 +1055,6 @@ impl TerminalPane {
          }
      }
  
@@ -796,7 +796,7 @@ index 4639b3c..e9e90f8 100644
      ///
      /// # Arguments
 diff --git a/crates/rustle/src/terminal/pane/relay.rs b/crates/rustle/src/terminal/pane/relay.rs
-index 5ba2a4f..4630f51 100644
+index 43e6630..4215a57 100644
 --- a/crates/rustle/src/terminal/pane/relay.rs
 +++ b/crates/rustle/src/terminal/pane/relay.rs
 @@ -1,19 +1,22 @@
@@ -900,7 +900,7 @@ index 5ba2a4f..4630f51 100644
      /// Tells whether the editor is on screen.
      ///
      /// # Arguments
-@@ -306,6 +377,31 @@ impl Relay for TerminalPane {
+@@ -304,6 +375,31 @@ impl Relay for TerminalPane {
          }
      }
  
