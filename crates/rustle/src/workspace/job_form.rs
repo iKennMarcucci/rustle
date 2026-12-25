@@ -1,7 +1,7 @@
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    KeyBinding, ParentElement, SharedString, Styled, Subscription, Window, actions, div,
-    prelude::*, px,
+    AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, KeyBinding, ParentElement, SharedString, Styled, Subscription, Window, actions,
+    div, prelude::*, px,
 };
 use rustle_core::format;
 use rustle_core::i18n::{Language, Text, text};
@@ -63,6 +63,29 @@ enum Source {
     EnvValue(u64),
     Amount,
     Cron,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Policy,
+    Mode,
+    Schedule,
+    Unit,
+}
+
+impl Choice {
+    /// Lists the options, left to right.
+    ///
+    /// # Returns
+    /// Their labels.
+    fn options(self) -> &'static [Text] {
+        match self {
+            Choice::Policy => &[Text::PolicyStop, Text::PolicyContinue, Text::PolicyRetry],
+            Choice::Mode => &[Text::ModeVisible, Text::ModeBackground],
+            Choice::Schedule => &[Text::ScheduleOff, Text::ScheduleEvery, Text::ScheduleCron],
+            Choice::Unit => &[Text::UnitMinutes, Text::UnitHours, Text::UnitDays],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -632,6 +655,44 @@ fn source_name(platform: Platform, language: Language, source: Source) -> String
         Some(group) => format!("{}: {label}", text(platform, language, group)),
         None => label.to_string(),
     }
+}
+
+/// Names a choice for screen readers by the title the form shows for it.
+///
+/// # Arguments
+/// * `platform` - The system the text is shown on.
+/// * `language` - The display language.
+/// * `choice` - What is chosen.
+///
+/// # Returns
+/// Text such as `Run in`, or the name of the amount for its unit.
+fn choice_name(platform: Platform, language: Language, choice: Choice) -> String {
+    let title = match choice {
+        Choice::Policy => Text::IfItFails,
+        Choice::Mode => Text::JobRunIn,
+        Choice::Schedule => Text::JobSchedule,
+        Choice::Unit => return source_name(platform, language, Source::Amount),
+    };
+    text(platform, language, title).to_string()
+}
+
+/// Creates the named options of a choice.
+///
+/// # Arguments
+/// * `id` - Stable element id.
+/// * `choice` - What is chosen.
+/// * `selected` - Index of the active option.
+/// * `cx` - Application context.
+///
+/// # Returns
+/// The segmented control.
+fn named_choice(id: impl Into<ElementId>, choice: Choice, selected: usize, cx: &App) -> Segmented {
+    let options = choice.options().iter().map(|option| cx.tr(*option).into());
+    Segmented::new(id, options.collect(), selected).named(choice_name(
+        cx.platform(),
+        cx.language(),
+        choice,
+    ))
 }
 
 /// Creates a named form input.
@@ -1509,10 +1570,6 @@ impl Workspace {
         let key = card.key;
         let id = key as usize;
         let entity = cx.entity().downgrade();
-        let options = [Text::PolicyStop, Text::PolicyContinue, Text::PolicyRetry]
-            .into_iter()
-            .map(|option| SharedString::from(cx.tr(option)))
-            .collect();
         Card::new()
             .child(
                 div()
@@ -1572,14 +1629,19 @@ impl Workspace {
                     .gap(px(spacing::S4))
                     .child(form_label(cx.tr(Text::IfItFails), cx))
                     .child(
-                        Segmented::new(("job-step-policy", id), options, card.policy.index())
-                            .on_select(move |index, window, cx| {
-                                entity
-                                    .update(cx, |this, cx| {
-                                        this.set_step_policy(key, *index, window, cx)
-                                    })
-                                    .ok();
-                            }),
+                        named_choice(
+                            ("job-step-policy", id),
+                            Choice::Policy,
+                            card.policy.index(),
+                            cx,
+                        )
+                        .on_select(move |index, window, cx| {
+                            entity
+                                .update(cx, |this, cx| {
+                                    this.set_step_policy(key, *index, window, cx)
+                                })
+                                .ok();
+                        }),
                     )
                     .when(card.policy == PolicyKind::Retry, |el| {
                         el.child(
@@ -1810,19 +1872,7 @@ impl Workspace {
             .map(|(index, row)| self.render_env_row(index, row, &shown, cx))
             .collect();
         let entity = cx.entity().downgrade();
-        let modes = [Text::ModeVisible, Text::ModeBackground]
-            .into_iter()
-            .map(|option| SharedString::from(cx.tr(option)))
-            .collect();
         let mode = usize::from(form.mode == Mode::Background);
-        let kinds = [Text::ScheduleOff, Text::ScheduleEvery, Text::ScheduleCron]
-            .into_iter()
-            .map(|option| SharedString::from(cx.tr(option)))
-            .collect();
-        let units = [Text::UnitMinutes, Text::UnitHours, Text::UnitDays]
-            .into_iter()
-            .map(|option| SharedString::from(cx.tr(option)))
-            .collect();
         let kind = form.schedule_kind;
         let unit = UNITS
             .iter()
@@ -1964,11 +2014,13 @@ impl Workspace {
                     )
                     .child(LabeledField::new(
                         cx.tr(Text::JobRunIn),
-                        Segmented::new("job-mode", modes, mode).on_select(move |index, _, cx| {
-                            entity
-                                .update(cx, |this, cx| this.set_job_mode(*index, cx))
-                                .ok();
-                        }),
+                        named_choice("job-mode", Choice::Mode, mode, cx).on_select(
+                            move |index, _, cx| {
+                                entity
+                                    .update(cx, |this, cx| this.set_job_mode(*index, cx))
+                                    .ok();
+                            },
+                        ),
                     ))
                     .child(
                         div()
@@ -1977,15 +2029,14 @@ impl Workspace {
                             .gap(px(spacing::S6))
                             .child(form_label(cx.tr(Text::JobSchedule), cx))
                             .child(
-                                Segmented::new("job-schedule", kinds, kind.index()).on_select(
-                                    move |index, window, cx| {
+                                named_choice("job-schedule", Choice::Schedule, kind.index(), cx)
+                                    .on_select(move |index, window, cx| {
                                         on_kind
                                             .update(cx, |this, cx| {
                                                 this.set_schedule_kind(*index, window, cx)
                                             })
                                             .ok();
-                                    },
-                                ),
+                                    }),
                             )
                             .when(kind == ScheduleKind::Every, |el| {
                                 el.child(
@@ -1995,14 +2046,19 @@ impl Workspace {
                                         .gap(px(spacing::S6))
                                         .child(div().w(px(RETRIES_WIDTH)).child(amount))
                                         .child(
-                                            Segmented::new("job-schedule-unit", units, unit)
-                                                .on_select(move |index, _, cx| {
-                                                    on_unit
-                                                        .update(cx, |this, cx| {
-                                                            this.set_schedule_unit(*index, cx)
-                                                        })
-                                                        .ok();
-                                                }),
+                                            named_choice(
+                                                "job-schedule-unit",
+                                                Choice::Unit,
+                                                unit,
+                                                cx,
+                                            )
+                                            .on_select(move |index, _, cx| {
+                                                on_unit
+                                                    .update(cx, |this, cx| {
+                                                        this.set_schedule_unit(*index, cx)
+                                                    })
+                                                    .ok();
+                                            }),
                                         ),
                                 )
                             })
@@ -2146,6 +2202,33 @@ mod tests {
         assert_eq!(spanish(Source::Default), "Valor por defecto");
         assert_eq!(spanish(Source::EnvName(2)), "Entorno: Nombre");
         assert_eq!(spanish(Source::Amount), "Programación: Cada");
+    }
+
+    #[test]
+    fn every_choice_is_named_by_its_title_and_never_by_an_option() {
+        let choices = [Choice::Policy, Choice::Mode, Choice::Schedule, Choice::Unit];
+        for platform in Platform::ALL {
+            for language in Language::ALL {
+                let names = choices.map(|choice| choice_name(platform, language, choice));
+                for (index, name) in names.iter().enumerate() {
+                    assert!(!name.is_empty());
+                    assert!(!names[..index].contains(name), "two choices are {name}");
+                    for option in choices[index].options() {
+                        assert_ne!(name, text(platform, language, *option));
+                    }
+                }
+            }
+        }
+        let spanish = choices.map(|choice| choice_name(Platform::Windows, Language::Es, choice));
+        assert_eq!(
+            spanish,
+            [
+                "Si falla",
+                "Ejecutar en",
+                "Programación",
+                "Programación: Cada"
+            ]
+        );
     }
 
     #[test]
