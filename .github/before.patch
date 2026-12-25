@@ -66,7 +66,7 @@ index d6e7027..aeeb4fd 100644
              }
          }
 diff --git a/crates/rustle/src/terminal/ahead/tests/rig.rs b/crates/rustle/src/terminal/ahead/tests/rig.rs
-index b5dbb99..401ccb4 100644
+index b5dbb99..eaa41b2 100644
 --- a/crates/rustle/src/terminal/ahead/tests/rig.rs
 +++ b/crates/rustle/src/terminal/ahead/tests/rig.rs
 @@ -44,6 +44,11 @@ pub struct Rig {
@@ -176,7 +176,15 @@ index b5dbb99..401ccb4 100644
      pub fn holds_a_size(&self) -> bool {
          self.pty.unread() || self.command.on_its_way()
      }
-@@ -413,6 +471,7 @@ impl Rig {
+@@ -406,13 +464,14 @@ impl Rig {
+         }
+     }
+ 
+-    fn pump(&mut self) {
++    pub fn pump(&mut self) {
+         let markers = self.terminal.lock().take_markers();
+         self.follow(&markers, &mut ());
+         if self.late.is_some_and(|late| late <= Instant::now()) {
              self.late = None;
              self.send_waiting(&mut ());
          }
@@ -196,10 +204,11 @@ index 48b373d..9226dd0 100644
  #[test]
 diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests/rounds.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests/rounds.rs
 new file mode 100644
-index 0000000..13e2cad
+index 0000000..56e9a4b
 --- /dev/null
 +++ b/crates/rustle/src/terminal/ahead/tests/windows_tests/rounds.rs
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,158 @@
++use std::panic::{AssertUnwindSafe, catch_unwind};
 +use std::sync::Mutex;
 +use std::sync::atomic::{AtomicUsize, Ordering};
 +use std::time::Instant;
@@ -221,22 +230,21 @@ index 0000000..13e2cad
 +    let began = Instant::now();
 +    let next = AtomicUsize::new(0);
 +    let wrong = Mutex::new(Vec::new());
-+    let slowest = Mutex::new(Duration::ZERO);
++    let slowest = AtomicUsize::new(0);
 +    thread::scope(|scope| {
 +        for _ in 0..PANES {
 +            scope.spawn(|| {
 +                let mut rig = open(Start::Bash, "");
-+                loop {
++                while wrong.lock().unwrap().len() < ENOUGH {
 +                    let number = next.fetch_add(1, Ordering::Relaxed);
-+                    if number >= rounds || wrong.lock().unwrap().len() >= ENOUGH {
++                    if number >= rounds {
 +                        break;
 +                    }
 +                    let asked = Instant::now();
-+                    let told = round(&mut rig, number);
-+                    let took = asked.elapsed();
-+                    let mut slowest = slowest.lock().unwrap();
-+                    *slowest = took.max(*slowest);
-+                    drop(slowest);
++                    let told = catch_unwind(AssertUnwindSafe(|| round(&mut rig, number)))
++                        .unwrap_or_else(|_| Some("it stood still".to_string()));
++                    let took = asked.elapsed().as_millis() as usize;
++                    slowest.fetch_max(took, Ordering::Relaxed);
 +                    if let Some(told) = told {
 +                        wrong
 +                            .lock()
@@ -251,9 +259,9 @@ index 0000000..13e2cad
 +    let wrong = wrong.into_inner().unwrap();
 +    let played = next.into_inner().min(rounds);
 +    println!(
-+        "{shape}: {} of {played} rounds wrong, the slowest took {} ms, {} s in all",
++        "\n{shape}: {} of {played} rounds wrong, the slowest took {} ms, {} s in all",
 +        wrong.len(),
-+        slowest.into_inner().unwrap().as_millis(),
++        slowest.into_inner(),
 +        began.elapsed().as_secs()
 +    );
 +    assert!(wrong.is_empty(), "{shape}: {wrong:#?}");
@@ -293,9 +301,9 @@ index 0000000..13e2cad
 +        rig.terminal().editing() && commands(&rig.blocks()) >= before + 2
 +    });
 +    let last = titled(rig).pop();
-+    let whole = last.as_ref().is_some_and(|(text, output)| {
-+        text == &line && output.contains(&format!("after {round}"))
-+    });
++    let whole = last
++        .as_ref()
++        .is_some_and(|(text, output)| text == &line && output.contains(&format!("after {round}")));
 +    (!came || !whole).then(|| format!("{key:?} {last:?}, back at a prompt: {came}"))
 +}
 +
@@ -345,7 +353,8 @@ index 0000000..13e2cad
 +            rig.see("the end of the line", |terminal| {
 +                terminal.reads_ahead() || terminal.editing()
 +            });
-+            thread::sleep(Duration::from_micros(200) * (round as u32 / 2 % 10));
++            thread::sleep(Duration::from_micros(200) * (round as u32 / 2 % 20));
++            rig.pump();
 +        } else {
 +            let gap = Duration::from_millis((round / 2 % 60) as u64);
 +            rig.settle(gap, |_| false);

@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [before, after, unheld]
+        code: [unheld]
     runs-on: windows-2025
     timeout-minutes: 80
     defaults:
@@ -81,7 +81,7 @@ jobs:
           for git in 'C:\old-git' 'C:\Program Files\Git'; do
             for shape in a_line_typed_right_after_ctrl_c a_line_typed_behind_another the_prompt_comes_back; do
               echo "== $git $shape"
-              TESTED_GIT="$git" TESTED_ROUNDS=${{ matrix.code == 'after' && 2000 || 400 }} "$tests" --nocapture --test-threads=1 "rounds::$shape" 2>&1 | grep -v '^$' | cut -c1-600 || true
+              TESTED_GIT="$git" TESTED_ROUNDS=${{ matrix.code == 'after' && 2000 || 1000 }} "$tests" --nocapture --test-threads=1 "rounds::$shape" 2>&1 | grep -v '^$' | cut -c1-600 || true
             done
           done
       - name: Answer a job while its size changes
@@ -98,3 +98,59 @@ jobs:
           "$(cat target/tests.txt)" jobs:: || failed=1
           cargo test --locked -p rustle-pty --test git_bash --no-fail-fast -- --nocapture --test-threads=2 || failed=1
           exit ${failed:-0}
+
+  live:
+    name: live suites on the old runtime
+    runs-on: windows-2025
+    timeout-minutes: 85
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTLE_BUILD_VERSION: 0.6.0-dev.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Unpack Git for Windows 2.55.0(5) beside the installed one
+        run: |
+          mkdir -p target/download
+          file=target/download/PortableGit-2.55.0.5-64-bit.7z.exe
+          curl -fsSL --retry 3 -o "$file" https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.5/PortableGit-2.55.0.5-64-bit.7z.exe
+          echo "5aa8a20f6e9abb2c755f0e73c91c687701a46b309ad84a0ca6509380fa4ae290 *$file" | sha256sum -c -
+          7z x -y -o'C:\old-git' "$file" > /dev/null
+          test "$('/c/old-git/bin/bash.exe' -c 'uname -r' | cut -d. -f1-3)" = 3.6.10-710e5275
+      - name: Let this build look for its Git Bash there, and only there
+        run: |
+          sed -i 's/const GIT_KEY: &str = r"Software.GitForWindows";/const GIT_KEY: \&str = r"Software\\TestedGit";/' crates/rustle-windows/src/shells.rs
+          git diff crates/rustle-windows
+          test "$(git diff --stat | tail -1 | grep -c '1 file')" = 1
+          MSYS2_ARG_CONV_EXCL='*' reg add 'HKCU\Software\TestedGit' /v InstallPath /d 'C:\old-git' /f
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+      - run: cargo xtask package-windows
+      - name: Run what uses Git Bash
+        timeout-minutes: 60
+        run: |
+          mkdir -p target/live/program
+          powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/live/program"
+          suite() { echo "== $*"; target/debug/xtask.exe pc "$@" || failed="$failed $1"; }
+          program=target/live/program/rustle.exe
+          suite panes "$program" target/live/pictures
+          suite blocks "$program" target/live/pictures git-bash
+          suite resize-lines "$program" target/live/pictures git-bash
+          suite panes "$program" target/live/pictures/second
+          suite blocks "$program" target/live/pictures/second git-bash
+          suite names "$program" target/live/pictures git-bash
+          suite aliases "$program" target/live/pictures/git-bash git-bash
+          suite shells "$program" target/live/pictures
+          suite resize "$program" target/live/pictures
+          suite panes "$program" target/live/pictures/third
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: old-runtime-live
+          path: target/live/pictures
+          retention-days: 7
