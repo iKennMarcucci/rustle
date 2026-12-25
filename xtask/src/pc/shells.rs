@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -7,14 +8,17 @@ use rustle_windows::shells;
 use super::desktop::{Desktop, wait_for};
 use super::live::{Profile, Session, all_gone, label};
 use super::processes::{Process, of_sessions};
-use crate::util::XResult;
+use crate::util::{XResult, io_context};
 
 const FIRST_COMMAND: Duration = Duration::from_secs(45);
+const HELD_KEYS: Duration = Duration::from_secs(15);
+const GIT_BASH: &str = "git-bash";
+const BASH_STARTUP: &str = "echo 'Agent pid 1234'\nsleep 2\n";
 const HOST: &str = "OpenConsole.exe";
 const ENDLESS: &str = "ping -t 127.0.0.1";
 const ENDLESS_PROGRAM: &str = "PING.EXE";
 
-/// Runs a typed command in every installed shell, each in a tab of its own, then closes the tabs with a program still running.
+/// Runs a typed command in every installed shell while it loads, each in a tab of its own, then closes the tabs with a program still running.
 ///
 /// # Arguments
 /// * `program` - The program.
@@ -26,6 +30,8 @@ const ENDLESS_PROGRAM: &str = "PING.EXE";
 pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
     let desktop = Desktop::connect()?;
     let session = Session::open_with(program, "", profile, &desktop, folder)?;
+    let startup = session.app.root().join("state").join(".bash_profile");
+    fs::write(startup, BASH_STARTUP).map_err(io_context("write a startup file"))?;
     let found = shells();
     for (index, shell) in found.iter().enumerate() {
         if index > 0 {
@@ -36,7 +42,11 @@ pub fn check(program: &Path, folder: &Path, profile: Profile) -> XResult<()> {
             session.press(&shell.name)?;
         }
         let started = Instant::now();
-        let said = greet(&session, &shell.id, &shell.id, FIRST_COMMAND)?;
+        let limit = match shell.id.as_str() {
+            GIT_BASH => HELD_KEYS,
+            _ => FIRST_COMMAND,
+        };
+        let said = greet(&session, &shell.id, &shell.id, limit)?;
         println!(
             "shells: {}: \"{said}\" after {} ms",
             shell.name,
@@ -124,7 +134,7 @@ pub fn greeting(shell: &str, proof: &Path) -> (String, &'static str) {
             ),
             "Hello from Command Prompt 2",
         ),
-        "git-bash" => (
+        GIT_BASH => (
             format!(
                 "echo \"Hello from $(uname -o) ${{BASH_VERSION:+bash}}\" | tee '{}'",
                 proof.to_string_lossy().replace('\\', "/")
