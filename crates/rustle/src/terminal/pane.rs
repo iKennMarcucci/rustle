@@ -58,6 +58,7 @@ use crate::{HOOK_VARIABLES, TEST_SHELL_VARIABLE};
 
 use super::blocks::{self, BlockLink, BlockView, Composition, Interaction, Labels, git_branch};
 use super::command::{CommandLine, SearchView, clean};
+use super::early::{EarlyKeys, QUIET};
 use super::element::TerminalElement;
 use super::generators;
 use super::keys::{
@@ -201,6 +202,7 @@ pub struct TerminalPane {
     has_focus: bool,
     cursor_style: CursorStyle,
     grace_timer: Option<Task<()>>,
+    quiet_timer: Option<Task<()>>,
     index_task: Option<Task<()>>,
     history_task: Option<Task<()>>,
     generator_tasks: HashMap<Vec<String>, Task<()>>,
@@ -214,7 +216,7 @@ pub struct TerminalPane {
     finished: Vec<(Block, Option<String>)>,
     restored: Option<Vec<Block>>,
     typed_later: Option<String>,
-    typed_early: Vec<u8>,
+    early: EarlyKeys,
     run_file: Option<PathBuf>,
     plain: bool,
     launch: Option<Task<()>>,
@@ -588,6 +590,7 @@ impl TerminalPane {
             has_focus: false,
             cursor_style: settings.cursor.terminal,
             grace_timer: None,
+            quiet_timer: None,
             index_task: None,
             history_task: None,
             generator_tasks: HashMap::new(),
@@ -601,7 +604,7 @@ impl TerminalPane {
             finished: Vec::new(),
             restored: None,
             typed_later: None,
-            typed_early: Vec::new(),
+            early: EarlyKeys::default(),
             run_file: None,
             plain: false,
             launch: None,
@@ -1097,6 +1100,8 @@ impl TerminalPane {
         if blocks {
             self.integrate(&mut spec, cx);
         }
+        let plain = self.command.kind() == ShellKind::Other;
+        self.early.shell_starts(plain && self.shell.id == GIT_BASH);
         let (sender, mut receiver) = wake::channel();
         let mut feed = OutputFeed::new(self.terminal.clone());
         let output_sender = sender.clone();
@@ -1154,7 +1159,7 @@ impl TerminalPane {
         self.plain = true;
         self.terminal = shell_terminal(size, cx.theme());
         let typed = self.command.hand_over();
-        self.typed_early.extend(typed);
+        self.early.push(typed);
         self.spawn(size, cx);
     }
 
@@ -1264,6 +1269,27 @@ impl TerminalPane {
             }
         }
         self.sync_terminal(cx);
+        self.quiet_timer = self.early.loading().then(|| self.await_quiet(cx));
+    }
+
+    /// Looks at a shell that loads once it has shown nothing new for a while.
+    ///
+    /// # Arguments
+    /// * `cx` - The pane's context.
+    ///
+    /// # Returns
+    /// The timer, started again with everything the shell shows.
+    fn await_quiet(&self, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(QUIET).await;
+            this.update(cx, |this, _| {
+                let terminal = this.terminal.clone();
+                let terminal = terminal.lock();
+                this.early.went_quiet(&terminal);
+                this.send_early(&terminal);
+            })
+            .ok();
+        })
     }
 
     /// Pulls title, clipboard and redraw requests out of the terminal.
@@ -1585,7 +1611,7 @@ impl TerminalPane {
             self.view.scroll_to_bottom();
             cx.notify();
         }
-        self.typed_early.extend(bytes);
+        self.early.push(bytes);
         self.send_early(terminal);
     }
 
@@ -1596,7 +1622,7 @@ impl TerminalPane {
     fn transmit(&mut self, bytes: Vec<u8>) {
         match &self.channel {
             Some(channel) => channel.write(bytes),
-            None => self.typed_early.extend(bytes),
+            None => self.early.push(bytes),
         }
     }
 
@@ -1605,14 +1631,11 @@ impl TerminalPane {
     /// # Arguments
     /// * `terminal` - The locked terminal.
     fn send_early(&mut self, terminal: &Terminal) {
-        if self.typed_early.is_empty() {
-            return;
-        }
-        let waits = self.shell.id == GIT_BASH
-            && self.command.starting()
-            && loads_unseen(&self.typed_early, terminal);
-        if !waits && let Some(channel) = &self.channel {
-            channel.write(std::mem::take(&mut self.typed_early));
+        if let Some(channel) = &self.channel {
+            let keys = self.early.take(terminal, self.command.starting());
+            if !keys.is_empty() {
+                channel.write(keys);
+            }
         }
     }
 
@@ -2335,7 +2358,7 @@ impl TerminalPane {
         self.recorded_through = 0;
         self.channel = None;
         self.launch = None;
-        self.typed_early.clear();
+        self.early = EarlyKeys::default();
         self.io = None;
         self.title = None;
         self.hovered_link = None;
@@ -3482,34 +3505,11 @@ impl Render for TerminalPane {
     }
 }
 
-/// Tells whether a shell that starts has to show something before it gets what was typed.
-///
-/// # Arguments
-/// * `typed` - The bytes that wait.
-/// * `terminal` - The locked terminal.
-///
-/// # Returns
-/// True on an empty screen, because Git Bash mixes up the keys it finds waiting while it loads; an interrupt lets them go.
-fn loads_unseen(typed: &[u8], terminal: &Terminal) -> bool {
-    typed.last() != Some(&INTERRUPT) && terminal.live_lines().is_empty()
-}
-
 #[cfg(test)]
 mod tests {
     use rustle_core::theme::Appearance;
 
     use super::*;
-
-    #[test]
-    fn keys_wait_until_a_loading_shell_shows_something_or_is_interrupted() {
-        let palette = palette(&Theme::builtin(Appearance::Dark));
-        let mut terminal = Terminal::new(INITIAL_GRID, palette, 0);
-        terminal.feed(b"\x1b[2J\x1b[H\x1b]0;Git Bash\x07");
-        assert!(loads_unseen(b"ls", &terminal));
-        assert!(!loads_unseen(b"ls\x03", &terminal));
-        terminal.feed(b"\r\nuser@pc ~\r\n$ ");
-        assert!(!loads_unseen(b"ls", &terminal));
-    }
 
     #[test]
     fn every_applied_size_reaches_the_grid_and_the_frame_trace() {
