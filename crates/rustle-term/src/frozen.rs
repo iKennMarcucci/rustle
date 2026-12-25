@@ -21,6 +21,7 @@ const DECORATIONS: Flags = Flags::INVERSE
     .union(Flags::ALL_UNDERLINES)
     .union(Flags::STRIKEOUT);
 const JOINED_BYTES: usize = 64 * 1024;
+const PIECE_BYTES: usize = 16;
 const SPACERS: Flags = Flags::WIDE_CHAR_SPACER.union(Flags::LEADING_WIDE_CHAR_SPACER);
 
 pub(crate) const PLAIN: Style = Style {
@@ -344,14 +345,18 @@ impl FrozenLine {
         self
     }
 
-    /// Estimates the heap bytes held by the line.
+    /// Estimates the memory the line takes in a list, with what the system adds to each piece of it.
     ///
     /// # Returns
-    /// Text, run and link capacity in bytes.
-    pub fn heap_bytes(&self) -> usize {
-        self.text.capacity()
-            + self.runs.capacity() * std::mem::size_of::<StyleRun>()
-            + self.links.capacity() * std::mem::size_of::<LinkRun>()
+    /// The bytes.
+    pub fn weight(&self) -> usize {
+        let pieces = [
+            self.text.capacity(),
+            self.runs.capacity() * size_of::<StyleRun>(),
+            self.links.capacity() * size_of::<LinkRun>(),
+        ];
+        let pieces = pieces.into_iter().filter(|bytes| *bytes > 0);
+        size_of::<Self>() + pieces.map(|bytes| bytes + PIECE_BYTES).sum::<usize>()
     }
 }
 

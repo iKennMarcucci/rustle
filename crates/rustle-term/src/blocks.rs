@@ -61,6 +61,7 @@ pub(crate) struct Limits {
     pub spill_at: usize,
     pub keep: usize,
     pub chunk: usize,
+    pub held: usize,
 }
 
 impl Limits {
@@ -68,6 +69,7 @@ impl Limits {
         spill_at: 3_000,
         keep: 2_100,
         chunk: 1_000,
+        held: 40_000_000,
     };
 }
 
@@ -75,6 +77,7 @@ struct Running {
     info: BlockInfo,
     clock: Instant,
     spilled: Vec<FrozenLine>,
+    shed: usize,
     cleared: bool,
 }
 
@@ -93,6 +96,7 @@ pub(crate) struct BlockEngine {
     next_id: u64,
     revision: u64,
     limits: Limits,
+    held: usize,
     restored: u64,
     cmd: Option<CmdPrompt>,
 }
@@ -124,6 +128,7 @@ impl BlockEngine {
             next_id: 1,
             revision: 0,
             limits,
+            held: 0,
             restored: 0,
             cmd: None,
         }
@@ -190,6 +195,14 @@ impl BlockEngine {
         self.running
             .as_ref()
             .map(|running| (&running.info, running.spilled.as_slice()))
+    }
+
+    /// Counts the oldest lines the running block has let go of, as too much output or a clear makes it do.
+    ///
+    /// # Returns
+    /// The lines.
+    pub fn shed_lines(&self) -> usize {
+        self.running.as_ref().map_or(0, |running| running.shed)
     }
 
     /// Returns the working directory the shell last reported.
@@ -406,6 +419,7 @@ impl BlockEngine {
         for mut block in blocks {
             block.info.id = BlockId(self.next_id);
             self.next_id += 1;
+            self.held += weight(&block.lines);
             self.blocks.push(block);
         }
         self.restored = self.next_id - 1;
@@ -444,6 +458,7 @@ impl BlockEngine {
         self.clear_blocks();
         self.clear_rows(term);
         if let Some(running) = self.running.as_mut() {
+            running.shed += running.spilled.len();
             running.spilled.clear();
             running.cleared = true;
         }
@@ -480,10 +495,49 @@ impl BlockEngine {
         if let Some(cmd) = self.cmd.as_mut() {
             cmd.rows_lost(count);
         }
+        let added = weight(&lines);
         self.target().extend(lines);
         let grid = term.grid_mut();
         grid.update_history(grid.history_size() - count);
         grid.update_history(UNBOUNDED_HISTORY);
+        self.shed(added);
+    }
+
+    /// Lets go of the oldest output once the terminal holds too much, or an endless command would fill the memory.
+    ///
+    /// # Arguments
+    /// * `added` - The bytes of the lines just added; what was removed meanwhile is only counted when it matters.
+    fn shed(&mut self, added: usize) {
+        self.held += added;
+        if self.held <= self.limits.held {
+            return;
+        }
+        let live = weight(self.target());
+        self.held = live
+            + self
+                .blocks
+                .iter()
+                .map(|block| weight(&block.lines))
+                .sum::<usize>();
+        if self.held <= self.limits.held {
+            return;
+        }
+        let mut excess = self.held - self.limits.held / 4 * 3;
+        let mut emptied = 0;
+        for block in &mut self.blocks {
+            let count = block.lines.len();
+            if excess == 0 || drop_oldest(&mut block.lines, &mut excess) < count {
+                break;
+            }
+            emptied += 1;
+        }
+        self.blocks.drain(..emptied);
+        let gone = drop_oldest(self.target(), &mut excess);
+        if let Some(running) = self.running.as_mut() {
+            running.shed += gone;
+        }
+        self.held = self.limits.held / 4 * 3;
+        self.revision += 1;
     }
 
     /// Changes the grid size, reflowing wrapped lines.
@@ -735,6 +789,7 @@ impl BlockEngine {
             info,
             clock: Instant::now(),
             spilled: Vec::new(),
+            shed: 0,
             cleared: false,
         });
         self.phase = Phase::Running;
@@ -752,6 +807,7 @@ impl BlockEngine {
         let Some(running) = self.running.take() else {
             return;
         };
+        let added = weight(&lines);
         let mut output = running.spilled;
         output.extend(lines);
         if self.owner == ScreenOwner::Host {
@@ -772,6 +828,7 @@ impl BlockEngine {
             });
         }
         self.revision += 1;
+        self.shed(added);
     }
 
     /// Stores pending idle output as a background block when it has content.
@@ -917,6 +974,38 @@ impl BlockEngine {
             None => &mut self.pending,
         }
     }
+}
+
+/// Adds up the memory of some lines.
+///
+/// # Arguments
+/// * `lines` - The lines.
+///
+/// # Returns
+/// The bytes.
+fn weight(lines: &[FrozenLine]) -> usize {
+    lines.iter().map(FrozenLine::weight).sum()
+}
+
+/// Drops lines from the front until enough bytes are gone.
+///
+/// # Arguments
+/// * `lines` - The lines, oldest first.
+/// * `excess` - The bytes that have to go, less those of the dropped lines afterwards.
+///
+/// # Returns
+/// How many lines went.
+fn drop_oldest(lines: &mut Vec<FrozenLine>, excess: &mut usize) -> usize {
+    let count = lines
+        .iter()
+        .take_while(|line| {
+            let goes = *excess > 0;
+            *excess = excess.saturating_sub(line.weight());
+            goes
+        })
+        .count();
+    lines.drain(..count);
+    count
 }
 
 /// Counts the lines, from one end of the input area, that hold the shell's echo of a command.

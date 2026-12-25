@@ -141,6 +141,7 @@ impl Measure {
 #[derive(Default)]
 struct SpillMeasure {
     id: Option<BlockId>,
+    shed: usize,
     prefix: Vec<usize>,
 }
 
@@ -478,20 +479,23 @@ impl BlockView {
         }
         let revision = terminal.blocks_revision();
         if self.revision != Some(revision) {
-            let removed = self.revision.is_some_and(|_| {
-                terminal
+            let removed = !self.measures.is_empty()
+                && terminal
                     .blocks()
                     .first()
-                    .is_none_or(|block| !self.measures.contains_key(&block.info.id))
-            });
+                    .is_none_or(|block| !self.measures.contains_key(&block.info.id));
             self.revision = Some(revision);
+            self.forget_rows(self.rows_gone(terminal));
             self.spill = SpillMeasure::default();
             for entry in self.branches.values_mut() {
                 entry.stale = true;
             }
             let blocks = terminal.blocks();
-            self.measures
-                .retain(|id, _| blocks.iter().any(|block| block.info.id == *id));
+            self.measures.retain(|id, measure| {
+                blocks.iter().any(|block| {
+                    block.info.id == *id && block.lines.len() + 1 == measure.prefix.len()
+                })
+            });
             self.starts.clear();
             let mut start = 0;
             for block in blocks {
@@ -516,6 +520,50 @@ impl BlockView {
         self.live = self.live_layout(terminal, columns, editor);
     }
 
+    /// Counts the rows at the top of the list that the terminal let go of since the last look.
+    ///
+    /// # Arguments
+    /// * `terminal` - The terminal.
+    ///
+    /// # Returns
+    /// The rows of the blocks and lines that are gone.
+    fn rows_gone(&self, terminal: &Terminal) -> usize {
+        let blocks = terminal.blocks();
+        let gap = self.gap();
+        let whole = self
+            .measures
+            .iter()
+            .filter(|(id, _)| !blocks.iter().any(|block| block.info.id == **id))
+            .map(|(_, measure)| measure.rows() + gap);
+        let cut = blocks.first().and_then(|block| {
+            let prefix = &self.measures.get(&block.info.id)?.prefix;
+            prefix.get(prefix.len().checked_sub(block.lines.len() + 1)?)
+        });
+        let running = terminal.running_block().and_then(|(info, _)| {
+            let shed = terminal.shed_lines().checked_sub(self.spill.shed)?;
+            let prefix = &self.spill.prefix;
+            (self.spill.id == Some(info.id)).then(|| prefix.get(shed).or(prefix.last()))?
+        });
+        whole.sum::<usize>() + cut.copied().unwrap_or(0) + running.copied().unwrap_or(0)
+    }
+
+    /// Moves the selection and the count of rows up with the rows below the ones that are gone.
+    ///
+    /// # Arguments
+    /// * `gone` - How many rows left the top.
+    fn forget_rows(&mut self, gone: usize) {
+        self.last_total = self.last_total.saturating_sub(gone);
+        let up = |at: Position| {
+            Some(Position {
+                row: at.row.checked_sub(gone)?,
+                ..at
+            })
+        };
+        self.selection = self
+            .selection
+            .and_then(|(anchor, head)| Some((up(anchor)?, up(head)?)));
+    }
+
     /// Measures the region below the finished blocks.
     ///
     /// # Arguments
@@ -538,6 +586,7 @@ impl BlockView {
                 if self.spill.id != Some(info.id) {
                     self.spill = SpillMeasure {
                         id: Some(info.id),
+                        shed: terminal.shed_lines(),
                         prefix: vec![0],
                     };
                 }
@@ -1961,6 +2010,60 @@ mod tests {
         let plain = compose(&mut view, &mut term, 40);
         assert!(plain.snapshot.rows.iter().map(text).any(|row| row == "$"));
         assert_eq!(view.editor_origin(), None);
+    }
+
+    #[test]
+    fn what_is_shown_stays_while_the_oldest_lines_of_a_flood_go() {
+        let mut term = session();
+        term.set_spill_limits(20, 10);
+        term.set_output_limit(48_000);
+        let mut view = BlockView::default();
+        term.feed(b"seq\r\n");
+        term.feed(&mark(MarkerKind::CommandStart, "seq"));
+        let numbers = |from: usize, to: usize| -> String {
+            (from..to).map(|n| format!("line {n}\r\n")).collect()
+        };
+        term.feed(numbers(0, 320).as_bytes());
+        compose(&mut view, &mut term, 8);
+        view.scroll_by(20, 8);
+        let shown = |view: &mut BlockView, term: &mut Terminal| -> Vec<String> {
+            let rows = compose(view, term, 8).snapshot.rows;
+            rows[4..].iter().map(text).collect()
+        };
+        let before = shown(&mut view, &mut term);
+        assert!(before[0].starts_with("line "), "{before:?}");
+        for from in (320..380).step_by(10) {
+            term.feed(numbers(from, from + 10).as_bytes());
+            assert_eq!(shown(&mut view, &mut term), before);
+        }
+        assert!(term.blocks().is_empty());
+        view.start_selection(&term, view.position(5, 0), 3);
+        let selected = view.selected_text(&term);
+        assert_eq!(selected.as_deref(), Some(before[1].as_str()));
+        let shed = term.shed_lines();
+        for from in (380..500).step_by(10) {
+            term.feed(numbers(from, from + 10).as_bytes());
+            assert_eq!(shown(&mut view, &mut term), before);
+            assert_eq!(view.selected_text(&term), selected);
+        }
+        assert!(term.shed_lines() > shed);
+        term.feed(numbers(500, 2_000).as_bytes());
+        let after = shown(&mut view, &mut term);
+        assert!(
+            after.iter().all(|row| row.starts_with("line ")),
+            "{after:?}"
+        );
+        assert_eq!(view.selected_text(&term), None);
+        term.feed(&mark(MarkerKind::CommandEnd, "0"));
+        view.scroll_to_bottom();
+        assert_eq!(shown(&mut view, &mut term)[1], "line 1999");
+        view.scroll_by(40, 8);
+        let (before, lines) = (shown(&mut view, &mut term), term.blocks()[0].lines.len());
+        for _ in 0..12 {
+            term.feed(&command("more", &numbers(0, 10), "0"));
+            assert_eq!(shown(&mut view, &mut term), before);
+        }
+        assert!(term.blocks()[0].lines.len() < lines);
     }
 
     #[test]

@@ -394,6 +394,57 @@ fn blanks_at_the_end_of_a_line_stay_only_when_they_show_something() {
 }
 
 #[test]
+fn a_flood_keeps_its_newest_lines_and_older_blocks_go_first() {
+    const LIMIT: usize = 100_000;
+    let mut term = started(40, 6);
+    term.set_spill_limits(20, 10);
+    term.set_output_limit(LIMIT);
+    let numbers = |to: usize| -> Vec<String> { (1..=to).map(|n| n.to_string()).collect() };
+    let held = |term: &Terminal| -> usize {
+        let running = term.running_block().map_or(&[][..], |(_, lines)| lines);
+        let lines = term.blocks().iter().flat_map(|block| &block.lines);
+        lines.chain(running).map(FrozenLine::weight).sum()
+    };
+    let names = |term: &Terminal| -> Vec<String> {
+        let blocks = term.blocks().iter();
+        blocks.map(|block| block.info.command.clone()).collect()
+    };
+    term.feed(&command("first", "a\r\n", "0"));
+    term.feed(&command(
+        "second",
+        &(numbers(300).join("\r\n") + "\r\n"),
+        "0",
+    ));
+    assert_eq!(names(&term), ["first", "second"]);
+    term.feed(&launch("flood", ""));
+    let mut fed = 0;
+    while fed < 5_000 {
+        let next: String = (fed + 1..=fed + 7).map(|n| format!("{n}\r\n")).collect();
+        term.feed(next.as_bytes());
+        fed += 7;
+        assert!(held(&term) <= LIMIT);
+        let (_, lines) = term.running_block().unwrap();
+        let first = term.shed_lines();
+        let expected = numbers(first + lines.len()).split_off(first);
+        assert!(lines.iter().map(FrozenLine::text).eq(expected));
+    }
+    assert!(term.blocks().is_empty());
+    term.feed(&mark(MarkerKind::CommandEnd, "0"));
+    let lines = term.blocks()[0].lines.len();
+    let kept = numbers(fed).split_off(fed - lines);
+    assert_eq!(texts(&term.blocks()[0]), kept);
+    term.feed(&command("small", "x\r\n", "0"));
+    assert_eq!(names(&term), ["flood", "small"]);
+    term.feed(&command("more", &(numbers(200).join("\r\n") + "\r\n"), "0"));
+    assert_eq!(names(&term), ["flood", "small", "more"]);
+    assert!(term.blocks()[0].lines.len() < lines);
+    assert_eq!(
+        term.blocks()[0].lines.last().unwrap().text(),
+        fed.to_string()
+    );
+}
+
+#[test]
 fn a_logical_line_longer_than_history_is_cut_and_marked() {
     let mut term = started(10, 4);
     term.set_spill_limits(20, 10);

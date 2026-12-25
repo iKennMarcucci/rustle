@@ -471,6 +471,20 @@ impl Terminal {
         }
     }
 
+    /// Changes how much output the blocks may hold before the oldest lines go.
+    ///
+    /// # Arguments
+    /// * `bytes` - The memory of the lines in all blocks.
+    pub fn set_output_limit(&mut self, bytes: usize) {
+        if let Some(engine) = self.engine.as_mut() {
+            let limits = engine.limits();
+            engine.set_limits(Limits {
+                held: bytes,
+                ..limits
+            });
+        }
+    }
+
     /// Says how much history the grid may hold, which has no end once an engine moves it into blocks.
     ///
     /// # Returns
@@ -584,6 +598,14 @@ impl Terminal {
     /// Its header and the lines already moved out of the grid, or `None`.
     pub fn running_block(&self) -> Option<(&BlockInfo, &[FrozenLine])> {
         self.engine.as_ref().and_then(BlockEngine::running)
+    }
+
+    /// Counts the oldest lines the running block has let go of, as too much output or a clear makes it do.
+    ///
+    /// # Returns
+    /// The lines.
+    pub fn shed_lines(&self) -> usize {
+        self.engine.as_ref().map_or(0, BlockEngine::shed_lines)
     }
 
     /// Returns the working directory the shell last reported.
