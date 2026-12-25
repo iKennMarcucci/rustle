@@ -44,13 +44,9 @@ const FEWEST_KEYS: usize = 400;
 const LEAST_OUTPUT: f64 = 1.0;
 const MOST_IDLE: f64 = 60.0;
 const LONGEST_GAP: f64 = 100.0;
-const GAP: Limit = Limit {
-    target: LONGEST_GAP,
-    runner: 200.0,
-};
 const TWO_REFRESHES: Limit = Limit {
     target: 33.3,
-    runner: 120.0,
+    runner: 50.0,
 };
 const STILL: &str =
     "key held 15 s with output: the text on the screen is never seen still for 100 ms";
@@ -165,7 +161,7 @@ impl Held {
         if longest > LONGEST_GAP && own <= LONGEST_GAP {
             return Figure::unmeasured(name, text);
         }
-        GAP.judge(name, longest, text)
+        Figure::judged(name, text, longest <= LONGEST_GAP)
     }
 
     /// Looks for the longest time without a presented frame.

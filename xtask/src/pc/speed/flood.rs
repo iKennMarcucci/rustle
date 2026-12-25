@@ -327,7 +327,7 @@ fn in_pane(
 /// * `blocks` - Whether the pane keeps blocks.
 ///
 /// # Returns
-/// The target, and for a runner a quarter more than the slowest run there where that misses the target.
+/// The target, and for a runner a little more than the slowest run there where that misses the target.
 fn against_rival(text: &str, blocks: bool) -> Limit {
     Limit {
         target: AGAINST_RIVAL,
