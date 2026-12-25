@@ -226,7 +226,7 @@ fn collect(folder: &Path, entries: &mut Vec<(PathBuf, u64, u128)>) {
     }
 }
 
-/// Takes the fingerprint of what `reg query` prints for a key or a value.
+/// Takes the fingerprint of what `reg query` prints for a key or a value; a key with nothing in it counts as none.
 ///
 /// # Arguments
 /// * `query` - The key and, for one value, `/v` and its name.
@@ -235,7 +235,9 @@ fn collect(folder: &Path, entries: &mut Vec<(PathBuf, u64, u128)>) {
 /// The fingerprint, or `absent`.
 fn registry_of(query: &[&str]) -> String {
     match Command::new("reg.exe").arg("query").args(query).output() {
-        Ok(output) if output.status.success() => fingerprint(&output.stdout),
+        Ok(output) if output.status.success() && !output.stdout.trim_ascii().is_empty() => {
+            fingerprint(&output.stdout)
+        }
         _ => ABSENT.to_string(),
     }
 }

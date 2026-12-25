@@ -350,7 +350,7 @@ __rustle_ready" ;;
       case $part in
         *"$end")
           REPLY=$REPLY${part%"$end"}
-          builtin read -r -s -t 1 part
+          builtin read -r -s -n 1 -t 1 part
           break
           ;;
       esac

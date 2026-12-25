@@ -8,6 +8,7 @@ use rustle_core::metrics::size::SIDEBAR_DEFAULT;
 use rustle_windows::shells;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VK_V};
 
+use super::blocks::prompt_after;
 use super::desktop::{Desktop, point_at, wait_for};
 use super::front::{keyboard_is_ours, pointer_is_ours};
 use super::hands::{drag, is_in_front, minimize, scale, wheel, write};
@@ -40,6 +41,7 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
     }
     let desktop = Desktop::connect()?;
     let session = Session::open(program, GIT_BASH, &desktop, folder)?;
+    prompt_after(&session, 0, "the first prompt")?;
     size(&session)?;
     vim(&session)?;
     less(&session)?;
@@ -93,8 +95,10 @@ fn size(session: &Session<'_>) -> XResult<()> {
             "stty size > '{0}.part' && mv '{0}.part' '{0}'",
             in_bash(session, name)
         );
-        let pane = wait_for("a new size of the pane", REPLY, || {
-            pane_size(session).filter(|size| *size != before)
+        let pane = wait_for("a new size of the pane", LIMIT, || {
+            let size = pane_size(session).filter(|size| *size != before)?;
+            thread::sleep(PAUSE);
+            (pane_size(session)? == size).then_some(size)
         })?;
         session.prove(&line, &session.app.root().join(name), &pane, LIMIT)?;
         println!("panes: the shell sees {pane}, like the pane (rows, columns)");

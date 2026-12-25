@@ -415,6 +415,19 @@ mod tests {
     }
 
     #[test]
+    fn bash_never_waits_with_a_limit_for_a_whole_line() {
+        let script = include_str!("../scripts/rustle.bash");
+        let limited: Vec<&str> = script
+            .lines()
+            .filter(|line| line.contains(" read ") && line.contains(" -t "))
+            .collect();
+        assert_eq!(limited.len(), 3);
+        for line in limited {
+            assert!(line.contains(" -n ") || line.contains(" -d "), "{line}");
+        }
+    }
+
+    #[test]
     fn scripts_print_the_shared_marker_code() {
         for file in INTEGRATION_FILES {
             assert!(file.contents.contains(rustle_core::shell::MARKER_CODE));
