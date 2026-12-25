@@ -1,0 +1,55 @@
+name: Windows speed
+
+on:
+  push:
+    branches: ["feature/windows-terminal"]
+
+concurrency:
+  group: windows-speed-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  speed:
+    name: Floods and Ctrl+C
+    runs-on: windows-2025
+    timeout-minutes: 80
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTLE_BUILD_VERSION: 0.6.0-dev.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+      - run: cargo xtask package-windows
+      - name: Build the suites without the checks of a debug build
+        run: cargo build --release --locked -p xtask
+      - name: Measure
+        timeout-minutes: 45
+        run: |
+          suite() { echo "== $* $(date +%T)"; target/release/xtask.exe pc "$@" || failed="$failed $1 ${4:-}"; }
+          program=dist/rustle-windows/rustle.exe
+          suite speed "$program" target/live/first interrupt
+          suite speed "$program" target/live/first flood
+          suite speed "$program" target/live/second interrupt
+          suite speed "$program" target/live/third interrupt
+          suite speed "$program" target/live/second flood
+          date +%T
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: rustle-windows-speed
+          path: target/live
+          retention-days: 7
