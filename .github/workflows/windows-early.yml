@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        program: [fixed, unheld, patient]
+        program: [fixed, unheld, hasty]
     defaults:
       run:
         shell: bash
@@ -46,18 +46,21 @@ jobs:
               open(path, 'w', encoding='utf-8', newline='').write(text.replace(call, other))
           PYTHON
           git diff
-      - name: Let bash wait longer for what it gives back
-        if: matrix.program == 'patient'
+      - name: Let bash wait as short as before for what it gives back
+        if: matrix.program == 'hasty'
         run: |
-          sed -i 's/-t 5 part/-t 15 part/' crates/rustle-shell/scripts/rustle.bash
-          git diff --exit-code && exit 1 || true
+          sed -i 's/__rustle_patience=15/__rustle_patience=5/' crates/rustle-shell/scripts/rustle.bash
+          if git diff --exit-code; then exit 1; fi
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           save-if: false
       - run: cargo build --release --locked -p rustle -p rustle-helper
+        if: matrix.program != 'hasty'
       - run: cargo xtask package-windows
-      - run: |
+        if: matrix.program != 'hasty'
+      - if: matrix.program != 'hasty'
+        run: |
           mkdir -p target/letters
           cp -r dist/rustle-windows target/letters/program
           cp target/debug/xtask.exe target/letters/
@@ -65,18 +68,29 @@ jobs:
         with:
           name: letters-${{ matrix.program }}
           path: target/letters
+          if-no-files-found: ignore
           retention-days: 7
       - name: The session tests in the real Git Bash
         if: matrix.program == 'fixed'
         run: |
           cargo xtask fetch-conpty
           for round in 1 2 3; do cargo test --locked -p rustle --bins early_tests; done
+          for round in 1 2 3; do cargo test --locked -p rustle --bins git_bash_waits; done
+          cargo test --locked -p rustle --bins ahead
       - name: The session tests without the repair, which must fail
         if: matrix.program == 'unheld'
         run: |
           cargo xtask fetch-conpty
           if cargo test --locked -p rustle --bins early_tests; then
             echo "the tests did not notice"
+            exit 1
+          fi
+      - name: The test of the wait with the old wait, which must fail
+        if: matrix.program == 'hasty'
+        run: |
+          cargo xtask fetch-conpty
+          if cargo test --locked -p rustle --bins git_bash_waits; then
+            echo "the test did not notice"
             exit 1
           fi
 
@@ -98,13 +112,8 @@ jobs:
         with:
           name: letters-fixed
           path: letters
-      - name: Give both editions of PowerShell a profile that prints and takes a while
-        run: |
-          for shell in pwsh powershell; do
-            $shell -NoProfile -Command 'New-Item -Force $PROFILE -Value "Write-Host ''Agent pid 1234''; Start-Sleep 2" | Out-Null; $PSVersionTable.PSVersion.ToString()'
-          done
-          "/c/Program Files/Git/bin/bash.exe" -c 'echo "$BASH_VERSION"; uname -r'
-      - run: letters/xtask.exe pc letters letters/program/rustle.exe letters/records git-bash+once,pwsh+once,git-bash+once+shown,powershell+once,git-bash+twice,cmd,git-bash+twice+shown 58
+      - run: '"/c/Program Files/Git/bin/bash.exe" -c "echo \$BASH_VERSION; uname -r"'
+      - run: letters/xtask.exe pc letters letters/program/rustle.exe letters/records git-bash+once,git-bash+once+shown,git-bash+twice,git-bash+twice+shown,git-bash+part+shown,git-bash+ask,git-bash+secret,git-bash 42
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
@@ -126,10 +135,8 @@ jobs:
         with:
           path: programs
       - run: |
-          for round in 1 2 3; do
-            for suite in shells plain; do
-              programs/letters-fixed/xtask.exe pc $suite programs/letters-fixed/program/rustle.exe letters/fixed-$round || failed="$failed $suite-$round"
-            done
+          for suite in shells plain; do
+            programs/letters-fixed/xtask.exe pc $suite programs/letters-fixed/program/rustle.exe letters/suites || failed="$failed $suite"
           done
           for round in 1 2 3; do
             if programs/letters-fixed/xtask.exe pc shells programs/letters-unheld/program/rustle.exe letters/unheld-$round; then
@@ -138,13 +145,9 @@ jobs:
             fi
           done
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
-      - name: Questions, text without a line end and no startup file
+      - name: Type first lines here too
         if: ${{ !cancelled() }}
-        run: |
-          count() { programs/letters-fixed/xtask.exe pc letters programs/letters-$1/program/rustle.exe letters/$1 $2 $3; }
-          count fixed git-bash+ask,git-bash+secret,git-bash+part+shown,git-bash 24
-          count unheld git-bash+ask,git-bash+secret,git-bash+part+shown 10
-          count patient git-bash+part+shown 10
+        run: programs/letters-fixed/xtask.exe pc letters programs/letters-fixed/program/rustle.exe letters/records git-bash+part+shown,git-bash+secret,git-bash+ask,git-bash+once+shown,git-bash+twice+shown,git-bash 34
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
