@@ -29,6 +29,7 @@ const TEST_SHELL_VARIABLE: &str = "RUSTLE_TEST_SHELL";
 const SKIPS_OWN_FOLDER: &str = "NoDefaultCurrentDirectoryInExePath";
 const START_TRACE: &str = "RUSTLE_TRACE_START";
 const FRAMES_TRACE: &str = "RUSTLE_TRACE_FRAMES";
+const LAST_EVENTS: usize = 60;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
@@ -459,7 +460,7 @@ impl<'a> Session<'a> {
         self.enter(line)?;
         says(proof, wanted, limit).map_err(|error| {
             let name = proof.file_stem().unwrap_or_default().to_string_lossy();
-            let _ = self.picture(&format!("not-run-{name}"));
+            self.explain(&format!("not-run-{name}"));
             format!("`{line}` {error}")
         })
     }
@@ -484,7 +485,7 @@ impl<'a> Session<'a> {
         })
         .inspect_err(|_| {
             let name = proof.file_stem().unwrap_or_default().to_string_lossy();
-            let _ = self.picture(&format!("not-run-{name}"));
+            self.explain(&format!("not-run-{name}"));
         })
     }
 
@@ -507,6 +508,20 @@ impl<'a> Session<'a> {
         )
         .map_err(io_context("write a picture"))?;
         Ok(pixels)
+    }
+
+    /// Keeps a picture and prints what the terminal sent, held and heard last, all by length, when something did not happen.
+    ///
+    /// # Arguments
+    /// * `name` - The picture's name.
+    pub fn explain(&self, name: &str) {
+        let _ = self.picture(name);
+        let mut events = self.app.trace("frames.txt");
+        events.retain(|(_, event)| !event.contains("frame "));
+        let first = events.len().saturating_sub(LAST_EVENTS);
+        let told = events[first..].iter();
+        let told: Vec<String> = told.map(|(at, event)| format!("{at:.0} {event}")).collect();
+        println!("{name}: the last events in ms: {}", told.join(", "));
     }
 
     /// Pins the lowest session, because one that ran nothing Rustle recorded is forgotten when it closes.

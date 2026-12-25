@@ -358,16 +358,19 @@ pub trait Relay {
         let mut terminal = terminal.lock();
         let secret = self.pty().is_some_and(PtyHandle::hides_input);
         let ended = !secret && self.command().sent_secret();
-        if let Some(bytes) = self.command_mut().route(bytes, secret, &terminal) {
-            if ended && let Some(pty) = self.pty() {
-                pty.drop_unread();
-            }
-            let flushes = self.flushes_later_keys(&bytes, &terminal);
-            self.write(bytes, &mut terminal, cx);
-            if flushes {
-                self.command_mut().signalled();
-                self.wait_for_prompt(START_GRACE, cx);
-            }
+        let length = bytes.len();
+        let Some(bytes) = self.command_mut().route(bytes, secret, &terminal) else {
+            trace::frame(format_args!("hold {length}"));
+            return;
+        };
+        if ended && let Some(pty) = self.pty() {
+            pty.drop_unread();
+        }
+        let flushes = self.flushes_later_keys(&bytes, &terminal);
+        self.write(bytes, &mut terminal, cx);
+        if flushes {
+            self.command_mut().signalled();
+            self.wait_for_prompt(START_GRACE, cx);
         }
     }
 
@@ -416,6 +419,7 @@ impl Relay for TerminalPane {
     }
 
     fn transmit(&mut self, bytes: Vec<u8>) {
+        trace::frame(format_args!("send {}", bytes.len()));
         match &self.channel {
             Some(channel) => channel.write(bytes),
             None => self.early.push(bytes),
@@ -435,8 +439,15 @@ impl Relay for TerminalPane {
     }
 
     fn reported(&mut self, marker: &ShellMarker, cx: &mut Context<Self>) {
+        trace::frame(format_args!(
+            "mark {:?} {}",
+            marker.kind,
+            marker.payload.len()
+        ));
         match marker.kind {
-            MarkerKind::CommandStart | MarkerKind::LateStart => trace::frame("command"),
+            MarkerKind::LineTaken | MarkerKind::CommandStart | MarkerKind::LateStart => {
+                trace::frame("command");
+            }
             MarkerKind::EditorReady => {
                 trace::start("prompt");
                 if let Some(text) = self.typed_later.take() {

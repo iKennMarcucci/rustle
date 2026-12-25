@@ -420,7 +420,9 @@ impl ResizeState {
             self.asked_at = None;
             return None;
         }
-        self.pending = Some(size);
+        if self.pending.replace(size) != Some(size) {
+            trace::frame(format_args!("size {}x{}", size.columns, size.rows));
+        }
         let asked = *self.asked_at.get_or_insert_with(Instant::now);
         (!self.frozen && self.timer.is_none()).then_some(asked)
     }
@@ -1098,7 +1100,11 @@ impl TerminalPane {
         let closed_sender = sender.clone();
         let callbacks = PtyCallbacks {
             output: Box::new(move |bytes, writer| {
-                writer.write(feed.feed(bytes));
+                let replies = feed.feed(bytes);
+                if !replies.is_empty() {
+                    trace::frame(format_args!("answer {}", replies.len()));
+                    writer.write(replies);
+                }
                 output_sender.output();
             }),
             closed: Box::new(move || {
