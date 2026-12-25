@@ -147,10 +147,13 @@ fn write<T: EventListener>(term: &mut Term<T>, text: &[u8]) {
 /// * `text` - The text.
 ///
 /// # Returns
-/// How many were written, none when they are few or one would overwrite a wide character.
+/// How many were written, none when they are few, when the row is full or when one would overwrite a wide character.
 fn write_run<T>(term: &mut Term<T>, text: &[u8]) -> usize {
     let last = term.columns() - 1;
     let grid = term.grid_mut();
+    if grid.cursor.input_needs_wrap {
+        return 0;
+    }
     let (line, column) = (grid.cursor.point.line, grid.cursor.point.column.0);
     let room = &text[..text.len().min(last - column)];
     let count = room.iter().take_while(|byte| **byte >= b' ').count();
