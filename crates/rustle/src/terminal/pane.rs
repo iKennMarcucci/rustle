@@ -1116,9 +1116,8 @@ impl TerminalPane {
         self.status = PaneStatus::Running;
         self.command.shell_launches();
         let folder = self.start_cwd.clone();
-        let starting =
-            cx.background_executor()
-                .spawn(start_shell(spec, folder, Path::is_dir, callbacks));
+        let executor = cx.background_executor();
+        let starting = start_shell(executor, spec, folder, Path::is_dir, callbacks);
         self.launch = Some(cx.spawn(async move |this, cx| {
             let started = starting.await;
             this.update(cx, |this, cx| this.launched(started, size, cx))

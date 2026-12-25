@@ -3,6 +3,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use gpui::{BackgroundExecutor, Task};
 use rustle_core::platform::Platform;
 use rustle_core::shell::{NONCE_BYTES, encode_hex};
 use rustle_pty::{PtyCallbacks, PtyHandle, SpawnSpec};
@@ -45,38 +46,39 @@ pub fn terminal_variables(platform: Platform, folder: &Path) -> Vec<(String, Str
     .into()
 }
 
-/// Starts a shell in its folder, or where the spec says when that is gone; for a thread that may wait for a server.
+/// Starts a shell in its folder, or where the spec says when that is gone, on a thread that may wait for a server.
 ///
 /// # Arguments
+/// * `executor` - The threads for work in the background.
 /// * `spec` - How the shell starts.
 /// * `folder` - The folder it should start in.
 /// * `is_folder` - Looks whether a folder is there.
 /// * `callbacks` - What to call with its output and at its end.
 ///
 /// # Returns
-/// The shell.
-///
-/// # Errors
-/// Returns the system's error when it cannot start.
-pub async fn start_shell(
+/// The shell, or the system's error when it cannot start.
+pub fn start_shell(
+    executor: &BackgroundExecutor,
     mut spec: SpawnSpec,
     folder: Option<PathBuf>,
     is_folder: fn(&Path) -> bool,
     callbacks: PtyCallbacks,
-) -> io::Result<PtyHandle> {
-    if let Some(folder) = folder.filter(|folder| is_folder(folder)) {
-        let mut variables = spec.env.iter_mut();
-        if let Some((_, place)) = variables.find(|(name, _)| name == FOLDER_VARIABLE) {
-            *place = folder.to_string_lossy().into_owned();
+) -> Task<io::Result<PtyHandle>> {
+    executor.spawn(async move {
+        if let Some(folder) = folder.filter(|folder| is_folder(folder)) {
+            let mut variables = spec.env.iter_mut();
+            if let Some((_, place)) = variables.find(|(name, _)| name == FOLDER_VARIABLE) {
+                *place = folder.to_string_lossy().into_owned();
+            }
+            spec.cwd = folder;
         }
-        spec.cwd = folder;
-    }
-    if let Some(mut fresh) = session_environment() {
-        fresh.append(&mut spec.env);
-        spec.env = fresh;
-        spec.clear_env = true;
-    }
-    PtyHandle::spawn(spec, callbacks)
+        if let Some(mut fresh) = session_environment() {
+            fresh.append(&mut spec.env);
+            spec.env = fresh;
+            spec.clear_env = true;
+        }
+        PtyHandle::spawn(spec, callbacks)
+    })
 }
 
 /// Keeps a shell away from the user's own startup files and history, as tests on a real PC ask with `RUSTLE_TEST_SHELL=1`.
@@ -258,11 +260,13 @@ mod tests {
     #[cfg(unix)]
     mod unix_tests;
 
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::thread::{self, ThreadId};
+    use std::thread;
     use std::time::Instant;
 
     use futures::executor::block_on;
+    use gpui::{PlatformDispatcher, Priority, RunnableVariant};
     use rustle_pty::{PtySize, Purpose};
 
     use super::*;
@@ -346,13 +350,46 @@ mod tests {
         (spec, callbacks)
     }
 
-    #[test]
-    fn only_the_thread_that_starts_a_shell_asks_for_its_folder() {
-        static ASKED: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
-        fn gone(_: &Path) -> bool {
-            ASKED.lock().unwrap().push(thread::current().id());
+    struct Threads;
+
+    impl PlatformDispatcher for Threads {
+        fn is_main_thread(&self) -> bool {
             false
         }
+
+        fn dispatch(&self, runnable: RunnableVariant, _: Priority) {
+            thread::spawn(move || runnable.run());
+        }
+
+        fn dispatch_on_main_thread(&self, runnable: RunnableVariant, priority: Priority) {
+            self.dispatch(runnable, priority);
+        }
+
+        fn dispatch_after(&self, wait: Duration, runnable: RunnableVariant) {
+            thread::spawn(move || {
+                thread::sleep(wait);
+                runnable.run();
+            });
+        }
+
+        fn spawn_realtime(&self, work: Box<dyn FnOnce() + Send>) {
+            thread::spawn(work);
+        }
+    }
+
+    #[test]
+    fn who_starts_a_shell_does_not_wait_until_its_folder_is_found() {
+        static FOUND: AtomicBool = AtomicBool::new(false);
+        static ANSWERS: AtomicBool = AtomicBool::new(false);
+        fn gone_after_a_while(_: &Path) -> bool {
+            let asked = Instant::now();
+            while !ANSWERS.load(Ordering::Relaxed) && asked.elapsed() < PATIENCE {
+                thread::sleep(Duration::from_millis(1));
+            }
+            FOUND.store(true, Ordering::Relaxed);
+            false
+        }
+        let executor = BackgroundExecutor::new(Arc::new(Threads));
         let root = std::env::temp_dir().join(format!("rustle-start-{}", std::process::id()));
         let (home, work) = (root.join("home"), root.join("work"));
         fs::create_dir_all(&home).unwrap();
@@ -360,8 +397,9 @@ mod tests {
         let start = |is_folder| {
             let said = Arc::default();
             let (spec, callbacks) = say_where_it_starts(&home, &said);
+            let folder = Some(work.clone());
             (
-                start_shell(spec, Some(work.clone()), is_folder, callbacks),
+                start_shell(&executor, spec, folder, is_folder, callbacks),
                 said,
             )
         };
@@ -372,14 +410,13 @@ mod tests {
                 thread::sleep(Duration::from_millis(10));
             }
         };
-        let (start_at_home, said) = start(gone);
-        assert!(ASKED.lock().unwrap().is_empty(), "the caller waited");
-        let starter = thread::spawn(|| (thread::current().id(), block_on(start_at_home).unwrap()));
-        let (starter, _shell) = starter.join().unwrap();
-        assert_eq!(*ASKED.lock().unwrap(), [starter]);
+        let (starts_at_home, said) = start(gone_after_a_while);
+        assert!(!FOUND.load(Ordering::Relaxed), "the caller waited");
+        ANSWERS.store(true, Ordering::Relaxed);
+        let _shell = block_on(starts_at_home).unwrap();
         says(&said, &home);
-        let (start_at_work, said) = start(Path::is_dir);
-        let _shell = block_on(start_at_work).unwrap();
+        let (starts_at_work, said) = start(Path::is_dir);
+        let _shell = block_on(starts_at_work).unwrap();
         says(&said, &work);
         fs::remove_dir_all(&root).ok();
     }
