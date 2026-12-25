@@ -23,7 +23,9 @@ use super::SettingsView;
 use crate::platform::{PLATFORM, choose_file, home_dir};
 use crate::settings::SettingsCenter;
 
-const WARP_THEMES: &str = ".warp/themes";
+const WARP_THEMES: [&str; 2] = [".warp", "themes"];
+const WARP_THEMES_ON_WINDOWS: [&str; 4] = ["warp", "Warp", "data", "themes"];
+const ROAMING_VARIABLE: &str = "APPDATA";
 const MAX_IMPORT_BYTES: u64 = 1024 * 1024;
 const SHOWN_PROBLEMS: usize = 4;
 const CHIP_WIDTH: f32 = 56.0;
@@ -91,17 +93,24 @@ pub fn read_import(
 /// Picks the folder the import chooser opens at.
 ///
 /// # Arguments
+/// * `platform` - The system.
 /// * `home` - The home folder.
+/// * `roaming` - Where Windows keeps the settings of programs, if known.
 ///
 /// # Returns
-/// `~/.warp/themes` when it exists, else the home folder.
-fn import_folder(home: &Path) -> PathBuf {
-    let warp = home.join(WARP_THEMES);
-    if warp.is_dir() {
-        warp
-    } else {
-        home.to_path_buf()
-    }
+/// The first folder of Warp's themes that exists, else the home folder.
+fn import_folder(platform: Platform, home: &Path, roaming: Option<PathBuf>) -> PathBuf {
+    let inside = |folder: PathBuf, names: &[&str]| {
+        names.iter().fold(folder, |folder, name| folder.join(name))
+    };
+    let on_windows = roaming
+        .filter(|_| platform == Platform::Windows)
+        .map(|folder| inside(folder, &WARP_THEMES_ON_WINDOWS));
+    on_windows
+        .into_iter()
+        .chain([inside(home.to_path_buf(), &WARP_THEMES)])
+        .find(|folder| folder.is_dir())
+        .unwrap_or_else(|| home.to_path_buf())
 }
 
 /// Gives the built-in theme of an appearance.
@@ -239,8 +248,9 @@ impl SettingsView {
     /// * `cx` - The view's context.
     fn import_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (sender, chosen) = oneshot::channel();
+        let roaming = std::env::var_os(ROAMING_VARIABLE).map(PathBuf::from);
         choose_file(
-            &import_folder(&home_dir()),
+            &import_folder(PLATFORM, &home_dir(), roaming),
             cx.tr(Text::ImportPrompt),
             move |path| {
                 let _ = sender.send(path);
@@ -757,9 +767,21 @@ mod tests {
     fn the_chooser_starts_in_the_warp_folder_when_there_is_one() {
         let home = scratch("home").with_extension("");
         std::fs::create_dir_all(&home).unwrap();
-        assert_eq!(import_folder(&home), home);
-        std::fs::create_dir_all(home.join(WARP_THEMES)).unwrap();
-        assert_eq!(import_folder(&home), home.join(WARP_THEMES));
+        let roaming = home.join("Roaming");
+        let folder = |platform| import_folder(platform, &home, Some(roaming.clone()));
+        let own = roaming
+            .join("warp")
+            .join("Warp")
+            .join("data")
+            .join("themes");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        assert_eq!(Platform::ALL.map(folder), [home.clone(), home.clone()]);
+        std::fs::create_dir_all(&own).unwrap();
+        assert_eq!(Platform::ALL.map(folder), [home.clone(), own.clone()]);
+        let shared = home.join(".warp").join("themes");
+        std::fs::create_dir_all(&shared).unwrap();
+        assert_eq!(Platform::ALL.map(folder), [shared.clone(), own]);
+        assert_eq!(import_folder(Platform::Windows, &home, None), shared);
         std::fs::remove_dir_all(&home).ok();
     }
 }

@@ -502,7 +502,7 @@ impl<'a> Run<'a> {
         press(Text::TabJobs)?;
         press(Text::NewJob)?;
         write("Stubborn")?;
-        press(Text::StepPlaceholder)?;
+        press(Text::Command)?;
         write(&format!(
             "powershell -NoProfile -Command \"Start-Process ping.exe '-n 60 127.0.0.1' -WindowStyle Hidden; Set-Content '{}' up; Start-Sleep 60\"",
             proof.display()
