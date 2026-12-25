@@ -66,7 +66,7 @@
     "== $number. $check"
     $lines | Select-String -CaseSensitive ' times: |from the input: [1-9]|the line ran|with nothing sent|that worked|a line after|size waited' | Select-Object -Last 20
     $result = "$($lines | Select-String -CaseSensitive 'rounds failed')" -replace '^.*resize: ', ''
-    if (-not $result) { $result = "no result$(if ($cut) { ', stopped because the ten minutes are over' }), failed until then: $(@($lines | Select-String -CaseSensitive 'round \d+ failed').Count)" }
+    if (-not $result) { $result = "no result, $(if ($cut) { 'stopped because the ten minutes are over' } else { "ended by itself with code $($process.ExitCode)" }), failed until then: $(@($lines | Select-String -CaseSensitive 'round \d+ failed').Count)" }
     $table += "$number. $result | $($check -replace '^.*--layer ', '')"
   }
   ''
