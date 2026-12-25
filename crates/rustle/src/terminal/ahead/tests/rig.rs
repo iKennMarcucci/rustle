@@ -412,7 +412,7 @@ impl Rig {
         }
     }
 
-    fn pump(&mut self) {
+    pub fn pump(&mut self) {
         let terminal = self.terminal.clone();
         let (markers, shown) = {
             let mut terminal = terminal.lock();
