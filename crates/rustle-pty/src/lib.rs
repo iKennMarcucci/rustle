@@ -81,7 +81,7 @@ pub struct PtyHandle {
 }
 
 impl PtyHandle {
-    /// Spawns a program on a new PTY and starts its reader, writer and waiter threads.
+    /// Spawns a program on a new PTY and its threads, and keeps its last output until it is read.
     ///
     /// # Arguments
     /// * `spec` - Program, arguments, environment, working directory and initial size.
@@ -94,6 +94,7 @@ impl PtyHandle {
     /// Returns the OS error when the PTY cannot be opened or the program cannot start.
     pub fn spawn(spec: SpawnSpec, callbacks: PtyCallbacks) -> io::Result<Self> {
         let (master, slave) = sys::open_pty(spec.size)?;
+        let held = slave.try_clone()?;
         let mut child = build_command(&spec, slave)?.spawn()?;
         let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
         let exited = Arc::new(AtomicBool::new(false));
@@ -138,6 +139,7 @@ impl PtyHandle {
                     .unwrap_or(-1),
                 Err(_) => -1,
             };
+            drop(held);
             exited_flag.store(true, Ordering::SeqCst);
             on_exit(code);
         })?;
@@ -219,6 +221,12 @@ impl PtyHandle {
             GroupSignal::Kill => libc::SIGKILL,
             GroupSignal::Hangup => libc::SIGHUP,
         };
+        if matches!(
+            signal,
+            GroupSignal::Terminate | GroupSignal::Kill | GroupSignal::Hangup
+        ) {
+            sys::release_output(self.master.as_raw_fd());
+        }
         match sys::signal_group(self.pid, number) {
             Err(error) if matches!(error.raw_os_error(), Some(libc::ESRCH | libc::EPERM)) => Ok(()),
             other => other,

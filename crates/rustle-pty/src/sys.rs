@@ -165,6 +165,14 @@ pub fn foreground_group(fd: RawFd) -> Option<i32> {
     (group > 0).then_some(group)
 }
 
+/// Lets go of output stopped with Control-S, which would keep a program that ends waiting for ever.
+///
+/// # Arguments
+/// * `fd` - The master descriptor.
+pub fn release_output(fd: RawFd) {
+    unsafe { libc::ioctl(fd, libc::TIOCSTART.into()) };
+}
+
 /// Sends a signal to every process of a group.
 ///
 /// # Arguments
