@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::image::{APP_ICON, BUNDLE_ICON, add_volume_icon, pack_image};
+use crate::licenses::{System, ship};
 use crate::sign::{sign, sign_image};
 use crate::util::{XResult, cargo, io_context, output, run, target_dir, workspace_root};
 use crate::version::version;
@@ -11,6 +12,7 @@ pub const APP_NAME: &str = "Rustle.app";
 
 const ENTITLEMENTS: &str = "packaging/Rustle.entitlements";
 const BINARY: &str = "Contents/MacOS/rustle";
+const LICENSES: &str = "Contents/Resources/licenses";
 
 /// Returns the file name of the disk image for the version being packaged.
 ///
@@ -50,6 +52,7 @@ pub fn bundle() -> XResult<PathBuf> {
         contents.join("MacOS/rustle"),
     )
     .map_err(io_context("copy binary"))?;
+    ship(System::MacOs, &app.join(LICENSES))?;
     let plist = fs::read_to_string(root.join("packaging/Info.plist"))
         .map_err(io_context("read Info.plist"))?
         .replace("__VERSION__", &version)

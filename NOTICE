@@ -39,4 +39,11 @@ Fig autocomplete specs (converted data)
   Licensed under the MIT License.
   https://github.com/withfig/autocomplete
 
-Full license texts of all Rust dependencies are listed by `cargo xtask licenses`.
+Rust standard library
+  Copyright The Rust Project Developers, and Unicode, Inc. for its tables.
+  Licensed under either of MIT or Apache-2.0, at your option, and under
+  Unicode-3.0 for its tables.
+  https://github.com/rust-lang/rust
+
+Every package of Rustle carries this file with the Rust crates it contains and
+their license texts at the end. `cargo xtask licenses` prints them.
