@@ -1,8 +1,6 @@
 #[path = "../../../../rustle-pty/tests/support/console_host.rs"]
 mod console_host;
 mod early_tests;
-#[path = "../../../../rustle-pty/tests/support/git.rs"]
-mod git;
 mod order_tests;
 mod rig;
 #[cfg(unix)]

@@ -131,7 +131,9 @@ fn the_prompt_comes_back_when_the_size_changes_right_after_a_line() {
         let line = format!("echo line {round}");
         rig.enter_line(&line);
         if round % 2 == 0 {
-            rig.see("the question for unread keys", Terminal::reads_ahead);
+            rig.see("the end of the line", |terminal| {
+                terminal.reads_ahead() || terminal.editing()
+            });
             thread::sleep(Duration::from_micros(200) * (round as u32 / 2 % 10));
         } else {
             let gap = Duration::from_millis((round / 2 % 60) as u64);

@@ -19,6 +19,7 @@ use crate::terminal::git_bash::{delivery, is_git_bash, keys_that_run};
 use crate::terminal::keys::EditKey;
 use crate::terminal::pane::{Delivered, Relay, ResizeState, palette, pty_size};
 use crate::terminal::shell::{install_integration, write_run_file};
+use crate::test_git;
 
 const NONCE: &str = "5ca1ab1e0ddba11c0ffee00d15ea5e01";
 const SIZE: GridSize = GridSize {
@@ -81,9 +82,7 @@ impl Start {
         };
         match self {
             Self::Zsh => PathBuf::from("/bin/zsh"),
-            Self::Bash if PLATFORM == Platform::Windows => {
-                super::git::folder().join(r"bin\bash.exe")
-            }
+            Self::Bash if PLATFORM == Platform::Windows => test_git::folder().join(r"bin\bash.exe"),
             Self::Bash => PathBuf::from("/bin/bash"),
             Self::PowerShell => under("ProgramFiles", r"PowerShell\7\pwsh.exe"),
             Self::WindowsPowerShell => under(

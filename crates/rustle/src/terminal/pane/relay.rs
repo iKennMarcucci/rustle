@@ -7,7 +7,8 @@ use rustle_pty::PtyHandle;
 use rustle_term::{GridSize, Phase, SharedTerminal, Terminal};
 
 use super::{
-    Channel, INTERRUPT, PaneStatus, RESIZE_INTERVAL, ResizeState, TerminalPane, folder_of_disk,
+    Channel, INTERRUPT, LONGEST_RESIZE_WAIT, PaneStatus, RESIZE_INTERVAL, ResizeState,
+    TerminalPane, folder_of_disk,
 };
 use crate::platform::PLATFORM;
 use crate::terminal::ahead::Typed;
@@ -18,7 +19,6 @@ use crate::terminal::git_bash::is_git_bash;
 use crate::terminal::keys::EditKey;
 use crate::trace;
 
-const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
 const SUSPEND: u8 = 0x1a;
 const QUIT: u8 = 0x1c;
 

@@ -81,7 +81,8 @@ use super::{
 
 const HISTORY_LINES: usize = 10_000;
 const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(3_333);
-const RESIZE_INTERVAL: Duration = Duration::from_millis(33);
+pub const RESIZE_INTERVAL: Duration = Duration::from_millis(33);
+pub const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
 const STATS_REFRESH: Duration = Duration::from_secs(1);
 const CURSOR_BLINK: Duration = Duration::from_millis(530);
 const MAX_WHEEL_REPORTS: i32 = 12;

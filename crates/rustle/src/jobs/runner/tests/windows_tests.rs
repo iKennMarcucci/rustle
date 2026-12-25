@@ -18,17 +18,20 @@ use rustle_jobs::{
     StepShell, StepState, Variable, render_command, resolve,
 };
 use rustle_pty::process_alive;
+use rustle_term::GridSize;
 use rustle_windows::fresh_environment;
 
 use super::super::{DEFAULT_SIZE, RunNotice, RunSpec, Timings};
 use super::watch::{PATIENCE, Watch, lines, palette, running, summary, wait_until};
 use crate::jobs::environment::{LoginEnv, job_env};
+use crate::test_git;
 
 const SECRET: &str = "QZXSECRETQZX";
 const INTERRUPTED: i32 = 0xC000_013A_u32.cast_signed();
 const GRACE: Duration = Duration::from_millis(1_500);
 const CONSOLE_CLOSES: Duration = Duration::from_secs(12);
 const LAST_BREATH: Duration = Duration::from_secs(1);
+const ANSWERS: usize = 12;
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct Lab(PathBuf);
@@ -112,6 +115,9 @@ impl Drop for Lab {
 }
 
 fn program(shell: StepShell) -> PathBuf {
+    if shell == StepShell::GitBash {
+        return test_git::folder().join(r"bin\bash.exe");
+    }
     rustle_windows::shells()
         .into_iter()
         .find(|found| found.id == shell.id())
@@ -598,6 +604,32 @@ fn a_waiting_step_takes_what_is_typed() {
         assert_eq!(watch.outcome(), Outcome::Succeeded, "{shell:?}");
         let said = lines(&watch.blocks()[0]);
         assert!(said.iter().any(|line| line == "hello Zoé ñ"), "{said:?}");
+    }
+}
+
+#[test]
+fn an_answer_is_not_lost_when_the_size_changes_right_after_it() {
+    let lab = Lab::new();
+    let steps =
+        ["read -r -e -p 'Go on? ' x; echo \"<$x>\""; ANSWERS].map(|step| (step, Policy::Stop));
+    let mut watch = Watch::start(lab.spec(StepShell::GitBash, &steps));
+    for step in 0..ANSWERS {
+        watch.wait_state(running(step));
+        wait_until("the question never came", || {
+            screen(&watch).contains("Go on?")
+        });
+        watch.handle.write(b"yes\r".to_vec());
+        watch.handle.resize(GridSize {
+            columns: 100 + step as u16,
+            ..DEFAULT_SIZE
+        });
+    }
+    assert_eq!(watch.outcome(), Outcome::Succeeded);
+    for block in watch.blocks() {
+        assert!(
+            lines(&block).iter().any(|line| line == "<yes>"),
+            "{block:?}"
+        );
     }
 }
 
