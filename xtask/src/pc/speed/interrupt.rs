@@ -5,8 +5,9 @@ use rustle_shell::ShellKind;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL};
 
 use super::super::figures::Figure;
-use super::super::meter::chord;
+use super::super::meter::{Clock, chord};
 use super::super::processes::Watched;
+use super::bare::{STOPPED, STOPS};
 use super::kit::TOOL;
 use super::pane::{Pane, forget, places, soon};
 use super::pour::{ENDLESS, START};
@@ -27,6 +28,10 @@ const OUTPUT: Limit = Limit {
     runner: 400.0,
 };
 const FOX: &str = "the quick brown fox jumps over the lazy dog and runs away";
+pub const POWERSHELL_FLOOD: &str =
+    "while ($true) { 'the quick brown fox jumps over the lazy dog and runs away' }";
+const BARE_NOTES: &str = "stops.txt";
+const BARE_SIZE: &str = "81x35";
 
 struct Round {
     presses: usize,
@@ -47,7 +52,7 @@ struct Round {
 /// # Errors
 /// Returns an error when a flood goes on or Rustle is no longer in front.
 pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
-    let mut columns = Columns::new();
+    let mut columns = Columns::default();
     for place in places() {
         if short && !place.blocks {
             continue;
@@ -59,15 +64,42 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
             let own = match place.kind {
                 ShellKind::Cmd => format!("for /L %i in (0,0,1) do @echo {FOX}"),
                 ShellKind::Bash => format!("yes '{FOX}'"),
-                _ => format!("while ($true) {{ '{FOX}' }}"),
+                _ => POWERSHELL_FLOOD.to_string(),
             };
             figures.extend(stop(suite, &pane, &own, false, "the shell itself")?);
+            if place.kind == ShellKind::PowerShell {
+                figures.push(on_bare_host(suite, &place.shell)?);
+            }
         }
         pane.session.picture(&format!("stopped-{}", place.name))?;
         pane.close()?;
-        columns.push((place.name, figures));
+        columns.add(place.name, figures);
     }
     Ok(columns)
+}
+
+/// Stops the flood of PowerShell itself where nothing of Rustle but its console host takes part.
+///
+/// # Arguments
+/// * `suite` - The run.
+/// * `shell` - The id of the PowerShell.
+///
+/// # Returns
+/// How often a single Ctrl+C was enough there.
+///
+/// # Errors
+/// Returns an error when the shell does not flood or never stops.
+fn on_bare_host(suite: &Suite<'_>, shell: &str) -> XResult<Figure> {
+    let notes = suite.kit.file(BARE_NOTES);
+    forget(&notes)?;
+    suite
+        .kit
+        .on_bare_host(BARE_SIZE, BARE_NOTES, &[STOPS, shell])?;
+    let said = Clock::since_1970().notes(&notes);
+    let stopped = said.iter().find_map(|(_, note)| note.strip_prefix(STOPPED));
+    let name = "Ctrl+C on a flood of the shell itself: pressed once on the bare host";
+    let found = stopped.ok_or("the bare host noted nothing")?;
+    Ok(Figure::plain(name, format!("was enough {found} times")))
 }
 
 /// Stops the same flood ten times.

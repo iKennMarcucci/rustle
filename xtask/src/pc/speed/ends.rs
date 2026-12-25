@@ -19,7 +19,7 @@ use super::super::figures::{Figure, delays};
 use super::super::load::{console, set_mode, stamped};
 use super::super::meter::Clock;
 use super::bare::ASKED;
-use super::pane::{Pane, Place, forget, places};
+use super::pane::{Pane, forget, places, soon};
 use super::{Columns, Limit, Suite, median_and_worst};
 use crate::util::{XResult, io_context};
 
@@ -60,7 +60,7 @@ const ANSWER: Limit = Limit {
 pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
     let bare = on_bare_host(suite)?;
     let runs = if short { FEWER_RUNS } else { RUNS };
-    let mut columns = Columns::new();
+    let mut columns = Columns::default();
     for place in places()
         .into_iter()
         .filter(|place| place.kind == ShellKind::Cmd)
@@ -71,9 +71,9 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
         } else {
             Figure::absent(BLOCK_END_NAME, "a plain terminal has no blocks")
         }];
-        figures.extend(questions(suite, &pane, &place, &bare)?);
+        figures.extend(questions(suite, &pane, &bare)?);
         pane.close()?;
-        columns.push((place.name, figures));
+        columns.add(place.name, figures);
     }
     Ok(columns)
 }
@@ -131,7 +131,6 @@ fn ends(suite: &Suite<'_>, pane: &Pane<'_>, runs: usize) -> XResult<Figure> {
 /// # Arguments
 /// * `suite` - The run.
 /// * `pane` - The pane.
-/// * `place` - What the pane is.
 /// * `bare` - How long the same took on the bare host.
 ///
 /// # Returns
@@ -139,17 +138,12 @@ fn ends(suite: &Suite<'_>, pane: &Pane<'_>, runs: usize) -> XResult<Figure> {
 ///
 /// # Errors
 /// Returns an error when the program does not end.
-fn questions(
-    suite: &Suite<'_>,
-    pane: &Pane<'_>,
-    place: &Place,
-    bare: &[(f64, String)],
-) -> XResult<Vec<Figure>> {
+fn questions(suite: &Suite<'_>, pane: &Pane<'_>, bare: &[(f64, String)]) -> XResult<Vec<Figure>> {
     let notes = suite.kit.file(QUESTIONS);
     forget(&notes)?;
     let before = pane.prompts();
     pane.enter(&pane.line(&format!("ask {QUESTIONS}")))?;
-    let said = super::pane::soon("asking for the cursor", Duration::from_secs(60), || {
+    let said = soon("asking for the cursor", Duration::from_secs(60), || {
         let said = pane.clock.notes(&notes);
         Ok((said.len() >= ROUNDS * 3).then_some(said))
     })?;
@@ -168,7 +162,6 @@ fn questions(
         );
         ANSWER.judge(&name, late, found)
     });
-    println!("speed: {}: {} questions asked", place.name, 2 * ROUNDS);
     Ok(figures.into())
 }
 

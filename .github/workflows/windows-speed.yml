@@ -33,19 +33,32 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo build --release --locked -p rustle -p rustle-helper
       - run: cargo xtask package-windows
+      - name: Build the program as it was before this branch
+        run: |
+          mkdir -p dist/both
+          cp -r dist/rustle-windows dist/both/after
+          cp -r dist/rustle-windows dist/both/before
+          git fetch --depth 1 origin 5ee37ea3a903f2f473e9c61a68015bf476d5d1fe
+          git checkout -q 5ee37ea3a903f2f473e9c61a68015bf476d5d1fe -- crates
+          cargo build --release --locked -p rustle
+          cp target/release/rustle.exe dist/both/before/
+          git checkout -q HEAD -- crates
+          sha256sum dist/both/*/rustle.exe
       - name: Build the suites without the checks of a debug build
         run: cargo build --release --locked -p xtask
       - name: Measure
         timeout-minutes: 60
         run: |
-          mkdir -p target/live/program target/live/pictures
-          powershell.exe -NoProfile -Command "Expand-Archive dist/rustle-windows-*.zip target/live/program"
-          suite() { echo "== $1 ${4:-} $(date +%T)"; target/release/xtask.exe pc "$@" || failed="$failed $1 ${4:-}"; }
-          program=target/live/program/rustle.exe
-          suite contrast "$program" target/live/pictures
-          for part in prompts interrupt flood; do
-            suite speed "$program" target/live/pictures $part
+          suite() { echo "== $* $(date +%T)"; target/release/xtask.exe pc "$@" || failed="$failed $1 ${4:-}"; }
+          for build in after before; do
+            suite speed dist/both/$build/rustle.exe target/live/$build flood
           done
+          program=dist/both/after/rustle.exe
+          for part in interrupt prompts; do
+            suite speed "$program" target/live/after $part
+          done
+          suite contrast "$program" target/live/after
+          suite speed "$program" target/live/short short
           date +%T
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -53,6 +66,6 @@ jobs:
         with:
           name: rustle-windows-speed
           path: |
-            target/live/pictures
+            target/live
             target/release/xtask.exe
           retention-days: 7

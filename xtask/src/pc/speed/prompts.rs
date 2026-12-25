@@ -46,7 +46,7 @@ struct First {
 /// Returns an error when a prompt does not come.
 pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
     let rounds = if short { FEWER } else { ROUNDS };
-    let mut columns = Columns::new();
+    let mut columns = Columns::default();
     for shell in shells() {
         if short && shell.kind == ShellKind::Bash {
             continue;
@@ -57,7 +57,8 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
             bare.push(on_bare_host(suite, &shell, PROMPT)?);
             marked.push(on_bare_host(suite, &shell, MARKED_PROMPT)?);
         }
-        columns.push((shell.name.clone(), compared(&shell, &ours, &bare, &marked)));
+        let figures = compared(&shell, &ours, &bare, &marked);
+        columns.add(shell.name, figures);
     }
     Ok(columns)
 }

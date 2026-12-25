@@ -32,7 +32,22 @@ struct Suite<'a> {
     kit: &'a Kit,
 }
 
-type Columns = Vec<(String, Vec<Figure>)>;
+#[derive(Default)]
+struct Columns(Vec<(String, Vec<Figure>)>);
+
+impl Columns {
+    /// Adds the figures of a run and prints them at once, as the next run may fail.
+    ///
+    /// # Arguments
+    /// * `title` - What ran.
+    /// * `figures` - Its figures, in the same order for every run.
+    fn add(&mut self, title: String, figures: Vec<Figure>) {
+        for figure in &figures {
+            println!("speed: {title}: {}: {}", figure.name, figure.text());
+        }
+        self.0.push((title, figures));
+    }
+}
 
 impl Limit {
     /// Judges a figure by the target, and one that only misses it on a runner by the wider limit.
@@ -87,11 +102,11 @@ pub fn check(program: &Path, folder: &Path, part: &str) -> XResult<()> {
         "ends" => vec![(part, ends::measure(&suite, false)?)],
         _ => return Err(format!("{part} is not one of {PARTS}")),
     };
-    parts
-        .iter()
-        .try_for_each(|(part, columns)| report(part, columns))?;
+    for (part, columns) in &parts {
+        write_step_summary(&format!("Rustle's speed: {part}"), &table(&columns.0))?;
+    }
     let bad = |figure: &&Figure| matches!(figure.verdict, Verdict::Missed | Verdict::Unmeasured);
-    let figures = parts.iter().flat_map(|(_, columns)| columns);
+    let figures = parts.iter().flat_map(|(_, columns)| &columns.0);
     match figures.flat_map(|(_, figures)| figures).filter(bad).count() {
         0 => Ok(()),
         count => Err(format!(
@@ -135,21 +150,4 @@ fn median_and_worst(times: &[f64]) -> (f64, f64) {
         middle.copied().unwrap_or_default(),
         worst.copied().unwrap_or_default(),
     )
-}
-
-/// Prints the figures of a part, also in the summary of a CI run.
-///
-/// # Arguments
-/// * `part` - The part.
-/// * `columns` - Each run's title and figures.
-///
-/// # Errors
-/// Returns an error when the summary cannot be written.
-fn report(part: &str, columns: &Columns) -> XResult<()> {
-    for (title, figures) in columns {
-        for figure in figures {
-            println!("speed: {title}: {}: {}", figure.name, figure.text());
-        }
-    }
-    write_step_summary(&format!("Rustle's speed: {part}"), &table(columns))
 }

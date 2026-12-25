@@ -76,7 +76,7 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
         println!("speed: {reason}, so the bare console host stands in for it");
     }
     let places = places();
-    let mut columns = Columns::new();
+    let mut columns = Columns::default();
     for text in TEXTS {
         let mut others = None;
         for place in &places {
@@ -96,7 +96,7 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
                 }),
             };
             let title = format!("{}, {text}, {size}", place.name);
-            columns.push((title, in_pane(suite, pane, place, text, others)?));
+            columns.add(title, in_pane(suite, pane, place, text, others)?);
         }
     }
     if let Ok(rival) = &rival {
@@ -178,7 +178,7 @@ fn in_rival(suite: &Suite<'_>, rival: &Rival, size: &str, text: &str) -> XResult
     took.get().ok_or_else(|| "the flood has no end".to_string())
 }
 
-/// Keeps a picture of a window.
+/// Keeps a picture of a window, unless the flood is over so soon that it is closed again.
 ///
 /// # Arguments
 /// * `window` - The window.
@@ -187,7 +187,10 @@ fn in_rival(suite: &Suite<'_>, rival: &Rival, size: &str, text: &str) -> XResult
 /// # Errors
 /// Returns an error when it cannot be taken or written.
 fn keep(window: Shown, file: &Path) -> XResult<()> {
-    let (width, pixels) = capture(window.area()?)?;
+    let Ok(area) = window.area() else {
+        return Ok(());
+    };
+    let (width, pixels) = capture(area)?;
     fs::write(file, png::encode(width, &pixels)).map_err(io_context("write a picture"))
 }
 

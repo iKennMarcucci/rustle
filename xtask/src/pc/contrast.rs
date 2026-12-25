@@ -16,10 +16,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PWSTR;
 
 use super::blocks::{prompt_after, prompt_count};
-use super::desktop::{Desktop, failed, wait_for};
+use super::desktop::{Desktop, capture, failed, wait_for};
 use super::hands::write;
 use super::keyboard::stroke;
 use super::live::{App, Profile, Session, label, settings_with};
+use super::meter::drawn_area;
 use super::runner::only_on_a_runner;
 use crate::util::{XResult, io_context, run};
 
@@ -29,6 +30,7 @@ const MODES: [&str; 2] = ["dark", "light"];
 const LIMIT: Duration = Duration::from_secs(30);
 const SETTLES: Duration = Duration::from_secs(2);
 const MOMENT: Duration = Duration::from_millis(300);
+const OPEN_AREA: [i32; 4] = [10, 10, 1000, 700];
 const SETTINGS_AREA: [i32; 4] = [120, 40, 860, 680];
 const COLOURS: &str = "echo plain& dir /b C:\\Windows\\System32\\drivers\\etc& git log";
 const WRONG: &str = "nosuchprogram";
@@ -191,23 +193,83 @@ pub fn seen(program: &Path, folder: &Path) -> XResult<()> {
         )?;
         before.write()?;
         for ((name, one), (_, other)) in normal.iter().zip(&high) {
-            let different = one
-                .chunks(4)
-                .zip(other.chunks(4))
-                .filter(|(one, other)| one[..3] != other[..3])
-                .count();
-            let share = different as f64 * 100.0 / (one.len() / 4) as f64;
-            println!("contrast: {mode}: {name}: {share:.2} % of the pixels differ");
-            if share > 1.0 {
-                wrong.push(format!("{mode} {name}"));
-            }
+            let name = format!("{mode} {name}");
+            wrong.extend(differs(&name, one, other).then_some(name));
         }
     }
+    wrong.extend(while_open(program, &desktop, folder, &before)?);
     if wrong.is_empty() {
         Ok(())
     } else {
         Err(format!("high contrast changes {}", wrong.join(", ")))
     }
+}
+
+/// Turns high contrast on and off while Rustle is open and follows Windows in its choice of a theme.
+///
+/// # Arguments
+/// * `program` - The program.
+/// * `desktop` - The connection to UI Automation.
+/// * `folder` - Where the pictures go.
+/// * `before` - The setting as it was.
+///
+/// # Returns
+/// What looks different once high contrast is off again, if anything.
+///
+/// # Errors
+/// Returns an error when Rustle does not open or stops answering.
+fn while_open(
+    program: &Path,
+    desktop: &Desktop,
+    folder: &Path,
+    before: &Contrast,
+) -> XResult<Option<String>> {
+    let folder = folder.join("contrast-while-open");
+    let session = Session::open(program, "cmd", desktop, &folder)?;
+    prompt_after(&session, 0, "the first prompt")?;
+    session.window.place(OPEN_AREA)?;
+    let first = look(&session, "off")?;
+    before.turned_on().write()?;
+    look(&session, "on")?;
+    before.write()?;
+    session.window.place(OPEN_AREA)?;
+    let last = look(&session, "off-again")?;
+    session.close()?;
+    let name = "off again";
+    Ok(differs(name, &first, &last).then(|| name.to_string()))
+}
+
+/// Keeps a picture of the window and gives the part of it that Rustle draws.
+///
+/// # Arguments
+/// * `session` - The run.
+/// * `name` - The picture's name.
+///
+/// # Returns
+/// The pixels.
+///
+/// # Errors
+/// Returns an error when the picture cannot be taken.
+fn look(session: &Session<'_>, name: &str) -> XResult<Vec<u8>> {
+    session.picture(name)?;
+    capture(drawn_area(session.window)?).map(|(_, pixels)| pixels)
+}
+
+/// Compares two pictures, which may differ in the times of the commands and in what the pointer is on.
+///
+/// # Arguments
+/// * `name` - What they show.
+/// * `one` - The first.
+/// * `other` - The second.
+///
+/// # Returns
+/// True when more than one pixel of a hundred differs.
+fn differs(name: &str, one: &[u8], other: &[u8]) -> bool {
+    let pixels = one.chunks(4).zip(other.chunks(4));
+    let different = pixels.filter(|(one, other)| one[..3] != other[..3]).count();
+    let share = different as f64 * 100.0 / (one.len() / 4) as f64;
+    println!("contrast: {name}: {share:.2} % of the pixels differ");
+    one.len() != other.len() || share > 1.0
 }
 
 /// Opens Rustle and uses its window, the suggestions, the menu, a dialog and Settings.
@@ -234,7 +296,7 @@ fn walk(
     let mut session = Session::of(app, desktop, folder)?;
     let mut pictures = Vec::new();
     let mut keep = |session: &Session<'_>, name: &str| -> XResult<()> {
-        pictures.push((name.to_string(), session.picture(name)?));
+        pictures.push((name.to_string(), look(session, name)?));
         Ok(())
     };
     prompt_after(&session, 0, "the first prompt")?;

@@ -1,37 +1,51 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
-use rustle_core::shell::{MARKER_CODE, MarkerKind};
+use rustle_core::shell::{MARKER_CODE, MarkerKind, UNREAD_END};
 use rustle_pty::{ConsoleHost, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
 use rustle_shell::{INTEGRATION_FILES, LaunchRequest, ShellKind, ShellProfile, launch};
 use rustle_windows::{Folder, fresh_environment, known_folder, shells};
 
 use super::super::load::stamped;
 use super::super::processes::created;
+use super::interrupt::POWERSHELL_FLOOD;
+use super::pane::soon;
 use crate::util::{XResult, io_context};
 
 pub const CREATED: &str = "created";
 pub const PROMPT: &str = "prompt";
 pub const MARKED_PROMPT: &str = "marked-prompt";
+pub const STOPS: &str = "stops";
+pub const STOPPED: &str = "stopped ";
 pub const ASKED: &str = "asked ";
 const CURSOR_QUESTION: &[u8] = b"\x1b[6n";
 const CURSOR: &[u8] = b"\x1b[1;1R";
 const KIND_QUESTION: &[u8] = b"\x1b[c";
 const KIND: &[u8] = b"\x1b[?6c";
 const LIMIT: Duration = Duration::from_secs(120);
+const INTERRUPT: u8 = 3;
 const HISTORY: &str = "bare-history.txt";
 const NONCE: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const POWERSHELL: [&str; 3] = ["-NoProfile", "-NoExit", "-Command"];
 
+const UNREAD: MarkerKind = MarkerKind::Unread;
+const STOP_ROUNDS: u32 = 20;
+const FLOWS: usize = 20_000;
+const RUNS: Duration = Duration::from_millis(400);
+const LONGER_EACH: Duration = Duration::from_millis(17);
+const PATIENCE: Duration = Duration::from_secs(3);
+
 #[derive(Default)]
 struct Listener {
-    seen: Vec<u8>,
+    seen: Arc<Mutex<Vec<u8>>>,
     prompt: Option<Vec<u8>>,
+    keeps: bool,
     asked: Arc<AtomicUsize>,
 }
 
@@ -49,14 +63,24 @@ impl Listener {
             self.asked.fetch_add(1, Ordering::Relaxed);
             answer.extend(CURSOR);
         }
-        let Some(prompt) = self.prompt.as_deref() else {
+        if self.prompt.is_none() && !self.keeps {
             return (answer, false);
-        };
+        }
         if holds(bytes, KIND_QUESTION) {
             answer.extend(KIND);
         }
-        self.seen.extend(bytes);
-        let came = holds(&self.seen, prompt);
+        let unread = [marker(UNREAD), marker(UNREAD) + ";"];
+        if holds(bytes, unread[0].as_bytes()) {
+            let whole_line = !holds(bytes, format!("{}\x07", unread[1]).as_bytes());
+            answer.extend(UNREAD_END);
+            answer.extend(whole_line.then_some(b'\r'));
+        }
+        let mut seen = locked(&self.seen);
+        seen.extend(bytes);
+        let came = self
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| holds(&seen, prompt));
         if came {
             self.prompt = None;
         }
@@ -70,7 +94,7 @@ impl Listener {
 /// * `notes` - Where the times go.
 /// * `columns` - The columns of the console.
 /// * `rows` - Its rows.
-/// * `program` - `prompt` or `marked-prompt` with the id of a shell, or one of the suite's inner programs.
+/// * `program` - `prompt`, `marked-prompt` or `stops` with the id of a shell, or one of the suite's inner programs.
 ///
 /// # Errors
 /// Returns an error when the host is another one or the program does not do what it should.
@@ -87,18 +111,22 @@ pub fn run(notes: &Path, columns: &str, rows: &str, program: &[&str]) -> XResult
     };
     let folder = std::env::current_dir().map_err(io_context("find the folder"))?;
     let (spec, prompt) = match program {
-        [PROMPT, shell] => shell_of(shell, &folder, size).map(|(spec, shown)| (spec, Some(shown))),
+        [PROMPT | STOPS, shell] => {
+            shell_of(shell, &folder, size).map(|(spec, shown)| (spec, Some(shown)))
+        }
         [MARKED_PROMPT, shell] => shell_of(shell, &folder, size)
             .and_then(|(spec, _)| marked(spec, &folder))
             .map(|(spec, shown)| (spec, Some(shown))),
         _ => tool(program, &folder, size).map(|spec| (spec, None)),
     }?;
-    let waits = prompt.is_some();
+    let shown = prompt.clone();
     let asked = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::new(Mutex::new(Vec::new()));
     let mut listener = Listener {
+        seen: Arc::clone(&seen),
         prompt,
+        keeps: program.first() == Some(&STOPS),
         asked: Arc::clone(&asked),
-        ..Listener::default()
     };
     let (told, news) = mpsc::channel();
     let ended = told.clone();
@@ -121,11 +149,15 @@ pub fn run(notes: &Path, columns: &str, rows: &str, program: &[&str]) -> XResult
     }
     let started = created(console.pid())?.duration_since(SystemTime::UNIX_EPOCH);
     let started = started.unwrap_or_default().as_secs_f64() * 1000.0;
-    let said = match news.recv_timeout(LIMIT) {
-        Ok(Some(prompt)) => format!("{started:.3} {CREATED}\n{prompt}"),
-        Ok(None) if waits => return Err("the shell ended without a prompt".to_string()),
-        Ok(None) => stamped(&format!("{ASKED}{}", asked.load(Ordering::Relaxed))),
-        Err(_) => return Err(format!("nothing came of the program in {LIMIT:?}")),
+    let said = match (news.recv_timeout(LIMIT), &shown) {
+        (Ok(Some(_)), Some(prompt)) if program.first() == Some(&STOPS) => {
+            let once = stops(&console, &seen, prompt)?;
+            stamped(&format!("{STOPPED}{once} of {STOP_ROUNDS}"))
+        }
+        (Ok(Some(prompt)), _) => format!("{started:.3} {CREATED}\n{prompt}"),
+        (Ok(None), Some(_)) => return Err("the shell ended without a prompt".to_string()),
+        (Ok(None), None) => stamped(&format!("{ASKED}{}", asked.load(Ordering::Relaxed))),
+        (Err(_), _) => return Err(format!("nothing came of the program in {LIMIT:?}")),
     };
     OpenOptions::new()
         .append(true)
@@ -133,6 +165,43 @@ pub fn run(notes: &Path, columns: &str, rows: &str, program: &[&str]) -> XResult
         .open(notes)
         .and_then(|mut file| file.write_all(said.as_bytes()))
         .map_err(io_context("write the notes"))
+}
+
+/// Stops a flood that PowerShell itself prints, again and again.
+///
+/// # Arguments
+/// * `console` - The console, at a prompt.
+/// * `seen` - What it prints.
+/// * `prompt` - What its prompt shows.
+///
+/// # Returns
+/// How often a single Ctrl+C was enough.
+///
+/// # Errors
+/// Returns an error when the flood does not start or never stops.
+fn stops(console: &PtyHandle, seen: &Mutex<Vec<u8>>, prompt: &[u8]) -> XResult<u32> {
+    let mut once = 0;
+    for round in 0..STOP_ROUNDS {
+        locked(seen).clear();
+        console.write(format!("{POWERSHELL_FLOOD}\r").into_bytes());
+        soon("starting the flood", LIMIT, || {
+            Ok((locked(seen).len() > FLOWS).then_some(()))
+        })?;
+        thread::sleep(RUNS + LONGER_EACH * round);
+        let stop = |limit: Duration| {
+            locked(seen).clear();
+            console.write(vec![INTERRUPT]);
+            soon("stopping the flood", limit, || {
+                Ok(holds(&locked(seen), prompt).then_some(()))
+            })
+        };
+        if stop(PATIENCE).is_ok() {
+            once += 1;
+        } else {
+            stop(PATIENCE).or_else(|_| stop(LIMIT))?;
+        }
+    }
+    Ok(once)
 }
 
 /// Describes one of the suite's inner programs.
@@ -250,13 +319,34 @@ fn marked(mut spec: SpawnSpec, folder: &Path) -> XResult<(SpawnSpec, Vec<u8>)> {
     });
     spec.args = launched.args;
     spec.env.extend(launched.env);
-    let kind = if launched.kind == ShellKind::Cmd {
+    let shown = marker(if launched.kind == ShellKind::Cmd {
         MarkerKind::PromptEnd
     } else {
         MarkerKind::EditorReady
-    };
-    let marker = format!("{MARKER_CODE};{NONCE};{}", char::from(kind.code()));
-    Ok((spec, marker.into_bytes()))
+    });
+    Ok((spec, shown.into_bytes()))
+}
+
+/// Writes the start of one of the integration's markers.
+///
+/// # Arguments
+/// * `kind` - The marker.
+///
+/// # Returns
+/// Its text, up to its payload.
+fn marker(kind: MarkerKind) -> String {
+    format!("{MARKER_CODE};{NONCE};{}", char::from(kind.code()))
+}
+
+/// Locks a value, also after a panic of another thread.
+///
+/// # Arguments
+/// * `value` - The value.
+///
+/// # Returns
+/// The guard.
+fn locked<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Tells whether some bytes hold others.
@@ -286,5 +376,10 @@ mod tests {
         assert_eq!(listener.hear(b"\\> \x1b[6n"), (CURSOR.to_vec(), true));
         assert_eq!(listener.hear(b"PS C:\\>"), (Vec::new(), false));
         assert_eq!(listener.asked.load(Ordering::Relaxed), 1);
+        listener.prompt = Some(b"never".to_vec());
+        let question = |payload: &str| format!("\x1b]{};{payload}\x07", marker(UNREAD));
+        let (end, line) = (UNREAD_END.to_vec(), [UNREAD_END, b"\r"].concat());
+        assert_eq!(listener.hear(question("").as_bytes()), (end, false));
+        assert_eq!(listener.hear(question("6c").as_bytes()), (line, false));
     }
 }
