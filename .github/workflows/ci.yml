@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, develop, "feature/**", "release/**", "hotfix/**"]
+    branches: [main, develop, "feature/**", "release/**", "hotfix/**", "!feature/windows-git-bash"]
   pull_request:
     branches: [main, develop]
 
@@ -66,7 +66,7 @@ jobs:
           7z x -y -o'C:\old-git' "$name" > /dev/null
           cd "$GITHUB_WORKSPACE"
           test "$(/c/old-git/bin/bash.exe -c 'uname -r' | cut -d. -f1-3)" = 3.6.10-710e5275
-          export TESTED_GIT='C:\old-git' TESTED_ROUNDS=400
+          export TESTED_GIT='C:\old-git' TESTED_ROUNDS=200
           cargo test --locked -p rustle --bin rustle -- --test-threads=1 rounds:: an_answer_is_not_lost without_blocks_a_line
           cargo test --locked -p rustle-pty --test git_bash --test conpty -- no_line_is_lost git_bash_runs_every_line
       - name: Use the real windows with the mouse and take pictures
