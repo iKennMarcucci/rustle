@@ -12,7 +12,8 @@ use crate::platform::sqlite::{
     RawDatabase, RawStatement, sqlite3_bind_int64, sqlite3_bind_null, sqlite3_bind_text,
     sqlite3_busy_timeout, sqlite3_changes, sqlite3_close_v2, sqlite3_column_bytes,
     sqlite3_column_int64, sqlite3_column_text, sqlite3_column_type, sqlite3_errmsg,
-    sqlite3_finalize, sqlite3_open_v2, sqlite3_prepare_v2, sqlite3_step,
+    sqlite3_extended_errcode, sqlite3_finalize, sqlite3_open_v2, sqlite3_prepare_v2, sqlite3_step,
+    sqlite3_system_errno,
 };
 use crate::platform::sqlite_path;
 
@@ -275,16 +276,21 @@ impl Connection {
         Ok(statement)
     }
 
-    /// Reads SQLite's last error message.
+    /// Reads SQLite's last error.
     ///
     /// # Returns
-    /// The message.
+    /// The message, SQLite's own code and the last one the system gave it.
     fn error(&self) -> SqlError {
         if self.database.is_null() {
             return SqlError("out of memory".to_string());
         }
         let message = unsafe { CStr::from_ptr(sqlite3_errmsg(self.database)) };
-        SqlError(message.to_string_lossy().into_owned())
+        let code = unsafe { sqlite3_extended_errcode(self.database) };
+        let system = unsafe { sqlite3_system_errno(self.database) };
+        SqlError(format!(
+            "{} (code {code}, system {system})",
+            message.to_string_lossy()
+        ))
     }
 }
 
