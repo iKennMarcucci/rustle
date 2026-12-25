@@ -27,7 +27,7 @@ use windows::{
             Power::*,
             SystemInformation::*,
             SystemServices::{GUID_POWER_SAVING_STATUS, POWER_REQUEST_CONTEXT_VERSION},
-            Threading::{GetCurrentThreadId, POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
+            Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
         },
         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
@@ -637,22 +637,7 @@ impl Platform for WindowsPlatform {
 
         let mut msg = MSG::default();
         unsafe {
-            if crate::key_record::on() {
-                _ = SetWindowsHookExW(
-                    WH_GETMESSAGE,
-                    Some(record_message),
-                    None,
-                    GetCurrentThreadId(),
-                );
-            }
-            loop {
-                crate::key_record::PUMP.set("main");
-                let more = GetMessageW(&mut msg, None, 0, 0).as_bool();
-                crate::key_record::PUMP.set("foreign");
-                if !more {
-                    break;
-                }
-                record_got("main", &msg);
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 if !self.inner.translate_accelerator(&msg) {
                     _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
@@ -1401,21 +1386,15 @@ impl WindowsPlatformInner {
                             unsafe { DispatchMessageW(msg) };
                         }
                     };
-                    let recorded = |msg: &mut MSG, peek_msg: fn(&mut MSG) -> bool| {
-                        crate::key_record::PUMP.set("task");
-                        let found = peek_msg(msg);
-                        crate::key_record::PUMP.set("foreign");
-                        if found {
-                            record_got("task", msg);
-                        }
-                        found
+                    let peek_msg = |msg: &mut _, msg_kind| unsafe {
+                        PeekMessageW(msg, None, 0, 0, PM_REMOVE | msg_kind).as_bool()
                     };
                     // We need to process a paint message here as otherwise we will re-enter `run_foreground_task` before painting if we have work remaining.
                     // The reason for this is that windows prefers custom application message processing over system messages.
-                    if recorded(&mut msg, peek_paint_msg) {
+                    if peek_msg(&mut msg, PM_QS_PAINT) {
                         process_message(&msg);
                     }
-                    while recorded(&mut msg, peek_input_msg) {
+                    while peek_input_msg(&mut msg) {
                         process_message(&msg);
                     }
                     // Allow the main loop to process other gpui events before going back into `run_foreground_task`
@@ -1881,47 +1860,6 @@ fn is_window_station_visible() -> bool {
         )
     };
     result.is_ok() && flags.dwFlags & WSF_VISIBLE as u32 != 0
-}
-
-fn is_key_message(message: u32) -> bool {
-    (WM_KEYFIRST..=WM_IME_KEYLAST).contains(&message)
-}
-
-fn peek_paint_msg(msg: &mut MSG) -> bool {
-    unsafe { PeekMessageW(msg, None, 0, 0, PM_REMOVE | PM_QS_PAINT).as_bool() }
-}
-
-fn record_got(pump: &str, msg: &MSG) {
-    if is_key_message(msg.message) && msg.message != WM_KEYUP {
-        crate::key_record::note(format_args!(
-            "got {pump} {:x} w={:x} l={:x} t={}",
-            msg.message, msg.wParam.0, msg.lParam.0, msg.time
-        ));
-    }
-}
-
-unsafe extern "system" fn record_message(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 {
-        let msg = unsafe { &*(lparam.0 as *const MSG) };
-        let pump = crate::key_record::PUMP.get();
-        if is_key_message(msg.message) && msg.message != WM_KEYUP {
-            crate::key_record::note(format_args!(
-                "hook {pump} removed={} {:x} w={:x} l={:x} t={} hwnd={:?}",
-                wparam.0, msg.message, msg.wParam.0, msg.lParam.0, msg.time, msg.hwnd.0
-            ));
-        }
-        if pump == "foreign" && is_key_message(msg.message) {
-            crate::key_record::note(format_args!(
-                "foreign {:x} removed={} stack {}",
-                msg.message,
-                wparam.0,
-                std::backtrace::Backtrace::force_capture()
-                    .to_string()
-                    .replace('\n', " | ")
-            ));
-        }
-    }
-    unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
 const PLATFORM_WINDOW_CLASS_NAME: PCWSTR = w!("Zed::PlatformWindow");
