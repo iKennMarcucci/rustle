@@ -38,15 +38,13 @@ fn probe_interrupts() {
                 let mut presses = 1;
                 while !rig.settle(Duration::from_secs(3), |rig| rig.terminal().editing()) {
                     if presses == 1 {
+                        let (phase, shown) = {
+                            let terminal = rig.terminal();
+                            (terminal.phase(), terminal.live_lines())
+                        };
                         println!(
-                            "{start:?} `{line}` {after:?}: {:?} {:?}",
-                            rig.terminal().phase(),
-                            rig.terminal()
-                                .live_lines()
-                                .iter()
-                                .rev()
-                                .take(3)
-                                .collect::<Vec<_>>()
+                            "{start:?} `{line}` {after:?}: {phase:?} {:?}",
+                            &shown[shown.len().saturating_sub(3)..]
                         );
                     }
                     assert!(presses < 6, "{start:?} {after:?} never stopped");
@@ -69,8 +67,7 @@ fn probe_interrupts() {
                         .is_none_or(|(_, lines)| lines != std::slice::from_ref(&said))
                 {
                     println!(
-                        "{start:?} `{line}` {after:?}: next line {last:?}, {:?}, left {:?}",
-                        rig.terminal().live_lines(),
+                        "{start:?} `{line}` {after:?}: next line {last:?}, left {:?}",
                         rig.command.buffer().text()
                     );
                     broken.push(after.as_millis());
