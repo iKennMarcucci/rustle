@@ -2324,6 +2324,51 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupt_waits_until_the_line_before_it_has_started() {
+        let terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        let route =
+            |command: &mut CommandLine, keys: &[u8]| command.route(keys.to_vec(), false, &terminal);
+        command.submission(b"dir\r".to_vec());
+        for keys in [&b"ab"[..], &[INTERRUPT], &[INTERRUPT], b"cls\r"] {
+            assert_eq!(route(&mut command, keys), None);
+        }
+        assert!(command.interrupt_wait() > Some(LAUNCH_TIME));
+        assert!(command.interrupt_wait() <= Some(INTERRUPT_GRACE));
+        command.command_started();
+        assert!(!command.awaiting() && command.on_its_way());
+        assert_eq!(route(&mut command, b"dir\r"), None);
+        std::thread::sleep(command.interrupt_wait().unwrap());
+        assert_eq!(command.interrupt_wait(), None);
+        let waited = command.release();
+        assert_eq!(waited, b"\x03cls\rdir\r");
+        assert_eq!(route(&mut command, &waited), Some(waited.clone()));
+        assert_eq!(route(&mut command, &[INTERRUPT]), Some(vec![INTERRUPT]));
+    }
+
+    #[test]
+    fn an_interrupt_waits_neither_for_long_nor_for_a_shell_that_takes_it_at_any_time() {
+        let terminal = starting_shell();
+        let sent = Some(vec![INTERRUPT]);
+        let mut late = CommandLine::new(ShellKind::PowerShell);
+        late.submission(b"dir\r".to_vec());
+        assert_eq!(late.route(vec![INTERRUPT], false, &terminal), None);
+        late.on_its_way = Some(Instant::now());
+        let waited = late.release();
+        assert_eq!(late.route(waited, false, &terminal), sent);
+        late.submission(b"dir\r".to_vec());
+        late.line_taken();
+        let left = late.on_its_way;
+        assert_eq!(late.route(vec![INTERRUPT], false, &terminal), None);
+        assert_eq!(late.on_its_way, left);
+        for kind in [ShellKind::Zsh, ShellKind::Cmd] {
+            let mut command = CommandLine::new(kind);
+            command.submission(b"ls\r".to_vec());
+            assert_eq!(command.route(vec![INTERRUPT], false, &terminal), sent);
+        }
+    }
+
+    #[test]
     fn keys_wait_behind_a_held_submission_unless_a_program_asks_for_them() {
         let mut terminal = starting_shell();
         let mut command = CommandLine::new(ShellKind::PowerShell);
