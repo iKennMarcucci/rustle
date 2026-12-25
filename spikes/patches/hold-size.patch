@@ -183,7 +183,7 @@ index ee53a8d..f8605e7 100644
          pid: started.pid,
          child: Child {
 diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
-index 4fca811..fa1d2f5 100644
+index dd8184e..c4469de 100644
 --- a/crates/rustle-pty/src/sys/windows/settle.rs
 +++ b/crates/rustle-pty/src/sys/windows/settle.rs
 @@ -1,12 +1,17 @@
@@ -196,7 +196,7 @@ index 4fca811..fa1d2f5 100644
  const LONGEST_PAUSE: Duration = Duration::from_millis(400);
  const PAUSE_PER_DELAY: u32 = 3;
  const NUDGE_AGAIN: Duration = Duration::from_millis(250);
- const NOBODY_ASKS: Duration = Duration::from_secs(1);
+ const NOBODY_ASKS: Duration = Duration::from_millis(500);
 -const LONGEST: Duration = Duration::from_secs(3);
 +pub const LONGEST: Duration = Duration::from_secs(3);
  const CLEAN_NUDGES: u32 = 2;
@@ -268,7 +268,7 @@ index 4fca811..fa1d2f5 100644
  /// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
  ///
  /// # Arguments
-@@ -250,6 +311,43 @@ mod tests {
+@@ -247,6 +308,43 @@ mod tests {
          assert_eq!(settling.step(start + LONGEST), Step::Finished);
      }
  
@@ -313,12 +313,12 @@ index 4fca811..fa1d2f5 100644
      fn only_cursor_reports_count_as_answers() {
          assert!(answers_cursor(b"\x1b[12;40R"));
 diff --git a/crates/rustle-pty/tests/conpty.rs b/crates/rustle-pty/tests/conpty.rs
-index 6465e63..8d13f00 100644
+index 42f87b9..5ac1970 100644
 --- a/crates/rustle-pty/tests/conpty.rs
 +++ b/crates/rustle-pty/tests/conpty.rs
-@@ -8,6 +8,10 @@ mod probe;
- #[path = "support/console_host.rs"]
- mod console_host;
+@@ -11,6 +11,10 @@ mod console_host;
+ #[allow(dead_code)]
+ mod random;
  
 +#[path = "support/old_msys.rs"]
 +#[allow(unsafe_code)]
@@ -327,7 +327,7 @@ index 6465e63..8d13f00 100644
  use std::io::{BufRead, BufReader, Write};
  use std::path::{Path, PathBuf};
  use std::process::{Command, Stdio};
-@@ -34,6 +38,7 @@ const CREATE_NEW_CONSOLE: u32 = 0x10;
+@@ -38,6 +42,7 @@ const CREATE_NEW_CONSOLE: u32 = 0x10;
  const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
  const SLOW_ANSWER: Duration = Duration::from_millis(5);
  const CHANGES: u16 = 60;
@@ -335,8 +335,8 @@ index 6465e63..8d13f00 100644
  const HOST_FAREWELL: &str = "\u{1b}[?1004l\u{1b}[?9001l";
  
  struct Session {
-@@ -748,6 +753,72 @@ fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
-     assert_eq!(session.exit_code(), 5);
+@@ -787,6 +792,72 @@ fn a_native_program_in_front_of_git_bash_gets_a_paste_and_ctrl_c_after_a_change_
+     }
  }
  
 +#[test]
