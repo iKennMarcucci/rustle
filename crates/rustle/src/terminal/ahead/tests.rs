@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use rustle_core::platform::Platform;
 use rustle_shell::ShellKind;
-use rustle_term::Phase;
+use rustle_term::{Phase, Terminal};
 
 use super::*;
 use crate::platform::PLATFORM;
@@ -82,7 +82,7 @@ fn type_across(rig: &mut Rig, line: &str, at: usize, pace: usize) {
                 1 => rig.until("the prompt", |rig| {
                     rig.terminal().editing() || at == keys.len()
                 }),
-                2 => rig.see_prompt(),
+                2 => rig.see("the prompt", Terminal::editing),
                 more => thread::sleep(Duration::from_millis(more as u64)),
             }
         }

@@ -313,9 +313,10 @@ impl Rig {
         );
     }
 
-    pub fn see_prompt(&self) {
+    pub fn see(&self, what: &str, there: impl Fn(&Terminal) -> bool) {
         let began = Instant::now();
-        while began.elapsed() < LIMIT && !self.terminal().editing() {
+        while !there(&self.terminal()) {
+            assert!(began.elapsed() < LIMIT, "{what} did not come");
             thread::sleep(Duration::from_micros(100));
         }
     }
@@ -328,6 +329,10 @@ impl Rig {
 
     pub fn press(&mut self, key: &str) {
         self.pump();
+        self.press_unpumped(key);
+    }
+
+    pub fn press_unpumped(&mut self, key: &str) {
         match key {
             _ if !self.editor_active() => self.send(key.as_bytes()),
             "\r" => self.enter(),
@@ -365,7 +370,7 @@ impl Rig {
         self.pty.write(keys);
     }
 
-    fn send_submission(&mut self, text: &str) -> Delivered {
+    fn submit(&mut self, text: &str) -> Delivered {
         if !self.terminal.lock().editing() {
             return Delivered::NotYet;
         }
@@ -376,11 +381,10 @@ impl Rig {
                 keys_that_run(&self.run_file, self.kind)
             }
         };
-        assert!(self.terminal.lock().submit(text));
-        self.pty.write(self.command.submission(bytes));
-        if let Some(grace) = self.command.reading_grace() {
-            self.wait_for_prompt(grace, &mut ());
-        }
+        let terminal = self.terminal.clone();
+        let mut terminal = terminal.lock();
+        assert!(terminal.submit(text));
+        self.send_submission(bytes, &mut terminal, &mut ());
         Delivered::Sent
     }
 
@@ -412,7 +416,7 @@ impl Rig {
         let text = sanitize(&self.command.take());
         if !self.terminal.lock().editing() {
             self.command.queue(text);
-        } else if self.send_submission(&text) != Delivered::Sent {
+        } else if self.submit(&text) != Delivered::Sent {
             self.command.restore(&text);
         }
     }
@@ -479,7 +483,7 @@ impl Relay for Rig {
     fn reported(&mut self, _: &ShellMarker, _: &mut ()) {}
 
     fn deliver(&mut self, text: &str, _: &mut ()) -> Delivered {
-        self.send_submission(text)
+        self.submit(text)
     }
 
     fn type_text(&mut self, text: &str, _: &mut ()) {

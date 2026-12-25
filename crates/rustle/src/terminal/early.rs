@@ -54,6 +54,7 @@ impl EarlyKeys {
         if !self.loading || self.keys.last() == Some(&INTERRUPT) {
             return std::mem::take(&mut self.keys);
         }
+        self.asked &= terminal.cursor_position().column > 0;
         if !self.asked {
             return Vec::new();
         }

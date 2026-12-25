@@ -254,6 +254,21 @@ pub trait Relay {
         self.send_early(&terminal);
     }
 
+    /// Sends a submission to a shell at its prompt, which has loaded even if its report was not followed yet.
+    ///
+    /// # Arguments
+    /// * `keys` - The keys of the submission.
+    /// * `terminal` - The locked terminal.
+    /// * `cx` - The context.
+    fn send_submission(&mut self, keys: Vec<u8>, terminal: &mut Terminal, cx: &mut Self::Cx<'_>) {
+        let mut bytes = self.early().give_back();
+        bytes.extend(self.command_mut().submission(keys));
+        self.write(bytes, terminal, cx);
+        if let Some(grace) = self.command().reading_grace() {
+            self.wait_for_prompt(grace, cx);
+        }
+    }
+
     /// Sends the keys that waited for a command to start, or for a prompt that is late.
     ///
     /// # Arguments

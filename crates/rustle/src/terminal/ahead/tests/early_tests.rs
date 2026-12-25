@@ -79,3 +79,36 @@ fn an_interrupt_stops_a_startup_file_that_loads() {
     });
     assert!(stopped, "{:?}", rig.terminal().live_lines());
 }
+
+#[test]
+fn one_key_for_a_question_does_not_let_the_next_line_go_to_a_shell_that_loads() {
+    let mut rig = loading(|folder| {
+        format!(
+            "read -r -n 1 -p 'Go on?' one; echo; {}; IFS= read -r -n 200 -t 2 taken; echo \"<$one> took <$taken>\"",
+            wait_for_gate(ShellKind::Bash, folder)
+        )
+    });
+    shows(&mut rig, "Go on?");
+    rig.press("y");
+    rig.until("the end of the question", |rig| {
+        rig.terminal().cursor_position().column == 0
+    });
+    rig.enter_line("echo one");
+    rig.open_gate();
+    finished(&mut rig, 1);
+    let printed = rig.blocks()[0].1.concat();
+    assert!(printed.ends_with("<y> took <>"), "{printed}");
+}
+
+#[test]
+fn enter_right_at_the_first_prompt_reaches_a_shell_nobody_followed_yet() {
+    let mut rig = loading(|_| "sleep 1".to_string());
+    rig.press("echo one");
+    rig.see("the prompt", Terminal::editing);
+    rig.press_unpumped("\r");
+    rig.see("the end of the line", |terminal| {
+        !terminal.blocks().is_empty()
+    });
+    finished(&mut rig, 1);
+    assert_eq!(rig.blocks(), [ran("echo one", &["one"])]);
+}

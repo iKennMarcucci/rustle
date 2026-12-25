@@ -1987,11 +1987,7 @@ impl TerminalPane {
             }
             return Delivered::NotYet;
         }
-        let bytes = self.command.submission(bytes);
-        self.send_now(bytes, &mut terminal, cx);
-        if let Some(grace) = self.command.reading_grace() {
-            self.arm_grace(grace, cx);
-        }
+        self.send_submission(bytes, &mut terminal, cx);
         trace::frame("submit");
         Delivered::Sent
     }
