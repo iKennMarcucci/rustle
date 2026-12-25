@@ -414,6 +414,9 @@ impl Rig {
             EditKey::Complete => {
                 self.command.suggest(&self.folder, &self.folder, true);
             }
+            EditKey::Interrupt => {
+                self.command.take();
+            }
             EditKey::Ignore => {}
             _ => panic!("the test typed {key:?}"),
         }

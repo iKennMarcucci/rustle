@@ -35,6 +35,8 @@ const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
 const SLOW_STARTUP_GRACE: Duration = Duration::from_secs(20);
 const BUSY_READING_GRACE: Duration = Duration::from_secs(10);
 pub const START_GRACE: Duration = Duration::from_millis(300);
+const INTERRUPT_GRACE: Duration = Duration::from_secs(3);
+const LAUNCH_TIME: Duration = Duration::from_millis(100);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
 const ELLIPSIS: char = '…';
@@ -184,8 +186,9 @@ pub struct CommandLine {
     sent: Option<usize>,
     secret: bool,
     wheel: bool,
-    on_its_way: Option<Instant>,
     stopped: Option<Stop>,
+    on_its_way: Option<Instant>,
+    launches_until: Option<Instant>,
     awaiting: bool,
     idle_since: Option<Instant>,
     launching: bool,
@@ -229,8 +232,9 @@ impl CommandLine {
             sent: None,
             secret: false,
             wheel: false,
-            on_its_way: None,
             stopped: None,
+            on_its_way: None,
+            launches_until: None,
             awaiting: false,
             idle_since: None,
             launching: false,
@@ -307,8 +311,9 @@ impl CommandLine {
         self.sent = None;
         self.secret = false;
         self.wheel = false;
-        self.on_its_way = None;
         self.stopped = None;
+        self.on_its_way = None;
+        self.launches_until = None;
         self.awaiting = false;
         self.idle_since = None;
         self.launching = false;
@@ -1252,9 +1257,14 @@ impl CommandLine {
     /// * `terminal` - The locked terminal.
     ///
     /// # Returns
-    /// The bytes to send now, or `None` when they wait; an interrupt never does and drops the waiting ones.
+    /// The bytes to send now, or `None` when they wait; an interrupt drops the waiting ones and only waits for a line that starts.
     pub fn route(&mut self, keys: Vec<u8>, secret: bool, terminal: &Terminal) -> Option<Vec<u8>> {
         let interrupts = keys == [INTERRUPT] && !terminal.reads_ahead();
+        if interrupts && let Some(until) = self.interrupt_limit() {
+            self.on_its_way = Some(until);
+            self.held = keys;
+            return None;
+        }
         if !interrupts && self.holds_keys(terminal) {
             if self.queued.is_none() && (terminal.reads_ahead() || terminal.editing()) {
                 self.sent.get_or_insert(self.held.len());
@@ -1420,18 +1430,44 @@ impl CommandLine {
         self.idle_since = Some(Instant::now());
     }
 
-    /// Records that a command started.
+    /// Finds how long an interrupt has to wait, which the shell loses while it reads a line and a program while it starts.
+    ///
+    /// # Returns
+    /// When it goes at the latest, or `None` when it can go now.
+    fn interrupt_limit(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let until = match self.on_its_way {
+            Some(until) => until.min(now + INTERRUPT_GRACE),
+            None => self.launches_until?,
+        };
+        (now < until).then_some(until)
+    }
+
+    /// Tells how much longer an interrupt waits.
+    ///
+    /// # Returns
+    /// The time left, or `None` when none waits.
+    pub fn interrupt_wait(&self) -> Option<Duration> {
+        let interrupts = self.held.first() == Some(&INTERRUPT);
+        let until = self.on_its_way.filter(|_| interrupts)?;
+        until.checked_duration_since(Instant::now())
+    }
+
+    /// Records that a command started, whose program takes an interrupt only after a moment.
     pub fn command_started(&mut self) {
         self.awaiting = false;
-        self.on_its_way = None;
+        let launched = Instant::now() + LAUNCH_TIME;
+        self.on_its_way = self.interrupt_wait().map(|_| launched);
+        self.launches_until = self.reading_grace().map(|_| launched);
         self.idle_since = None;
     }
 
     /// Records that the shell's line editor is ready again.
     pub fn editor_ready(&mut self) {
         self.awaiting = false;
-        self.on_its_way = None;
         self.stopped = None;
+        self.on_its_way = None;
+        self.launches_until = None;
         self.idle_since = None;
     }
 
@@ -2432,6 +2468,75 @@ mod tests {
             assert_eq!(sent.as_deref(), Some(&[INTERRUPT][..]));
             assert_eq!(command.take_queued().is_some(), waits);
             assert_eq!(command.take_held().is_empty(), !waits);
+        }
+    }
+
+    #[test]
+    fn an_interrupt_waits_until_the_line_before_it_has_started() {
+        let terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        let route =
+            |command: &mut CommandLine, keys: &[u8]| command.route(keys.to_vec(), false, &terminal);
+        let soon = || Some(Instant::now() + LAUNCH_TIME);
+        command.submission(b"dir\r".to_vec());
+        for keys in [&b"ab"[..], &[INTERRUPT], &[INTERRUPT], b"cls\r"] {
+            assert_eq!(route(&mut command, keys), None);
+        }
+        assert!(command.interrupt_wait() > Some(LAUNCH_TIME));
+        assert!(command.interrupt_wait() <= Some(INTERRUPT_GRACE));
+        command.command_started();
+        assert!(!command.awaiting());
+        assert!(command.on_its_way.is_some() && command.on_its_way <= soon());
+        command.on_its_way = Some(Instant::now() + INTERRUPT_GRACE);
+        assert_eq!(route(&mut command, b"dir\r"), None);
+        command.on_its_way = Some(Instant::now() - LAUNCH_TIME);
+        assert_eq!(command.interrupt_wait(), None);
+        let waited = command.release();
+        assert_eq!(waited, b"\x03cls\rdir\r");
+        assert_eq!(route(&mut command, &waited), Some(waited.clone()));
+    }
+
+    #[test]
+    fn an_interrupt_waits_while_the_program_of_a_line_is_being_started() {
+        let terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        let route =
+            |command: &mut CommandLine, keys: &[u8]| command.route(keys.to_vec(), false, &terminal);
+        command.submission(b"dir\r".to_vec());
+        command.command_started();
+        let until = command.launches_until.unwrap();
+        assert!(until <= Instant::now() + LAUNCH_TIME);
+        assert!(!command.on_its_way());
+        command.launches_until = Some(until + INTERRUPT_GRACE);
+        assert_eq!(route(&mut command, b"y"), Some(b"y".to_vec()));
+        assert_eq!(route(&mut command, &[INTERRUPT]), None);
+        assert!(command.interrupt_wait().is_some());
+        command.editor_ready();
+        assert_eq!(command.release(), [INTERRUPT]);
+        assert_eq!(route(&mut command, &[INTERRUPT]), Some(vec![INTERRUPT]));
+    }
+
+    #[test]
+    fn an_interrupt_waits_neither_for_long_nor_for_a_shell_that_takes_it_at_any_time() {
+        let terminal = starting_shell();
+        let sent = Some(vec![INTERRUPT]);
+        let mut late = CommandLine::new(ShellKind::PowerShell);
+        late.submission(b"dir\r".to_vec());
+        assert_eq!(late.route(vec![INTERRUPT], false, &terminal), None);
+        late.on_its_way = Some(Instant::now() - LAUNCH_TIME);
+        let waited = late.release();
+        assert_eq!(late.route(waited, false, &terminal), sent);
+        late.submission(b"dir\r".to_vec());
+        late.line_taken();
+        let left = late.on_its_way;
+        assert_eq!(late.route(vec![INTERRUPT], false, &terminal), None);
+        assert_eq!(late.on_its_way, left);
+        for kind in [ShellKind::Zsh, ShellKind::Cmd] {
+            let mut command = CommandLine::new(kind);
+            command.submission(b"ls\r".to_vec());
+            assert_eq!(command.route(vec![INTERRUPT], false, &terminal), sent);
+            command.command_started();
+            assert_eq!(command.route(vec![INTERRUPT], false, &terminal), sent);
         }
     }
 

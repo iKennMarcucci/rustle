@@ -247,7 +247,10 @@ pub trait Relay {
                 MarkerKind::CommandStart | MarkerKind::LateStart => {
                     self.note_read();
                     self.command_mut().command_started();
-                    self.send_waiting(cx);
+                    match self.command().interrupt_wait() {
+                        Some(wait) => self.wait_for_prompt(wait, cx),
+                        None => self.send_waiting(cx),
+                    }
                 }
                 MarkerKind::ExitCode => {
                     self.command_mut().command_started();
@@ -388,6 +391,7 @@ pub trait Relay {
         let length = bytes.len();
         let Some(mut bytes) = self.command_mut().route(bytes, secret, &terminal) else {
             trace::frame(format_args!("hold {length}"));
+            self.look_again(cx);
             return;
         };
         if ended && let Some(pty) = self.pty() {
