@@ -2347,6 +2347,7 @@ mod tests {
         let mut command = CommandLine::new(ShellKind::PowerShell);
         let route =
             |command: &mut CommandLine, keys: &[u8]| command.route(keys.to_vec(), false, &terminal);
+        let soon = || Some(Instant::now() + LAUNCH_TIME);
         command.submission(b"dir\r".to_vec());
         for keys in [&b"ab"[..], &[INTERRUPT], &[INTERRUPT], b"cls\r"] {
             assert_eq!(route(&mut command, keys), None);
@@ -2354,17 +2355,29 @@ mod tests {
         assert!(command.interrupt_wait() > Some(LAUNCH_TIME));
         assert!(command.interrupt_wait() <= Some(INTERRUPT_GRACE));
         command.command_started();
-        assert!(command.interrupt_wait() <= Some(LAUNCH_TIME));
-        assert!(!command.awaiting() && command.on_its_way());
+        assert!(!command.awaiting());
+        assert!(command.on_its_way.is_some() && command.on_its_way <= soon());
+        command.on_its_way = Some(Instant::now() + INTERRUPT_GRACE);
         assert_eq!(route(&mut command, b"dir\r"), None);
-        std::thread::sleep(command.interrupt_wait().unwrap());
+        command.on_its_way = Some(Instant::now());
         assert_eq!(command.interrupt_wait(), None);
         let waited = command.release();
         assert_eq!(waited, b"\x03cls\rdir\r");
         assert_eq!(route(&mut command, &waited), Some(waited.clone()));
-        assert_eq!(route(&mut command, &[INTERRUPT]), Some(vec![INTERRUPT]));
+    }
+
+    #[test]
+    fn an_interrupt_waits_while_the_program_of_a_line_is_being_started() {
+        let terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        let route =
+            |command: &mut CommandLine, keys: &[u8]| command.route(keys.to_vec(), false, &terminal);
         command.submission(b"dir\r".to_vec());
         command.command_started();
+        let until = command.launches_until.unwrap();
+        assert!(until <= Instant::now() + LAUNCH_TIME);
+        assert!(!command.on_its_way());
+        command.launches_until = Some(until + INTERRUPT_GRACE);
         assert_eq!(route(&mut command, b"y"), Some(b"y".to_vec()));
         assert_eq!(route(&mut command, &[INTERRUPT]), None);
         assert!(command.interrupt_wait().is_some());
