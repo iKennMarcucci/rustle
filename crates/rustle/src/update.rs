@@ -12,9 +12,9 @@ use rustle_core::platform::Platform;
 use rustle_ui::overlay::ToastKind;
 use rustle_ui::state::UiExt;
 use rustle_update::{
-    BundleProbe, Channel, Downloader, Effect, Event, Install, Installer, LAUNCH_DELAY_SECS,
-    MemoryRepo, Moment, Notice, Origin, Problem, Reason, Release, ReleaseFeed, Stage, TICK_SECS,
-    UpdateMemory, UpdateState, Verifier, Version, check, decide, due, step,
+    BundleProbe, Channel, Checked, Downloader, Effect, Event, Install, Installer,
+    LAUNCH_DELAY_SECS, MemoryRepo, Moment, Notice, Origin, Problem, Reason, Release, ReleaseFeed,
+    Stage, TICK_SECS, UpdateMemory, UpdateState, Verifier, Version, check, decide, due, step,
 };
 
 use crate::logs;
@@ -56,6 +56,7 @@ pub struct UpdateCenter {
     ports: Arc<Ports>,
     updates_dir: PathBuf,
     cancel: Arc<AtomicBool>,
+    stop_checks: Arc<AtomicBool>,
     writer: Writer,
     auto_failed: bool,
     announced: Vec<Version>,
@@ -195,7 +196,8 @@ impl UpdateCenter {
             memory,
             ports,
             updates_dir,
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::default(),
+            stop_checks: Arc::default(),
             writer: Writer::start(),
             auto_failed: false,
             announced: Vec::new(),
@@ -401,6 +403,28 @@ impl UpdateCenter {
         }));
     }
 
+    /// Prepares a check, which a reset stops.
+    ///
+    /// # Arguments
+    /// * `channel` - The channel followed.
+    /// * `manual` - Whether the user asked.
+    ///
+    /// # Returns
+    /// What asks the feed for releases, to be called off the main thread.
+    fn question(
+        &self,
+        channel: Channel,
+        manual: bool,
+    ) -> impl FnOnce() -> Result<Checked, Problem> + Send + use<> {
+        let (ports, origin) = (self.ports.clone(), self.origin.clone());
+        let (memory, running) = (self.memory.clone(), self.running.clone());
+        let stop = self.stop_checks.clone();
+        move || {
+            let feed = &*ports.feed;
+            check(feed, &origin, &memory, &running, channel, manual, &stop)
+        }
+    }
+
     /// Asks the feed for releases off the main thread.
     ///
     /// # Arguments
@@ -409,15 +433,9 @@ impl UpdateCenter {
     fn fetch(cx: &mut App, manual: bool) {
         let choice = SettingsCenter::get(cx).updates.channel;
         let center = cx.global::<Self>();
-        let ports = center.ports.clone();
-        let origin = center.origin.clone();
-        let memory = center.memory.clone();
-        let running = center.running.clone();
         let work = center.work.clone();
-        let channel = Channel::resolve(choice, &running);
-        let asked = cx
-            .background_executor()
-            .spawn(async move { check(&*ports.feed, &origin, &memory, &running, channel, manual) });
+        let ask = center.question(Channel::resolve(choice, &center.running), manual);
+        let asked = cx.background_executor().spawn(async move { ask() });
         cx.spawn(async move |cx| {
             let result = asked.await;
             cx.update(|cx| match result {
@@ -721,6 +739,7 @@ impl UpdateCenter {
     /// Waits, for a bounded time and off the main thread, until what was under way has ended, then removes the update that waits.
     pub fn halt(&mut self) -> impl FnOnce() + Send + use<> {
         self.cancel.store(true, Ordering::Relaxed);
+        self.stop_checks.store(true, Ordering::Relaxed);
         self.halted = true;
         self.restart = false;
         self.state = UpdateState::Idle;
@@ -739,6 +758,7 @@ impl UpdateCenter {
     /// Goes on after a reset that left something, as an updater that has never found an update.
     pub fn start_over(&mut self) {
         self.halted = false;
+        self.stop_checks = Arc::default();
         self.memory = UpdateMemory::default();
         if self.ports.memory.load() != self.memory {
             self.remember(|_| {});
@@ -797,6 +817,7 @@ impl UpdateCenter {
 mod tests {
     use std::sync::Mutex;
     use std::thread;
+    use std::time::Instant;
 
     use futures::executor::block_on;
     use rustle_core::dirs::AppDirs;
@@ -876,7 +897,7 @@ mod tests {
                 Box::new(Tools { home, done })
             };
             let ports = Arc::new(Ports {
-                feed: Box::new(FakeFeed::new(Err(Problem::Offline))),
+                feed: Box::new(FakeFeed::silent()),
                 downloader: tools(),
                 verifier: None,
                 installer: tools(),
@@ -974,6 +995,31 @@ mod tests {
         ending.join().unwrap();
         assert!(!outcome.failed(), "{:?}", outcome.files);
         assert!(desk.is_gone());
+    }
+
+    #[test]
+    fn a_reset_stops_a_check_that_nobody_answers_but_not_the_ones_after_it() {
+        let mut desk = Desk::with_an_update_ready("silent");
+        let ask = desk.center.question(Channel::Stable, false);
+        let work = desk.center.work.clone();
+        let asking = thread::spawn(move || {
+            let answer = ask();
+            drop(work);
+            answer
+        });
+        let started = Instant::now();
+        let outcome = desk.reset();
+        assert!(started.elapsed() < LONGEST_WORK / 5);
+        assert_eq!(asking.join().unwrap(), Err(Problem::FeedUnreadable));
+        assert!(!outcome.failed(), "{:?}", outcome.files);
+        assert!(desk.is_gone());
+        desk.center.start_over();
+        let ask = desk.center.question(Channel::Stable, false);
+        let asking = thread::spawn(ask);
+        thread::sleep(Duration::from_millis(100));
+        assert!(!asking.is_finished());
+        desk.reset();
+        assert!(asking.join().unwrap().is_err());
     }
 
     #[test]

@@ -1,18 +1,15 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::Duration;
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
 
 use rustle_update::{Asset, Downloader, Problem};
 
 use super::feed::protocol;
-use super::tools::{CURL, private_dir};
+use super::tools::{CURL, finish_unless, private_dir};
 
 const TIMEOUT_SECS: &str = "900";
-const POLL: Duration = Duration::from_millis(100);
 const PART_SUFFIX: &str = ".part";
 const OFFLINE_EXITS: [i32; 8] = [5, 6, 7, 28, 35, 52, 55, 56];
 const WRITE_EXIT: i32 = 23;
@@ -42,7 +39,8 @@ impl Downloader for CurlDownloader {
         let _ = fs::remove_file(&part);
         let _ = fs::remove_file(dest);
         let limit = asset.size.to_string();
-        let mut child = Command::new(CURL)
+        let mut command = Command::new(CURL);
+        command
             .args([
                 "-q",
                 "--silent",
@@ -61,25 +59,9 @@ impl Downloader for CurlDownloader {
             .arg("--output")
             .arg(&part)
             .arg("--")
-            .arg(&asset.url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| Problem::DownloadFailed)?;
-        let status = loop {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) => thread::sleep(POLL),
-                Err(_) => break None,
-            }
-        };
-        let outcome = match status.and_then(|status| status.code()) {
+            .arg(&asset.url);
+        let ended = finish_unless(&mut command, cancel).ok().flatten();
+        let outcome = match ended.and_then(|output| output.status.code()) {
             Some(0) => fs::rename(&part, dest).map_err(|_| Problem::DownloadFailed),
             Some(code) if OFFLINE_EXITS.contains(&code) => Err(Problem::Offline),
             Some(WRITE_EXIT) => Err(Problem::NoSpace),
