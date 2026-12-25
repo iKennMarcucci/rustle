@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use rustle_core::i18n::Text;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::UI::Accessibility::{UIA_EditControlTypeId, UIA_MenuItemControlTypeId};
+use windows::Win32::UI::Accessibility::{
+    UIA_EditControlTypeId, UIA_GroupControlTypeId, UIA_MenuItemControlTypeId,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_T, VK_TAB,
 };
@@ -19,30 +21,33 @@ const CAPTIONS: [i32; 2] = [150, 45];
 const MENU_REACH: i32 = 80;
 const NOTICE: Duration = Duration::from_secs(1);
 const SESSIONS: [VIRTUAL_KEY; 2] = [VK_CONTROL, letter(b'1')];
-const PAGES: [([VIRTUAL_KEY; 2], Text, Text, &[Text]); 3] = [
-    (
-        [VK_CONTROL, letter(b'2')],
-        Text::TabJobs,
-        Text::NewJob,
-        &JOB_FIELDS,
-    ),
-    (
-        [VK_CONTROL, letter(b'3')],
-        Text::TabControl,
-        Text::NewHost,
-        &[
+const PAGES: [Page; 3] = [
+    Page {
+        show: [VK_CONTROL, letter(b'2')],
+        tab: Text::TabJobs,
+        create: Text::NewJob,
+        fields: &JOB_FIELDS,
+        choices: &JOB_CHOICES,
+    },
+    Page {
+        show: [VK_CONTROL, letter(b'3')],
+        tab: Text::TabControl,
+        create: Text::NewHost,
+        fields: &[
             Text::Name,
             Text::HostAddress,
             Text::HostUser,
             Text::HostPort,
         ],
-    ),
-    (
-        [VK_CONTROL, letter(b'4')],
-        Text::TabAlias,
-        Text::NewAlias,
-        &[Text::Name, Text::Command, Text::Description],
-    ),
+        choices: &[Text::Authentication],
+    },
+    Page {
+        show: [VK_CONTROL, letter(b'4')],
+        tab: Text::TabAlias,
+        create: Text::NewAlias,
+        fields: &[Text::Name, Text::Command, Text::Description],
+        choices: &[],
+    },
 ];
 const JOB_FIELDS: [Text; 4] = [
     Text::Name,
@@ -50,8 +55,17 @@ const JOB_FIELDS: [Text; 4] = [
     Text::Command,
     Text::JobFolder,
 ];
+const JOB_CHOICES: [Text; 3] = [Text::IfItFails, Text::JobRunIn, Text::JobSchedule];
 const TWO_VARIABLES: &str = "echo {{hidden}} {{shown}}";
 const IDLE_IN_EMPTY_FORMS: [Text; 4] = [Text::Save, Text::MoveUp, Text::MoveDown, Text::RemoveStep];
+
+struct Page {
+    show: [VIRTUAL_KEY; 2],
+    tab: Text,
+    create: Text,
+    fields: &'static [Text],
+    choices: &'static [Text],
+}
 
 /// Tells whether a control is a window button, drawn by the app or hidden by Windows, which Tab leaves out.
 ///
@@ -203,6 +217,53 @@ impl Tour<'_> {
             .filter(|label| !fields.contains(label))
             .map(|label| format!("{form} has no field called \"{label}\""));
         self.problems.borrow_mut().extend(strange.chain(absent));
+    }
+
+    /// Notes the choices of a form that have no name and the titles that name no choice.
+    ///
+    /// # Arguments
+    /// * `form` - The form's name.
+    /// * `main` - The main window.
+    /// * `area` - Where the form is. Only its sides count, as the choices may be scrolled out of it.
+    /// * `titles` - The titles of its choices.
+    ///
+    /// # Errors
+    /// Returns an error when the window does not answer.
+    fn note_choices(&self, form: &str, main: Shown, area: RECT, titles: &[String]) -> XResult<()> {
+        let choices: Vec<Control> = self
+            .desktop
+            .controls(main)?
+            .into_iter()
+            .filter(|control| control.kind == UIA_GroupControlTypeId)
+            .filter(|control| (area.left..area.right).contains(&control.area.left))
+            .collect();
+        let nameless = choices
+            .iter()
+            .filter(|choice| choice.name.is_empty())
+            .map(|choice| {
+                let RECT { left, top, .. } = choice.area;
+                format!("{form} has a choice without a name at {left},{top}")
+            });
+        let absent = titles
+            .iter()
+            .filter(|title| !choices.iter().any(|choice| choice.name == **title))
+            .map(|title| format!("{form} has no choice called \"{title}\""));
+        self.problems.borrow_mut().extend(nameless.chain(absent));
+        Ok(())
+    }
+
+    /// Gives the texts of labels in the language of the tour.
+    ///
+    /// # Arguments
+    /// * `labels` - The labels.
+    ///
+    /// # Returns
+    /// Their texts.
+    fn say_all(&self, labels: &[Text]) -> Vec<String> {
+        labels
+            .iter()
+            .map(|label| self.say(*label).to_string())
+            .collect()
     }
 
     /// Waits until a control of a given text has the keyboard.
@@ -358,8 +419,8 @@ impl Tour<'_> {
         self.stays_among(buttons)?;
         strike(&[VK_CONTROL, VK_SHIFT, VK_SPACE])?;
         self.gone(main, Text::Quit)?;
-        let [(jobs, ..), ..] = PAGES;
-        strike(&jobs)?;
+        let [jobs, ..] = PAGES;
+        strike(&jobs.show)?;
         self.stays_among(buttons)?;
         self.picture("delete-all", main)?;
         strike(&[VK_ESCAPE])?;
@@ -409,15 +470,15 @@ impl Tour<'_> {
         self.opens(Text::SaveInKeychain, secret)?;
         self.opens(Text::AddEnvVar, &variable)?;
         self.opens(Text::ScheduleEvery, &every)?;
+        let mut choices = self.say_all(&JOB_CHOICES);
+        choices.push(every);
+        self.note_choices("a whole job", main, form, &choices)?;
         self.opens(Text::ScheduleCron, &cron)?;
         self.picture("whole-job", main)?;
         let stops = self.walk(main, &IDLE_IN_EMPTY_FORMS, Some(form))?;
-        let labels = [Text::DefaultValue, Text::SecretValuePlaceholder]
-            .iter()
-            .chain(&JOB_FIELDS)
-            .map(|label| self.say(*label).to_string())
-            .chain([retries, variable, value, cron])
-            .collect::<Vec<_>>();
+        let mut labels = self.say_all(&JOB_FIELDS);
+        labels.extend(self.say_all(&[Text::DefaultValue, Text::SecretValuePlaceholder]));
+        labels.extend([retries, variable, value, cron]);
         self.note_names("a whole job", &stops, &labels);
         strike(&[VK_ESCAPE])?;
         self.press(main, Text::Discard)?;
@@ -433,7 +494,10 @@ impl Tour<'_> {
     /// Returns an error when the keyboard is lost.
     pub fn pages(&self, main: Shown) -> XResult<()> {
         let shown = self.desktop.controls(main)?;
-        for (show, tab, create, labels) in PAGES {
+        for page in PAGES {
+            let Page {
+                show, tab, create, ..
+            } = page;
             if !shown.iter().any(|control| control.name == self.say(tab)) {
                 println!("pictures: the sidebar has no tab for \"{}\"", self.say(tab));
                 continue;
@@ -458,11 +522,9 @@ impl Tour<'_> {
                 bottom: save.bottom,
             };
             let stops = self.walk(main, &IDLE_IN_EMPTY_FORMS, Some(form))?;
-            let labels: Vec<String> = labels
-                .iter()
-                .map(|label| self.say(*label).to_string())
-                .collect();
-            self.note_names(&format!("{create:?}"), &stops, &labels);
+            let name = format!("{create:?}");
+            self.note_names(&name, &stops, &self.say_all(page.fields));
+            self.note_choices(&name, main, form, &self.say_all(page.choices))?;
             strike(&SESSIONS)?;
             self.has_keyboard(Text::Search)?;
             strike(&show)?;
