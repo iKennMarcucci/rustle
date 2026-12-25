@@ -31,7 +31,7 @@ use crate::utf8::{self, Utf8Carry};
 
 const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
 const ANSWER_LIMIT: Duration = Duration::from_millis(400);
-const UNREAD_LIMIT: Duration = Duration::from_secs(2);
+const UNREAD_LIMIT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LiveExtent {

@@ -2259,6 +2259,25 @@ mod tests {
     }
 
     #[test]
+    fn keys_wait_while_a_busy_shell_still_reads_what_was_typed_before_its_prompt() {
+        let mut terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        assert!(command.route(b"ec".to_vec(), false, &terminal).is_some());
+        terminal.feed(&mark(MarkerKind::Ready));
+        command.went_idle();
+        terminal.feed(&mark(MarkerKind::Unread));
+        assert_eq!(command.route(b"ho".to_vec(), false, &terminal), None);
+        std::thread::sleep(command.grace());
+        let late = command.release();
+        assert_eq!(command.route(late, false, &terminal), None);
+        assert_eq!(command.route(b" hi\r".to_vec(), false, &terminal), None);
+        terminal.feed(&mark(MarkerKind::EditorReady));
+        command.editor_ready();
+        command.take_unread(b"ec");
+        assert_eq!(command.release(), b"echo hi\r");
+    }
+
+    #[test]
     fn only_keys_that_were_typed_and_may_be_seen_come_back() {
         let mut terminal = starting_shell();
         let mut command = CommandLine::new(ShellKind::Zsh);
