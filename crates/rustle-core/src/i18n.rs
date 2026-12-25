@@ -697,8 +697,8 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Rustle borra de este equipo sus comandos y su salida. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
         ),
         Text::ResetBody => (
-            "Rustle closes every session, removes its session history, settings, aliases and logs from this PC, takes its line out of your shell's startup files, and quits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
-            "Rustle cierra todas las sesiones, borra de este equipo su historial de sesiones, sus ajustes, sus alias y sus registros, quita su línea de los archivos de inicio de tu shell y se cierra. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
+            "Rustle closes every session and removes your session history, jobs and their runs, SSH hosts, saved passwords and secrets, aliases, settings, themes and logs from this PC. It also takes its line out of your shell's startup files, and quits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
+            "Rustle cierra todas las sesiones y borra de este equipo tu historial de sesiones, tus tareas y sus ejecuciones, tus hosts SSH, las contraseñas y los secretos guardados, tus alias, tus ajustes, tus temas y los registros. También quita su línea de los archivos de inicio de tu shell y se cierra. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
         ),
         Text::RcBody => (
             "Rustle adds this line at the end of your shell's startup file, so Windows Terminal and other apps load your aliases too. Turn a file off to take the line out.",
@@ -991,7 +991,7 @@ fn english(key: Text) -> &'static str {
         Text::ResetAllData => "Reset and Remove All Data…",
         Text::ResetTitle => "Remove all of Rustle's data?",
         Text::ResetBody => {
-            "Rustle closes every session, removes its session history, settings, aliases and logs from this Mac, takes its line out of your shell's startup files, and quits. macOS may keep local Time Machine snapshots for up to about 24 hours."
+            "Rustle closes every session and removes your session history, jobs and their runs, SSH hosts, saved passwords and secrets, aliases, settings, themes, logs and downloaded updates from this Mac. It also takes its line out of your shell's startup files, and quits. macOS may keep local Time Machine snapshots for up to about 24 hours."
         }
         Text::ResetConfirm => "Remove and Quit",
         Text::NothingToRemove => "Nothing to remove",
@@ -1278,7 +1278,7 @@ fn english(key: Text) -> &'static str {
         }
         Text::RevealInFinder => "Reveal in Finder",
         Text::ResetDescription => {
-            "Removes sessions, settings, aliases and logs, then quits; asks first"
+            "Removes your session history, jobs, SSH hosts, saved passwords and secrets, aliases, settings, themes and logs, then quits; asks first"
         }
         Text::ResetButton => "Reset…",
         Text::ResetAllDataLabel => "Reset and Remove All Data",
@@ -1657,7 +1657,7 @@ fn spanish(key: Text) -> &'static str {
         Text::ResetAllData => "Restablecer y borrar todos los datos…",
         Text::ResetTitle => "¿Borrar todos los datos de Rustle?",
         Text::ResetBody => {
-            "Rustle cierra todas las sesiones, borra de este Mac su historial de sesiones, sus ajustes, sus alias y sus registros, quita su línea de los archivos de inicio de tu shell y se cierra. macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas."
+            "Rustle cierra todas las sesiones y borra de este Mac tu historial de sesiones, tus tareas y sus ejecuciones, tus hosts SSH, las contraseñas y los secretos guardados, tus alias, tus ajustes, tus temas, los registros y las actualizaciones descargadas. También quita su línea de los archivos de inicio de tu shell y se cierra. macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas."
         }
         Text::ResetConfirm => "Borrar y salir",
         Text::NothingToRemove => "No hay nada que borrar",
@@ -1948,7 +1948,7 @@ fn spanish(key: Text) -> &'static str {
         }
         Text::RevealInFinder => "Mostrar en Finder",
         Text::ResetDescription => {
-            "Borra sesiones, ajustes, alias y registros, y luego se cierra; pregunta antes"
+            "Borra tu historial de sesiones, tareas, hosts SSH, contraseñas y secretos guardados, alias, ajustes, temas y registros, y luego se cierra; pregunta antes"
         }
         Text::ResetButton => "Restablecer…",
         Text::ResetAllDataLabel => "Restablecer y borrar todos los datos",
@@ -2169,6 +2169,30 @@ mod tests {
     use super::*;
 
     const SOURCE: &str = include_str!("i18n.rs");
+    const INSTALLER: &str = include_str!("../../../packaging/windows/rustle.iss");
+
+    const GOES_EN: [&str; 8] = [
+        "session history",
+        "jobs",
+        "SSH hosts",
+        "saved passwords and secrets",
+        "aliases",
+        "settings",
+        "themes",
+        "logs",
+    ];
+
+    const GOES_ES: [&str; 9] = [
+        "historial de sesiones",
+        "tareas",
+        "hosts SSH",
+        "contraseñas",
+        "secretos guardados",
+        "alias",
+        "ajustes",
+        "temas",
+        "registros",
+    ];
 
     const SAME_IN_BOTH: [&str; 19] = [
         "AppName",
@@ -2399,6 +2423,32 @@ mod tests {
         ] {
             assert!(en(key).contains("up to 60 days with System Restore"));
             assert!(es(key).contains("hasta 60 días con Restaurar sistema"));
+        }
+    }
+
+    #[test]
+    fn deleting_everything_names_all_that_goes_in_the_app_and_in_the_uninstaller() {
+        let asked = |start: &str| {
+            INSTALLER
+                .lines()
+                .find_map(|line| line.strip_prefix(start))
+                .unwrap()
+        };
+        for (language, uninstaller, goes) in [
+            (Language::En, asked("english.DeleteData="), &GOES_EN[..]),
+            (Language::Es, asked("spanish.DeleteData="), &GOES_ES[..]),
+        ] {
+            for shown in [
+                text(Platform::MacOs, language, Text::ResetBody),
+                text(Platform::Windows, language, Text::ResetBody),
+                text(Platform::MacOs, language, Text::ResetDescription),
+                text(Platform::Windows, language, Text::ResetDescription),
+                uninstaller,
+            ] {
+                for named in goes {
+                    assert!(shown.contains(named), "{named} is missing: {shown}");
+                }
+            }
         }
     }
 }
