@@ -105,7 +105,13 @@ impl<'a> Pane<'a> {
         };
         pane.ended(0)?;
         let before = pane.prompts();
-        pane.session.prove(&line, &ready, LIMIT)?;
+        pane.enter(&line)?;
+        soon("going to the suite's folder", LIMIT, || {
+            Ok(ready.is_file().then_some(()))
+        })
+        .inspect_err(|_| {
+            let _ = pane.keep("not-ready");
+        })?;
         pane.ended(before)?;
         Ok(pane)
     }
