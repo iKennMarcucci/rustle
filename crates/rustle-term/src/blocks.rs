@@ -76,6 +76,7 @@ struct Running {
     clock: Instant,
     spilled: Vec<FrozenLine>,
     cleared: bool,
+    unnamed: bool,
 }
 
 pub(crate) struct BlockEngine {
@@ -313,10 +314,8 @@ impl BlockEngine {
             MarkerKind::PromptStart => self.prompt_started(marker.text(), term),
             MarkerKind::PromptEnd => self.prompt_seen(term),
             MarkerKind::ExitCode => self.code_seen(marker.exit_code(), term, parser),
-            MarkerKind::LineTaken
-            | MarkerKind::Metadata
-            | MarkerKind::Refused
-            | MarkerKind::Unread => {}
+            MarkerKind::LineTaken => self.line_taken(term, parser),
+            MarkerKind::Metadata | MarkerKind::Refused | MarkerKind::Unread => {}
         }
     }
 
@@ -621,6 +620,54 @@ impl BlockEngine {
         self.editing = true;
     }
 
+    /// Starts the block of a submission the shell has read, because bash never tells the start of a subshell.
+    ///
+    /// # Arguments
+    /// * `term` - The terminal.
+    /// * `parser` - The parser.
+    fn line_taken<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
+        if self.phase != Phase::Idle {
+            return;
+        }
+        let Some(text) = self.submitted.take() else {
+            return;
+        };
+        self.push_background();
+        let mut printed = self.take_all(term, parser);
+        printed.drain(..self.first_echo(&printed, &text));
+        self.begin(BlockKind::Command, text);
+        if let Some(running) = self.running.as_mut() {
+            running.spilled = printed;
+            running.unnamed = true;
+        }
+    }
+
+    /// Goes on with the block that began when the shell had read its line.
+    ///
+    /// # Arguments
+    /// * `command` - What the shell reports, such as the text `!!` stood for.
+    /// * `term` - The terminal.
+    /// * `parser` - The parser.
+    ///
+    /// # Returns
+    /// False when the shell reports the start of another block.
+    fn goes_on<T: EventListener>(
+        &mut self,
+        command: &str,
+        term: &mut Term<T>,
+        parser: &mut Parser,
+    ) -> bool {
+        let running = self.running.as_mut();
+        if !running.is_some_and(|running| std::mem::take(&mut running.unnamed)) {
+            return false;
+        }
+        let mut printed = std::mem::take(self.target());
+        printed.drain(..self.first_echo(&printed, command));
+        printed.extend(self.take_all(term, parser));
+        *self.target() = printed;
+        true
+    }
+
     /// Handles the command-start marker: the input rows are discarded and a block starts.
     ///
     /// # Arguments
@@ -633,6 +680,9 @@ impl BlockEngine {
         term: &mut Term<T>,
         parser: &mut Parser,
     ) {
+        if self.goes_on(&command, term, parser) {
+            return;
+        }
         match self.phase {
             Phase::Starting => self.ready(term, parser),
             Phase::Running => self.end(None, term, parser),
@@ -684,6 +734,9 @@ impl BlockEngine {
         term: &mut Term<T>,
         parser: &mut Parser,
     ) {
+        if self.goes_on(&command, term, parser) {
+            return;
+        }
         match self.phase {
             Phase::Starting => self.ready(term, parser),
             Phase::Running => self.end(None, term, parser),
@@ -692,15 +745,27 @@ impl BlockEngine {
         let text = self.submitted.take().unwrap_or_else(|| command.clone());
         let mut output = std::mem::take(&mut self.pending);
         output.extend(self.take_all(term, parser));
-        let echo = |command: &str| match output.first() {
-            Some(line) if self.owner == ScreenOwner::Host && line.text().contains(command) => 1,
-            _ => echo_lines(output.iter(), command),
-        };
+        let echo = |command: &str| self.first_echo(&output, command);
         let echo = echo(&text).max(echo(&command));
         output.drain(..echo);
         self.begin(BlockKind::Command, text);
         if let Some(running) = self.running.as_mut() {
             running.spilled = output;
+        }
+    }
+
+    /// Counts the lines at the start of a block's output that hold the shell's echo of its command.
+    ///
+    /// # Arguments
+    /// * `output` - The lines.
+    /// * `command` - The command text.
+    ///
+    /// # Returns
+    /// How many lines to drop; a host may have put other text beside the echo.
+    fn first_echo(&self, output: &[FrozenLine], command: &str) -> usize {
+        match output.first() {
+            Some(line) if self.owner == ScreenOwner::Host && line.text().contains(command) => 1,
+            _ => echo_lines(output.iter(), command),
         }
     }
 
@@ -736,6 +801,7 @@ impl BlockEngine {
             clock: Instant::now(),
             spilled: Vec::new(),
             cleared: false,
+            unnamed: false,
         });
         self.phase = Phase::Running;
         self.editing = false;

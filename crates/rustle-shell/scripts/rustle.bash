@@ -38,7 +38,7 @@ if [ -n "$__rustle_nonce" ]; then
     __rustle_hex_limit=16384
     __rustle_patience=15
     if [ "$__rustle_version" -ge 404 ]; then
-      __rustle_taken=$'\033]7777;'$__rustle_nonce$';A;\007'
+      __rustle_taken=$'\033]7777;'$__rustle_nonce$';A;\007'$__rustle_empty
     fi
     if [ -n "$__rustle_run_file" ] && { builtin : >| "$__rustle_run_file.out"; } 2>/dev/null; then
       __rustle_scratch=$__rustle_run_file.out

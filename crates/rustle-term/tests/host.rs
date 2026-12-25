@@ -811,3 +811,51 @@ fn random_sizes_lose_repeat_and_mix_no_text_of_a_block() {
         assert_eq!(texts(&blocks[command]), lines, "{command}");
     }
 }
+
+#[test]
+fn a_line_that_was_read_has_its_block_before_the_shell_tells_its_start() {
+    let taken = format!("{}{CLEAR}", mark(MarkerKind::LineTaken, ""));
+    let late = |text| format!("{}{CLEAR}", mark(MarkerKind::LateStart, text));
+    let cases = [
+        (
+            "(sub)",
+            "",
+            "Go on? yes\r\n",
+            late("(sub)"),
+            "",
+            "Go on? yes",
+        ),
+        ("echo a", "", "", begin("echo a"), "a\r\n", "a"),
+        (
+            "(sub); echo b",
+            "",
+            "a\r\n",
+            begin("echo b"),
+            "b\r\n",
+            "a b",
+        ),
+        ("!!", "echo a\r\n", "", begin("echo a"), "a\r\n", "a"),
+        ("!!", "(sub)\r\n", "a\r\n", late("(sub)"), "", "a"),
+    ];
+    for (text, made, before, told, after, output) in cases {
+        let mut term = started(40, 6);
+        assert!(term.submit(text));
+        term.feed(format!("{text}\r\n{made}{taken}{before}").as_bytes());
+        let (info, _) = term.running_block().unwrap();
+        assert_eq!(
+            (info.command.as_str(), info.cwd.as_str()),
+            (text, "C:\\work")
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        term.feed(format!("{told}{after}{}{}", end("0"), prompt()).as_bytes());
+        let [block] = term.blocks() else {
+            panic!("{text}: {:#?}", term.blocks());
+        };
+        assert_eq!(
+            (block.info.command.as_str(), texts(block).join(" ").as_str()),
+            (text, output)
+        );
+        assert!(block.info.duration.unwrap() >= Duration::from_millis(20));
+        assert!(term.editing());
+    }
+}
