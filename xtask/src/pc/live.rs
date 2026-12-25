@@ -280,7 +280,7 @@ pub fn variables(root: &Path) -> [(&'static str, OsString); 5] {
 ///
 /// # Errors
 /// Returns an error when it cannot start.
-pub fn launch(program: &Path, root: &Path, profile: Profile) -> XResult<Child> {
+fn launch(program: &Path, root: &Path, profile: Profile) -> XResult<Child> {
     let mut command = Command::new(program);
     command.envs(variables(root)).env(SKIPS_OWN_FOLDER, "1");
     if profile == Profile::User {
