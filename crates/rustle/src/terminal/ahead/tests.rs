@@ -571,6 +571,13 @@ fn without_blocks_a_line_typed_right_after_ctrl_c_arrives_whole() {
         rig.until("the line", |rig| {
             at_a_prompt(rig, &format!("after {round}"))
         });
+        rig.press("half a line");
+        rig.settle(BEAT * (round as u32 % 3), |_| false);
+        rig.press("\x03");
+        rig.enter_line(&format!("echo then {round}"));
+        rig.until("the line at the prompt", |rig| {
+            at_a_prompt(rig, &format!("then {round}"))
+        });
     }
 }
 

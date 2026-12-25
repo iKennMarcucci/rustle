@@ -76,8 +76,32 @@ fn told(rig: &mut Rig, before: usize, lines: &[Ran]) -> Wrong {
     ))
 }
 
+fn type_behind(rig: &mut Rig, line: &str, round: usize) {
+    thread::sleep(Duration::from_millis((round % 16 * 4) as u64));
+    for letter in line.chars().chain(['\r']) {
+        rig.press(&letter.to_string());
+        thread::sleep(KEY * (round / 16 % 2) as u32);
+    }
+}
+
+fn last_is_whole(rig: &mut Rig, line: &str, output: &str) -> Wrong {
+    let came = rig.settle(PATIENCE, |rig| {
+        let last = titled(rig).pop();
+        rig.terminal().editing() && last.is_some_and(|(text, _)| text == line)
+    });
+    let last = titled(rig).pop();
+    let whole = last
+        .as_ref()
+        .is_some_and(|(_, lines)| lines.iter().any(|shown| shown == output));
+    (!came || !whole).then(|| {
+        format!(
+            "{last:?} instead of {line:?}, {}",
+            rig.command.buffer().text()
+        )
+    })
+}
+
 fn after_a_signal(rig: &mut Rig, key: &str, round: usize) -> Wrong {
-    let before = commands(&rig.blocks());
     rig.enter_line(PROGRAM);
     rig.until("the program", |rig| {
         rig.runs(PROGRAM) && rig.terminal().live_lines() == ["up"]
@@ -88,26 +112,33 @@ fn after_a_signal(rig: &mut Rig, key: &str, round: usize) -> Wrong {
         rig.send(format!("{key}{line}\r").as_bytes());
     } else {
         rig.press(key);
-        thread::sleep(Duration::from_millis((round % 16 * 4) as u64));
-        for letter in line.chars().chain(['\r']) {
-            rig.press(&letter.to_string());
-            thread::sleep(KEY * (round / 16 % 2) as u32);
-        }
+        type_behind(rig, &line, round);
     }
-    let came = rig.settle(PATIENCE, |rig| {
-        rig.terminal().editing() && commands(&rig.blocks()) >= before + 2
-    });
-    let last = titled(rig).pop();
-    let whole = last
-        .as_ref()
-        .is_some_and(|(text, output)| text == &line && output.contains(&format!("after {round}")));
-    (!came || !whole).then(|| format!("{key:?} {last:?}, back at a prompt: {came}"))
+    last_is_whole(rig, &line, &format!("after {round}"))
+}
+
+fn after_an_early_signal(rig: &mut Rig, round: usize) -> Wrong {
+    rig.enter_line("sleep 2");
+    let gap = Duration::from_millis((round * 7 % 200) as u64);
+    if round % 4 < 2 {
+        rig.settle(gap, |_| false);
+    } else {
+        thread::sleep(gap);
+    }
+    rig.press_unpumped("\x03");
+    let line = format!("echo after {round}");
+    type_behind(rig, &line, round);
+    last_is_whole(rig, &line, &format!("after {round}"))
 }
 
 #[test]
 fn a_line_typed_right_after_ctrl_c_runs_whole() {
     play("typed after Ctrl+C", |rig, round| {
-        after_a_signal(rig, "\x03", round)
+        if round.is_multiple_of(2) {
+            after_a_signal(rig, "\x03", round)
+        } else {
+            after_an_early_signal(rig, round)
+        }
     });
 }
 
