@@ -35,12 +35,7 @@ const SETTINGS_AREA: [i32; 4] = [120, 40, 860, 680];
 const COLOURS: &str = "echo plain& dir /b C:\\Windows\\System32\\drivers\\etc& git log";
 const WRONG: &str = "nosuchprogram";
 const PART_OF_A_NAME: &str = "type C:\\Windows\\sy";
-const SECTIONS: [Text; 4] = [
-    Text::SectionGeneral,
-    Text::Appearance,
-    Text::SectionThemes,
-    Text::SectionKeyboard,
-];
+const SECTIONS: [Text; 2] = [Text::Appearance, Text::SectionKeyboard];
 
 struct Contrast {
     flags: HIGHCONTRASTW_FLAGS,
