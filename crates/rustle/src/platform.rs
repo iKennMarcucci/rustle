@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rustle_core::dirs::{AppDirs, DATA_ROOT_VARIABLE};
 use rustle_shell::ShellProfile;
@@ -715,13 +716,24 @@ pub struct MissingShell {
 /// The folders.
 pub fn app_dirs() -> AppDirs {
     let dirs = system_dirs();
-    match std::env::var_os(DATA_ROOT_VARIABLE).filter(|root| !root.is_empty()) {
-        Some(root) => {
-            let root = PathBuf::from(root);
-            dirs.moved_to(&std::path::absolute(&root).unwrap_or(root))
-        }
+    match data_root() {
+        Some(root) => dirs.moved_to(root),
         None => dirs,
     }
+}
+
+/// Reads `RUSTLE_DATA_ROOT` once, so that a relative one stays in the folder Rustle was started from.
+///
+/// # Returns
+/// Its full path, `None` when it is not set.
+fn data_root() -> Option<&'static Path> {
+    static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = std::env::var_os(DATA_ROOT_VARIABLE).filter(|root| !root.is_empty())?;
+        let root = PathBuf::from(root);
+        Some(std::path::absolute(&root).unwrap_or(root))
+    })
+    .as_deref()
 }
 
 /// Returns the folders with the startup files of the shells of Windows, both inside the data root of an isolated run.
