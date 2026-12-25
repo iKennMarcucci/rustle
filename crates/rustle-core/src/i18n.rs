@@ -1607,7 +1607,7 @@ fn spanish(key: Text) -> &'static str {
         Text::Layout => "Distribución",
         Text::ShowSidebar => "Mostrar barra lateral",
         Text::HideSidebar => "Ocultar barra lateral",
-        Text::CloseSession => "Cerrar sesión",
+        Text::CloseSession => "Cerrar esta sesión",
         Text::ClearBuffer => "Limpiar búfer",
         Text::ZoomIn => "Aumentar",
         Text::ZoomOut => "Reducir",
@@ -1616,7 +1616,7 @@ fn spanish(key: Text) -> &'static str {
         Text::SessionEnded => "Sesión terminada",
         Text::ExitCode => "código de salida",
         Text::Restart => "Reiniciar",
-        Text::SpawnFailed => "No se pudo iniciar la shell",
+        Text::SpawnFailed => "No se pudo iniciar el shell",
         Text::OpenLink => "Abrir enlace",
         Text::CopyLink => "Copiar enlace",
         Text::CopyCommand => "Copiar comando",
@@ -1967,7 +1967,7 @@ fn spanish(key: Text) -> &'static str {
         Text::FontSizeLabel => "Tamaño",
         Text::LineHeight => "Interlineado",
         Text::LineHeightDescription => {
-            "Espacio entre líneas del terminal, como múltiplo del tamaño"
+            "Espacio entre líneas de la terminal, como múltiplo del tamaño"
         }
         Text::Ligatures => "Ligaduras",
         Text::LigaturesDescription => "Une pares como -> y != cuando la fuente los tiene",
@@ -1976,7 +1976,7 @@ fn spanish(key: Text) -> &'static str {
         Text::NotInstalled => "no instalada",
         Text::CompactBlocks => "Bloques compactos",
         Text::CompactBlocksDescription => "Sin línea en blanco entre comandos",
-        Text::TerminalCursor => "Cursor del terminal",
+        Text::TerminalCursor => "Cursor de la terminal",
         Text::TerminalCursorDescription => "Programas como vim aún pueden elegir el suyo",
         Text::EditorCursor => "Cursor del editor de comandos",
         Text::EditorCursorDescription => "El cursor donde escribes los comandos",
@@ -2004,7 +2004,7 @@ fn spanish(key: Text) -> &'static str {
         Text::ThemeBackground => "Fondo",
         Text::ThemeForeground => "Texto",
         Text::ThemeAccent => "Acento",
-        Text::TerminalColors => "Colores del terminal",
+        Text::TerminalColors => "Colores de la terminal",
         Text::TerminalColorsDescription => "Normales en la primera fila, brillantes en la segunda",
         Text::StatusColors => "Colores de estado",
         Text::StatusColorsDescription => "Éxito, aviso, error e información",
@@ -2440,6 +2440,26 @@ mod tests {
         {
             let shown = text(platform, language, Text::OutputNotKept);
             assert!(!shown.contains(|letter: char| letter.is_ascii_digit()));
+        }
+    }
+
+    #[test]
+    fn spanish_has_one_word_for_the_terminal_the_shell_and_the_computer() {
+        let others = [
+            "el terminal",
+            "del terminal",
+            "al terminal",
+            "un terminal",
+            "la shell",
+            "una shell",
+            "este pc",
+            "cerrar sesión",
+        ];
+        let shared = catalog("fn spanish(", "mod tests {").into_values();
+        let own = WINDOWS_TEXTS.map(|key| text(Platform::Windows, Language::Es, key));
+        for shown in shared.chain(own) {
+            let lower = shown.to_lowercase();
+            assert!(!others.iter().any(|other| lower.contains(other)), "{shown}");
         }
     }
 
