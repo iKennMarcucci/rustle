@@ -19,7 +19,7 @@ const KNOWN: [(&str, &str); 14] = [
     ),
     (
         "BSD-2-Clause",
-        "redistributions in binary form must reproduce the above copyright",
+        "materials provided with the distribution. this software is provided",
     ),
     (
         "ISC",
@@ -90,19 +90,23 @@ pub fn choose(package: &Crate) -> Option<Choice> {
         let costs = licenses.iter().map(|name| cost(name, is_carried(name)));
         costs.sum::<Option<usize>>()
     };
-    let licenses = alternatives(&package.offers)?
-        .into_iter()
+    let offered = alternatives(&package.offers)?;
+    let licenses = offered
+        .iter()
         .filter(|licenses| total(licenses).is_some())
-        .min_by_key(total)?;
+        .min_by_key(|licenses| total(licenses))?
+        .clone();
     let without_file: Vec<String> = licenses
         .iter()
         .filter(|name| !is_carried(name))
         .cloned()
         .collect();
+    let is_left_aside = |license: &&str| {
+        let names = |licenses: &[String]| licenses.iter().any(|name| name == license);
+        !names(&licenses) && offered.iter().any(|choice| names(choice))
+    };
     let belongs = |paper: &Paper, found: &[&str]| {
-        paper.is_notice
-            || found.is_empty()
-            || licenses.iter().any(|name| found.contains(&&name[..]))
+        paper.is_notice || found.is_empty() || !found.iter().all(is_left_aside)
     };
     let standard = without_file
         .iter()
@@ -338,9 +342,8 @@ mod tests {
     #[test]
     fn each_standard_text_is_known_as_its_licence() {
         for (license, text) in STANDARD {
-            assert!(carried(text).contains(&license), "{license}");
+            assert_eq!(carried(text), [license]);
         }
-        assert_eq!(carried(MIT), ["MIT"]);
     }
 
     #[test]
@@ -367,6 +370,23 @@ mod tests {
         let papers = [(MIT, false), (apache, true), ("Other terms", false)];
         assert_eq!(chosen("MIT", &papers), answer("MIT", "", 3));
         assert_eq!(chosen("MIT", &papers[2..]), answer("MIT", "MIT", 2));
+    }
+
+    #[test]
+    fn a_licence_the_crate_does_not_offer_is_kept_with_its_text() {
+        let apache = STANDARD[0].1;
+        let (three, two) = (STANDARD[2].1, STANDARD[3].1);
+        let both = format!("{apache}\n{three}");
+        for (offers, papers, texts) in [
+            ("MIT", &[(MIT, false), (three, false)][..], 2),
+            ("MIT OR Apache-2.0", &[(MIT, false), (&both, false)], 2),
+            ("MIT OR BSD-2-Clause", &[(MIT, false), (three, false)], 2),
+            ("MIT OR BSD-2-Clause", &[(MIT, false), (two, false)], 1),
+            ("MIT OR BSD-3-Clause", &[(MIT, false), (three, false)], 1),
+            ("MIT OR Apache-2.0", &[(MIT, false), (apache, false)], 1),
+        ] {
+            assert_eq!(chosen(offers, papers), answer("MIT", "", texts), "{offers}");
+        }
     }
 
     #[test]
