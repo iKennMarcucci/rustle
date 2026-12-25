@@ -1,5 +1,6 @@
 #[path = "../../../../rustle-pty/tests/support/console_host.rs"]
 mod console_host;
+mod probe_tests;
 mod rig;
 #[cfg(unix)]
 mod unix_tests;
@@ -17,6 +18,7 @@ use rustle_term::Phase;
 
 use super::*;
 use crate::platform::PLATFORM;
+use crate::terminal::pane::INTERRUPT;
 use rig::{Ran, Rig, Start, say, shells, wait_for, wait_for_gate};
 
 const SLOW: Duration = Duration::from_secs(40);

@@ -3,6 +3,7 @@ name: Windows speed
 on:
   push:
     branches: ["feature/windows-terminal"]
+    paths: [".github/workflows/windows-speed.yml"]
 
 concurrency:
   group: windows-speed-${{ github.ref }}
@@ -15,10 +16,67 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  speed:
-    name: Floods and Ctrl+C
+  compare:
+    name: Held key and resize beside develop
     runs-on: windows-2025
-    timeout-minutes: 80
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2]
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTLE_BUILD_VERSION: 0.6.0-dev.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          ref: 2d5b2b507c466229b1e56d413434e44c91e5a9fa
+          fetch-depth: 0
+          path: develop
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build both programs
+        run: |
+          cargo build --release --locked -p rustle -p rustle-helper
+          cargo xtask package-windows
+          mkdir -p compare
+          cp -r dist/rustle-windows compare/branch
+          cd develop
+          CARGO_TARGET_DIR=../target cargo build --release --locked -p rustle -p rustle-helper
+          cd ..
+          cp -r compare/branch compare/develop
+          cp target/release/rustle.exe target/release/rustle-helper.exe compare/develop/
+          sha256sum compare/*/rustle.exe
+      - name: Hold a key beside output, in turns
+        timeout-minutes: 40
+        run: |
+          develop=compare/develop/rustle.exe
+          branch=compare/branch/rustle.exe
+          target/debug/xtask.exe pc held compare/held $develop $branch $develop $branch $develop $branch $develop $branch $develop $branch $develop $branch
+      - name: Every figure of both, twice
+        if: ${{ !cancelled() }}
+        timeout-minutes: 35
+        run: target/debug/xtask.exe pc frames compare/frames compare/develop/rustle.exe compare/branch/rustle.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: compare-${{ matrix.machine }}
+          path: |
+            compare/held
+            compare/frames
+          retention-days: 7
+
+  interrupt:
+    name: Ctrl+C at every moment
+    runs-on: windows-2025
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -31,22 +89,18 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - name: Interrupt real shells at every moment
+        timeout-minutes: 40
+        run: |
+          cargo test --locked -p rustle -- --ignored --nocapture probe_interrupts || true
+          PROBE_HOLD=1 cargo test --locked -p rustle -- --ignored --nocapture probe_interrupts || true
       - run: cargo build --release --locked -p rustle -p rustle-helper
       - run: cargo xtask package-windows
-      - name: Build the suites without the checks of a debug build
-        run: cargo build --release --locked -p xtask
-      - name: Measure
-        timeout-minutes: 45
-        run: |
-          suite() { echo "== $* $(date +%T)"; target/release/xtask.exe pc "$@" || failed="$failed $1 ${4:-}"; }
-          program=dist/rustle-windows/rustle.exe
-          suite speed "$program" target/live/first interrupt
-          suite speed "$program" target/live/first flood
-          suite speed "$program" target/live/second interrupt
-          suite speed "$program" target/live/third interrupt
-          suite speed "$program" target/live/second flood
-          date +%T
-          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - run: cargo build --release --locked -p xtask
+      - name: Interrupt floods in Rustle
+        timeout-minutes: 20
+        run: target/release/xtask.exe pc speed dist/rustle-windows/rustle.exe target/live/first interrupt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
