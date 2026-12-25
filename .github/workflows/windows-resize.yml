@@ -76,7 +76,7 @@ jobs:
     timeout-minutes: 70
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 3
       matrix:
         include:
           - name: The real Git Bash with each repair, the line first
@@ -85,6 +85,7 @@ jobs:
               --late --repair no --count 300 --seconds 400
               --late --repair input --count 300 --seconds 400
               --late --repair both --count 3000 --seconds 2400
+              --late --repair both --load all --count 1000 --seconds 240
           - name: Without the new rule
             loses: true
             checks: |
@@ -95,9 +96,10 @@ jobs:
           - name: The new rule, blocks
             checks: |
               --layer blocks --count 3000 --seconds 1200
+              --layer blocks --subshell --count 500 --seconds 900
           - name: The new rule, typed keys
             checks: |
-              --layer plain --count 3000 --seconds 1200
+              --layer plain --count 3000 --seconds 2400
           - name: The new rule, busy
             checks: |
               --layer blocks --load all --count 9999 --seconds 900
@@ -132,8 +134,53 @@ jobs:
           }
           exit $wrong
 
-  rounds:
+  shapes:
     needs: [build, repairs]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        checks:
+          - |
+            --shell bash --layer plain --after prompt --delay 0 --rest 500
+          - |
+            --shell powershell --layer blocks
+            --shell cmd --layer blocks
+          - |
+            --shell bash --layer blocks --after program --delay 0 --steps 15 --pause 120
+          - |
+            --shell bash --layer blocks --after program --delay 0 --steps 15 --pause 120 --seed 2
+          - |
+            --shell bash --layer blocks --after program --delay 0 --steps 15 --pause 120 --seed 3
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resize-check
+          path: check
+      - name: The shapes of the PC, 3,000 rounds of each, then busy
+        env:
+          CHECKS: ${{ matrix.checks }}
+        run: |
+          $wrong = 0
+          foreach ($check in $env:CHECKS.Trim() -split "`n") {
+            $options = $check.Trim() -split ' '
+            $count = if ($check -match '--steps 15') { 1000 } else { 3000 }
+            ./check/rustle-check.exe resize @options --count $count --seconds 3000
+            if ($LASTEXITCODE) { $wrong++ }
+            ./check/rustle-check.exe resize @options --load all --count 1000 --seconds 240
+            if ($LASTEXITCODE) { $wrong++ }
+          }
+          exit $wrong
+
+  rounds:
+    needs: [build, shapes]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 40
     strategy:
@@ -142,21 +189,18 @@ jobs:
       matrix:
         check:
           - --shell bash --layer blocks --near -30..30 --after prompt
+          - --shell bash --layer blocks --subshell --near -30..30 --steps 1 --after prompt
           - --shell bash --layer plain --near -30..30 --after prompt
           - --shell bash --layer program
           - --shell bash --layer program --steps 8 --pause 33 --seed 2
           - --shell bash --layer program --delay 1000
           - --shell bash --layer program --rest 500
           - --shell bash --layer plain --rest 500
-          - --shell bash --layer plain --after prompt --delay 0 --rest 500
           - --shell bash --layer plain --late --rest 500
           - --shell bash --layer blocks --after program --delay 0
-          - --shell bash --layer blocks --late
           - --shell bash --layer blocks --after program --delay 0 --steps 100 --pause 33
           - --shell bash --layer blocks --after program --delay 0 --steps 200 --pause 16
-          - --shell bash --layer blocks --after program --delay 0 --steps 15 --pause 120
           - --shell bash --layer program --steps 200 --pause 16
-          - --shell powershell --layer blocks
           - --shell powershell --layer plain --after program --pause 5
           - --shell pwsh --layer blocks
           - --shell pwsh --layer plain --after program --pause 5
@@ -182,4 +226,103 @@ jobs:
         if: always()
         run: |
           ./check/rustle-check.exe resize ${{ matrix.check }} --load all --count 1000 --seconds 240
+          exit $LASTEXITCODE
+
+  cause:
+    needs: [build, shapes]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resize-check
+          path: check
+      - name: The runtime's helper thread takes records
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer program --repair no --count 1000 --seconds 300
+          exit $LASTEXITCODE
+      - name: The runtime's helper thread stands still
+        if: ${{ !cancelled() }}
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer alone --repair no --count 1000 --seconds 300
+          exit $LASTEXITCODE
+      - name: The helper thread takes records, busy
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer program --repair no --load all --count 1000 --seconds 300
+          exit $LASTEXITCODE
+      - name: The helper thread stands still, busy
+        if: ${{ !cancelled() }}
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer alone --repair no --load all --count 1000 --seconds 300
+          exit $LASTEXITCODE
+
+  dead:
+    needs: [build, cause]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resize-check
+          path: check
+      - name: Events between question and answer, submissions
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer blocks --storm --delay 1200 --repair no --stacks --count 1000 --seconds 300
+          exit $LASTEXITCODE
+      - name: The same, busy
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer blocks --storm --delay 1200 --repair no --load all --count 1000 --seconds 300
+          exit $LASTEXITCODE
+      - name: The same, keys, the helper thread takes records
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer program --storm --delay 1200 --repair no --count 1000 --seconds 300
+          exit $LASTEXITCODE
+      - name: The same, keys, the helper thread stands still
+        if: ${{ !cancelled() }}
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer alone --storm --delay 1200 --repair no --count 1000 --seconds 300
+          exit $LASTEXITCODE
+
+  order:
+    needs: [build, dead]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resize-check
+          path: check
+      - name: Typed keys without a new size
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer plain --still --count 1000 --seconds 300
+          exit $LASTEXITCODE
+      - name: Typed keys without a new size, busy
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ./check/rustle-check.exe resize --shell bash --layer plain --still --load all --count 1000 --seconds 300
           exit $LASTEXITCODE
