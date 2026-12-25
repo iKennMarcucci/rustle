@@ -4,7 +4,7 @@ use std::process::Command;
 
 use crate::image::{APP_ICON, BUNDLE_ICON, add_volume_icon, pack_image};
 use crate::sign::{sign, sign_image};
-use crate::util::{XResult, cargo, io_context, output, run, workspace_root};
+use crate::util::{XResult, cargo, io_context, output, run, target_dir, workspace_root};
 use crate::version::version;
 
 pub const APP_NAME: &str = "Rustle.app";
@@ -46,7 +46,7 @@ pub fn bundle() -> XResult<PathBuf> {
     fs::copy(root.join(APP_ICON), app.join(BUNDLE_ICON))
         .map_err(io_context("copy the app icon"))?;
     fs::copy(
-        root.join("target/release/rustle"),
+        target_dir().join("release/rustle"),
         contents.join("MacOS/rustle"),
     )
     .map_err(io_context("copy binary"))?;
