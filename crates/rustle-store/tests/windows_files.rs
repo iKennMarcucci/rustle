@@ -4,7 +4,7 @@
 mod support;
 
 use std::fs::{self, File, OpenOptions};
-use std::os::windows::fs::{OpenOptionsExt, symlink_file};
+use std::os::windows::fs::{OpenOptionsExt, symlink_dir, symlink_file};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -56,16 +56,38 @@ fn deleting_waits_for_a_program_that_reads_the_files() {
 }
 
 #[test]
-fn purge_reports_what_another_program_keeps_open() {
+fn purge_removes_all_but_what_another_program_keeps_open() {
     let root = Root::new();
-    fs::create_dir_all(&root.0).unwrap();
-    fs::write(root.0.join("busy.txt"), "x").unwrap();
-    let held = hold(&root.0.join("busy.txt"));
-    let report = purge(std::slice::from_ref(&root.0));
+    let (state, kept) = (root.0.join("state"), root.0.join("kept"));
+    let (busy, sessions) = (state.join("commands"), state.join("sessions"));
+    for folder in [&busy, &sessions, &kept] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    fs::write(kept.join("mine.txt"), "x").unwrap();
+    symlink_dir(&kept, sessions.join("link")).unwrap();
+    fs::write(sessions.join("seg-000001.bin"), "x").unwrap();
+    let mut running = Command::new("ping")
+        .args(["-n", "60", "127.0.0.1"])
+        .current_dir(&busy)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let report = purge(std::slice::from_ref(&state));
+    running.kill().unwrap();
+    running.wait().unwrap();
     assert!(report.removed.is_empty());
     assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].0, busy);
+    assert_eq!(fs::read_dir(&state).unwrap().count(), 1);
+    assert!(kept.join("mine.txt").exists());
+    fs::write(busy.join("busy.txt"), "x").unwrap();
+    fs::write(busy.join("other.txt"), "x").unwrap();
+    let held = hold(&busy.join("busy.txt"));
+    let report = purge(std::slice::from_ref(&state));
+    assert_eq!(report.failed[0].0, busy.join("busy.txt"));
+    assert_eq!(fs::read_dir(&busy).unwrap().count(), 1);
     drop(held);
-    assert_eq!(purge(std::slice::from_ref(&root.0)).removed.len(), 1);
+    assert_eq!(purge(std::slice::from_ref(&state)).removed.len(), 1);
 }
 
 #[test]

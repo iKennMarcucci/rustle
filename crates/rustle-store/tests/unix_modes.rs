@@ -4,7 +4,7 @@
 mod support;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use support::{Root, fill, uid};
@@ -13,7 +13,7 @@ use rustle_jobs::{
     Job, JobStore, JobUid, Mode, NewRun, RunUid, Schedule, Step, StepRecord, StepResult, StepState,
     Trigger,
 };
-use rustle_store::{INDEX_FILE, SqliteStore, decode_frame, encode_frame};
+use rustle_store::{INDEX_FILE, SqliteStore, decode_frame, encode_frame, purge};
 
 const FRAME_FROM_0_5: [u8; 64] = [
     0x33, 0x00, 0x00, 0x00, 0x8e, 0xd2, 0x9a, 0x06, 0x01, 0xd0, 0x07, 0x00, 0x00, 0x62, 0x76, 0x78,
@@ -101,4 +101,27 @@ fn new_segments_stay_lzfse_so_an_older_rustle_reads_them() {
     assert_eq!(frame[8], 1);
     assert_eq!(decode_frame(&frame).as_deref(), Some(large.as_slice()));
     assert_eq!(decode_frame(&FRAME_FROM_0_5), Some(large));
+}
+
+#[test]
+fn purge_removes_all_but_what_may_not_go() {
+    let root = Root::new();
+    let (state, kept) = (root.0.join("state"), root.0.join("kept"));
+    let (closed, sessions) = (state.join("commands"), state.join("sessions"));
+    for folder in [&closed, &sessions, &kept] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    for file in [&closed, &sessions, &kept] {
+        fs::write(file.join("file"), "x").unwrap();
+    }
+    symlink(&kept, sessions.join("link")).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+    let report = purge(std::slice::from_ref(&state));
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(report.removed.is_empty());
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].0, closed.join("file"));
+    assert_eq!(fs::read_dir(&state).unwrap().count(), 1);
+    assert!(kept.join("file").exists());
+    assert_eq!(purge(std::slice::from_ref(&state)).removed.len(), 1);
 }

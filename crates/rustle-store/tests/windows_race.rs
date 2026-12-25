@@ -90,7 +90,9 @@ fn round(mode: &str, number: u64, seen: &mut BTreeMap<String, usize>) {
     while lock.try_lock().is_err() {
         thread::sleep(Duration::from_micros(200));
     }
-    thread::sleep(Duration::from_millis([0, 0, 1, 3, 10, 30][number as usize % 6]));
+    thread::sleep(Duration::from_millis(
+        [0, 0, 1, 3, 10, 30][number as usize % 6],
+    ));
     let begun = Instant::now();
     let opened = SqliteStore::open(&root.0);
     let took = begun.elapsed().as_millis();
