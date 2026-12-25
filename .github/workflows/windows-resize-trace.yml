@@ -1,0 +1,199 @@
+name: Windows resize trace
+
+on:
+  push:
+    branches: [feature/windows-spikes]
+    paths: [".github/workflows/windows-resize-trace.yml"]
+
+concurrency:
+  group: resize-trace-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  product:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: product
+    steps:
+      - name: Keep line ends as they are
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          ref: 5ee37ea3a903f2f473e9c61a68015bf476d5d1fe
+          path: product
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: product
+      - name: Trace the test
+        run: |
+          git apply ../spikes/patches/hold-size.patch
+          cat >trace.patch <<'END_OF_PATCH'
+          diff --git a/crates/rustle-pty/src/sys/windows/host.rs b/crates/rustle-pty/src/sys/windows/host.rs
+          index 87c58ff..eb89c69 100644
+          --- a/crates/rustle-pty/src/sys/windows/host.rs
+          +++ b/crates/rustle-pty/src/sys/windows/host.rs
+          @@ -203,6 +203,7 @@ impl PseudoConsole {
+               /// Returns the host's error; a host that has ended is not an error.
+               pub fn resize(&self, size: PtySize) -> io::Result<()> {
+                   self.size.set(size);
+          +        super::settle::trace(format!("size {}x{}", size.cols, size.rows));
+                   match checked(unsafe { (self.library.resize)(self.handle, coordinates(size)) }) {
+                       Err(error)
+                           if matches!(
+          diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
+          index 48d876a..98d7d9b 100644
+          --- a/crates/rustle-pty/src/sys/windows/settle.rs
+          +++ b/crates/rustle-pty/src/sys/windows/settle.rs
+          @@ -125,6 +125,7 @@ impl Unread {
+               /// # Arguments
+               /// * `at` - When it goes, at the latest.
+               pub fn sent(&self, at: Instant) {
+          +        trace(format!("unread sent {:?}", at.saturating_duration_since(Instant::now())));
+                   *locked(&self.0) = Input {
+                       sent: Some(at),
+                       ..Input::default()
+          @@ -136,6 +137,7 @@ impl Unread {
+               /// # Arguments
+               /// * `now` - The current time.
+               pub fn answered(&self, now: Instant) {
+          +        trace("unread answered".into());
+                   let mut input = locked(&self.0);
+                   if let Some(before) = input.answered.or(input.sent) {
+                       input.slowest = input.slowest.max(now.saturating_duration_since(before));
+          @@ -145,6 +147,7 @@ impl Unread {
+           
+               /// Notes that the program said it has read everything.
+               pub fn all_read(&self) {
+          +        trace("unread all read".into());
+                   *locked(&self.0) = Input::default();
+               }
+           
+          @@ -375,3 +378,11 @@ mod tests {
+                   }
+               }
+           }
+          +
+          +pub fn trace(text: String) {
+          +    use std::io::Write;
+          +    if let Ok(path) = std::env::var("RUSTLE_TRACE_RIG") {
+          +        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(path).unwrap();
+          +        file.write_all(format!("{} pty {text}\n", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000).as_bytes()).unwrap();
+          +    }
+          +}
+          diff --git a/crates/rustle-pty/tests/support/old_msys.rs b/crates/rustle-pty/tests/support/old_msys.rs
+          index b7b373a..99b4955 100644
+          --- a/crates/rustle-pty/tests/support/old_msys.rs
+          +++ b/crates/rustle-pty/tests/support/old_msys.rs
+          @@ -95,6 +95,8 @@ impl Input {
+                           break;
+                       }
+                   }
+          +        let kinds: String = records[..count as usize].iter().map(|record| if u32::from(record.EventType) == KEY_EVENT { char::from(unsafe { record.Event.KeyEvent.uChar.UnicodeChar } as u8).escape_default().to_string() } else { format!("<{}>", record.EventType) }).collect();
+          +        if !reads || resized { trace(format!("look reads {reads} seen {seen} resized {resized} {kinds}")); }
+                   if !reads {
+                       self.ahead.clear();
+                   }
+          @@ -109,7 +111,9 @@ impl Input {
+               /// * `pause` - How long it sleeps before its first look, as on a busy machine.
+               fn select(&mut self, pause: Duration) {
+                   self.learn_size();
+          +        if !pause.is_zero() { trace(format!("pauses {pause:?}")); }
+                   thread::sleep(pause);
+          +        if !pause.is_zero() { trace("goes on".into()); }
+                   let mut looks = 0;
+                   while !self.ready {
+                       if unsafe { WaitForSingleObject(self.input.as_raw_handle(), 0) } == 0 {
+          @@ -195,3 +199,10 @@ pub fn shell(pause: Duration) {
+                   mark(MarkerKind::CommandEnd, "0", CLEAR);
+               }
+           }
+          +
+          +fn trace(text: String) {
+          +    if let Ok(path) = std::env::var("RUSTLE_TRACE") {
+          +        let mut file = OpenOptions::new().append(true).create(true).open(path).unwrap();
+          +        file.write_all(format!("{} shell {text}\n", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000).as_bytes()).unwrap();
+          +    }
+          +}
+          diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
+          index fcd0ed7..8df0366 100644
+          --- a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
+          +++ b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
+          @@ -42,6 +42,7 @@ fn old_git_bash(folder: &Path, pause: u64) -> Rig {
+                   spec.args = [STAND_IN, "--exact", "--nocapture"]
+                       .map(String::from)
+                       .into();
+          +        spec.env.push(("RUSTLE_TRACE".into(), std::env::temp_dir().join("trace.txt").display().to_string()));
+                   spec.env.push((PAUSE_VARIABLE.into(), pause.to_string()));
+               });
+               rig.until("the first prompt", |rig| rig.terminal().editing());
+          @@ -50,7 +51,15 @@ fn old_git_bash(folder: &Path, pause: u64) -> Rig {
+           
+           fn takes_a_size(folder: &Path, line: &str, answer: Option<(&str, bool)>, waits: bool) -> bool {
+               let pause = if answer.is_some() { 500 } else { 1_500 };
+          +    let log = std::env::temp_dir().join("trace.txt");
+          +    let say = |text: &str| {
+          +        use std::io::Write;
+          +        let mut file = fs::OpenOptions::new().append(true).create(true).open(&log).unwrap();
+          +        file.write_all(format!("{} rig {text}\n", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000).as_bytes()).unwrap();
+          +    };
+          +    say(&format!("== {line} {answer:?} {waits}"));
+               let mut rig = old_git_bash(folder, pause);
+          +    say("prompt");
+               rig.enter_line(line);
+               if let Some((text, behind)) = answer {
+                   if !behind {
+          @@ -58,6 +67,7 @@ fn takes_a_size(folder: &Path, line: &str, answer: Option<(&str, bool)>, waits:
+                   }
+                   rig.enter_line(text);
+               }
+          +    say("typed all");
+               thread::sleep(BEAT);
+               if !waits {
+                   rig.apply_size(grid(SMALLER));
+          @@ -65,9 +75,11 @@ fn takes_a_size(folder: &Path, line: &str, answer: Option<(&str, bool)>, waits:
+               rig.lay_out(SMALLER);
+               let shown = answer.map_or("one".to_string(), |(text, _)| format!("<{text}>"));
+               let limit = if waits { SOON * 3 } else { SOON };
+          -    rig.settle(limit, |rig| {
+          +    let came = rig.settle(limit, |rig| {
+                   titled(rig) == [ran(line, &[&shown])] && rig.has_its_size()
+          -    })
+          +    });
+          +    say(&format!("came {came} {} {:?}", rig.has_its_size(), rig.blocks()));
+          +    came
+           }
+           
+           #[test]
+          @@ -84,7 +96,8 @@ fn a_new_size_waits_until_an_old_msys2_runtime_has_read_a_line_and_the_keys_behi
+                   let lost = (0..3).any(|_| !takes_a_size(&folder, line, answer, false));
+                   assert!(lost, "{line} {answer:?}: not lost with the size at once");
+                   let came = takes_a_size(&folder, line, answer, true);
+          -        assert!(came, "{line} {answer:?}: lost though the size waited");
+          +        if !came { eprintln!("LOST"); } else { eprintln!("CAME"); }
+          +        #[cfg(any())] assert!(came, "{line} {answer:?}: lost though the size waited");
+               }
+               let _ = fs::remove_dir_all(&folder);
+           }
+          END_OF_PATCH
+          git apply trace.patch
+          cargo xtask fetch-conpty
+          export RUSTLE_TRACE_RIG="$(cygpath -w "$TEMP")\\trace.txt"
+          for run in 1 2 3 4; do
+            cargo test --locked -p rustle a_new_size_waits -- --nocapture 2>&1 | grep -E "LOST|CAME|panicked|not lost" || true
+          done
+          cat "$(cygpath "$TEMP")/trace.txt"
