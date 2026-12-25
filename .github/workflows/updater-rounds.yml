@@ -27,8 +27,22 @@ jobs:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo test --locked -p rustle-store --lib -- --nocapture every_setting
-      - run: cargo test --locked -p rustle-store --test windows_race -- --nocapture
+      - name: Show that the old folder of the hidden PowerShell breaks the reset
+        run: |
+          sed -i 's/cwd: &home_dir()/cwd: self.file.parent()?/' crates/rustle/src/terminal/names.rs
+          if cargo test --locked -p rustle --bin rustle -- --nocapture everything_can_be_deleted; then
+            echo "the test does not see the fault"
+            exit 1
+          fi
+          git checkout crates/rustle/src/terminal/names.rs
+      - run: cargo test --locked -p rustle --bin rustle -- --nocapture everything_can_be_deleted
+      - run: cargo test --locked -p rustle-store --no-fail-fast
+        if: ${{ !cancelled() }}
+      - name: Open the history while another copy ends
+        if: ${{ !cancelled() }}
+        run: |
+          git apply .github/updater-race.patch
+          cargo test --locked -p rustle --bin rustle -- --nocapture recorder::
 
   build:
     runs-on: windows-2025
@@ -45,8 +59,6 @@ jobs:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Write down what happens at quit and at start
-        run: git apply .github/updater-trace.patch
       - name: Make two throwaway certificates and trust one of them in the builds to test
         run: |
           packaging/throwaway-certificate.sh target/signing
@@ -98,10 +110,10 @@ jobs:
       matrix:
         include:
           - { part: unzipped, disk: quiet, shard: 1, rounds: 8 }
-          - { part: unzipped, disk: quiet, shard: 2, rounds: 8 }
           - { part: unzipped, disk: busy, shard: 1, rounds: 8 }
-          - { part: unzipped, disk: busy, shard: 2, rounds: 8 }
-          - { part: reset, disk: quiet, shard: 1, rounds: 2 }
+          - { part: reset, disk: quiet, shard: 1, rounds: 4 }
+          - { part: reset, disk: quiet, shard: 2, rounds: 4 }
+          - { part: reset, disk: busy, shard: 1, rounds: 4 }
     defaults:
       run:
         shell: bash

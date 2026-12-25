@@ -1,0 +1,143 @@
+diff --git a/crates/rustle/src/recorder.rs b/crates/rustle/src/recorder.rs
+index 33ee659..c10c28c 100644
+--- a/crates/rustle/src/recorder.rs
++++ b/crates/rustle/src/recorder.rs
+@@ -170,6 +170,10 @@ pub fn new_uid() -> io::Result<SessionUid> {
+     random_bytes().map(SessionUid::from_bytes)
+ }
+ 
++#[cfg(all(test, windows))]
++#[allow(clippy::unwrap_used)]
++mod race;
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/rustle/src/recorder/race.rs b/crates/rustle/src/recorder/race.rs
+new file mode 100644
+index 0000000..d2b3d1b
+--- /dev/null
++++ b/crates/rustle/src/recorder/race.rs
+@@ -0,0 +1,122 @@
++#[path = "../../../rustle-store/tests/support/mod.rs"]
++mod support;
++
++use std::collections::BTreeMap;
++use std::fs::{self, File, OpenOptions};
++use std::path::{Path, PathBuf};
++use std::process::{Command, Stdio};
++use std::sync::mpsc;
++use std::thread;
++use std::time::{Duration, Instant};
++
++use futures::executor::block_on;
++use rustle_session::{Redactor, Retention};
++use rustle_store::SqliteStore;
++use support::{Root, fill};
++
++use super::Recorder;
++
++const MODE: &str = "RUSTLE_RACE_MODE";
++const FOLDER: &str = "RUSTLE_RACE_FOLDER";
++const PAUSE: &str = "RUSTLE_RACE_PAUSE";
++
++fn lock_of(root: &Path) -> File {
++    OpenOptions::new()
++        .write(true)
++        .create(true)
++        .truncate(false)
++        .open(root.join("rustle.lock"))
++        .unwrap()
++}
++
++fn old_copy(mode: &str) {
++    let root = PathBuf::from(std::env::var_os(FOLDER).unwrap());
++    let pause: u64 = std::env::var(PAUSE).unwrap().parse().unwrap();
++    fs::create_dir_all(&root).unwrap();
++    let lock = lock_of(&root);
++    lock.lock().unwrap();
++    let (ready, is_ready) = mpsc::channel();
++    let (close, asked) = mpsc::channel::<()>();
++    let store = root.clone();
++    thread::spawn(move || {
++        let mut store = SqliteStore::open(&store).unwrap();
++        fill(&mut store, 1, 40);
++        ready.send(()).unwrap();
++        if asked.recv().is_ok() {
++            drop(store);
++        }
++        thread::sleep(Duration::from_secs(60));
++    });
++    is_ready.recv().unwrap();
++    fs::write(root.join("ready"), "x").unwrap();
++    while !root.join("go").exists() {
++        thread::sleep(Duration::from_millis(1));
++    }
++    if mode == "closing" {
++        close.send(()).unwrap();
++        thread::sleep(Duration::from_micros(pause));
++    }
++    drop(lock);
++    std::process::exit(0);
++}
++
++fn round(mode: &str, number: u64, seen: &mut BTreeMap<String, usize>) {
++    let root = Root::new();
++    let pause = 4_000 + number.wrapping_mul(7919) % 7_000;
++    let mut old = Command::new(std::env::current_exe().unwrap())
++        .args(["--exact", "recorder::race::race", "--nocapture"])
++        .env(MODE, mode)
++        .env(FOLDER, &root.0)
++        .env(PAUSE, pause.to_string())
++        .stdout(Stdio::null())
++        .spawn()
++        .unwrap();
++    while !root.0.join("ready").exists() {
++        thread::sleep(Duration::from_millis(1));
++    }
++    let lock = lock_of(&root.0);
++    fs::write(root.0.join("go"), "x").unwrap();
++    while lock.try_lock().is_err() {
++        thread::sleep(Duration::from_micros(200));
++    }
++    thread::sleep(Duration::from_millis([0, 0, 1, 3, 10][number as usize % 5]));
++    let begun = Instant::now();
++    let (recorder, opened) =
++        Recorder::start(root.0.clone(), Redactor::default(), Retention::default());
++    let opened = block_on(opened);
++    let took = begun.elapsed().as_millis();
++    let listed = block_on(recorder.query(|library| library.list()));
++    let listed = listed.map(|list| list.map(|list| list.len()));
++    if took > 200 || listed != Ok(Ok(1)) {
++        println!("race: {mode} {number}: {opened:?}, {listed:?} after {took} ms");
++    }
++    *seen.entry(format!("{opened:?}, {listed:?}")).or_default() += 1;
++    block_on(recorder.stop()).ok();
++    old.wait().unwrap();
++}
++
++#[test]
++fn race() {
++    if let Ok(mode) = std::env::var(MODE) {
++        old_copy(&mode);
++        return;
++    }
++    let logs = Root::new();
++    crate::logs::start(&logs.0);
++    for (mode, rounds) in [("open", 200), ("closing", 800)] {
++        let mut seen = BTreeMap::new();
++        for number in 0..rounds {
++            round(mode, number, &mut seen);
++        }
++        println!("race: {mode}: {seen:?}");
++    }
++    let log = fs::read_to_string(logs.0.join("rustle.log")).unwrap();
++    let mut said = BTreeMap::new();
++    for line in log
++        .lines()
++        .filter(|line| line.contains("the session store"))
++    {
++        *said.entry(line[21..].to_string()).or_insert(0) += 1;
++    }
++    println!("race: the log: {said:#?}");
++}
