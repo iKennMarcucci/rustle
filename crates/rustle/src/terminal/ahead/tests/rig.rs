@@ -14,6 +14,7 @@ use rustle_term::{GridSize, OutputFeed, SharedTerminal, Terminal};
 
 use crate::platform::{PLATFORM, SCREEN_OWNER};
 use crate::terminal::command::CommandLine;
+use crate::terminal::early::{EarlyKeys, QUIET};
 use crate::terminal::git_bash::{delivery, is_git_bash, keys_that_run};
 use crate::terminal::keys::EditKey;
 use crate::terminal::pane::{Delivered, Relay, palette};
@@ -44,6 +45,8 @@ pub struct Rig {
     folder: PathBuf,
     run_file: PathBuf,
     late: Option<Instant>,
+    early: EarlyKeys,
+    quiet_at: Instant,
 }
 
 pub fn shells() -> &'static [Start] {
@@ -205,6 +208,8 @@ impl Rig {
             closed: Box::new(|| {}),
             exited: Box::new(|_| {}),
         };
+        let mut early = EarlyKeys::default();
+        early.shell_starts(is_git_bash(kind));
         let mut command = CommandLine::new(kind);
         command.shell_started();
         let late = Some(Instant::now() + command.startup_grace());
@@ -216,11 +221,17 @@ impl Rig {
             folder,
             run_file,
             late,
+            early,
+            quiet_at: Instant::now() + QUIET,
         }
     }
 
     pub fn kind(&self) -> ShellKind {
         self.kind
+    }
+
+    pub fn keep_early_keys(&mut self) {
+        self.early.shell_starts(true);
     }
 
     pub fn folder(&self) -> &Path {
@@ -407,8 +418,18 @@ impl Rig {
     }
 
     fn pump(&mut self) {
-        let markers = self.terminal.lock().take_markers();
+        let terminal = self.terminal.clone();
+        let (markers, shown) = {
+            let mut terminal = terminal.lock();
+            self.send_early(&terminal);
+            (terminal.take_markers(), terminal.take_dirty())
+        };
         self.follow(&markers, &mut ());
+        if shown {
+            self.quiet_at = Instant::now() + QUIET;
+        } else if self.quiet_at <= Instant::now() && self.early.loading() {
+            self.went_quiet();
+        }
         if self.late.is_some_and(|late| late <= Instant::now()) {
             self.late = None;
             self.send_waiting(&mut ());
@@ -433,6 +454,14 @@ impl Relay for Rig {
 
     fn pty(&self) -> Option<&PtyHandle> {
         Some(&self.pty)
+    }
+
+    fn early(&mut self) -> &mut EarlyKeys {
+        &mut self.early
+    }
+
+    fn transmit(&mut self, bytes: Vec<u8>) {
+        self.pty.write(bytes);
     }
 
     fn running(&self) -> bool {
@@ -463,7 +492,8 @@ impl Relay for Rig {
 
     fn write(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, _: &mut ()) {
         terminal.keys_sent(&bytes);
-        self.pty.write(bytes);
+        self.early.push(bytes);
+        self.send_early(terminal);
     }
 }
 

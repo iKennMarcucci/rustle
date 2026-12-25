@@ -115,7 +115,6 @@ const INTEGRATION_VARIABLES: [&str; 5] = [
 ];
 pub(crate) const LOCALE_VARIABLES: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 const EOF: u8 = 0x04;
-const GIT_BASH: &str = "git-bash";
 pub const INTERRUPT: u8 = 0x03;
 const SEARCH_ROWS: usize = 8;
 const SEARCH_MAX_WIDTH: f32 = 720.0;
@@ -1133,8 +1132,7 @@ impl TerminalPane {
         if blocks {
             self.integrate(&mut spec, cx);
         }
-        let plain = self.command.kind() == ShellKind::Other;
-        self.early.shell_starts(plain && self.shell.id == GIT_BASH);
+        self.early.shell_starts(is_git_bash(self.shell.kind));
         let (sender, mut receiver) = wake::channel();
         let mut feed = OutputFeed::new(self.terminal.clone());
         let output_sender = sender.clone();
@@ -1337,14 +1335,16 @@ impl TerminalPane {
     /// The timer, started again with everything the shell shows.
     fn await_quiet(&self, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(QUIET).await;
-            this.update(cx, |this, _| {
-                let terminal = this.terminal.clone();
-                let terminal = terminal.lock();
-                this.early.went_quiet(&terminal);
-                this.send_early(&terminal);
-            })
-            .ok();
+            loop {
+                cx.background_executor().timer(QUIET).await;
+                let loading = this.update(cx, |this, _| {
+                    this.went_quiet();
+                    this.early.loading()
+                });
+                if !loading.unwrap_or_default() {
+                    break;
+                }
+            }
         })
     }
 
@@ -1675,31 +1675,6 @@ impl TerminalPane {
         }
         self.early.push(bytes);
         self.send_early(terminal);
-    }
-
-    /// Writes bytes to the shell, or keeps them until it has started.
-    ///
-    /// # Arguments
-    /// * `bytes` - The bytes.
-    fn transmit(&mut self, bytes: Vec<u8>) {
-        match &self.channel {
-            Some(channel) => channel.write(bytes),
-            None => self.early.push(bytes),
-        }
-    }
-
-    /// Writes what was typed before the shell could take it in order, unless it still cannot.
-    ///
-    /// # Arguments
-    /// * `terminal` - The locked terminal.
-    fn send_early(&mut self, terminal: &Terminal) {
-        if let Some(channel) = &self.channel {
-            let keys = self.early.take(terminal, self.command.starting());
-            if !keys.is_empty() {
-                key_record::note(format_args!("shell {:?}", String::from_utf8_lossy(&keys)));
-                channel.write(keys);
-            }
-        }
     }
 
     /// Sends bytes the program asked for, such as focus reports, without scrolling.

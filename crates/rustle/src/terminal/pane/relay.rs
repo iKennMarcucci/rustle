@@ -11,6 +11,7 @@ use crate::platform::PLATFORM;
 use crate::terminal::ahead::Typed;
 use crate::terminal::blocks;
 use crate::terminal::command::{CommandLine, START_GRACE};
+use crate::terminal::early::EarlyKeys;
 use crate::terminal::keys::EditKey;
 use crate::trace;
 
@@ -47,6 +48,18 @@ pub trait Relay {
     /// # Returns
     /// The device, or `None` before the shell started and for programs elsewhere.
     fn pty(&self) -> Option<&PtyHandle>;
+
+    /// Returns the keys that wait until the shell can take them in order.
+    ///
+    /// # Returns
+    /// The keys and the rule that lets them go.
+    fn early(&mut self) -> &mut EarlyKeys;
+
+    /// Writes bytes to the shell, or keeps them until it has started.
+    ///
+    /// # Arguments
+    /// * `bytes` - The bytes.
+    fn transmit(&mut self, bytes: Vec<u8>);
 
     /// Tells whether something takes the keys at all.
     ///
@@ -168,7 +181,9 @@ pub trait Relay {
                 }
                 MarkerKind::EditorReady => {
                     self.command_mut().editor_ready();
-                    self.command_mut().take_unread(&marker.payload);
+                    let mut unread = marker.payload.clone();
+                    unread.extend(self.early().give_back());
+                    self.command_mut().take_unread(&unread);
                     ready = true;
                 }
                 _ => {}
@@ -217,6 +232,26 @@ pub trait Relay {
                 Typed::Key(key) => self.type_key(key, cx),
             }
         }
+    }
+
+    /// Writes what was typed before the shell could take it in order, unless it still cannot.
+    ///
+    /// # Arguments
+    /// * `terminal` - The locked terminal.
+    fn send_early(&mut self, terminal: &Terminal) {
+        let starting = self.command().starting();
+        let keys = self.early().take(terminal, starting);
+        if !keys.is_empty() {
+            self.transmit(keys);
+        }
+    }
+
+    /// Looks at a shell that has shown nothing new for a while and may ask something.
+    fn went_quiet(&mut self) {
+        let terminal = self.terminal().clone();
+        let terminal = terminal.lock();
+        self.early().went_quiet(&terminal);
+        self.send_early(&terminal);
     }
 
     /// Sends the keys that waited for a command to start, or for a prompt that is late.
@@ -269,6 +304,17 @@ impl Relay for TerminalPane {
         match &self.channel {
             Some(Channel::Pty(pty)) => Some(pty),
             _ => None,
+        }
+    }
+
+    fn early(&mut self) -> &mut EarlyKeys {
+        &mut self.early
+    }
+
+    fn transmit(&mut self, bytes: Vec<u8>) {
+        match &self.channel {
+            Some(channel) => channel.write(bytes),
+            None => self.early.push(bytes),
         }
     }
 
