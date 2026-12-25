@@ -1151,7 +1151,7 @@ fn english(key: Text) -> &'static str {
         Text::SkipClosed => "Rustle was closed",
         Text::SkipAsleep => "The Mac was asleep",
         Text::SkipBusy => "The previous run was still going",
-        Text::OutputNotKept => "Earlier output was not kept: this run reached its 10 MB limit",
+        Text::OutputNotKept => "Earlier output was not kept: this run reached its size limit",
         Text::OutputMissing => "No output was kept for this step",
         Text::StepNotRun => "This step did not run",
         Text::ScheduleOff => "Off",
@@ -1818,7 +1818,7 @@ fn spanish(key: Text) -> &'static str {
         Text::SkipAsleep => "El Mac estaba en reposo",
         Text::SkipBusy => "La ejecución anterior seguía en marcha",
         Text::OutputNotKept => {
-            "La salida anterior no se guardó: esta ejecución llegó a su límite de 10 MB"
+            "La salida anterior no se guardó: esta ejecución llegó a su límite de tamaño"
         }
         Text::OutputMissing => "No se guardó la salida de este paso",
         Text::StepNotRun => "Este paso no se ejecutó",
@@ -2429,6 +2429,17 @@ mod tests {
         ] {
             assert!(en(key).contains("up to 60 days with System Restore"));
             assert!(es(key).contains("hasta 60 días con Restaurar sistema"));
+        }
+    }
+
+    #[test]
+    fn a_run_that_was_cut_names_no_size_because_the_limit_is_a_setting() {
+        for (platform, language) in Platform::ALL
+            .into_iter()
+            .flat_map(|platform| Language::ALL.map(|language| (platform, language)))
+        {
+            let shown = text(platform, language, Text::OutputNotKept);
+            assert!(!shown.contains(|letter: char| letter.is_ascii_digit()));
         }
     }
 
