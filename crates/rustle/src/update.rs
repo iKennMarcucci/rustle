@@ -74,6 +74,14 @@ pub fn now() -> u64 {
         .unwrap_or_default()
 }
 
+/// Tells which version this copy is.
+///
+/// # Returns
+/// The version it was built as.
+pub fn own_version() -> Version {
+    Version::parse(VERSION).unwrap_or_default()
+}
+
 /// Picks where updates come from.
 ///
 /// # Arguments
@@ -117,8 +125,7 @@ pub fn clean_cache(folder: &Path) {
 /// # Returns
 /// True when it starts and this copy must end.
 pub fn gives_way(leave: impl FnOnce()) -> bool {
-    let running = Version::parse(VERSION).unwrap_or_default();
-    let gives_way = platform::gives_way(&running, leave);
+    let gives_way = platform::gives_way(&own_version(), leave);
     if gives_way {
         logs::note("an update went in meanwhile, so the installed version starts instead");
     }
@@ -146,7 +153,7 @@ impl UpdateCenter {
     pub fn start(cx: &mut App) {
         let dirs = app_dirs();
         let updates_dir = dirs.cache.join(UPDATES_DIR);
-        let running = Version::parse(VERSION).unwrap_or_default();
+        let running = own_version();
         let origin = origin_from(std::env::var(FEED_VARIABLE).ok()).on(PLATFORM);
         let installer = platform::installer(&running, crate::starts_in_background());
         let ports = Arc::new(Ports {
