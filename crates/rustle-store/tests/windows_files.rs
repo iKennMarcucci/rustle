@@ -1,12 +1,14 @@
 #![cfg(windows)]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, unsafe_code)]
 
 mod support;
 
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::{OpenOptionsExt, symlink_dir, symlink_file};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::ptr;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,8 +18,11 @@ use rustle_alias::{
     AliasFs, Creation, FsErrorKind, RcShell, RcTarget, Refusal, StartupError, StartupFs,
     loader_line, set_startup,
 };
-use rustle_session::SessionStore;
-use rustle_store::{FileAliasFs, SqliteStore, decode_frame, encode_frame, purge};
+use rustle_session::{SessionStore, StoreError};
+use rustle_store::{FileAliasFs, INDEX_FILE, SqliteStore, decode_frame, encode_frame, purge};
+use windows_sys::Win32::System::Memory::{
+    CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile,
+};
 
 const SHARE_READ_WRITE: u32 = 0x3;
 const SILENT_PROFILE: &str =
@@ -53,6 +58,41 @@ fn deleting_waits_for_a_program_that_reads_the_files() {
     assert!(!folder.exists());
     assert_eq!(store.freelist().unwrap(), 0);
     assert_eq!(store.wal_bytes(), 0);
+}
+
+#[test]
+fn an_index_that_an_ending_program_still_maps_is_not_free_yet() {
+    let root = Root::new();
+    let mut store = SqliteStore::open(&root.0).unwrap();
+    fill(&mut store, 1, 2);
+    drop(store);
+    let shared = root.0.join(format!("{INDEX_FILE}-shm"));
+    fs::write(&shared, [0; 32 * 1024]).unwrap();
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&shared)
+        .unwrap();
+    let mapping = unsafe {
+        CreateFileMappingW(
+            file.as_raw_handle(),
+            ptr::null(),
+            PAGE_READWRITE,
+            0,
+            0,
+            ptr::null(),
+        )
+    };
+    let view = unsafe { MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) };
+    assert!(!view.Value.is_null());
+    drop((file, unsafe { OwnedHandle::from_raw_handle(mapping) }));
+    let Err(StoreError::Unavailable(reason)) = SqliteStore::open(&root.0) else {
+        panic!("the index opened, or failed for good");
+    };
+    assert!(reason.contains("code 1546, system 1224"), "{reason}");
+    assert_ne!(unsafe { UnmapViewOfFile(view) }, 0);
+    let store = SqliteStore::open(&root.0).unwrap();
+    assert_eq!(store.sessions().unwrap().len(), 1);
 }
 
 #[test]

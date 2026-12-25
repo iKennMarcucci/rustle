@@ -18,9 +18,14 @@ use crate::platform::sqlite::{
 use crate::platform::sqlite_path;
 
 const SQLITE_OK: c_int = 0;
+const SQLITE_BUSY: c_int = 5;
+const SQLITE_IOERR: c_int = 10;
+const SQLITE_CANTOPEN: c_int = 14;
+const SQLITE_PROTOCOL: c_int = 15;
 const SQLITE_ROW: c_int = 100;
 const SQLITE_DONE: c_int = 101;
 const SQLITE_NULL: c_int = 5;
+const PRIMARY_CODE: c_int = 0xff;
 const SQLITE_OPEN_READWRITE: c_int = 0x0000_0002;
 const SQLITE_OPEN_CREATE: c_int = 0x0000_0004;
 const SQLITE_OPEN_NOMUTEX: c_int = 0x0000_8000;
@@ -28,7 +33,10 @@ const SQLITE_TRANSIENT: isize = -1;
 const BUSY_TIMEOUT_MS: c_int = 2_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SqlError(pub String);
+pub struct SqlError {
+    pub message: String,
+    pub may_pass: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Value<'a> {
@@ -60,15 +68,28 @@ impl fmt::Display for SqlError {
     /// # Errors
     /// Propagates formatter errors.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
 impl std::error::Error for SqlError {}
 
+impl From<&str> for SqlError {
+    fn from(message: &str) -> Self {
+        Self {
+            message: message.to_string(),
+            may_pass: false,
+        }
+    }
+}
+
 impl From<SqlError> for StoreError {
     fn from(error: SqlError) -> Self {
-        StoreError::Database(error.0)
+        if error.may_pass {
+            StoreError::Unavailable(error.message)
+        } else {
+            StoreError::Database(error.message)
+        }
     }
 }
 
@@ -108,8 +129,8 @@ impl Connection {
     /// # Errors
     /// Returns SQLite's message when the file cannot be opened.
     pub fn open(path: &Path) -> Result<Self, SqlError> {
-        let name = sqlite_path(path)
-            .ok_or_else(|| SqlError("SQLite cannot open this path".to_string()))?;
+        let name =
+            sqlite_path(path).ok_or_else(|| SqlError::from("SQLite cannot open this path"))?;
         let mut database = ptr::null_mut();
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX;
         let code = unsafe { sqlite3_open_v2(name.as_ptr(), &mut database, flags, ptr::null()) };
@@ -193,7 +214,7 @@ impl Connection {
     /// # Errors
     /// Returns SQLite's message from the first failing statement.
     pub fn batch(&self, sql: &str) -> Result<(), SqlError> {
-        let text = CString::new(sql).map_err(|_| SqlError("SQL contains a NUL byte".into()))?;
+        let text = CString::new(sql).map_err(|_| SqlError::from("SQL contains a NUL byte"))?;
         let mut cursor = text.as_ptr();
         loop {
             let mut raw = ptr::null_mut();
@@ -258,7 +279,7 @@ impl Connection {
     /// # Errors
     /// Returns SQLite's message.
     fn prepare(&self, sql: &str, params: &[Value<'_>]) -> Result<Statement<'_>, SqlError> {
-        let text = CString::new(sql).map_err(|_| SqlError("SQL contains a NUL byte".into()))?;
+        let text = CString::new(sql).map_err(|_| SqlError::from("SQL contains a NUL byte"))?;
         let mut raw = ptr::null_mut();
         let code = unsafe {
             sqlite3_prepare_v2(self.database, text.as_ptr(), -1, &mut raw, ptr::null_mut())
@@ -279,18 +300,24 @@ impl Connection {
     /// Reads SQLite's last error.
     ///
     /// # Returns
-    /// The message, SQLite's own code and the last one the system gave it.
+    /// The message with SQLite's own code and the last one the system gave it, and whether a program that is ending can be the cause.
     fn error(&self) -> SqlError {
         if self.database.is_null() {
-            return SqlError("out of memory".to_string());
+            return SqlError::from("out of memory");
         }
         let message = unsafe { CStr::from_ptr(sqlite3_errmsg(self.database)) };
         let code = unsafe { sqlite3_extended_errcode(self.database) };
         let system = unsafe { sqlite3_system_errno(self.database) };
-        SqlError(format!(
-            "{} (code {code}, system {system})",
-            message.to_string_lossy()
-        ))
+        SqlError {
+            message: format!(
+                "{} (code {code}, system {system})",
+                message.to_string_lossy()
+            ),
+            may_pass: matches!(
+                code & PRIMARY_CODE,
+                SQLITE_BUSY | SQLITE_IOERR | SQLITE_CANTOPEN | SQLITE_PROTOCOL
+            ),
+        }
     }
 }
 
@@ -310,13 +337,13 @@ impl Statement<'_> {
     /// # Errors
     /// Returns SQLite's message.
     fn bind(&self, index: usize, value: Value<'_>) -> Result<(), SqlError> {
-        let index = c_int::try_from(index).map_err(|_| SqlError("too many parameters".into()))?;
+        let index = c_int::try_from(index).map_err(|_| SqlError::from("too many parameters"))?;
         let code = match value {
             Value::Int(number) => unsafe { sqlite3_bind_int64(self.raw, index, number) },
             Value::Null => unsafe { sqlite3_bind_null(self.raw, index) },
             Value::Text(text) => {
                 let length =
-                    c_int::try_from(text.len()).map_err(|_| SqlError("text too long".into()))?;
+                    c_int::try_from(text.len()).map_err(|_| SqlError::from("text too long"))?;
                 unsafe {
                     sqlite3_bind_text(
                         self.raw,

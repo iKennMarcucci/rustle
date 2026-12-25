@@ -1,8 +1,8 @@
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use futures::channel::oneshot;
 use gpui::Global;
@@ -13,6 +13,8 @@ use crate::logs;
 use crate::platform::random_bytes;
 
 const THREAD_NAME: &str = "rustle-store";
+const PATIENCE: Duration = Duration::from_secs(3);
+const PAUSE: Duration = Duration::from_millis(50);
 
 type Job = Box<dyn FnOnce(&mut Library<SqliteStore>) + Send>;
 
@@ -45,7 +47,7 @@ impl Recorder {
         let (jobs, inbox) = mpsc::channel::<Message>();
         let (ready, opened) = oneshot::channel();
         let worker = move || {
-            let store = match SqliteStore::open(&root) {
+            let store = match open_store(&root) {
                 Ok(store) => store,
                 Err(error) => {
                     logs::note(format_args!("the session store did not open: {error:?}"));
@@ -54,7 +56,11 @@ impl Recorder {
                 }
             };
             let mut library = Library::new(store, redactor, retention);
-            let _ = ready.send(library.startup(now_ms()).map(|_| ()));
+            let started = library.startup(now_ms()).map(|_| ());
+            if let Err(error) = &started {
+                logs::note(format_args!("the session store did not start: {error:?}"));
+            }
+            let _ = ready.send(started);
             while let Ok(message) = inbox.recv() {
                 match message {
                     Message::Job(job) => job(&mut library),
@@ -114,6 +120,37 @@ impl Recorder {
     }
 }
 
+/// Opens the store, again for a while when a Rustle that is ending still has its files.
+///
+/// # Arguments
+/// * `root` - The state root.
+///
+/// # Errors
+/// Returns the last failure.
+fn open_store(root: &Path) -> Result<SqliteStore, StoreError> {
+    let begun = Instant::now();
+    let mut tries = 1;
+    loop {
+        match SqliteStore::open(root) {
+            Err(StoreError::Unavailable(reason)) if begun.elapsed() < PATIENCE => {
+                if tries == 1 {
+                    logs::note(format_args!("the session store is not free yet: {reason}"));
+                }
+                tries += 1;
+                thread::sleep(PAUSE);
+            }
+            Ok(store) if tries > 1 => {
+                let waited = begun.elapsed().as_millis();
+                logs::note(format_args!(
+                    "the session store opened at try {tries}, after {waited} ms"
+                ));
+                return Ok(store);
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
 /// Returns the current time for the store.
 ///
 /// # Returns
@@ -139,6 +176,7 @@ mod tests {
 
     use futures::executor::block_on;
     use rustle_session::{NewSession, SessionChange, SessionState};
+    use rustle_store::INDEX_FILE;
 
     #[test]
     fn jobs_run_in_order_on_the_store_thread() {
@@ -203,6 +241,41 @@ mod tests {
         recorder.write(|library| library.delete_history().map(|_| ()));
         assert!(!root.exists());
         assert!(block_on(recorder.stop()).is_err());
+    }
+
+    #[test]
+    fn a_store_that_is_not_free_yet_opens_a_moment_later_with_what_was_queued() {
+        let root =
+            std::env::temp_dir().join(format!("rustle-recorder-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        drop(SqliteStore::open(&root).unwrap());
+        let held = root.join(format!("{INDEX_FILE}-wal"));
+        let _ = std::fs::remove_file(&held);
+        std::fs::create_dir(&held).unwrap();
+        let refused = SqliteStore::open(&root).map(|_| ());
+        assert!(
+            matches!(refused, Err(StoreError::Unavailable(_))),
+            "{refused:?}"
+        );
+        let (recorder, opened) =
+            Recorder::start(root.clone(), Redactor::default(), Retention::default());
+        let uid = new_uid().unwrap();
+        recorder.write(move |library| {
+            library.open(NewSession {
+                uid,
+                title: "zsh".to_string(),
+                layout: "1".to_string(),
+                created_ms: now_ms(),
+                host: None,
+            })
+        });
+        thread::sleep(PATIENCE / 2);
+        std::fs::remove_dir(&held).unwrap();
+        assert_eq!(block_on(opened), Ok(Ok(())));
+        let list = block_on(recorder.query(|library| library.list()));
+        assert_eq!(list.unwrap().unwrap().len(), 1);
+        assert_eq!(block_on(recorder.stop()), Ok(()));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

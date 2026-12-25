@@ -33,6 +33,7 @@ const FEED_VARIABLE: &str = "RUSTLE_UPDATE_FEED";
 const TEST_SHELL_VARIABLE: &str = "RUSTLE_TEST_SHELL";
 pub const POWERSHELL: &str = "Windows PowerShell";
 const ROW_INSET: i32 = 110;
+const HISTORY: &str = "the session store";
 const NO_HISTORY: &str = "the session store did not";
 
 pub struct Player<'a> {
@@ -255,12 +256,15 @@ impl<'a> Player<'a> {
         Ok(())
     }
 
-    /// Checks that no copy of Rustle has written in the log that its history did not open.
+    /// Checks that no copy of Rustle has written in the log that its history did not open, and prints what else it says of it.
     ///
     /// # Errors
     /// Returns an error with what it wrote, after a picture.
     pub fn has_history(&self) -> XResult<()> {
         let log = self.log()?;
+        for line in log.lines().filter(|line| line.contains(HISTORY)) {
+            println!("update: the log says \"{line}\"");
+        }
         let Some(line) = log.lines().find(|line| line.contains(NO_HISTORY)) else {
             return Ok(());
         };
