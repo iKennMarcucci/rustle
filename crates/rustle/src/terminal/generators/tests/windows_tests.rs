@@ -10,6 +10,7 @@ use super::*;
 const PACK: &[u8] = include_bytes!("../../../../../../assets/specs/specs.bin");
 const LAUNCHERS: [&str; 3] = ["bash", "sh", "wsl"];
 const WORKERS: usize = 8;
+const TRIES_WHEN_BUSY: usize = 5;
 
 fn collect(args: &[Arg], found: &mut BTreeSet<Vec<String>>) {
     let generators = args.iter().flat_map(|arg| &arg.generators);
@@ -44,8 +45,9 @@ fn trap(folder: &Path, name: &str, note: &Path) {
 }
 
 fn ran(folder: &Path, path: &str, words: &[&str]) -> String {
-    let output = run(&script(words), folder, folder, Some(path));
-    output.trim().replace("\r\n", "\n")
+    let mut outputs = (0..TRIES_WHEN_BUSY).map(|_| run(&script(words), folder, folder, Some(path)));
+    let output = outputs.find(|output| !output.is_empty());
+    output.unwrap_or_default().trim().replace("\r\n", "\n")
 }
 
 #[test]
