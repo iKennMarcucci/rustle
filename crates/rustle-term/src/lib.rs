@@ -12,6 +12,7 @@ mod palette;
 mod reflow;
 mod shared;
 mod snapshot;
+mod swift;
 mod terminal;
 mod utf8;
 mod wrap;

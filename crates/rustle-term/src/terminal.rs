@@ -27,6 +27,7 @@ use crate::reflow::Reflow;
 use crate::snapshot::{
     self, CursorShape, CursorSnapshot, LinkMarks, Row, Snapshot, line_to_viewport, viewport_to_line,
 };
+use crate::swift::Swift;
 use crate::utf8::{self, Utf8Carry};
 
 const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
@@ -137,6 +138,7 @@ pub struct Terminal {
     owner: ScreenOwner,
     term: Term<Listener>,
     parser: Processor<StdSyncHandler>,
+    swift: Swift,
     events: Receiver<Event>,
     carry: Utf8Carry,
     scanner: Option<MarkerScanner>,
@@ -175,6 +177,7 @@ impl Terminal {
             owner: ScreenOwner::default(),
             term: Term::new(config, &size, Listener(sender)),
             parser: Processor::new(),
+            swift: Swift::default(),
             events,
             carry: Utf8Carry::default(),
             scanner: None,
@@ -263,6 +266,7 @@ impl Terminal {
         let Self {
             carry,
             parser,
+            swift,
             term,
             scanner,
             markers,
@@ -288,7 +292,7 @@ impl Terminal {
         carry.split(bytes, |chunk| match engine {
             Some(engine) => bounded(chunk, engine.limits().chunk, |part| {
                 scan(scanner, part, |piece| {
-                    parser.advance(term, piece.bytes);
+                    swift.advance(parser, term, piece.bytes);
                     engine.heard(piece.text, term);
                     match piece.stop {
                         Some(Stop::Marker(marker)) => {
@@ -310,7 +314,7 @@ impl Terminal {
                 engine.spill(term);
             }),
             None => scan(scanner, chunk, |piece| {
-                parser.advance(term, piece.bytes);
+                swift.advance(parser, term, piece.bytes);
                 if let Some(Stop::Marker(marker)) = piece.stop {
                     keep(marker);
                 }
