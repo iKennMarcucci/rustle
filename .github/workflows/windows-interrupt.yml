@@ -37,8 +37,6 @@ jobs:
         timeout-minutes: 60
         run: |
           probe() { cargo test --locked -p rustle --bin rustle -- --ignored --nocapture --test-threads 1 "$@" || true; }
-          probe probe_after_start
-          probe probe_interrupts
-          export PROBE_BUSY=6
-          probe probe_after_start
-          probe probe_interrupts
+          for round in 1 2 3; do probe probe_interrupts; done
+          probe probe_loops_of_bash
+          probe probe_bare

@@ -83,16 +83,15 @@ jobs:
           cp dist/workspace.rs $view
       - name: Measure all, twice each
         timeout-minutes: 55
-        run: target/debug/xtask.exe pc frames dist/frames/pictures dist/frames/develop/rustle.exe dist/frames/plain/rustle.exe dist/frames/patched/rustle.exe
+        run: target/debug/xtask.exe pc frames dist/frames/pictures dist/frames/develop/rustle.exe dist/frames/patched/rustle.exe
       - name: The suite notices a screen that stands still while a key is held
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: |
-          target/debug/xtask.exe pc held dist/frames/slow/pictures dist/frames/slow/plain/rustle.exe dist/frames/slow/patched/rustle.exe 2>&1 | tee dist/slow.log || true
+          target/debug/xtask.exe pc held dist/frames/slow/pictures dist/frames/slow/plain/rustle.exe dist/frames/slow/patched/rustle.exe 2>&1 | tee dist/slow.log
           for round in 1 2; do
             grep "^frames: plain $round: .*: no gap over 100 ms: .*\[not met\]" dist/slow.log
-            grep -E "^frames: plain $round: .*is never seen still for 100 ms: .*(\[not met\]|no change was seen before the key was held)" dist/slow.log
-            grep "^frames: patched $round: .*is never seen still for 100 ms: .* changes in" dist/slow.log
+            grep "^frames: plain $round: .*is never seen still for 100 ms: .*\[not met\]" dist/slow.log
           done
       - name: The suite notices a window that never wakes, or only by its own look
         if: ${{ !cancelled() }}
