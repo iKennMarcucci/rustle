@@ -1,0 +1,79 @@
+name: Windows speed
+
+on:
+  push:
+    branches: ["feature/windows-terminal"]
+
+concurrency:
+  group: windows-speed-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ask:
+    name: What this machine has
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Windows Terminal, processors and memory
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          "$($os.Caption) $($os.Version), $([math]::Round($os.TotalVisibleMemorySize / 1MB, 1)) GB"
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
+          Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion
+          Get-AppxPackage -AllUsers '*Terminal*' | Format-List Name, Version, InstallLocation, PackageUserInformation
+          Get-AppxPackage '*Terminal*' | Format-List Name, Version, Status
+          Get-Command wt.exe -ErrorAction SilentlyContinue | Format-List Source, Version
+          Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WindowsApps" -ErrorAction SilentlyContinue | Select-Object Name
+          Get-ChildItem "$env:LOCALAPPDATA\Packages" -ErrorAction SilentlyContinue | Select-Object Name
+      - name: Try to start it
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $proof = "$env:RUNNER_TEMP\proof.txt"
+          $wt = Get-Command wt.exe -ErrorAction SilentlyContinue
+          if (-not $wt) { 'no wt.exe'; exit 0 }
+          Start-Process $wt.Source -ArgumentList '-w', 'new', 'cmd', '/c', "mode con > $proof"
+          Start-Sleep 15
+          Get-Content $proof
+          Get-Process WindowsTerminal, OpenConsole -ErrorAction SilentlyContinue | Format-Table Name, Id, Path
+      - name: High contrast on and off
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices;
+          [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+          public struct HighContrast { public uint Size; public uint Flags; public string Scheme; }
+          public static class Desk {
+            [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            public static extern bool SystemParametersInfoW(uint action, uint size, ref HighContrast data, uint how);
+            [DllImport("user32.dll")] public static extern uint GetSysColor(int index);
+            public static HighContrast Read() {
+              var data = new HighContrast(); data.Size = (uint)Marshal.SizeOf<HighContrast>();
+              if (!SystemParametersInfoW(0x42, data.Size, ref data, 0)) throw new Exception("read " + Marshal.GetLastWin32Error());
+              return data;
+            }
+            public static void Write(HighContrast data) {
+              if (!SystemParametersInfoW(0x43, data.Size, ref data, 2)) throw new Exception("write " + Marshal.GetLastWin32Error());
+            }
+          }
+          '@
+          function Show($when) {
+            $now = [Desk]::Read()
+            $theme = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes').CurrentTheme
+            "{0}: flags {1:x} scheme '{2}' window {3:x6} text {4:x6} theme {5}" -f $when, $now.Flags, $now.Scheme, [Desk]::GetSysColor(5), [Desk]::GetSysColor(8), $theme
+          }
+          Show 'before'
+          $before = [Desk]::Read()
+          $on = $before
+          $on.Flags = $before.Flags -bor 1
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          [Desk]::Write($on)
+          "asked in $($clock.ElapsedMilliseconds) ms"
+          foreach ($n in 1..6) { Show "on, $($clock.ElapsedMilliseconds) ms"; Start-Sleep 1 }
+          [Desk]::Write($before)
+          foreach ($n in 1..4) { Start-Sleep 1; Show 'after' }
