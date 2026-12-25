@@ -247,7 +247,10 @@ pub trait Relay {
                     self.wait_for_prompt(self.command().grace(), cx);
                 }
                 MarkerKind::EditorReady => {
-                    self.command_mut().editor_ready();
+                    let waits = self.terminal().lock().editing();
+                    if waits {
+                        self.command_mut().editor_ready();
+                    }
                     let mut unread = marker.payload.clone();
                     unread.extend(self.early().give_back());
                     self.command_mut().take_unread(&unread);

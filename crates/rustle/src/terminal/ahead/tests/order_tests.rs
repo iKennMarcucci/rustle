@@ -45,3 +45,23 @@ fn a_line_typed_behind_another_keeps_its_letters_in_order_while_the_shell_gives_
         }
     });
 }
+
+#[test]
+fn a_prompt_followed_after_the_next_line_went_out_does_not_end_the_wait_for_that_line() {
+    everywhere(|start| {
+        let mut rig = Rig::open(start, |_| String::new(), Some(ANSWER));
+        rig.until("the first prompt", |rig| rig.terminal().editing());
+        rig.enter_line("echo one");
+        rig.see("the question for unread keys", Terminal::reads_ahead);
+        rig.press("echo two");
+        rig.see("the prompt", Terminal::editing);
+        let prompt = rig.terminal().take_markers();
+        rig.press_unpumped("\r");
+        assert!(rig.command.awaiting(), "{start:?}");
+        rig.follow(&prompt, &mut ());
+        assert!(rig.command.awaiting(), "{start:?}");
+        finished(&mut rig, 2);
+        let lines = ["one", "two"].map(|name| ran(&format!("echo {name}"), &[name]));
+        assert_eq!(titled(&rig), lines, "{start:?}");
+    });
+}

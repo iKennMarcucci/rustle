@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -19,22 +20,21 @@ fn play(shape: &str, round: impl Fn(&mut Rig, usize) -> Wrong + Sync) {
     let began = Instant::now();
     let next = AtomicUsize::new(0);
     let wrong = Mutex::new(Vec::new());
-    let slowest = Mutex::new(Duration::ZERO);
+    let slowest = AtomicUsize::new(0);
     thread::scope(|scope| {
         for _ in 0..PANES {
             scope.spawn(|| {
                 let mut rig = open(Start::Bash, "");
-                loop {
+                while wrong.lock().unwrap().len() < ENOUGH {
                     let number = next.fetch_add(1, Ordering::Relaxed);
-                    if number >= rounds || wrong.lock().unwrap().len() >= ENOUGH {
+                    if number >= rounds {
                         break;
                     }
                     let asked = Instant::now();
-                    let told = round(&mut rig, number);
-                    let took = asked.elapsed();
-                    let mut slowest = slowest.lock().unwrap();
-                    *slowest = took.max(*slowest);
-                    drop(slowest);
+                    let told = catch_unwind(AssertUnwindSafe(|| round(&mut rig, number)))
+                        .unwrap_or_else(|_| Some("it stood still".to_string()));
+                    let took = asked.elapsed().as_millis() as usize;
+                    slowest.fetch_max(took, Ordering::Relaxed);
                     if let Some(told) = told {
                         wrong
                             .lock()
@@ -49,9 +49,9 @@ fn play(shape: &str, round: impl Fn(&mut Rig, usize) -> Wrong + Sync) {
     let wrong = wrong.into_inner().unwrap();
     let played = next.into_inner().min(rounds);
     println!(
-        "{shape}: {} of {played} rounds wrong, the slowest took {} ms, {} s in all",
+        "\n{shape}: {} of {played} rounds wrong, the slowest took {} ms, {} s in all",
         wrong.len(),
-        slowest.into_inner().unwrap().as_millis(),
+        slowest.into_inner(),
         began.elapsed().as_secs()
     );
     assert!(wrong.is_empty(), "{shape}: {wrong:#?}");
