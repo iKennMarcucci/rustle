@@ -4,7 +4,7 @@ use gpui::{
     prelude::*, px,
 };
 use rustle_core::format;
-use rustle_core::i18n::{Language, Text};
+use rustle_core::i18n::{Language, Text, text};
 use rustle_core::metrics::{font_size, font_weight, size, spacing, terminal_font};
 use rustle_core::platform::Platform;
 use rustle_core::secret::{SecretProblem, saved_secret_problem};
@@ -57,7 +57,7 @@ enum Source {
     Command(u64),
     Retries,
     Default,
-    SecretValue,
+    SecretValue { stored: bool },
     Cwd,
     EnvName(u64),
     EnvValue(u64),
@@ -600,6 +600,72 @@ pub fn bindings(platform: Platform) -> Vec<KeyBinding> {
     ]
 }
 
+/// Names an input for screen readers as the form labels it, with the title of its group when it has no label of its own.
+///
+/// # Arguments
+/// * `platform` - The system the text is shown on.
+/// * `language` - The display language.
+/// * `source` - What the input edits.
+///
+/// # Returns
+/// Text such as `Command` or `Schedule: Every`.
+fn source_name(platform: Platform, language: Language, source: Source) -> String {
+    let (group, label) = match source {
+        Source::Name => (None, Text::Name),
+        Source::Description => (None, Text::Description),
+        Source::Command(_) => (None, Text::Command),
+        Source::Retries => (Some(Text::IfItFails), Text::PolicyRetry),
+        Source::Default => (None, Text::DefaultValue),
+        Source::SecretValue { stored: false } => (None, Text::SecretValuePlaceholder),
+        Source::SecretValue { stored: true } => (
+            Some(Text::SecretValuePlaceholder),
+            Text::SecretSavedPlaceholder,
+        ),
+        Source::Cwd => (None, Text::JobFolder),
+        Source::EnvName(_) => (Some(Text::JobEnvironment), Text::Name),
+        Source::EnvValue(_) => (Some(Text::JobEnvironment), Text::EnvValuePlaceholder),
+        Source::Amount => (Some(Text::JobSchedule), Text::ScheduleEvery),
+        Source::Cron => (Some(Text::JobSchedule), Text::ScheduleCron),
+    };
+    let label = text(platform, language, label);
+    match group {
+        Some(group) => format!("{}: {label}", text(platform, language, group)),
+        None => label.to_string(),
+    }
+}
+
+/// Creates a named form input.
+///
+/// # Arguments
+/// * `placeholder` - The hint shown while empty.
+/// * `value` - The starting text.
+/// * `mono` - True for commands, names and paths.
+/// * `source` - What the input edits.
+/// * `cx` - The view's context.
+///
+/// # Returns
+/// The input.
+fn named_input(
+    placeholder: SharedString,
+    value: &str,
+    mono: bool,
+    source: Source,
+    cx: &mut Context<Workspace>,
+) -> Entity<TextInput> {
+    let name = source_name(cx.platform(), cx.language(), source);
+    cx.new(|cx| {
+        let input = TextInput::new(placeholder, cx);
+        let input = if mono { input.mono() } else { input };
+        let mut input = match source {
+            Source::SecretValue { .. } => input.masked(),
+            _ => input,
+        };
+        input.set_text(value, cx);
+        input.set_name(name, cx);
+        input
+    })
+}
+
 /// Creates a form input that reports its changes to the workspace.
 ///
 /// # Arguments
@@ -618,12 +684,7 @@ fn job_input(
     source: Source,
     cx: &mut Context<Workspace>,
 ) -> (Entity<TextInput>, Subscription) {
-    let input = cx.new(|cx| {
-        let input = TextInput::new(placeholder, cx);
-        let mut input = if mono { input.mono() } else { input };
-        input.set_text(value, cx);
-        input
-    });
+    let input = named_input(placeholder, value, mono, source, cx);
     let subscription = cx.subscribe(
         &input,
         move |this: &mut Workspace, _, _: &InputEvent, cx| this.job_input_changed(source, cx),
@@ -680,19 +741,24 @@ fn variable_row(variable: &Variable, cx: &mut Context<Workspace>) -> VariableRow
     } else {
         Text::SecretValuePlaceholder
     };
-    let placeholder: SharedString = cx.tr(hint).into();
-    let value = cx.new(|cx| TextInput::new(placeholder, cx).mono().masked());
-    let on_value = cx.subscribe(&value, |this: &mut Workspace, value, _: &InputEvent, cx| {
-        if let Some(row) = this
-            .jobs
-            .form
-            .as_mut()
-            .and_then(|form| form.variables.iter_mut().find(|row| row.value == value))
-        {
-            row.edited = true;
-        }
-        this.job_input_changed(Source::SecretValue, cx);
-    });
+    let source = Source::SecretValue {
+        stored: variable.stored,
+    };
+    let value = named_input(cx.tr(hint).into(), "", true, source, cx);
+    let on_value = cx.subscribe(
+        &value,
+        move |this: &mut Workspace, value, _: &InputEvent, cx| {
+            if let Some(row) = this
+                .jobs
+                .form
+                .as_mut()
+                .and_then(|form| form.variables.iter_mut().find(|row| row.value == value))
+            {
+                row.edited = true;
+            }
+            this.job_input_changed(source, cx);
+        },
+    );
     VariableRow {
         name: variable.name.clone(),
         default,
@@ -921,7 +987,7 @@ impl Workspace {
             Source::Description
             | Source::Retries
             | Source::Default
-            | Source::SecretValue
+            | Source::SecretValue { .. }
             | Source::Cwd => {}
         }
         if matches!(
@@ -2036,6 +2102,50 @@ mod tests {
         job.created_ms = 1_000;
         job.updated_ms = 2_000;
         job
+    }
+
+    #[test]
+    fn every_input_is_named_by_its_label_and_never_by_its_example() {
+        let sources = [
+            Source::Name,
+            Source::Description,
+            Source::Command(1),
+            Source::Retries,
+            Source::Default,
+            Source::SecretValue { stored: false },
+            Source::SecretValue { stored: true },
+            Source::Cwd,
+            Source::EnvName(2),
+            Source::EnvValue(2),
+            Source::Amount,
+            Source::Cron,
+        ];
+        let examples = [
+            Text::JobNamePlaceholder,
+            Text::DescriptionPlaceholder,
+            Text::StepPlaceholder,
+            Text::JobFolderPlaceholder,
+            Text::EnvNamePlaceholder,
+            Text::EnvValuePlaceholder,
+            Text::CronPlaceholder,
+        ];
+        for platform in Platform::ALL {
+            for language in Language::ALL {
+                let names = sources.map(|source| source_name(platform, language, source));
+                for (index, name) in names.iter().enumerate() {
+                    assert!(!name.is_empty() && name != DEFAULT_EVERY, "{name}");
+                    assert!(!names[..index].contains(name), "two inputs are {name}");
+                    for example in examples {
+                        assert_ne!(name, text(platform, language, example));
+                    }
+                }
+            }
+        }
+        let spanish = |source| source_name(Platform::Windows, Language::Es, source);
+        assert_eq!(spanish(Source::Retries), "Si falla: Reintentar");
+        assert_eq!(spanish(Source::Default), "Valor por defecto");
+        assert_eq!(spanish(Source::EnvName(2)), "Entorno: Nombre");
+        assert_eq!(spanish(Source::Amount), "Programación: Cada");
     }
 
     #[test]
