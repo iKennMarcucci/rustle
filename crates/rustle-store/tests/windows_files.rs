@@ -4,6 +4,7 @@
 mod support;
 
 use std::fs::{self, File, OpenOptions};
+use std::io::Read;
 use std::os::windows::fs::{OpenOptionsExt, symlink_dir, symlink_file};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
@@ -109,9 +110,11 @@ fn purge_removes_all_but_what_another_program_keeps_open() {
     let mut running = Command::new("ping")
         .args(["-n", "60", "127.0.0.1"])
         .current_dir(&busy)
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut said = running.stdout.take().unwrap();
+    said.read_exact(&mut [0]).unwrap();
     let report = purge(std::slice::from_ref(&state));
     running.kill().unwrap();
     running.wait().unwrap();
