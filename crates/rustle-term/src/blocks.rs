@@ -597,6 +597,7 @@ impl BlockEngine {
         match self.phase {
             Phase::Starting => self.ready(term, parser),
             Phase::Running => {
+                self.goes_on(None);
                 let lines = self.take_finished(term, parser);
                 self.complete(None, lines, Instant::now());
                 self.phase = Phase::Idle;
@@ -789,6 +790,7 @@ impl BlockEngine {
     ) {
         flush_sync(term, parser);
         reset_modes(self.owner, term);
+        self.goes_on(None);
         let lines = self.take_all(term, parser);
         self.complete(exit, lines, Instant::now());
         self.phase = Phase::Idle;
@@ -821,7 +823,6 @@ impl BlockEngine {
     /// * `lines` - Output still in the grid.
     /// * `ended` - When the command ended.
     fn complete(&mut self, exit: Option<i32>, lines: Vec<FrozenLine>, ended: Instant) {
-        self.goes_on(None);
         let Some(running) = self.running.take() else {
             return;
         };
