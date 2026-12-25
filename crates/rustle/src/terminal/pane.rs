@@ -62,7 +62,6 @@ use super::early::{EarlyKeys, QUIET};
 use super::element::TerminalElement;
 use super::generators;
 use super::git_bash::{self, delivery, is_git_bash, keys_that_run};
-use super::key_record;
 use super::keys::{
     EditKey, context, copied_text, editor_key, ends_with_eof, modifiers, opens_links, pressed_key,
 };
@@ -1138,28 +1137,9 @@ impl TerminalPane {
         let output_sender = sender.clone();
         let closed_terminal = self.terminal.clone();
         let closed_sender = sender.clone();
-        let seen_terminal = self.terminal.clone();
-        let mut seen = String::new();
-        key_record::note("spawn");
         let callbacks = PtyCallbacks {
             output: Box::new(move |bytes, writer| {
                 writer.write(feed.feed(bytes));
-                let state = {
-                    let terminal = seen_terminal.lock();
-                    format!(
-                        "{:?} editing={} paste={} column={} empty={} ahead={}",
-                        terminal.phase(),
-                        terminal.editing(),
-                        terminal.modes().bracketed_paste,
-                        terminal.cursor_position().column,
-                        terminal.live_lines().is_empty(),
-                        terminal.reads_ahead(),
-                    )
-                };
-                if state != seen {
-                    key_record::note(format_args!("reader {state}"));
-                    seen = state;
-                }
                 output_sender.output();
             }),
             closed: Box::new(move || {
@@ -1222,7 +1202,6 @@ impl TerminalPane {
     fn launched(&mut self, started: io::Result<PtyHandle>, size: GridSize, cx: &mut Context<Self>) {
         match started {
             Ok(pty) => {
-                key_record::note("launched");
                 if !has_own_console(&pty) {
                     logs::note("Rustle's console host is missing or was blocked");
                     cx.emit(PaneEvent::ForeignConsole);
@@ -1402,13 +1381,6 @@ impl TerminalPane {
     /// * `markers` - Markers parsed since the last call, in stream order.
     /// * `cx` - The pane's context.
     fn on_markers(&mut self, markers: Vec<ShellMarker>, cx: &mut Context<Self>) {
-        for marker in &markers {
-            let text = match marker.kind {
-                MarkerKind::EditorReady => String::from_utf8_lossy(&marker.payload).into_owned(),
-                _ => String::new(),
-            };
-            key_record::note(format_args!("marker {:?} {text:?}", marker.kind));
-        }
         self.follow(&markers, cx);
         let came = |kind| markers.iter().any(|marker| marker.kind == kind);
         let ready = came(MarkerKind::EditorReady);
@@ -1969,7 +1941,6 @@ impl TerminalPane {
             return;
         }
         let text = sanitize(&self.command.take());
-        key_record::note(format_args!("enter {text:?}"));
         if !self.terminal.lock().editing() || self.learning() {
             self.command.queue(text);
         } else if self.deliver_submission(&text, cx) != Delivered::Sent {
@@ -2036,7 +2007,6 @@ impl TerminalPane {
         if composed || had_menu {
             cx.notify();
         }
-        key_record::note(format_args!("raw {text:?}"));
         self.send_input(text.as_bytes().to_vec(), cx);
     }
 
@@ -2138,7 +2108,6 @@ impl TerminalPane {
             }
             _ => self.command.insert(text),
         }
-        key_record::note(format_args!("editor {text:?}"));
         self.menu = None;
         self.suggest(false, cx);
         self.view.scroll_to_bottom();

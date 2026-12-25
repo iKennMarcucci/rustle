@@ -9,7 +9,6 @@ mod generators;
 mod git_bash;
 mod glyphs;
 mod input;
-mod key_record;
 mod keys;
 mod macros;
 mod metrics;

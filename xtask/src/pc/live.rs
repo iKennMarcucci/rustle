@@ -190,14 +190,6 @@ impl App {
         }
     }
 
-    /// Tells whether Rustle has ended by itself.
-    ///
-    /// # Returns
-    /// True once it is gone.
-    pub fn ended_early(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
-    }
-
     /// Reads the events of one of Rustle's traces.
     ///
     /// # Arguments
@@ -306,7 +298,7 @@ pub fn git(folder: &Path, words: &[&str]) -> Command {
 ///
 /// # Errors
 /// Returns an error when it cannot start.
-pub fn launch(program: &Path, root: &Path, profile: Profile) -> XResult<Child> {
+fn launch(program: &Path, root: &Path, profile: Profile) -> XResult<Child> {
     let mut command = Command::new(program);
     command.envs(variables(root)).env(SKIPS_OWN_FOLDER, "1");
     if profile == Profile::User {
