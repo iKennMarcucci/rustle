@@ -262,6 +262,7 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
         options.rest,
         options.repair
     ));
+    host::take_children_along()?;
     under_load(options.load, || rounds(&mut report, options))?;
     Ok(report.finish())
 }
