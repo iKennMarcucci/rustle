@@ -491,9 +491,9 @@ fn a_program_whose_start_the_shell_does_not_tell_gets_its_keys_and_a_new_size() 
                         lines.iter().any(|line| line == "Go on?")
                     };
                     assert!(rig.settle(SOON, shows), "{start:?} {line}");
-                    let free = rig.settle(SOON, |rig| !rig.holds_a_size());
-                    assert!(free, "{start:?} {line}: a new size waits");
-                    rig.resize((90, 30 - number as u16));
+                    rig.lay_out((90, 30 - number as u16));
+                    let resized = rig.settle(SOON, Rig::has_its_size);
+                    assert!(resized, "{start:?} {line}: a new size waits");
                 }
                 rig.enter_line("yes");
             }

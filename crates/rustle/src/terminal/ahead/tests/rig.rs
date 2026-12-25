@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use rustle_core::platform::Platform;
 use rustle_core::shell::{ShellMarker, UNREAD_END};
 use rustle_core::theme::{Appearance, Theme};
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
+use rustle_pty::{PtyCallbacks, PtyHandle, Purpose, SpawnSpec};
 use rustle_shell::{Delivery, LaunchRequest, ShellKind, launch, sanitize};
 use rustle_term::{GridSize, OutputFeed, SharedTerminal, Terminal};
 
@@ -17,13 +17,16 @@ use crate::terminal::command::CommandLine;
 use crate::terminal::early::{EarlyKeys, QUIET};
 use crate::terminal::git_bash::{delivery, is_git_bash, keys_that_run};
 use crate::terminal::keys::EditKey;
-use crate::terminal::pane::{Delivered, Relay, palette};
+use crate::terminal::pane::{Delivered, Relay, ResizeState, palette, pty_size};
 use crate::terminal::shell::{install_integration, write_run_file};
 
 const NONCE: &str = "5ca1ab1e0ddba11c0ffee00d15ea5e01";
-const COLUMNS: u16 = 100;
-const ROWS: u16 = 30;
-const CELL: (u16, u16) = (8, 16);
+const SIZE: GridSize = GridSize {
+    columns: 100,
+    rows: 30,
+    cell_width: 8,
+    cell_height: 16,
+};
 const LIMIT: Duration = Duration::from_secs(40);
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -47,6 +50,9 @@ pub struct Rig {
     late: Option<Instant>,
     early: EarlyKeys,
     quiet_at: Instant,
+    sizes: ResizeState,
+    wanted: GridSize,
+    size_at: Instant,
 }
 
 pub fn shells() -> &'static [Start] {
@@ -177,20 +183,9 @@ impl Rig {
                 .map(String::from)
                 .collect(),
             clear_env: false,
-            size: PtySize {
-                cols: COLUMNS,
-                rows: ROWS,
-                cell_width: CELL.0,
-                cell_height: CELL.1,
-            },
+            size: pty_size(SIZE),
         };
-        let size = GridSize {
-            columns: COLUMNS,
-            rows: ROWS,
-            cell_width: CELL.0,
-            cell_height: CELL.1,
-        };
-        let mut terminal = Terminal::new(size, palette(&Theme::builtin(Appearance::Dark)), 5_000)
+        let mut terminal = Terminal::new(SIZE, palette(&Theme::builtin(Appearance::Dark)), 5_000)
             .with_owner(SCREEN_OWNER);
         terminal.set_marker_nonce(NONCE);
         terminal.start_shell_blocks();
@@ -213,6 +208,8 @@ impl Rig {
         let mut command = CommandLine::new(kind);
         command.shell_started();
         let late = Some(Instant::now() + command.startup_grace());
+        let mut sizes = ResizeState::default();
+        sizes.apply(SIZE, &mut terminal.lock(), None);
         Self {
             command,
             kind,
@@ -223,6 +220,9 @@ impl Rig {
             late,
             early,
             quiet_at: Instant::now() + QUIET,
+            sizes,
+            wanted: SIZE,
+            size_at: Instant::now(),
         }
     }
 
@@ -344,25 +344,17 @@ impl Rig {
         self.send_input(bytes.to_vec(), &mut ());
     }
 
-    pub fn resize(&mut self, (cols, rows): (u16, u16)) {
-        let (cell_width, cell_height) = CELL;
-        self.terminal.lock().resize(GridSize {
-            columns: cols,
+    pub fn lay_out(&mut self, (columns, rows): (u16, u16)) {
+        self.wanted = GridSize {
+            columns,
             rows,
-            cell_width,
-            cell_height,
-        });
-        let size = PtySize {
-            cols,
-            rows,
-            cell_width,
-            cell_height,
+            ..SIZE
         };
-        self.pty.resize(size).unwrap();
+        self.request_resize(self.wanted, &mut ());
     }
 
-    pub fn holds_a_size(&self) -> bool {
-        self.pty.unread() || self.command.on_its_way()
+    pub fn has_its_size(&self) -> bool {
+        self.terminal.lock().size() == self.wanted
     }
 
     pub fn turn_wheel(&mut self, lines: i32) {
@@ -438,6 +430,9 @@ impl Rig {
             self.late = None;
             self.send_waiting(&mut ());
         }
+        if self.size_at <= Instant::now() {
+            self.request_resize(self.wanted, &mut ());
+        }
     }
 }
 
@@ -481,6 +476,19 @@ impl Relay for Rig {
     }
 
     fn reported(&mut self, _: &ShellMarker, _: &mut ()) {}
+
+    fn sizes(&mut self) -> &mut ResizeState {
+        &mut self.sizes
+    }
+
+    fn wait_to_resize(&mut self, wait: Duration, _: &mut ()) {
+        self.size_at = Instant::now() + wait;
+    }
+
+    fn apply_size(&mut self, size: GridSize, terminal: &mut Terminal) {
+        self.sizes.apply(size, terminal, None);
+        self.pty.resize(pty_size(size)).unwrap();
+    }
 
     fn deliver(&mut self, text: &str, _: &mut ()) -> Delivered {
         self.submit(text)

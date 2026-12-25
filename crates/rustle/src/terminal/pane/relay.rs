@@ -1,19 +1,26 @@
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 use rustle_core::shell::{MarkerKind, ShellMarker};
 use rustle_pty::PtyHandle;
-use rustle_term::{Phase, SharedTerminal, Terminal};
+use rustle_term::{GridSize, Phase, SharedTerminal, Terminal};
 
-use super::{Channel, PaneStatus, TerminalPane, folder_of_disk};
+use super::{
+    Channel, INTERRUPT, PaneStatus, RESIZE_INTERVAL, ResizeState, TerminalPane, folder_of_disk,
+};
 use crate::platform::PLATFORM;
 use crate::terminal::ahead::Typed;
 use crate::terminal::blocks;
 use crate::terminal::command::{CommandLine, START_GRACE};
 use crate::terminal::early::EarlyKeys;
+use crate::terminal::git_bash::is_git_bash;
 use crate::terminal::keys::EditKey;
 use crate::trace;
+
+const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
+const SUSPEND: u8 = 0x1a;
+const QUIT: u8 = 0x1c;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivered {
@@ -118,6 +125,66 @@ pub trait Relay {
     /// * `terminal` - The locked terminal.
     /// * `cx` - The context.
     fn write(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, cx: &mut Self::Cx<'_>);
+
+    /// Returns the size the pane has and the one that waits.
+    ///
+    /// # Returns
+    /// The sizes, to change them.
+    fn sizes(&mut self) -> &mut ResizeState;
+
+    /// Calls `request_resize` for the waiting size after a while.
+    ///
+    /// # Arguments
+    /// * `wait` - How long it waits at least.
+    /// * `cx` - The context.
+    fn wait_to_resize(&mut self, wait: Duration, cx: &mut Self::Cx<'_>);
+
+    /// Gives a size to the terminal grid and the program, without letting go of the grid in between.
+    ///
+    /// # Arguments
+    /// * `size` - The new grid size.
+    /// * `terminal` - The locked terminal, whose shell asks for nothing until both have the size.
+    fn apply_size(&mut self, size: GridSize, terminal: &mut Terminal);
+
+    /// Applies a grid size now, or later when sizes come quickly or the shell could lose what it has not read.
+    ///
+    /// # Arguments
+    /// * `size` - The wanted grid size.
+    /// * `cx` - The context.
+    fn request_resize(&mut self, size: GridSize, cx: &mut Self::Cx<'_>) {
+        let Some(asked) = self.sizes().ask(size) else {
+            return;
+        };
+        let terminal = self.terminal().clone();
+        let mut terminal = terminal.lock();
+        let wait = if self.loses_input(asked, &terminal) {
+            RESIZE_INTERVAL
+        } else {
+            self.sizes().pause()
+        };
+        if !wait.is_zero() {
+            self.wait_to_resize(wait, cx);
+        } else if !terminal.holds_keys() {
+            self.apply_size(size, &mut terminal);
+        }
+    }
+
+    /// Tells whether the shell could lose what it has not read yet if it got a new size now.
+    ///
+    /// # Arguments
+    /// * `asked` - When a new size was asked for first.
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// True while Git Bash reads a submission or an answer of Rustle and, for three seconds at most, other input.
+    fn loses_input(&self, asked: Instant, terminal: &Terminal) -> bool {
+        let Some(pty) = self.pty() else {
+            return false;
+        };
+        let submits = self.command().on_its_way();
+        is_git_bash(self.command().kind()) && (submits || terminal.reads_ahead())
+            || asked.elapsed() < LONGEST_RESIZE_WAIT && (submits || pty.unread())
+    }
 
     /// Tells whether the editor is on screen.
     ///
@@ -363,6 +430,30 @@ impl Relay for TerminalPane {
             MarkerKind::Refused => self.go_plain(cx),
             _ => {}
         }
+    }
+
+    fn sizes(&mut self) -> &mut ResizeState {
+        &mut self.resize
+    }
+
+    fn wait_to_resize(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        self.resize.timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                this.resize.timer = None;
+                if !this.resize.frozen
+                    && let Some(size) = this.resize.pending
+                {
+                    this.request_resize(size, cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn apply_size(&mut self, size: GridSize, terminal: &mut Terminal) {
+        self.resize.apply(size, terminal, self.channel.as_ref());
     }
 
     fn deliver(&mut self, text: &str, cx: &mut Context<Self>) -> Delivered {
