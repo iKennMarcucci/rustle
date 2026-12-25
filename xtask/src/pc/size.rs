@@ -25,7 +25,7 @@ use crate::util::{XResult, io_context};
 
 const SHELL: &str = "cmd";
 const LIMIT: Duration = Duration::from_secs(60);
-const STARTS: usize = 3;
+const STARTS: usize = 10;
 const TAPS: usize = 80;
 const REPEATS: usize = 8;
 const STEPS: usize = 60;

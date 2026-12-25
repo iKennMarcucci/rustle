@@ -53,28 +53,11 @@ jobs:
           }
           git checkout --quiet --detach 4a51971
           build develop
-          git checkout --quiet --detach c3e354a
-          build packs
+          cp -r variants/develop variants/develop-again
+          git checkout --quiet --detach e67abe9
+          build library
           git checkout --quiet --detach "$GITHUB_SHA"
           build smaller
-          build gpui-s --config 'profile.release.package.gpui.opt-level="s"'
-          cargo rustc --release --locked -p rustle --bin rustle -- -C link-arg=/OPT:REF,ICF=20
-          keep folded
-          python - <<'PYTHON'
-          file = "vendor/gpui_platform_windows/src/clipboard.rs"
-          text = open(file, encoding="utf-8", newline="").read()
-          def cut(start, end):
-              global text
-              first = text.index(start)
-              text = text[:first] + text[text.index(end, first):]
-          cut("    // Also provide a PNG copy", "    Ok(())\n}\n\nfn convert_to_png")
-          cut("fn convert_to_png", "fn read_string()")
-          cut("fn gpui_to_image_format", "struct ClipboardGuard;")
-          open(file, "w", encoding="utf-8", newline="").write(text)
-          PYTHON
-          build no-image-codecs
-          git checkout --quiet -- vendor
-          build all-z --config 'profile.release.opt-level="z"'
       - name: Weigh them
         if: ${{ !cancelled() }}
         shell: python
@@ -90,7 +73,7 @@ jobs:
                   at = first + 40 * index
                   found[data[at:at + 8].rstrip(b"\0").decode()] = struct.unpack_from("<I", data, at + 16)[0]
               return len(data), found
-          names = ["develop", "packs", "smaller", "gpui-s", "folded", "no-image-codecs", "all-z"]
+          names = ["develop", "library", "smaller"]
           lines = ["| variant | installed | rustle.exe | .text | .rdata | .data | .pdata | .reloc | rustle-helper.exe |", "|---|---|---|---|---|---|---|---|---|"]
           for name in names:
               folder = f"variants/{name}"
@@ -127,9 +110,8 @@ jobs:
     timeout-minutes: 110
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        machine: [1, 2]
+        part: [turns 1, turns 2, frames]
     defaults:
       run:
         shell: bash
@@ -141,11 +123,27 @@ jobs:
       - name: Measure
         timeout-minutes: 100
         run: |
-          variants/xtask.exe pc size pictures 7 variants/develop/rustle.exe variants/smaller/rustle.exe variants/gpui-s/rustle.exe variants/all-z/rustle.exe 2>&1 | tee sizes.log
+          develop=variants/develop/rustle.exe
+          smaller=variants/smaller/rustle.exe
+          if [ "${{ matrix.part }}" = frames ]; then
+            variants/xtask.exe pc frames pictures "$develop" "$smaller" 2>&1 | tee sizes.log
+            for round in 1 2 3; do
+              for program in "$develop" "$smaller"; do
+                for codes in on off; do
+                  echo "round $round $program"
+                  variants/xtask.exe pc cmd-prompts "$program" pictures $codes
+                done
+                variants/xtask.exe pc idle "$program"
+                variants/xtask.exe pc memory "$program"
+              done
+            done 2>&1 | tee -a sizes.log
+          else
+            variants/xtask.exe pc size pictures 7 "$develop" "$smaller" variants/develop-again/rustle.exe 2>&1 | tee sizes.log
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
-          name: rustle-windows-compared-${{ matrix.machine }}
+          name: rustle-windows-compared-${{ matrix.part }}
           path: |
             sizes.log
             pictures
