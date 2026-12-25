@@ -23,7 +23,7 @@ fn an_interrupt_right_behind_a_line_stops_powershell() {
     for start in [Start::PowerShell, Start::WindowsPowerShell] {
         let mut rig = open(start, "");
         for round in 0..ROUNDS {
-            rig.enter_line("while ($true) { 'flood' }");
+            rig.enter_line("Start-Sleep 60");
             rig.settle(Duration::from_millis(round), |_| false);
             rig.press("\x03");
             rig.until("the prompt after an interrupt", |rig| {
