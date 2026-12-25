@@ -154,6 +154,21 @@ impl Server {
         self.root.join("proofs").join(name)
     }
 
+    /// Lists the files that commands on the server left.
+    ///
+    /// # Returns
+    /// Their names.
+    ///
+    /// # Errors
+    /// Returns an error when the folder cannot be read.
+    pub fn proofs(&self) -> XResult<Vec<String>> {
+        let entries = fs::read_dir(self.root.join("proofs")).map_err(io_context("list files"))?;
+        Ok(entries
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect())
+    }
+
     /// Makes the client forget every server.
     ///
     /// # Errors

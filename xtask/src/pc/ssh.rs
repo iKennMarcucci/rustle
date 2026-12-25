@@ -47,6 +47,13 @@ const INSIDE: &str = "Inside";
 const CHANGED_KEY: &str = "REMOTE HOST IDENTIFICATION HAS CHANGED";
 const CRASH_CODE: &str = "0xC0000005";
 const EVERY_USER: &str = "Users";
+const PROOFS: [&str; 5] = [
+    "gate.txt",
+    "saved.txt",
+    "inside.txt",
+    "quit.txt",
+    "crash.txt",
+];
 const OURS: [&str; 2] = ["ssh.exe", "rustle-helper.exe"];
 
 struct Rustle {
@@ -226,7 +233,7 @@ impl<'a> Visit<'a> {
         self.picture("question-password-again")?;
         self.keeps_quiet()?;
         self.answer(&self.server.password, &question)?;
-        self.prove("echo %USERNAME%", "gate.txt", &self.server.user)?;
+        self.prove_first_login("echo %USERNAME%", "gate.txt", &self.server.user)?;
         self.keeps_quiet()?;
         thread::sleep(SETTLED);
         self.picture("connected")?;
@@ -580,9 +587,14 @@ impl<'a> Visit<'a> {
     }
 
     fn trust(&self, picture: &str) -> XResult<()> {
-        self.shows(self.say(Text::HostKeyTitle), REPLY)?;
+        let title = self.say(Text::HostKeyTitle);
+        self.shows(title, REPLY)?;
         self.picture(picture)?;
-        self.press(self.say(Text::TrustAndConnect))
+        self.press(self.say(Text::TrustAndConnect))?;
+        wait_for("closing the question about a key", REPLY, || {
+            let shown = self.desktop.controls(self.window).ok()?;
+            (!shown.iter().any(|control| control.name == title)).then_some(())
+        })
     }
 
     /// Types the answer to a question and waits until it is gone or asked again, which changes its size.
@@ -604,7 +616,7 @@ impl<'a> Visit<'a> {
         })
     }
 
-    /// Types a command on the server, again until it answers, because a first login makes the user's folders, and compares the whole answer.
+    /// Types a command on the server once and compares the whole answer.
     ///
     /// # Arguments
     /// * `command` - The command.
@@ -614,21 +626,46 @@ impl<'a> Visit<'a> {
     /// # Errors
     /// Returns an error when nothing answers or a letter is wrong.
     fn prove(&self, command: &str, name: &str, wanted: &str) -> XResult<()> {
+        self.try_once(command, name, wanted, LOGIN)
+    }
+
+    /// Types a command at the first login of a user, again while nothing answers, because Windows makes the user's folders meanwhile.
+    ///
+    /// # Arguments
+    /// * `command` - The command.
+    /// * `name` - The file its answer goes to.
+    /// * `wanted` - All that it must print.
+    ///
+    /// # Errors
+    /// Returns an error when nothing ever answers or a letter is wrong.
+    fn prove_first_login(&self, command: &str, name: &str, wanted: &str) -> XResult<()> {
+        let start = Instant::now();
+        loop {
+            match self.try_once(command, name, wanted, ATTEMPT) {
+                Err(error) if self.server.proofs()?.is_empty() && start.elapsed() < LOGIN => {
+                    println!("ssh: typed again at the first login: {error}");
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    fn try_once(&self, command: &str, name: &str, wanted: &str, limit: Duration) -> XResult<()> {
         let proof = self.server.proof(name);
         let line = format!(
             "echo {} & {command}>\"{}\"",
             self.marker(name),
             proof.display()
         );
-        let start = Instant::now();
-        loop {
-            write(&line)?;
-            strike(&[VK_RETURN])?;
-            match says(&proof, wanted, ATTEMPT) {
-                Err(_) if !proof.exists() && start.elapsed() < LOGIN => {}
-                answer => return answer.map_err(|error| format!("`{command}` {error}")),
-            }
+        write(&line)?;
+        strike(&[VK_RETURN])?;
+        let answer = says(&proof, wanted, limit);
+        let mut strange = self.server.proofs()?;
+        strange.retain(|left| !PROOFS.contains(&left.as_str()));
+        if !strange.is_empty() {
+            return Err(format!("`{line}` left {strange:?}"));
         }
+        answer.map_err(|error| format!("`{line}` {error}"))
     }
 
     /// Hangs up with the button and waits until ssh is gone.
