@@ -4,7 +4,7 @@
   $ProgressPreference = 'SilentlyContinue'
   $folder = 'C:\rustle-pruebas\a61cbd5-late'
   New-Item -ItemType Directory -Force "$folder\tmp" | Out-Null
-  curl.exe -sSfL --retry 3 --retry-max-time 40 --max-time 60 -o "$folder\check.zip" 'https://raw.githubusercontent.com/iKennMarcucci/rustle/3366a224c277ce8d3213a050439f637b117fbc8b/builds/a61cbd5/rustle-check-a61cbd5.zip'
+  curl.exe -sSfL --retry 6 --retry-max-time 60 --max-time 60 -o "$folder\check.zip" 'https://raw.githubusercontent.com/iKennMarcucci/rustle/3366a224c277ce8d3213a050439f637b117fbc8b/builds/a61cbd5/rustle-check-a61cbd5.zip'
   if ($LASTEXITCODE) { throw 'the download failed' }
   if ((Get-FileHash "$folder\check.zip" -Algorithm SHA256).Hash -ne '9d9e9a822f68f5e3646a19152952cd8d8f2714450a98455063f4025502cd542e') { throw 'wrong hash, stop here' }
   Expand-Archive -Force "$folder\check.zip" $folder
