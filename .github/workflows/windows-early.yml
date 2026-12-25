@@ -19,9 +19,13 @@ env:
 
 jobs:
   build:
-    name: Build the program
+    name: Build the program ${{ matrix.program }}
     runs-on: windows-2025
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        program: [fixed, unheld, patient]
     defaults:
       run:
         shell: bash
@@ -29,6 +33,24 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - name: Take the repair out
+        if: matrix.program == 'unheld'
+        run: |
+          python - <<'PYTHON'
+          for path, call, other in [
+              ('crates/rustle/src/terminal/pane.rs', 'self.early.shell_starts(is_git_bash(self.shell.kind));', 'self.early.shell_starts(false);'),
+              ('crates/rustle/src/terminal/ahead/tests/rig.rs', 'self.early.shell_starts(true);', 'self.early.shell_starts(false);'),
+          ]:
+              text = open(path, encoding='utf-8', newline='').read()
+              assert text.count(call) == 1, call
+              open(path, 'w', encoding='utf-8', newline='').write(text.replace(call, other))
+          PYTHON
+          git diff
+      - name: Let bash wait longer for what it gives back
+        if: matrix.program == 'patient'
+        run: |
+          sed -i 's/-t 5 part/-t 15 part/' crates/rustle-shell/scripts/rustle.bash
+          git diff --exit-code && exit 1 || true
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
@@ -41,26 +63,40 @@ jobs:
           cp target/debug/xtask.exe target/letters/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: letters
+          name: letters-${{ matrix.program }}
           path: target/letters
           retention-days: 7
+      - name: The session tests in the real Git Bash
+        if: matrix.program == 'fixed'
+        run: |
+          cargo xtask fetch-conpty
+          for round in 1 2 3; do cargo test --locked -p rustle --bins early_tests; done
+      - name: The session tests without the repair, which must fail
+        if: matrix.program == 'unheld'
+        run: |
+          cargo xtask fetch-conpty
+          if cargo test --locked -p rustle --bins early_tests; then
+            echo "the tests did not notice"
+            exit 1
+          fi
 
   type:
     name: Type first lines
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        machine: [1, 2, 3]
+        machine: [1, 2]
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: letters
+          name: letters-fixed
           path: letters
       - name: Give both editions of PowerShell a profile that prints and takes a while
         run: |
@@ -68,10 +104,50 @@ jobs:
             $shell -NoProfile -Command 'New-Item -Force $PROFILE -Value "Write-Host ''Agent pid 1234''; Start-Sleep 2" | Out-Null; $PSVersionTable.PSVersion.ToString()'
           done
           "/c/Program Files/Git/bin/bash.exe" -c 'echo "$BASH_VERSION"; uname -r'
-      - run: letters/xtask.exe pc letters letters/program/rustle.exe letters/records git-bash,git-bash+once,git-bash+once+shown,git-bash+twice,git-bash+twice+shown,pwsh+once,git-bash,git-bash+once,git-bash+once+shown,git-bash+twice,git-bash+twice+shown,powershell+once,git-bash,git-bash+once,git-bash+once+shown,git-bash+twice,git-bash+twice+shown,git-bash+ask,git-bash+secret,cmd 45
+      - run: letters/xtask.exe pc letters letters/program/rustle.exe letters/records git-bash+once,pwsh+once,git-bash+once+shown,powershell+once,git-bash+twice,cmd,git-bash+twice+shown 58
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
           name: letters-records-${{ matrix.machine }}
           path: letters/records
+          retention-days: 7
+
+  compare:
+    name: The live step with and without the repair
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: programs
+      - run: |
+          for round in 1 2 3; do
+            for suite in shells plain; do
+              programs/letters-fixed/xtask.exe pc $suite programs/letters-fixed/program/rustle.exe letters/fixed-$round || failed="$failed $suite-$round"
+            done
+          done
+          for round in 1 2 3; do
+            if programs/letters-fixed/xtask.exe pc shells programs/letters-unheld/program/rustle.exe letters/unheld-$round; then
+              echo "the suite did not notice"
+              failed="$failed unheld-$round"
+            fi
+          done
+          if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+      - name: Questions, text without a line end and no startup file
+        if: ${{ !cancelled() }}
+        run: |
+          count() { programs/letters-fixed/xtask.exe pc letters programs/letters-$1/program/rustle.exe letters/$1 $2 $3; }
+          count fixed git-bash+ask,git-bash+secret,git-bash+part+shown,git-bash 24
+          count unheld git-bash+ask,git-bash+secret,git-bash+part+shown 10
+          count patient git-bash+part+shown 10
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: letters-compare
+          path: letters
           retention-days: 7

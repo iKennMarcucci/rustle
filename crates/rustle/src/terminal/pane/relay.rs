@@ -12,6 +12,7 @@ use crate::terminal::ahead::Typed;
 use crate::terminal::blocks;
 use crate::terminal::command::{CommandLine, START_GRACE};
 use crate::terminal::early::EarlyKeys;
+use crate::terminal::key_record;
 use crate::terminal::keys::EditKey;
 use crate::trace;
 
@@ -242,6 +243,7 @@ pub trait Relay {
         let starting = self.command().starting();
         let keys = self.early().take(terminal, starting);
         if !keys.is_empty() {
+            key_record::note(format_args!("shell {:?}", String::from_utf8_lossy(&keys)));
             self.transmit(keys);
         }
     }

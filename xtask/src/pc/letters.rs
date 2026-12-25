@@ -26,6 +26,7 @@ const TYPING: Duration = Duration::from_millis(8);
 const LOAD: &str =
     "load() { for step in $(seq 1 $((4 * $1))); do part=\"$(uname -s)\"; sleep 0.2; done; }\n";
 const SHOWN: &str = "echo 'Agent pid 1234'\n: > \"$HOME/shown\"\n";
+const SLOWLY: usize = 2;
 const KEEP: &str = "echo \"$answer\" >> \"$HOME/answer\"\n";
 
 fn now() -> u128 {
@@ -52,7 +53,10 @@ fn startup(kind: &str, seconds: usize) -> Option<String> {
     let then = match kind {
         "once" => load,
         "twice" => format!("load 1\necho 'Loading nvm'\n{load}"),
-        "part" => format!("printf 'Loading nvm... '\n{load}echo done\n"),
+        "part" => format!(
+            "printf 'Loading nvm... '\nload {}\necho done\n",
+            seconds + SLOWLY
+        ),
         "ask" => format!("read -r -p 'Load it? ' answer\n{KEEP}{load}"),
         "secret" => format!("read -r -s -p 'Password: ' answer\necho\n{KEEP}{load}"),
         _ => return None,
@@ -159,7 +163,8 @@ fn once(
     let mut parts = case.split('+');
     let shell = parts.next().unwrap_or_default();
     let kind = parts.next().unwrap_or_default();
-    let waits = parts.next() == Some("shown");
+    let asks = matches!(kind, "ask" | "secret");
+    let waits = asks || parts.next() == Some("shown");
     let root = folders(shell)?;
     let home = root.join("state");
     fs::create_dir_all(&home).map_err(|error| error.to_string())?;
@@ -193,7 +198,6 @@ fn once(
     let line = line(shell, &proof);
     let real = round % 2 == 1;
     let mut sent = String::new();
-    let asks = matches!(kind, "ask" | "secret");
     if asks {
         enter(ANSWER, real, &mut sent)?;
         thread::sleep(Duration::from_millis(moment * 100));
@@ -270,8 +274,10 @@ pub fn check(program: &Path, folder: &Path, cases: &str, minutes: &str) -> XResu
             }
         }
     }
-    for (kind, [lines, wrong]) in counts {
-        println!("letters: total {kind}: {wrong} wrong of {lines}");
-    }
-    Ok(())
+    let totals: String = counts
+        .iter()
+        .map(|(kind, [lines, wrong])| format!("letters: total {kind}: {wrong} wrong of {lines}\n"))
+        .collect();
+    print!("{totals}");
+    fs::write(folder.join("totals"), totals).map_err(|error| error.to_string())
 }
