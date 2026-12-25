@@ -532,14 +532,15 @@ index b5dbb99..b678d87 100644
          self.send_submission(text)
      }
 diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
-index 48b373d..3579545 100644
+index 48b373d..858970f 100644
 --- a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
 +++ b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
-@@ -1,4 +1,16 @@
+@@ -1,4 +1,17 @@
 +#[path = "../../../../../rustle-pty/tests/support/old_msys.rs"]
 +#[allow(unsafe_code, dead_code)]
 +mod old_msys;
 +
++use std::cell::Cell;
 +use std::path::PathBuf;
 +
 +use super::rig::grid;
@@ -552,7 +553,7 @@ index 48b373d..3579545 100644
  
  #[test]
  fn alt_and_backspace_delete_a_word_before_the_prompt() {
-@@ -16,3 +28,78 @@ fn alt_and_backspace_delete_a_word_before_the_prompt() {
+@@ -16,3 +29,83 @@ fn alt_and_backspace_delete_a_word_before_the_prompt() {
          assert_eq!(rig.command.buffer().text(), "echo a e", "{start:?}");
      });
  }
@@ -626,13 +627,18 @@ index 48b373d..3579545 100644
 +    rig.enter_line("read");
 +    rig.enter_line("yes");
 +    rig.lay_out(SMALLER);
-+    rig.until("the start", |rig| rig.runs("read"));
-+    assert!(!rig.has_its_size(), "the size came right behind the keys");
++    let at_once = Cell::new(false);
++    rig.until("the start", |rig| {
++        let runs = rig.runs("read");
++        at_once.set(runs && rig.has_its_size());
++        runs
++    });
++    assert!(!at_once.get(), "the size came right behind the keys");
 +    drop(rig);
 +    let _ = fs::remove_dir_all(&folder);
 +}
 diff --git a/crates/rustle/src/terminal/pane.rs b/crates/rustle/src/terminal/pane.rs
-index 17e160a..dad0397 100644
+index 4639b3c..e9e90f8 100644
 --- a/crates/rustle/src/terminal/pane.rs
 +++ b/crates/rustle/src/terminal/pane.rs
 @@ -83,7 +83,6 @@ use super::{

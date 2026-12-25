@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          ref: 5ee37ea3a903f2f473e9c61a68015bf476d5d1fe
+          ref: 5308849de1d2eafe76334be32bf81ed74244d8f3
           path: product
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -46,25 +46,34 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked -p rustle-pty -p rustle --all-targets -- -D warnings
           cargo build --locked -p rustle-helper
-          cargo test --locked -p rustle-pty -p rustle --no-fail-fast
+          cargo test --locked -p rustle-pty -p rustle --no-fail-fast 2>&1 | tee ../tests.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: product-tests
+          path: tests.txt
+          retention-days: 3
       - name: No line is lost in Git Bash and in the stand-in for an old runtime, idle and busy
         if: ${{ !cancelled() }}
         run: |
           repeat() {
+            name=$1
+            shift
             failed=0
             for run in $(seq 10); do
-              for test in 'rustle-pty --test conpty git_bash_runs_every_line' 'rustle-pty --test conpty a_size_that_waits' 'rustle a_new_size' 'rustle a_program_whose_start'; do
+              for test in "$@"; do
                 cargo test --locked -p $test >last.txt 2>&1 || { failed=$((failed + 1)); cat last.txt; }
               done
             done
-            echo "$1: $failed of 40 runs failed"
+            echo "$name: $failed of $((10 * $#)) runs failed"
             [ $failed -eq 0 ]
           }
+          tests=('rustle-pty --test conpty git_bash_runs_every_line' 'rustle-pty --test conpty a_size_that_waits' 'rustle windows_tests::a_new_size')
           idle=0
-          repeat idle || idle=1
+          repeat idle "${tests[@]}" 'rustle a_program_whose_start' || idle=1
           for thread in 1 2 3 4; do (while :; do :; done) & done
           trap 'kill $(jobs -p)' EXIT
-          repeat busy
+          repeat busy "${tests[@]}"
           [ $idle -eq 0 ]
       - name: Without a part of the rule a test fails
         if: ${{ !cancelled() }}
@@ -86,7 +95,7 @@ jobs:
             cp kept.txt "$2"
           }
           relay=crates/rustle/src/terminal/pane/relay.rs
-          size='rustle a_new_size'
+          size='rustle windows_tests::a_new_size'
           without 'no rule' $relay 's/if self.loses_input(asked) {/if false {/' "$size"
           without 'no wait for a submission' $relay 's/let submits = self.command().on_its_way();/let submits = false;/' "$size"
           without 'no wait for typed keys' $relay 's/(submits || pty.unread())/submits/' "$size"
