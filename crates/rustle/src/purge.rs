@@ -64,8 +64,8 @@ fn remove_update(installed: &Path) -> PurgeReport {
 /// # Arguments
 /// * `dirs` - Rustle's folders; an isolated run's leave everything outside them alone.
 /// * `remove_lines` - Takes Rustle's line out of the startup files; an isolated run does not call it.
-/// * `settle` - Waits for what still writes in the folders, which are then removed again.
-/// * `remove_update` - Removes the update that waits; an isolated run does not call it.
+/// * `settle` - Waits for what still writes, after which everything is removed again.
+/// * `remove_update` - Removes the update that waits, before and after that; an isolated run does not call it.
 /// * `secrets` - The Keychain.
 /// * `separate` - Whether the Keychain is this run's own, which lets an isolated run empty it.
 ///
@@ -75,7 +75,7 @@ pub fn purge_home_in(
     dirs: &AppDirs,
     remove_lines: impl FnOnce() -> Vec<RcRemoval>,
     settle: impl FnOnce(),
-    remove_update: impl FnOnce() -> PurgeReport,
+    remove_update: impl Fn() -> PurgeReport,
     secrets: &dyn SecretStore,
     separate: bool,
 ) -> PurgeOutcome {
@@ -84,21 +84,25 @@ pub fn purge_home_in(
     if dirs.is_default() {
         lines = remove_lines();
     }
-    let mut files = purge(&places);
+    let remove = || {
+        let mut report = purge(&places);
+        if dirs.is_default() {
+            let update = remove_update();
+            report.removed.extend(update.removed);
+            report.failed.extend(update.failed);
+        }
+        report
+    };
+    let mut files = remove();
     let keychain = if dirs.is_default() || separate {
         remove_secrets(secrets)
     } else {
         Ok(0)
     };
     settle();
-    let left = purge(&places);
+    let left = remove();
     files.removed.extend(left.removed);
     files.failed = left.failed;
-    if dirs.is_default() {
-        let update = remove_update();
-        files.removed.extend(update.removed);
-        files.failed.extend(update.failed);
-    }
     PurgeOutcome {
         lines,
         files,
@@ -503,6 +507,25 @@ mod tests {
         });
         assert!(!outcome.failed(), "{:?}", outcome.files);
         assert!(dirs.written().iter().all(|place| !place.exists()));
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_waiting_update_goes_before_the_app_has_settled_and_again_if_it_comes_back() {
+        let home = fresh_home("purge-update-first");
+        let bundle = home.join("Rustle.app");
+        let staging = home.join(".Rustle.app.update");
+        fs::create_dir_all(&staging).unwrap();
+        let dirs = AppDirs::macos(&home);
+        let settle = || {
+            assert!(!staging.exists(), "the app may be closed before it settles");
+            fs::create_dir_all(staging.join("Contents")).unwrap();
+        };
+        let update = || remove_update(&bundle);
+        let secrets = MemorySecrets::new();
+        let outcome = purge_home_in(&dirs, Vec::new, settle, update, &secrets, false);
+        assert!(!outcome.failed(), "{:?}", outcome.files);
+        assert!(!staging.exists());
         fs::remove_dir_all(&home).unwrap();
     }
 
