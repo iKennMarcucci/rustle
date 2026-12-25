@@ -35,7 +35,7 @@ if [ -n "$__rustle_nonce" ]; then
   __rustle_mark() {
     local REPLY
     __rustle_hex "$2"
-    builtin printf '\033]7777;%s;%s;%s\007' "$__rustle_nonce" "$1" "$REPLY"
+    builtin printf '\033]7777;%s;%s;%s\007' "$__rustle_nonce" "$1" "$REPLY" 2>/dev/null > /dev/tty
   }
 
   __rustle_metadata() {
