@@ -1184,6 +1184,9 @@ impl CommandLine {
     pub fn route(&mut self, keys: Vec<u8>, secret: bool, terminal: &Terminal) -> Option<Vec<u8>> {
         let interrupts = keys == [INTERRUPT] && !terminal.reads_ahead();
         if !interrupts && self.holds_keys(terminal) {
+            if self.queued.is_none() && (terminal.reads_ahead() || terminal.editing()) {
+                self.sent.get_or_insert(self.held.len());
+            }
             self.hold(&keys);
             return None;
         }
@@ -1202,10 +1205,10 @@ impl CommandLine {
         Some(waited)
     }
 
-    /// Tells whether keys went to the shell or its programs since the last prompt and may come back.
+    /// Tells whether keys went to the shell or its programs since the last prompt and may come back, or wait for the next one.
     ///
     /// # Returns
-    /// True until the next prompt, when what nobody read is typed into the editor.
+    /// True until that prompt, when what nobody read and what waited is typed into the editor.
     pub fn sent_keys(&self) -> bool {
         self.sent.is_some()
     }

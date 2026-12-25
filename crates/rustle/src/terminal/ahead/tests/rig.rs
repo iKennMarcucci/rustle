@@ -76,7 +76,7 @@ impl Start {
         match self {
             Self::Zsh => PathBuf::from("/bin/zsh"),
             Self::Bash if PLATFORM == Platform::Windows => {
-                under("ProgramFiles", r"Git\bin\bash.exe")
+                super::git::folder().join(r"bin\bash.exe")
             }
             Self::Bash => PathBuf::from("/bin/bash"),
             Self::PowerShell => under("ProgramFiles", r"PowerShell\7\pwsh.exe"),

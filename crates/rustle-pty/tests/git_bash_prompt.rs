@@ -5,6 +5,8 @@
 mod bash;
 #[path = "support/console_host.rs"]
 mod console_host;
+#[path = "support/git.rs"]
+mod git;
 #[path = "support/pane.rs"]
 #[allow(dead_code)]
 mod pane;
@@ -19,7 +21,7 @@ const COSTLIEST: Duration = Duration::from_millis(50);
 const MEASURED: usize = 40;
 
 fn program() -> PathBuf {
-    PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join(r"Git\bin\bash.exe")
+    git::folder().join(r"bin\bash.exe")
 }
 
 fn median(mut times: Vec<Duration>) -> Duration {
