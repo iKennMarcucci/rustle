@@ -14,7 +14,7 @@ use rustle_windows::{Folder, fresh_environment, known_folder, shells};
 
 use super::super::load::stamped;
 use super::super::processes::created;
-use super::interrupt::POWERSHELL_FLOOD;
+use super::interrupt::{POWERSHELL_FLOOD, early};
 use super::pane::soon;
 use crate::util::{XResult, io_context};
 
@@ -35,7 +35,7 @@ const NONCE: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const POWERSHELL: [&str; 3] = ["-NoProfile", "-NoExit", "-Command"];
 
 const UNREAD: MarkerKind = MarkerKind::Unread;
-const STOP_ROUNDS: u32 = 20;
+const STOP_ROUNDS: usize = 20;
 const FLOWS: usize = 20_000;
 const RUNS: Duration = Duration::from_millis(400);
 const LONGER_EACH: Duration = Duration::from_millis(17);
@@ -151,8 +151,11 @@ pub fn run(notes: &Path, columns: &str, rows: &str, program: &[&str]) -> XResult
     let started = started.unwrap_or_default().as_secs_f64() * 1000.0;
     let said = match (news.recv_timeout(LIMIT), &shown) {
         (Ok(Some(_)), Some(prompt)) if program.first() == Some(&STOPS) => {
-            let once = stops(&console, &seen, prompt)?;
-            stamped(&format!("{STOPPED}{once} of {STOP_ROUNDS}"))
+            let running = stops(&console, &seen, prompt, false)?;
+            let soon = stops(&console, &seen, prompt, true)?;
+            stamped(&format!(
+                "{STOPPED}{running} of {STOP_ROUNDS} times, and {soon} of {STOP_ROUNDS} times 50 to 500 ms after Enter"
+            ))
         }
         (Ok(Some(prompt)), _) => format!("{started:.3} {CREATED}\n{prompt}"),
         (Ok(None), Some(_)) => return Err("the shell ended without a prompt".to_string()),
@@ -173,21 +176,31 @@ pub fn run(notes: &Path, columns: &str, rows: &str, program: &[&str]) -> XResult
 /// * `console` - The console, at a prompt.
 /// * `seen` - What it prints.
 /// * `prompt` - What its prompt shows.
+/// * `at_once` - Presses soon after Enter instead of waiting until the flood runs.
 ///
 /// # Returns
 /// How often a single Ctrl+C was enough.
 ///
 /// # Errors
 /// Returns an error when the flood does not start or never stops.
-fn stops(console: &PtyHandle, seen: &Mutex<Vec<u8>>, prompt: &[u8]) -> XResult<u32> {
+fn stops(
+    console: &PtyHandle,
+    seen: &Mutex<Vec<u8>>,
+    prompt: &[u8],
+    at_once: bool,
+) -> XResult<usize> {
     let mut once = 0;
     for round in 0..STOP_ROUNDS {
         locked(seen).clear();
         console.write(format!("{POWERSHELL_FLOOD}\r").into_bytes());
-        soon("starting the flood", LIMIT, || {
-            Ok((locked(seen).len() > FLOWS).then_some(()))
-        })?;
-        thread::sleep(RUNS + LONGER_EACH * round);
+        if at_once {
+            thread::sleep(early(round));
+        } else {
+            soon("starting the flood", LIMIT, || {
+                Ok((locked(seen).len() > FLOWS).then_some(()))
+            })?;
+            thread::sleep(RUNS + LONGER_EACH * round as u32);
+        }
         let stop = |limit: Duration| {
             locked(seen).clear();
             console.write(vec![INTERRUPT]);

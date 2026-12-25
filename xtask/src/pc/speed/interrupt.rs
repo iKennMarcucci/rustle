@@ -17,6 +17,7 @@ use crate::util::XResult;
 const ROUNDS: usize = 10;
 const NOTES: &str = "endless.txt";
 const BEGUN: &str = "command";
+const EARLY_STEP: Duration = Duration::from_millis(50);
 const START_LIMIT: Duration = Duration::from_secs(30);
 const RUNS: Duration = Duration::from_millis(400);
 const LONGER_EACH: Duration = Duration::from_millis(17);
@@ -34,8 +35,16 @@ pub const POWERSHELL_FLOOD: &str =
 const BARE_NOTES: &str = "stops.txt";
 const BARE_SIZE: &str = "81x35";
 
+#[derive(Clone, Copy)]
+struct Flood<'a> {
+    line: &'a str,
+    source: &'a str,
+    noted: bool,
+}
+
 struct Round {
     presses: usize,
+    command: Option<f64>,
     ended: Option<f64>,
     last_line: f64,
     prompt: Option<f64>,
@@ -59,15 +68,30 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
             continue;
         }
         let mut pane = Pane::open(suite, &place)?;
-        let program = pane.line(&format!("pour {NOTES} {ENDLESS} plain"));
-        let mut figures = stop(suite, &pane, &program, true, "a program")?;
+        let mut figures = stop(
+            suite,
+            &pane,
+            Flood {
+                line: &pane.line(&format!("pour {NOTES} {ENDLESS} plain")),
+                source: "a program",
+                noted: true,
+            },
+        )?;
         if !short {
-            let own = match place.kind {
+            let line = match place.kind {
                 ShellKind::Cmd => format!("for /L %i in (0,0,1) do @echo {FOX}"),
                 ShellKind::Bash => format!("yes '{FOX}'"),
                 _ => POWERSHELL_FLOOD.to_string(),
             };
-            figures.extend(stop(suite, &pane, &own, false, "the shell itself")?);
+            let own = Flood {
+                line: &line,
+                source: "the shell itself",
+                noted: false,
+            };
+            figures.extend(stop(suite, &pane, own)?);
+            if place.blocks {
+                figures.push(stop_early(suite, &pane, own)?);
+            }
             if place.kind == ShellKind::PowerShell {
                 figures.push(on_bare_host(suite, &place.shell)?);
             }
@@ -77,6 +101,17 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
         columns.add(place.name, figures);
     }
     Ok(columns)
+}
+
+/// Says how long after Enter the key comes that does not wait for the command to start.
+///
+/// # Arguments
+/// * `round` - The round.
+///
+/// # Returns
+/// From 50 to 500 ms.
+pub fn early(round: usize) -> Duration {
+    EARLY_STEP * (round % ROUNDS + 1) as u32
 }
 
 /// Stops the flood of PowerShell itself where nothing of Rustle but its console host takes part.
@@ -100,103 +135,160 @@ fn on_bare_host(suite: &Suite<'_>, shell: &str) -> XResult<Figure> {
     let stopped = said.iter().find_map(|(_, note)| note.strip_prefix(STOPPED));
     let name = "Ctrl+C on a flood of the shell itself: pressed once on the bare host";
     let found = stopped.ok_or("the bare host noted nothing")?;
-    Ok(Figure::plain(name, format!("was enough {found} times")))
+    Ok(Figure::plain(name, format!("was enough {found}")))
 }
 
-/// Stops the same flood ten times.
+/// Stops the same flood ten times, once it runs.
 ///
 /// # Arguments
 /// * `suite` - The run.
 /// * `pane` - The pane, at a prompt.
-/// * `line` - What prints without end.
-/// * `noted` - Whether it is the suite's own program, which notes its start.
-/// * `source` - What prints, for the names of the figures.
+/// * `flood` - What prints without end.
 ///
 /// # Returns
 /// How long the output went on and when the next prompt came.
 ///
 /// # Errors
 /// Returns an error when it goes on or Rustle is no longer in front.
-fn stop(
-    suite: &Suite<'_>,
-    pane: &Pane<'_>,
-    line: &str,
-    noted: bool,
-    source: &str,
-) -> XResult<Vec<Figure>> {
-    let mut rounds = Vec::new();
-    for round in 0..ROUNDS {
-        let notes = suite.kit.file(NOTES);
-        forget(&notes)?;
-        let (before, begun) = (pane.prompts(), pane.clock.now());
-        if round == 0 {
-            pane.enter(line)?;
-        } else {
-            pane.again()?;
-        }
-        if pane.has_blocks() {
-            soon("starting the flood", START_LIMIT, || {
-                Ok(pane.events(BEGUN, begun).first().map(|_| ()))
-            })?;
-        }
-        let watched = if noted {
-            soon("starting the flood", START_LIMIT, || {
-                let said = pane.clock.notes(&notes);
-                Ok(said
-                    .iter()
-                    .any(|(_, note)| note.starts_with(START))
-                    .then_some(()))
-            })?;
-            let family = pane.session.app.family()?;
-            let own = family.iter().find(|process| process.name == TOOL);
-            Some(Watched::of(own.ok_or("the flood has ended by itself")?.id)?)
-        } else {
-            None
-        };
-        thread::sleep(RUNS + LONGER_EACH * round as u32);
-        let struck = strike(pane)?;
-        let mut presses = 1;
-        while !pane.ended_within(before, PATIENCE) {
-            if presses == MOST_PRESSES {
-                pane.keep("not-stopped")?;
-                return Err(format!("{presses} times Ctrl+C did not stop `{line}`"));
-            }
-            if presses == 1 {
-                let command = pane.events(BEGUN, begun).first().copied();
-                println!(
-                    "speed: round {round}: Ctrl+C {:.0} ms after the start of `{line}` was not enough",
-                    struck - command.unwrap_or(begun)
-                );
-                pane.keep(&format!("missed-{round}"))?;
-            }
-            strike(pane)?;
-            presses += 1;
-        }
-        thread::sleep(SETTLES);
-        rounds.push(look(pane, struck, presses, watched.as_ref()));
-    }
-    let once = rounds.iter().filter(|round| round.presses == 1).count();
-    let times =
-        |time: fn(&Round) -> Option<f64>| -> Vec<f64> { rounds.iter().filter_map(time).collect() };
-    let last = times(|round| Some(round.last_line));
+fn stop(suite: &Suite<'_>, pane: &Pane<'_>, flood: Flood<'_>) -> XResult<Vec<Figure>> {
+    let rounds = (0..ROUNDS)
+        .map(|round| stop_once(suite, pane, flood, round, None))
+        .collect::<XResult<Vec<_>>>()?;
+    let source = flood.source;
+    let last = times(&rounds, |round| Some(round.last_line));
     let (middle, _) = median_and_worst(&last);
     let name = format!("Ctrl+C on a flood of {source}: last new line within 100 ms");
     let mut figures = vec![OUTPUT.judge(&name, middle, spread(&last))];
+    let once = pressed_once(&rounds);
     let name = format!("Ctrl+C on a flood of {source}: pressed once");
     let found = format!("was enough {once} of {ROUNDS} times");
     figures.push(Figure::judged(&name, found, once == ROUNDS));
-    if noted {
+    if flood.noted {
+        let ended = times(&rounds, |round| round.ended);
         let name = format!("Ctrl+C on a flood of {source}: the program is gone");
-        figures.push(Figure::plain(&name, spread(&times(|round| round.ended))));
+        figures.push(Figure::judged(&name, spread(&ended), ended.len() == ROUNDS));
     }
-    let prompts = times(|round| round.prompt);
+    let prompts = times(&rounds, |round| round.prompt);
     let name = format!("Ctrl+C on a flood of {source}: next prompt on the screen");
-    figures.push(if prompts.len() == ROUNDS {
-        Figure::plain(&name, spread(&prompts))
+    figures.push(if pane.has_blocks() {
+        Figure::judged(&name, spread(&prompts), prompts.len() == ROUNDS)
     } else {
         Figure::absent(&name, "a plain terminal does not tell its prompts")
     });
     Ok(figures)
+}
+
+/// Stops the same flood ten times soon after Enter, whether the shell has started the command or not.
+///
+/// # Arguments
+/// * `suite` - The run.
+/// * `pane` - The pane, at a prompt.
+/// * `flood` - What prints without end.
+///
+/// # Returns
+/// How often the first Ctrl+C was enough, and after how long it was not.
+///
+/// # Errors
+/// Returns an error when the flood goes on or Rustle is no longer in front.
+fn stop_early(suite: &Suite<'_>, pane: &Pane<'_>, flood: Flood<'_>) -> XResult<Figure> {
+    let rounds = (0..ROUNDS)
+        .map(|round| stop_once(suite, pane, flood, round, Some(early(round))))
+        .collect::<XResult<Vec<_>>>()?;
+    let once = pressed_once(&rounds);
+    let lost: Vec<u128> = (0..ROUNDS)
+        .filter(|round| rounds[*round].presses > 1)
+        .map(|round| early(round).as_millis())
+        .collect();
+    let found = format!(
+        "was enough {once} of {ROUNDS} times, lost {lost:?} ms after Enter; the command starts after {}",
+        spread(&times(&rounds, |round| round.command))
+    );
+    Ok(Figure::judged(
+        "Ctrl+C on a flood of the shell itself: pressed once 50 to 500 ms after Enter",
+        found,
+        once == ROUNDS,
+    ))
+}
+
+/// Starts a flood and stops it.
+///
+/// # Arguments
+/// * `suite` - The run.
+/// * `pane` - The pane, at a prompt.
+/// * `flood` - What prints without end.
+/// * `round` - The round, whose first one types the line.
+/// * `early` - How long after Enter the key comes, or `None` to wait until the flood runs.
+///
+/// # Returns
+/// What happened.
+///
+/// # Errors
+/// Returns an error when it goes on or Rustle is no longer in front.
+fn stop_once(
+    suite: &Suite<'_>,
+    pane: &Pane<'_>,
+    flood: Flood<'_>,
+    round: usize,
+    early: Option<Duration>,
+) -> XResult<Round> {
+    let notes = suite.kit.file(NOTES);
+    forget(&notes)?;
+    let before = pane.prompts();
+    if round == 0 {
+        pane.enter(flood.line)?;
+    } else {
+        pane.again()?;
+    }
+    let entered = pane.clock.now();
+    if early.is_none() {
+        soon("starting the flood", START_LIMIT, || {
+            let said = pane.clock.notes(&notes);
+            let runs = if flood.noted {
+                said.iter().any(|(_, note)| note.starts_with(START))
+            } else if pane.has_blocks() {
+                !pane.events(BEGUN, entered).is_empty()
+            } else {
+                !pane.rests()
+            };
+            Ok(runs.then_some(()))
+        })?;
+    }
+    let watched = if flood.noted {
+        let family = pane.session.app.family()?;
+        let own = family.iter().find(|process| process.name == TOOL);
+        Some(Watched::of(own.ok_or("the flood has ended by itself")?.id)?)
+    } else {
+        None
+    };
+    thread::sleep(early.unwrap_or(RUNS + LONGER_EACH * round as u32));
+    let struck = strike(pane)?;
+    let mut presses = 1;
+    while !pane.stopped_within(before, watched.as_ref(), PATIENCE) {
+        if presses == MOST_PRESSES {
+            pane.keep("not-stopped")?;
+            return Err(format!(
+                "{presses} times Ctrl+C did not stop `{}`",
+                flood.line
+            ));
+        }
+        if presses == 1 {
+            println!(
+                "speed: round {round}: Ctrl+C {:.0} ms after Enter was not enough for `{}`",
+                struck - entered,
+                flood.line
+            );
+            pane.keep(&format!("missed-{round}"))?;
+        }
+        strike(pane)?;
+        presses += 1;
+    }
+    thread::sleep(SETTLES);
+    let command = pane.events(BEGUN, entered).first().map(|at| at - entered);
+    Ok(Round {
+        presses,
+        command,
+        ..look(pane, struck, watched.as_ref())
+    })
 }
 
 /// Presses Ctrl+C.
@@ -218,12 +310,11 @@ fn strike(pane: &Pane<'_>) -> XResult<f64> {
 /// # Arguments
 /// * `pane` - The pane.
 /// * `struck` - When the key went down for the first time.
-/// * `presses` - How often it did.
 /// * `watched` - The program that printed, if it is the suite's.
 ///
 /// # Returns
 /// How long after the key the program ended, the last frame with output and the one with the prompt came.
-fn look(pane: &Pane<'_>, struck: f64, presses: usize, watched: Option<&Watched>) -> Round {
+fn look(pane: &Pane<'_>, struck: f64, watched: Option<&Watched>) -> Round {
     let prompt = pane.prompt_since(struck);
     let until = prompt.map_or(f64::INFINITY, |(prompt, _)| prompt);
     let mut last = struck;
@@ -234,13 +325,37 @@ fn look(pane: &Pane<'_>, struck: f64, presses: usize, watched: Option<&Watched>)
         last = frame;
     }
     Round {
-        presses,
+        presses: 1,
+        command: None,
         ended: watched
             .and_then(Watched::ended)
             .map(|at| pane.clock.of_moment(at) - struck),
         last_line: last - struck,
         prompt: prompt.map(|(_, shown)| shown - struck),
     }
+}
+
+/// Counts the rounds in which one Ctrl+C was enough.
+///
+/// # Arguments
+/// * `rounds` - The rounds.
+///
+/// # Returns
+/// The count.
+fn pressed_once(rounds: &[Round]) -> usize {
+    rounds.iter().filter(|round| round.presses == 1).count()
+}
+
+/// Collects one of the times of every round that has it.
+///
+/// # Arguments
+/// * `rounds` - The rounds.
+/// * `time` - Picks the time.
+///
+/// # Returns
+/// The times in milliseconds.
+fn times(rounds: &[Round], time: fn(&Round) -> Option<f64>) -> Vec<f64> {
+    rounds.iter().filter_map(time).collect()
 }
 
 /// Writes the middle and the ends of some times.

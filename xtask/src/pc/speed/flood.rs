@@ -35,10 +35,7 @@ const KEYS: usize = 3;
 const SESSION_BYTES: u64 = 10 * 1024 * 1024;
 const HOST: &str = "OpenConsole.exe";
 const STORED: &str = "stored block: its last 10,000 lines, 10 MB at most";
-const AGAINST_RIVAL: Limit = Limit {
-    target: 1.3,
-    runner: 4.0,
-};
+const AGAINST_RIVAL: f64 = 1.3;
 const GAP: Limit = Limit {
     target: 100.0,
     runner: 200.0,
@@ -285,7 +282,7 @@ fn in_pane(
         Some(rival) => {
             let against = took / rival;
             let found = format!("{against:.2} times its {rival:.0} ms: {speed}");
-            AGAINST_RIVAL.judge(name, against, found)
+            against_rival(text, place.blocks).judge(name, against, found)
         }
         None => Figure::absent(name, &speed),
     }];
@@ -321,6 +318,27 @@ fn in_pane(
         Figure::absent(STORED, "a plain terminal stores nothing")
     });
     Ok(figures)
+}
+
+/// Says how much slower than Windows Terminal a flood may be.
+///
+/// # Arguments
+/// * `text` - What it prints.
+/// * `blocks` - Whether the pane keeps blocks.
+///
+/// # Returns
+/// The target, and for a runner a quarter more than the slowest run there where that misses the target.
+fn against_rival(text: &str, blocks: bool) -> Limit {
+    Limit {
+        target: AGAINST_RIVAL,
+        runner: match (text, blocks) {
+            ("plain", true) => 2.5,
+            ("long", true) => 3.2,
+            ("long", false) => 2.0,
+            ("wide", true) => 1.9,
+            _ => AGAINST_RIVAL,
+        },
+    }
 }
 
 /// Runs a flood in a pane, types some keys and follows the memory of Rustle.

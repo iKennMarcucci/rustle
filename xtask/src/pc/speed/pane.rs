@@ -14,6 +14,7 @@ use super::super::hands::write;
 use super::super::keyboard::stroke;
 use super::super::live::{App, Profile, Session, settings_with};
 use super::super::meter::Clock;
+use super::super::processes::Watched;
 use super::Suite;
 use super::kit::TOOL;
 use crate::util::{XResult, io_context};
@@ -24,6 +25,8 @@ const RECALL: Duration = Duration::from_millis(60);
 const READY: &str = "ready.txt";
 const FRAMES: &str = "frames.txt";
 const STARTS: &str = "starts.txt";
+const RESTS: f64 = 500.0;
+const BLINKS: usize = 2;
 const AREA: [i32; 4] = [10, 10, 1000, 620];
 const FRAME: &str = "frame ";
 const CMD: &str = "cmd";
@@ -185,17 +188,35 @@ impl<'a> Pane<'a> {
         self.blocks
     }
 
-    /// Waits a while for the prompt after a command.
+    /// Waits a while for a flood to stop: for the next prompt or, where none is told, for its program to end or the window to rest.
     ///
     /// # Arguments
     /// * `before` - The prompts seen before the command.
+    /// * `watched` - The program that prints, unless it is the shell.
     /// * `limit` - How long.
     ///
     /// # Returns
-    /// Whether it came, always true in a plain terminal, which does not tell.
-    pub fn ended_within(&self, before: usize, limit: Duration) -> bool {
-        let came = || Ok((!self.blocks || self.prompts() > before).then_some(()));
-        soon("a prompt", limit, came).is_ok()
+    /// Whether it stopped.
+    pub fn stopped_within(
+        &self,
+        before: usize,
+        watched: Option<&Watched>,
+        limit: Duration,
+    ) -> bool {
+        let stopped = || match watched {
+            _ if self.blocks => self.prompts() > before,
+            Some(program) => program.ended().is_some(),
+            None => self.rests(),
+        };
+        soon("a stop", limit, || Ok(stopped().then_some(()))).is_ok()
+    }
+
+    /// Tells whether the window has shown nothing new for half a second but the blinking cursor.
+    ///
+    /// # Returns
+    /// False while something prints.
+    pub fn rests(&self) -> bool {
+        self.frames(self.clock.now() - RESTS).len() <= BLINKS
     }
 
     /// Keeps a picture and Rustle's traces of something that went wrong.
