@@ -53,7 +53,7 @@ jobs:
           repeat() {
             failed=0
             for run in $(seq 10); do
-              for test in 'rustle-pty --test conpty git_bash_runs_every_line' 'rustle-pty --test conpty a_size_that_waits' 'rustle a_new_size_waits' 'rustle a_program_whose_start'; do
+              for test in 'rustle-pty --test conpty git_bash_runs_every_line' 'rustle-pty --test conpty a_size_that_waits' 'rustle a_new_size' 'rustle a_program_whose_start'; do
                 cargo test --locked -p $test >last.txt 2>&1 || { failed=$((failed + 1)); cat last.txt; }
               done
             done
@@ -86,7 +86,7 @@ jobs:
             cp kept.txt "$2"
           }
           relay=crates/rustle/src/terminal/pane/relay.rs
-          size='rustle a_new_size_waits'
+          size='rustle a_new_size'
           without 'no rule' $relay 's/if self.loses_input(asked) {/if false {/' "$size"
           without 'no wait for a submission' $relay 's/let submits = self.command().on_its_way();/let submits = false;/' "$size"
           without 'no wait for typed keys' $relay 's/(submits || pty.unread())/submits/' "$size"
