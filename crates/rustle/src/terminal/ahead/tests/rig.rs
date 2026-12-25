@@ -35,6 +35,7 @@ static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 pub enum Start {
     Zsh,
     Bash,
+    PlainBash,
     PowerShell,
     WindowsPowerShell,
 }
@@ -72,6 +73,7 @@ impl Start {
         match self {
             Self::Zsh => ShellKind::Zsh,
             Self::Bash => ShellKind::Bash,
+            Self::PlainBash => ShellKind::Other,
             Self::PowerShell | Self::WindowsPowerShell => ShellKind::PowerShell,
         }
     }
@@ -82,8 +84,10 @@ impl Start {
         };
         match self {
             Self::Zsh => PathBuf::from("/bin/zsh"),
-            Self::Bash if PLATFORM == Platform::Windows => test_git::folder().join(r"bin\bash.exe"),
-            Self::Bash => PathBuf::from("/bin/bash"),
+            Self::Bash | Self::PlainBash if PLATFORM == Platform::Windows => {
+                test_git::folder().join(r"bin\bash.exe")
+            }
+            Self::Bash | Self::PlainBash => PathBuf::from("/bin/bash"),
             Self::PowerShell => under("ProgramFiles", r"PowerShell\7\pwsh.exe"),
             Self::WindowsPowerShell => under(
                 "SystemRoot",
@@ -150,7 +154,7 @@ impl Rig {
         }
         let scripts = install_integration(&folder).unwrap();
         let run_file = folder.join("run");
-        let launch = launch(LaunchRequest {
+        let mut launch = launch(LaunchRequest {
             program: &program,
             args: &args,
             integration_dir: &scripts,
@@ -159,6 +163,10 @@ impl Rig {
             aliases: None,
             run_file: takes_files(kind).then_some(run_file.as_path()),
         });
+        if !kind.integrated() {
+            launch.args = ["--login", "-i"].map(String::from).into();
+            launch.env.clear();
+        }
         let mut env = launch.env;
         if kind != ShellKind::PowerShell {
             env.push(("HOME".into(), folder.to_string_lossy().into_owned()));
@@ -186,8 +194,10 @@ impl Rig {
         };
         let mut terminal = Terminal::new(SIZE, palette(&Theme::builtin(Appearance::Dark)), 5_000)
             .with_owner(SCREEN_OWNER);
-        terminal.set_marker_nonce(NONCE);
-        terminal.start_shell_blocks();
+        if kind.integrated() {
+            terminal.set_marker_nonce(NONCE);
+            terminal.start_shell_blocks();
+        }
         let terminal = SharedTerminal::new(terminal);
         let mut feed = OutputFeed::new(terminal.clone());
         let callbacks = PtyCallbacks {
@@ -203,7 +213,8 @@ impl Rig {
             exited: Box::new(|_| {}),
         };
         let mut early = EarlyKeys::default();
-        early.shell_starts(is_git_bash(kind));
+        let loses_keys = PLATFORM == Platform::Windows && kind == ShellKind::Other;
+        early.shell_starts(is_git_bash(kind) || loses_keys);
         let mut command = CommandLine::new(kind);
         command.shell_started();
         let late = Some(Instant::now() + command.startup_grace());

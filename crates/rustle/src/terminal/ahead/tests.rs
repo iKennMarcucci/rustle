@@ -28,6 +28,7 @@ const SESSIONS: usize = 40;
 const LINES: usize = 4;
 const SECRET: &str = "hunter2";
 const AT_ONCE: usize = 2;
+const INTERRUPTS: usize = 8;
 
 fn everywhere(check: impl Fn(Start) + Sync) {
     for pair in shells().chunks(AT_ONCE) {
@@ -127,7 +128,7 @@ fn profiles(start: Start) -> [&'static str; 2] {
             "bindkey -v; PS1='%~ > '; RPS1=right; KEYTIMEOUT=1",
             "bindkey '^[[23;8~' kill-word; bindkey -s '^[[5999~x' y; precmd() { echo; }; PS1=$'a\\nb '",
         ],
-        Start::Bash => [
+        Start::Bash | Start::PlainBash => [
             "set -o vi; PS1='\\w > '",
             "bind '\"\\e[23;8~\": \"garbage\"'; PROMPT_COMMAND='true; false'; PS1='a\\nb '",
         ],
@@ -551,6 +552,26 @@ fn a_password_is_never_shown_or_kept() {
         assert_eq!(rig.command.buffer().text(), "");
         assert_unseen(&mut rig, SECRET);
     });
+}
+
+#[test]
+fn without_blocks_a_line_typed_right_after_ctrl_c_arrives_whole() {
+    let mut rig = Rig::launch(Start::PlainBash, |_| "PS1='> '".to_string());
+    let at_a_prompt = |rig: &Rig, wanted: &str| {
+        let lines = rig.terminal().live_lines();
+        let last = lines.last().is_some_and(|line| line.trim_end() == ">");
+        last && lines.iter().any(|line| line.trim_end() == wanted)
+    };
+    rig.until("the first prompt", |rig| at_a_prompt(rig, ">"));
+    for round in 0..INTERRUPTS {
+        rig.enter_line("sleep 600");
+        rig.settle(BEAT * 10, |_| false);
+        rig.press("\x03");
+        rig.enter_line(&format!("echo after {round}"));
+        rig.until("the line", |rig| {
+            at_a_prompt(rig, &format!("after {round}"))
+        });
+    }
 }
 
 #[test]
