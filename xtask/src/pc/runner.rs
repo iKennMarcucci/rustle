@@ -22,7 +22,7 @@ const GIT_BASH_TITLE: &str = "64:/";
 const LIMIT: Duration = Duration::from_secs(45);
 const ANSWER: Duration = Duration::from_secs(3);
 const SEARCH: Duration = Duration::from_secs(150);
-const SILENT_FOLDER: &str = r"\\192.0.2.1\tools";
+const SILENT_FOLDER: &str = r"\\198.51.100.1\tools";
 const USER_VARIABLES: &str = r"HKCU\Environment";
 
 struct Away {
