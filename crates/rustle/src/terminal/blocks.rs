@@ -1378,7 +1378,7 @@ fn measure(block: &Block, columns: u16) -> Measure {
 fn header_rows(info: &BlockInfo, columns: u16) -> usize {
     match info.kind {
         BlockKind::Background => 0,
-        _ => 1 + wrap_text(&info.command, columns).len(),
+        _ => 1 + wrap_text(info.command.trim_end(), columns).len(),
     }
 }
 
@@ -1432,7 +1432,7 @@ fn header(
         badge(&mut meta, &label, color, columns);
     }
     let mut rows = vec![meta];
-    for piece in wrap_text(&info.command, columns) {
+    for piece in wrap_text(info.command.trim_end(), columns) {
         let mut row = Row::default();
         let mut column = 0;
         push_text(
@@ -2078,6 +2078,18 @@ mod tests {
         assert_eq!(fit(15), ("…rojects/rustle".into(), String::new()));
         assert_eq!(keep_end("ab中中", 4), "…中");
         assert_eq!(keep_end("abc", 1), "…");
+    }
+
+    #[test]
+    fn a_blank_that_completing_a_name_left_takes_no_row_of_its_own() {
+        for (command, columns, rows) in [("cat file ", 4, 3), ("cat file ", 9, 2), ("a\nb ", 1, 3)]
+        {
+            let info = BlockInfo {
+                command: command.to_string(),
+                ..session().blocks().last().unwrap().info.clone()
+            };
+            assert_eq!(header_rows(&info, columns), rows, "{command:?}");
+        }
     }
 
     #[test]
