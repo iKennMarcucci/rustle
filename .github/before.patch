@@ -1,0 +1,326 @@
+diff --git a/crates/rustle-pty/tests/support/git.rs b/crates/rustle-pty/tests/support/git.rs
+new file mode 100644
+index 0000000..30a6d16
+--- /dev/null
++++ b/crates/rustle-pty/tests/support/git.rs
+@@ -0,0 +1,9 @@
++use std::path::PathBuf;
++
++const FOLDER_VARIABLE: &str = "RUSTLE_TEST_GIT";
++
++/// Finds the Git for Windows to test with: the one a variable names, or the installed one.
++pub fn folder() -> PathBuf {
++    let programs = || PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default());
++    std::env::var_os(FOLDER_VARIABLE).map_or_else(|| programs().join("Git"), PathBuf::from)
++}
+diff --git a/crates/rustle/src/terminal/ahead/tests.rs b/crates/rustle/src/terminal/ahead/tests.rs
+index d6e7027..aeeb4fd 100644
+--- a/crates/rustle/src/terminal/ahead/tests.rs
++++ b/crates/rustle/src/terminal/ahead/tests.rs
+@@ -1,5 +1,7 @@
+ #[path = "../../../../rustle-pty/tests/support/console_host.rs"]
+ mod console_host;
++#[path = "../../../../rustle-pty/tests/support/git.rs"]
++mod git;
+ mod rig;
+ #[cfg(unix)]
+ mod unix_tests;
+@@ -13,7 +15,7 @@ use std::time::Duration;
+ 
+ use rustle_core::platform::Platform;
+ use rustle_shell::ShellKind;
+-use rustle_term::Phase;
++use rustle_term::{Phase, Terminal};
+ 
+ use super::*;
+ use crate::platform::PLATFORM;
+@@ -81,7 +83,7 @@ fn type_across(rig: &mut Rig, line: &str, at: usize, pace: usize) {
+                 1 => rig.until("the prompt", |rig| {
+                     rig.terminal().editing() || at == keys.len()
+                 }),
+-                2 => rig.see_prompt(),
++                2 => rig.see("the prompt", Terminal::editing),
+                 more => thread::sleep(Duration::from_millis(more as u64)),
+             }
+         }
+diff --git a/crates/rustle/src/terminal/ahead/tests/rig.rs b/crates/rustle/src/terminal/ahead/tests/rig.rs
+index b5dbb99..401ccb4 100644
+--- a/crates/rustle/src/terminal/ahead/tests/rig.rs
++++ b/crates/rustle/src/terminal/ahead/tests/rig.rs
+@@ -44,6 +44,11 @@ pub struct Rig {
+     folder: PathBuf,
+     run_file: PathBuf,
+     late: Option<Instant>,
++    applied: (u16, u16),
++    applied_at: Instant,
++    pending: Option<(u16, u16)>,
++    asked_at: Option<Instant>,
++    size_at: Instant,
+ }
+ 
+ pub fn shells() -> &'static [Start] {
+@@ -73,7 +78,7 @@ impl Start {
+         match self {
+             Self::Zsh => PathBuf::from("/bin/zsh"),
+             Self::Bash if PLATFORM == Platform::Windows => {
+-                under("ProgramFiles", r"Git\bin\bash.exe")
++                super::git::folder().join(r"bin\bash.exe")
+             }
+             Self::Bash => PathBuf::from("/bin/bash"),
+             Self::PowerShell => under("ProgramFiles", r"PowerShell\7\pwsh.exe"),
+@@ -216,6 +221,11 @@ impl Rig {
+             folder,
+             run_file,
+             late,
++            applied: (COLUMNS, ROWS),
++            applied_at: Instant::now(),
++            pending: None,
++            asked_at: None,
++            size_at: Instant::now(),
+         }
+     }
+ 
+@@ -302,9 +312,10 @@ impl Rig {
+         );
+     }
+ 
+-    pub fn see_prompt(&self) {
++    pub fn see(&self, what: &str, there: impl Fn(&Terminal) -> bool) {
+         let began = Instant::now();
+-        while began.elapsed() < LIMIT && !self.terminal().editing() {
++        while !there(&self.terminal()) {
++            assert!(began.elapsed() < LIMIT, "{what} did not come");
+             thread::sleep(Duration::from_micros(100));
+         }
+     }
+@@ -317,6 +328,10 @@ impl Rig {
+ 
+     pub fn press(&mut self, key: &str) {
+         self.pump();
++        self.press_unpumped(key);
++    }
++
++    pub fn press_unpumped(&mut self, key: &str) {
+         match key {
+             _ if !self.editor_active() => self.send(key.as_bytes()),
+             "\r" => self.enter(),
+@@ -345,6 +360,49 @@ impl Rig {
+         self.pty.resize(size).unwrap();
+     }
+ 
++    pub fn lay_out(&mut self, size: (u16, u16)) {
++        self.pending = Some(size).filter(|size| *size != self.applied);
++        self.asked_at = Some(Instant::now());
++        self.request_resize();
++    }
++
++    pub fn has_its_size(&self) -> bool {
++        self.pending.is_none()
++    }
++
++    fn request_resize(&mut self) {
++        let Some(size) = self.pending else {
++            return;
++        };
++        if self.size_at > Instant::now() {
++            return;
++        }
++        let interval = Duration::from_millis(33);
++        let recent = self
++            .asked_at
++            .is_some_and(|asked| asked.elapsed() < Duration::from_secs(3));
++        let submits = self.command.on_its_way();
++        let loses_input =
++            submits && is_git_bash(self.kind) || recent && (submits || self.pty.unread());
++        let wait = if loses_input {
++            interval
++        } else {
++            interval.saturating_sub(self.applied_at.elapsed())
++        };
++        if !wait.is_zero() {
++            self.size_at = Instant::now() + wait;
++            return;
++        }
++        if self.terminal.lock().holds_keys() {
++            return;
++        }
++        self.pending = None;
++        self.asked_at = None;
++        self.resize(size);
++        self.applied = size;
++        self.applied_at = Instant::now();
++    }
++
+     pub fn holds_a_size(&self) -> bool {
+         self.pty.unread() || self.command.on_its_way()
+     }
+@@ -413,6 +471,7 @@ impl Rig {
+             self.late = None;
+             self.send_waiting(&mut ());
+         }
++        self.request_resize();
+     }
+ }
+ 
+diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
+index 48b373d..9226dd0 100644
+--- a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
++++ b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
+@@ -1,3 +1,5 @@
++mod rounds;
++
+ use super::*;
+ 
+ #[test]
+diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests/rounds.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests/rounds.rs
+new file mode 100644
+index 0000000..4253b1a
+--- /dev/null
++++ b/crates/rustle/src/terminal/ahead/tests/windows_tests/rounds.rs
+@@ -0,0 +1,146 @@
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::Instant;
++
++use super::*;
++
++const ROUNDS_VARIABLE: &str = "RUSTLE_TEST_ROUNDS";
++const ROUNDS: usize = 40;
++const PANES: usize = 4;
++const ENOUGH: usize = 25;
++const PATIENCE: Duration = Duration::from_secs(20);
++const KEY: Duration = Duration::from_millis(8);
++const SIZES: [(u16, u16); 2] = [(90, 28), (100, 30)];
++
++type Wrong = Option<String>;
++
++fn play(shape: &str, round: impl Fn(&mut Rig, usize) -> Wrong + Sync) {
++    let rounds = std::env::var(ROUNDS_VARIABLE).map_or(ROUNDS, |text| text.parse().unwrap());
++    let began = Instant::now();
++    let next = AtomicUsize::new(0);
++    let wrong = std::sync::Mutex::new(Vec::new());
++    thread::scope(|scope| {
++        for _ in 0..PANES {
++            scope.spawn(|| {
++                let mut rig = open(Start::Bash, "");
++                loop {
++                    let number = next.fetch_add(1, Ordering::Relaxed);
++                    if number >= rounds || wrong.lock().unwrap().len() >= ENOUGH {
++                        break;
++                    }
++                    if let Some(told) = round(&mut rig, number) {
++                        wrong
++                            .lock()
++                            .unwrap()
++                            .push(format!("round {number}: {told}"));
++                        rig = open(Start::Bash, "");
++                    }
++                }
++            });
++        }
++    });
++    let wrong = wrong.into_inner().unwrap();
++    let played = next.into_inner().min(rounds);
++    println!(
++        "{shape}: {} of {played} rounds wrong, {} s",
++        wrong.len(),
++        began.elapsed().as_secs()
++    );
++    assert!(wrong.is_empty(), "{shape}: {wrong:#?}");
++}
++
++fn told(rig: &mut Rig, before: usize, lines: &[Ran]) -> Wrong {
++    let came = rig.settle(PATIENCE, |rig| {
++        rig.terminal().editing() && commands(&rig.blocks()) >= before + lines.len()
++    });
++    let done = titled(rig).split_off(before);
++    let left = rig.command.buffer().text().to_string();
++    if came && done == lines && left.is_empty() {
++        return None;
++    }
++    let terminal = rig.terminal();
++    Some(format!(
++        "{} {done:?}, in the editor {left:?}, {:?} {:?}",
++        if came { "ran" } else { "no prompt after" },
++        terminal.phase(),
++        terminal.live_lines()
++    ))
++}
++
++fn after_a_signal(rig: &mut Rig, key: &str, round: usize) -> Wrong {
++    let before = commands(&rig.blocks());
++    rig.enter_line("sleep 600");
++    rig.until("the program", |rig| rig.runs("sleep 600"));
++    thread::sleep(Duration::from_millis(60 + (round * 7 % 50) as u64));
++    rig.press(key);
++    thread::sleep(Duration::from_millis((round % 16 * 4) as u64));
++    let line = format!("kill -9 %% 2> /dev/null; echo after {round}");
++    for letter in line.chars().chain(['\r']) {
++        rig.press(&letter.to_string());
++        thread::sleep(KEY * (round / 16 % 2) as u32);
++    }
++    let came = rig.settle(PATIENCE, |rig| {
++        rig.terminal().editing() && commands(&rig.blocks()) >= before + 2
++    });
++    let last = titled(rig).pop();
++    let whole = last.as_ref().is_some_and(|(text, output)| {
++        text == &line && output.last() == Some(&format!("after {round}"))
++    });
++    (!came || !whole).then(|| format!("{key:?} {last:?}, back at a prompt: {came}"))
++}
++
++#[test]
++fn a_line_typed_right_after_ctrl_c_runs_whole() {
++    play("typed after Ctrl+C", |rig, round| {
++        after_a_signal(rig, "\x03", round)
++    });
++}
++
++#[test]
++fn a_line_typed_right_after_a_key_that_suspends_or_quits_runs_whole() {
++    let mut rig = open(Start::Bash, "");
++    for round in 0..ROUNDS {
++        let key = ["\x1a", "\x1c"][round % 2];
++        assert_eq!(after_a_signal(&mut rig, key, round), None);
++    }
++}
++
++#[test]
++fn a_line_typed_behind_another_runs_with_its_letters_in_order() {
++    play("typed behind a line", |rig, round| {
++        let before = commands(&rig.blocks());
++        let first = format!("first={round}");
++        let second = "echo \"$first, two\" 'three | four'; true";
++        rig.enter_line(&first);
++        for (place, letter) in second.chars().chain(['\r']).enumerate() {
++            if place % (1 + round % 5) == 0 {
++                rig.press(&letter.to_string());
++            } else {
++                rig.press_unpumped(&letter.to_string());
++            }
++            thread::sleep(KEY);
++        }
++        let shown = format!("{round}, two three | four");
++        told(rig, before, &[ran(&first, &[]), ran(second, &[&shown])])
++    });
++}
++
++#[test]
++fn the_prompt_comes_back_when_the_size_changes_right_after_a_line() {
++    play("a new size after Enter", |rig, round| {
++        let before = commands(&rig.blocks());
++        let line = format!("echo line {round}");
++        rig.enter_line(&line);
++        if round % 2 == 0 {
++            rig.see("the question for unread keys", Terminal::reads_ahead);
++            thread::sleep(Duration::from_micros(200) * (round as u32 / 2 % 10));
++        } else {
++            let gap = Duration::from_millis((round / 2 % 60) as u64);
++            rig.settle(gap, |_| false);
++        }
++        let narrow = rig.terminal().size().columns == SIZES[0].0;
++        rig.lay_out(SIZES[usize::from(narrow)]);
++        let shown = format!("line {round}");
++        told(rig, before, &[ran(&line, &[&shown])])
++            .or_else(|| (!rig.settle(SOON, Rig::has_its_size)).then(|| "no new size".into()))
++    });
++}
