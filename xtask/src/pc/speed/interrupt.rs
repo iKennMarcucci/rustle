@@ -16,6 +16,7 @@ use crate::util::XResult;
 
 const ROUNDS: usize = 10;
 const NOTES: &str = "endless.txt";
+const BEGUN: &str = "command";
 const START_LIMIT: Duration = Duration::from_secs(30);
 const RUNS: Duration = Duration::from_millis(400);
 const LONGER_EACH: Duration = Duration::from_millis(17);
@@ -127,11 +128,16 @@ fn stop(
     for round in 0..ROUNDS {
         let notes = suite.kit.file(NOTES);
         forget(&notes)?;
-        let before = pane.prompts();
+        let (before, begun) = (pane.prompts(), pane.clock.now());
         if round == 0 {
             pane.enter(line)?;
         } else {
             pane.again()?;
+        }
+        if pane.has_blocks() {
+            soon("starting the flood", START_LIMIT, || {
+                Ok(pane.events(BEGUN, begun).first().map(|_| ()))
+            })?;
         }
         let watched = if noted {
             soon("starting the flood", START_LIMIT, || {
@@ -154,6 +160,14 @@ fn stop(
             if presses == MOST_PRESSES {
                 pane.keep("not-stopped")?;
                 return Err(format!("{presses} times Ctrl+C did not stop `{line}`"));
+            }
+            if presses == 1 {
+                let command = pane.events(BEGUN, begun).first().copied();
+                println!(
+                    "speed: round {round}: Ctrl+C {:.0} ms after the start of `{line}` was not enough",
+                    struck - command.unwrap_or(begun)
+                );
+                pane.keep(&format!("missed-{round}"))?;
             }
             strike(pane)?;
             presses += 1;

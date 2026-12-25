@@ -244,7 +244,7 @@ impl FrozenLine {
     /// At least one row; double-width characters never straddle two rows.
     pub fn visual_rows(&self, columns: u16) -> usize {
         let columns = columns.max(2);
-        if !self.wide {
+        if !self.wide || self.cells <= u32::from(columns) {
             let rows = self.cells.div_ceil(u32::from(columns)).max(1);
             return usize::try_from(rows).unwrap_or(usize::MAX);
         }
@@ -364,25 +364,25 @@ impl FrozenLine {
 struct LineBuilder {
     line: FrozenLine,
     chars: u32,
+    cells: u32,
     kept_bytes: usize,
     kept_chars: u32,
     link: Option<(u32, Arc<str>)>,
 }
 
 impl LineBuilder {
-    /// Appends one cell.
+    /// Appends cells that look the same, of which one with marks or a link stands alone.
     ///
     /// # Arguments
-    /// * `cell` - A non-spacer grid cell.
-    fn push(&mut self, cell: &Cell) {
-        let style = Style::of(cell);
+    /// * `cells` - The cells, at least one and no spacers.
+    fn push(&mut self, cells: &[Cell]) {
+        let first = &cells[0];
+        let style = Style::of(first);
         let start = self.chars;
-        self.line.text.push(cell.c);
-        let mut count = 1;
-        if let Some(marks) = cell.zerowidth() {
-            self.line.text.extend(marks);
-            count += u32::try_from(marks.len()).unwrap_or(0);
-        }
+        self.line.text.extend(cells.iter().map(|cell| cell.c));
+        let marks = first.zerowidth().unwrap_or_default();
+        self.line.text.extend(marks);
+        let count = u32::try_from(cells.len() + marks.len()).unwrap_or(u32::MAX);
         self.chars += count;
         match self.line.runs.last_mut() {
             Some(run) if run.style == style => run.chars += count,
@@ -391,13 +391,25 @@ impl LineBuilder {
                 style,
             }),
         }
-        if cell.extra.is_some() || self.link.is_some() {
-            self.push_link(cell, start);
+        if first.extra.is_some() || self.link.is_some() {
+            self.push_link(first, start);
         }
-        let blank = matches!(cell.c, ' ' | '\t') && style.blank() && count == 1;
-        if !blank {
-            self.kept_bytes = self.line.text.len();
-            self.kept_chars = self.chars;
+        let wide = first.flags.contains(Flags::WIDE_CHAR);
+        self.line.wide |= wide;
+        self.cells += u32::try_from(cells.len()).unwrap_or(u32::MAX) << u32::from(wide);
+        let blanks = if style.blank() && marks.is_empty() {
+            let blanks = cells.iter().rev();
+            blanks
+                .take_while(|cell| matches!(cell.c, ' ' | '\t'))
+                .count()
+        } else {
+            0
+        };
+        if blanks < cells.len() {
+            let blank = u32::try_from(blanks).unwrap_or(u32::MAX);
+            self.kept_bytes = self.line.text.len() - blanks;
+            self.kept_chars = self.chars - blank;
+            self.line.cells = self.cells - blank;
         }
     }
 
@@ -441,6 +453,7 @@ impl LineBuilder {
         if broken {
             self.kept_bytes = self.line.text.len();
             self.kept_chars = end;
+            self.line.cells = self.cells;
         }
         self.close_link(end);
         let mut remaining = self.kept_chars;
@@ -456,12 +469,14 @@ impl LineBuilder {
             runs: self.line.runs.to_vec(),
             links: std::mem::take(&mut self.line.links),
             broken,
-            ..FrozenLine::default()
+            cells: self.line.cells,
+            wide: self.line.wide,
         };
         self.line.text.clear();
         self.line.runs.clear();
-        (self.chars, self.kept_bytes, self.kept_chars) = (0, 0, 0);
-        line.measured()
+        (self.line.cells, self.line.wide) = (0, false);
+        (self.chars, self.cells, self.kept_bytes, self.kept_chars) = (0, 0, 0, 0);
+        line
     }
 }
 
@@ -489,10 +504,9 @@ pub(crate) fn freeze<T>(term: &Term<T>, top: Line, start: usize, bottom: Line) -
             .rev()
             .find(|column| !untouched(&row[Column(*column)]))
             .map_or(first, |last| last + 1);
-        for column in first..used {
-            let cell = &row[Column(column)];
-            if !cell.flags.intersects(SPACERS) {
-                builder.push(cell);
+        for cells in row[Column(first)..Column(used)].chunk_by(looks_like) {
+            if !cells[0].flags.intersects(SPACERS) {
+                builder.push(cells);
             }
         }
         if !open {
@@ -503,6 +517,22 @@ pub(crate) fn freeze<T>(term: &Term<T>, top: Line, start: usize, bottom: Line) -
         lines.push(builder.finish(true));
     }
     lines
+}
+
+/// Tells whether two cells differ in their characters at most.
+///
+/// # Arguments
+/// * `one` - A cell.
+/// * `other` - The cell after it.
+///
+/// # Returns
+/// False also for cells with marks, links or a colour for their underline.
+fn looks_like(one: &Cell, other: &Cell) -> bool {
+    one.fg == other.fg
+        && one.bg == other.bg
+        && one.flags == other.flags
+        && one.extra.is_none()
+        && other.extra.is_none()
 }
 
 /// Tells whether nothing was written to a cell, so that it adds nothing to the end of a line.

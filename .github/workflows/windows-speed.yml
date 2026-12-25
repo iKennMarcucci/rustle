@@ -33,32 +33,130 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo build --release --locked -p rustle -p rustle-helper
       - run: cargo xtask package-windows
-      - name: Build the program as it was before this branch
-        run: |
-          mkdir -p dist/both
-          cp -r dist/rustle-windows dist/both/after
-          cp -r dist/rustle-windows dist/both/before
-          git fetch --depth 1 origin 5ee37ea3a903f2f473e9c61a68015bf476d5d1fe
-          git checkout -q 5ee37ea3a903f2f473e9c61a68015bf476d5d1fe -- crates
-          cargo build --release --locked -p rustle
-          cp target/release/rustle.exe dist/both/before/
-          git checkout -q HEAD -- crates
-          sha256sum dist/both/*/rustle.exe
       - name: Build the suites without the checks of a debug build
         run: cargo build --release --locked -p xtask
+      - name: Build the engine alone for a while
+        run: |
+          mkdir -p target/winbench/src
+          cat > target/winbench/Cargo.toml <<'TOML'
+          [package]
+          name = "winbench"
+          version = "0.0.0"
+          edition = "2024"
+
+          [dependencies]
+          rustle-core = { path = "../../crates/rustle-core" }
+          rustle-pty = { path = "../../crates/rustle-pty" }
+          rustle-term = { path = "../../crates/rustle-term" }
+
+          [profile.release]
+          opt-level = "s"
+          lto = "fat"
+          codegen-units = 1
+          panic = "abort"
+          [profile.release.package.alacritty_terminal]
+          opt-level = 3
+          [profile.release.package.vte]
+          opt-level = 3
+          [profile.release.package.rustle-term]
+          opt-level = 3
+
+          [workspace]
+          TOML
+          cat > target/winbench/src/main.rs <<'RUST'
+          use std::sync::mpsc;
+          use std::sync::{Arc, Mutex};
+          use std::time::{Duration, Instant};
+
+          use rustle_core::color::Rgba;
+          use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
+          use rustle_term::{GridSize, OutputFeed, Palette, ScreenOwner, SharedTerminal, Terminal};
+
+          fn terminal(blocks: bool) -> SharedTerminal {
+              let gray = Rgba::from_hex(0x0080_8080);
+              let palette = Palette { ansi: [gray; 16], foreground: gray, background: gray, cursor: gray, link: gray };
+              let size = GridSize { columns: 82, rows: 35, cell_width: 8, cell_height: 16 };
+              let mut terminal = Terminal::new(size, palette, 10_000).with_owner(ScreenOwner::Host);
+              if blocks {
+                  terminal.start_process_block("flood", "/");
+              }
+              SharedTerminal::new(terminal)
+          }
+
+          fn main() {
+              let tool = std::env::args().nth(1).unwrap();
+              for text in ["plain", "coloured", "long", "wide"] {
+                  for blocks in [false, true] {
+                      let notes = std::env::temp_dir().join("winbench.txt");
+                      let terminal = terminal(blocks);
+                      let mut feed = OutputFeed::new(terminal.clone());
+                      let kept = Arc::new(Mutex::new((Vec::<Vec<u8>>::new(), Duration::ZERO)));
+                      let keeping = Arc::clone(&kept);
+                      let (told, ended) = mpsc::channel();
+                      let callbacks = PtyCallbacks {
+                          output: Box::new(move |bytes, writer| {
+                              let begun = Instant::now();
+                              let answer = feed.feed(bytes);
+                              let mut kept = keeping.lock().unwrap();
+                              kept.1 += begun.elapsed();
+                              kept.0.push(bytes.to_vec());
+                              drop(kept);
+                              writer.write(answer);
+                          }),
+                          closed: Box::new(move || { told.send(()).ok(); }),
+                          exited: Box::new(|_| {}),
+                      };
+                      let spec = SpawnSpec {
+                          purpose: Purpose::Pane,
+                          program: tool.clone().into(),
+                          argv0: None,
+                          args: ["pc", "inside", "pour", &notes.to_string_lossy(), "100", text].map(str::to_string).into(),
+                          cwd: std::env::temp_dir(),
+                          env: Vec::new(),
+                          env_remove: Vec::new(),
+                          clear_env: false,
+                          size: PtySize { cols: 82, rows: 35, cell_width: 8, cell_height: 16 },
+                      };
+                      let begun = Instant::now();
+                      let _console = PtyHandle::spawn(spec, callbacks).unwrap();
+                      ended.recv().unwrap();
+                      let whole = begun.elapsed();
+                      let said = std::fs::read_to_string(&notes).unwrap();
+                      let at = |wanted: &str| said.lines().find(|line| line.split_once(' ').unwrap().1.starts_with(wanted)).unwrap().split_once(' ').unwrap().0.parse::<f64>().unwrap();
+                      let kept = std::mem::take(&mut *kept.lock().unwrap());
+                      let reads = kept.0.len();
+                      let bytes: usize = kept.0.iter().map(Vec::len).sum();
+                      let alone = self::terminal(blocks);
+                      let mut feed = OutputFeed::new(alone);
+                      let begun = Instant::now();
+                      for read in &kept.0 { feed.feed(read); }
+                      let again = begun.elapsed();
+                      let joined = kept.0.concat();
+                      let mut feed = OutputFeed::new(self::terminal(blocks));
+                      let begun = Instant::now();
+                      for read in joined.chunks(65_536) { feed.feed(read); }
+                      println!("winbench: {text} blocks {blocks}: the program ends after {:.0} ms, all after {:.0}; {reads} reads of {} bytes, {:.0} ms in the engine; the same bytes again {:.0} ms, in reads of 64 KB {:.0} ms",
+                          at("end") - at("start"), whole.as_secs_f64() * 1000.0, bytes / reads, kept.1.as_secs_f64() * 1000.0, again.as_secs_f64() * 1000.0, begun.elapsed().as_secs_f64() * 1000.0);
+                  }
+              }
+          }
+          RUST
+          cp Cargo.lock rust-toolchain.toml target/winbench/
+          cd target/winbench
+          cargo build --release
+          cp -r ../../dist/rustle-windows/conpty target/release/
       - name: Measure
         timeout-minutes: 60
         run: |
           suite() { echo "== $* $(date +%T)"; target/release/xtask.exe pc "$@" || failed="$failed $1 ${4:-}"; }
-          for build in after before; do
-            suite speed dist/both/$build/rustle.exe target/live/$build flood
-          done
-          program=dist/both/after/rustle.exe
-          for part in interrupt prompts; do
-            suite speed "$program" target/live/after $part
-          done
-          suite contrast "$program" target/live/after
-          suite speed "$program" target/live/short short
+          for round in 1 2; do target/winbench/target/release/winbench.exe "$(cygpath -w "$PWD/target/release/xtask.exe")"; done
+          program=dist/rustle-windows/rustle.exe
+          suite speed "$program" target/live/after flood
+          suite speed "$program" target/live/after interrupt
+          sed -i 's/^const KEYS: usize = 3;/const KEYS: usize = 0;/; s/^    let (from, to) = soon("ending the flood"/    super::super::hands::minimize(pane.session.window);\n&/' xtask/src/pc/speed/flood.rs
+          git diff --stat
+          cargo build --release --locked -p xtask 2>&1 | tail -1
+          suite speed "$program" target/live/minimised flood
           date +%T
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

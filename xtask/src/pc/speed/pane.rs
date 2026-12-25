@@ -171,6 +171,14 @@ impl<'a> Pane<'a> {
         }
     }
 
+    /// Tells whether the shell announces its commands and prompts.
+    ///
+    /// # Returns
+    /// False in a plain terminal.
+    pub fn has_blocks(&self) -> bool {
+        self.blocks
+    }
+
     /// Waits a while for the prompt after a command.
     ///
     /// # Arguments
