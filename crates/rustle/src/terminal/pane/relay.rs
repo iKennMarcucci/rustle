@@ -159,7 +159,10 @@ pub trait Relay {
                 MarkerKind::CommandStart | MarkerKind::LateStart => {
                     self.note_read();
                     self.command_mut().command_started();
-                    self.send_waiting(cx);
+                    match self.command().interrupt_wait() {
+                        Some(wait) => self.wait_for_prompt(wait, cx),
+                        None => self.send_waiting(cx),
+                    }
                 }
                 MarkerKind::ExitCode => {
                     self.command_mut().command_started();
@@ -246,6 +249,8 @@ pub trait Relay {
                 pty.drop_unread();
             }
             self.write(bytes, &mut terminal, cx);
+        } else if let Some(wait) = self.command().interrupt_wait() {
+            self.wait_for_prompt(wait, cx);
         }
     }
 }

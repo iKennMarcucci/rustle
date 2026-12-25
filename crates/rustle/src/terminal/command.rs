@@ -35,6 +35,8 @@ const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
 const SLOW_STARTUP_GRACE: Duration = Duration::from_secs(20);
 const BUSY_READING_GRACE: Duration = Duration::from_secs(10);
 pub const START_GRACE: Duration = Duration::from_millis(300);
+const INTERRUPT_GRACE: Duration = Duration::from_secs(3);
+const LAUNCH_TIME: Duration = Duration::from_millis(60);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
 const ELLIPSIS: char = '…';
@@ -1180,9 +1182,15 @@ impl CommandLine {
     /// * `terminal` - The locked terminal.
     ///
     /// # Returns
-    /// The bytes to send now, or `None` when they wait; an interrupt never does and drops the waiting ones.
+    /// The bytes to send now, or `None` when they wait; an interrupt drops the waiting ones and only waits for a line on its way.
     pub fn route(&mut self, keys: Vec<u8>, secret: bool, terminal: &Terminal) -> Option<Vec<u8>> {
         let interrupts = keys == [INTERRUPT] && !terminal.reads_ahead();
+        if interrupts && self.on_its_way() {
+            let limit = Instant::now() + INTERRUPT_GRACE;
+            self.on_its_way = self.on_its_way.map(|until| until.min(limit));
+            self.held = keys;
+            return None;
+        }
         if !interrupts && self.holds_keys(terminal) {
             self.hold(&keys);
             return None;
@@ -1345,10 +1353,20 @@ impl CommandLine {
         self.idle_since = Some(Instant::now());
     }
 
-    /// Records that a command started.
+    /// Tells how much longer an interrupt waits, which a shell would lose while it reads or starts a line.
+    ///
+    /// # Returns
+    /// The time left, or `None` when none waits.
+    pub fn interrupt_wait(&self) -> Option<Duration> {
+        let interrupts = self.held.first() == Some(&INTERRUPT);
+        let until = self.on_its_way.filter(|_| interrupts)?;
+        until.checked_duration_since(Instant::now())
+    }
+
+    /// Records that a command started, whose program an interrupt that waits reaches only after a moment.
     pub fn command_started(&mut self) {
         self.awaiting = false;
-        self.on_its_way = None;
+        self.on_its_way = self.interrupt_wait().map(|_| Instant::now() + LAUNCH_TIME);
         self.idle_since = None;
     }
 

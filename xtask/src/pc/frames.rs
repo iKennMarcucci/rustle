@@ -62,7 +62,7 @@ const RESIZED_SECONDS: usize = 5;
 const MOST_RESIZES: usize = 30 * RESIZED_SECONDS + 1;
 const MAIN_AREA: [i32; 4] = [10, 10, 1000, 700];
 const PANE_LEFT: i32 = 320;
-const TITLE: i32 = 60;
+const BELOW_HEADER: i32 = 110;
 const CORNER: i32 = 24;
 const INSET: i32 = 3;
 const BESIDE: i32 = 20;
@@ -680,14 +680,17 @@ impl<'a> Bench<'a> {
     /// Whether the edges were ever empty and how often the console was resized.
     ///
     /// # Errors
-    /// Returns an error when the window or the program in the pane does not follow.
+    /// Returns an error when the window or the program in the pane does not follow or its edges are not empty at rest.
     fn resize(&self) -> XResult<Vec<Figure>> {
         let window = self.session.window;
         let notes = self.load(QUIET, QUIET_SECONDS)?;
         thread::sleep(MOMENT);
         let mut figures = vec![self.unseen_keys(&notes)?];
-        let filled = colours(&self.edges(0)?[..1])?;
-        let filled = *filled.first().ok_or("the window has no edge")?;
+        let at_rest = colours(&self.edges(0)?)?;
+        let filled = *at_rest.first().ok_or("the window has no edge")?;
+        if at_rest.iter().any(|colour| *colour != filled) {
+            return Err("the edges of the pane show more than its background at rest".to_string());
+        }
         let is_empty = |parts: &[RECT]| -> XResult<bool> {
             Ok(colours(parts)?.iter().any(|colour| *colour != filled))
         };
@@ -822,7 +825,7 @@ impl<'a> Bench<'a> {
         ))
     }
 
-    /// Finds the thin strips along the right and lower edges of the pane, where there is never text.
+    /// Finds the thin strips along the right and lower edges of the pane, where neither text nor a pinned header is.
     ///
     /// # Arguments
     /// * `shift` - How far to the right to look, to find what is beside the window.
@@ -839,7 +842,7 @@ impl<'a> Bench<'a> {
             RECT {
                 left: area.right - INSET - 1 + shift,
                 right: area.right - INSET + shift,
-                top: area.top + scaled(TITLE),
+                top: area.top + scaled(BELOW_HEADER),
                 bottom: area.bottom - scaled(CORNER),
             },
             RECT {
