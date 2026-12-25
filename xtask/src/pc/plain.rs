@@ -22,6 +22,7 @@ const OTHER: &str = "cmd";
 const WITH_BLOCKS: [ShellKind; 3] = [ShellKind::PowerShell, ShellKind::Cmd, ShellKind::Bash];
 const EARLY: &str = "typed early";
 const BASH_PRINTS: &str = "echo 'Agent pid 1234'\nsleep 2\n";
+const PLAIN: &str = "plain";
 const LIMITED: &str = "limited";
 const REFUSED: &str = "may not run its integration";
 const FOREIGN: &str = "console host is missing or was blocked";
@@ -100,7 +101,7 @@ pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
     let before = prompt_count(&session);
     session.press(label(Text::Restart))?;
     use_one(&session, "restarted", first)?;
-    use_each(&session, "plain", &found)?;
+    use_each(&session, PLAIN, &found)?;
     no_editor(&session, before)
 }
 
@@ -255,9 +256,10 @@ fn use_one(session: &Session<'_>, name: &str, shell: &ShellProfile) -> XResult<(
             format!("{mode}Language {}, {EARLY}", shell.name),
         ),
     };
-    let limit = match shell.kind {
-        ShellKind::Bash => HELD_KEYS,
-        _ => LIMIT,
+    let limit = if name == PLAIN && shell.kind == ShellKind::Bash {
+        HELD_KEYS
+    } else {
+        LIMIT
     };
     session.enter(&first)?;
     session.prove(&line, &proof, &wanted, limit)?;

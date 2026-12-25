@@ -30,7 +30,7 @@ const HOST: &str = "OpenConsole.exe";
 const ENDLESS: &str = "ping -t 127.0.0.1";
 const ENDLESS_PROGRAM: &str = "PING.EXE";
 
-/// Runs a typed command in every installed shell while it loads, in Git Bash behind a password, each in a tab of its own, then closes the tabs with a program still running.
+/// Runs a typed command in every installed shell while it loads, in Git Bash after a password, then closes the tabs with a program still running.
 ///
 /// # Arguments
 /// * `program` - The program.
