@@ -15,10 +15,10 @@ index 33ee659..c10c28c 100644
      use super::*;
 diff --git a/crates/rustle/src/recorder/race.rs b/crates/rustle/src/recorder/race.rs
 new file mode 100644
-index 0000000..d2b3d1b
+index 0000000..1051ea3
 --- /dev/null
 +++ b/crates/rustle/src/recorder/race.rs
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,131 @@
 +#[path = "../../../rustle-store/tests/support/mod.rs"]
 +mod support;
 +
@@ -102,13 +102,22 @@ index 0000000..d2b3d1b
 +    }
 +    thread::sleep(Duration::from_millis([0, 0, 1, 3, 10][number as usize % 5]));
 +    let begun = Instant::now();
-+    let (recorder, opened) =
-+        Recorder::start(root.0.clone(), Redactor::default(), Retention::default());
++    let retention = Retention {
++        max_age: Duration::from_secs(100 * 365 * 24 * 60 * 60),
++        ..Retention::default()
++    };
++    let (recorder, opened) = Recorder::start(root.0.clone(), Redactor::default(), retention);
 +    let opened = block_on(opened);
 +    let took = begun.elapsed().as_millis();
 +    let listed = block_on(recorder.query(|library| library.list()));
-+    let listed = listed.map(|list| list.map(|list| list.len()));
-+    if took > 200 || listed != Ok(Ok(1)) {
++    let listed = listed.map(|list| {
++        list.map(|list| {
++            list.iter()
++                .map(|session| session.commands)
++                .collect::<Vec<_>>()
++        })
++    });
++    if took > 200 || listed != Ok(Ok(vec![40])) {
 +        println!("race: {mode} {number}: {opened:?}, {listed:?} after {took} ms");
 +    }
 +    *seen.entry(format!("{opened:?}, {listed:?}")).or_default() += 1;

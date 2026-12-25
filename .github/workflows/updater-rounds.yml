@@ -77,6 +77,7 @@ jobs:
             done
             cargo xtask release-windows
           done
+          rm -rf target/files
           mkdir -p target/files
           cp "dist/Rustle-$NEWER-windows-x64.zip" target/files/
           cp "dist/Rustle-$OLDER-windows-x64.zip" target/files/older.zip
@@ -92,6 +93,7 @@ jobs:
           mv "$newer.p7s" target/files/other.p7s
           sign target/signing target/files/*.zip
           rm target/{signing,other}/{signing.p12.base64,password.txt}
+          rm -rf target/suites
           mkdir -p target/suites
           mv target/files target/suites/files
           cp target/debug/xtask.exe "dist/Rustle-$OLDER-windows-x64-setup.exe" target/suites/
