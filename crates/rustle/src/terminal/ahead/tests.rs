@@ -21,17 +21,21 @@ use rig::{Ran, Rig, Start, say, shells, wait_for, wait_for_gate};
 
 const SLOW: Duration = Duration::from_secs(40);
 const BEAT: Duration = Duration::from_millis(30);
+const SOON: Duration = Duration::from_secs(4);
 const SESSIONS: usize = 40;
 const LINES: usize = 4;
 const SECRET: &str = "hunter2";
+const AT_ONCE: usize = 2;
 
 fn everywhere(check: impl Fn(Start) + Sync) {
-    thread::scope(|scope| {
-        for start in shells() {
-            let check = &check;
-            scope.spawn(move || check(start));
-        }
-    });
+    for pair in shells().chunks(AT_ONCE) {
+        thread::scope(|scope| {
+            for &start in pair {
+                let check = &check;
+                scope.spawn(move || check(start));
+            }
+        });
+    }
 }
 
 fn waiting(start: Start, prints: bool) -> Rig {
@@ -459,6 +463,45 @@ fn a_program_gets_what_was_typed_for_it_and_the_rest_comes_back() {
         finished(&mut rig, 4);
         assert_eq!(rig.blocks()[3], ran("echo left", &["left"]));
         assert!(!rig.history().concat().contains("for the program"));
+    });
+}
+
+#[test]
+fn a_program_whose_start_the_shell_does_not_tell_gets_its_keys_and_a_new_size() {
+    everywhere(|start| {
+        if start.kind() == ShellKind::PowerShell {
+            return;
+        }
+        let mut rig = open(start, "");
+        let asks = "printf 'Go on?\\n'; read x; echo \"<$x>\"";
+        let subshell = format!("({asks})");
+        for (number, line) in [&subshell, &subshell, "trap - DEBUG", asks, "true"]
+            .into_iter()
+            .enumerate()
+        {
+            rig.enter_line(line);
+            if line.contains("read") {
+                if number > 0 {
+                    let shows = |rig: &Rig| {
+                        let lines = rig.terminal().live_lines();
+                        lines.iter().any(|line| line == "Go on?")
+                    };
+                    assert!(rig.settle(SOON, shows), "{start:?} {line}");
+                    let free = rig.settle(SOON, |rig| !rig.holds_a_size());
+                    assert!(free, "{start:?} {line}: a new size waits");
+                    rig.resize((90, 30 - number as u16));
+                }
+                rig.enter_line("yes");
+            }
+            let done = rig.settle(SOON, |rig| {
+                rig.terminal().editing() && commands(&rig.blocks()) > number
+            });
+            assert!(done, "{start:?} {line}: {:?}", rig.blocks());
+            let (_, output) = &titled(&rig)[number];
+            let answered = output.iter().any(|text| text == "<yes>");
+            assert_eq!(answered, line.contains("read"), "{start:?} {output:?}");
+        }
+        assert_eq!(rig.command.buffer().text(), "", "{start:?}");
     });
 }
 

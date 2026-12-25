@@ -10,7 +10,7 @@ use super::{Channel, PaneStatus, TerminalPane, folder_of_disk};
 use crate::platform::PLATFORM;
 use crate::terminal::ahead::Typed;
 use crate::terminal::blocks;
-use crate::terminal::command::CommandLine;
+use crate::terminal::command::{CommandLine, START_GRACE};
 use crate::terminal::keys::EditKey;
 use crate::trace;
 
@@ -54,7 +54,7 @@ pub trait Relay {
     /// False once the program ended.
     fn running(&self) -> bool;
 
-    /// Returns the file that brings PowerShell its submissions.
+    /// Returns the file that brings PowerShell and Git Bash their submissions.
     ///
     /// # Returns
     /// The path, or `None` for other shells.
@@ -153,7 +153,13 @@ pub trait Relay {
                     self.command_mut().went_idle();
                     self.wait_for_prompt(self.command().grace(), cx);
                 }
+                MarkerKind::LineTaken => {
+                    self.note_read();
+                    self.command_mut().line_taken();
+                    self.wait_for_prompt(START_GRACE, cx);
+                }
                 MarkerKind::CommandStart | MarkerKind::LateStart => {
+                    self.note_read();
                     self.command_mut().command_started();
                     self.send_waiting(cx);
                 }
@@ -173,6 +179,15 @@ pub trait Relay {
         }
         if ready {
             self.go_on(cx);
+        }
+    }
+
+    /// Notes that the shell has read everything when it reports about a submission that nothing followed yet.
+    fn note_read(&self) {
+        if self.command().on_its_way()
+            && let Some(pty) = self.pty()
+        {
+            pty.all_read();
         }
     }
 

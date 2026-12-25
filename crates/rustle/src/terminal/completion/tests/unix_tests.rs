@@ -30,6 +30,7 @@ fn folders_are_listed_once_until_they_change() {
         files: &cache,
         outputs: &outputs,
         cwd: &folder,
+        git_root: None,
     };
     let request = Request {
         text: "cat ma",

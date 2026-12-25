@@ -9,11 +9,12 @@ use rustle_core::platform::Platform;
 use rustle_core::shell::{ShellMarker, UNREAD_END};
 use rustle_core::theme::{Appearance, Theme};
 use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
-use rustle_shell::{Delivery, LaunchRequest, ShellKind, deliver, launch, run_file, sanitize};
+use rustle_shell::{Delivery, LaunchRequest, ShellKind, launch, sanitize};
 use rustle_term::{GridSize, OutputFeed, SharedTerminal, Terminal};
 
 use crate::platform::{PLATFORM, SCREEN_OWNER};
 use crate::terminal::command::CommandLine;
+use crate::terminal::git_bash::{delivery, is_git_bash, keys_that_run};
 use crate::terminal::keys::EditKey;
 use crate::terminal::pane::{Delivered, Relay, palette};
 use crate::terminal::shell::{install_integration, write_run_file};
@@ -45,11 +46,15 @@ pub struct Rig {
     late: Option<Instant>,
 }
 
-pub fn shells() -> [Start; 2] {
+pub fn shells() -> &'static [Start] {
     match PLATFORM {
-        Platform::MacOs => [Start::Zsh, Start::Bash],
-        Platform::Windows => [Start::PowerShell, Start::WindowsPowerShell],
+        Platform::MacOs => &[Start::Zsh, Start::Bash],
+        Platform::Windows => &[Start::PowerShell, Start::WindowsPowerShell, Start::Bash],
     }
+}
+
+fn takes_files(kind: ShellKind) -> bool {
+    kind == ShellKind::PowerShell || is_git_bash(kind)
 }
 
 impl Start {
@@ -67,6 +72,9 @@ impl Start {
         };
         match self {
             Self::Zsh => PathBuf::from("/bin/zsh"),
+            Self::Bash if PLATFORM == Platform::Windows => {
+                under("ProgramFiles", r"Git\bin\bash.exe")
+            }
             Self::Bash => PathBuf::from("/bin/bash"),
             Self::PowerShell => under("ProgramFiles", r"PowerShell\7\pwsh.exe"),
             Self::WindowsPowerShell => under(
@@ -81,6 +89,10 @@ pub fn wait_for(kind: ShellKind, file: &Path) -> String {
     match kind {
         ShellKind::PowerShell => format!(
             "while (-not (Test-Path '{}')) {{ Start-Sleep -Milliseconds 5 }}",
+            file.display()
+        ),
+        _ if is_git_bash(kind) => format!(
+            "perl -e 'select undef, undef, undef, 0.01 until -e $ARGV[0]' '{}'",
             file.display()
         ),
         _ => format!("until [ -e '{}' ]; do sleep 0.01; done", file.display()),
@@ -137,13 +149,16 @@ impl Rig {
             nonce: NONCE,
             inherited_zdotdir: None,
             aliases: None,
-            run_file: (kind == ShellKind::PowerShell).then_some(run_file.as_path()),
+            run_file: takes_files(kind).then_some(run_file.as_path()),
         });
         let mut env = launch.env;
-        if PLATFORM == Platform::MacOs {
+        if kind != ShellKind::PowerShell {
             env.push(("HOME".into(), folder.to_string_lossy().into_owned()));
             env.push(("LANG".into(), "en_US.UTF-8".into()));
             env.push(("BASH_SILENCE_DEPRECATION_WARNING".into(), "1".into()));
+        }
+        if is_git_bash(kind) {
+            env.push(("CHERE_INVOKING".into(), "1".into()));
         }
         env.push(("TERM".into(), "xterm-256color".into()));
         let spec = SpawnSpec {
@@ -313,6 +328,27 @@ impl Rig {
         self.send_input(bytes.to_vec(), &mut ());
     }
 
+    pub fn resize(&mut self, (cols, rows): (u16, u16)) {
+        let (cell_width, cell_height) = CELL;
+        self.terminal.lock().resize(GridSize {
+            columns: cols,
+            rows,
+            cell_width,
+            cell_height,
+        });
+        let size = PtySize {
+            cols,
+            rows,
+            cell_width,
+            cell_height,
+        };
+        self.pty.resize(size).unwrap();
+    }
+
+    pub fn holds_a_size(&self) -> bool {
+        self.pty.unread() || self.command.on_its_way()
+    }
+
     pub fn turn_wheel(&mut self, lines: i32) {
         let keys = self.command.turn_wheel(lines, true);
         self.pty.write(keys);
@@ -322,15 +358,18 @@ impl Rig {
         if !self.terminal.lock().editing() {
             return Delivered::NotYet;
         }
-        let bytes = match deliver(text, self.kind) {
+        let bytes = match delivery(text, self.kind) {
             Delivery::Keys(bytes) => bytes,
             Delivery::File(body) => {
                 write_run_file(&self.run_file, &body).unwrap();
-                run_file(&self.run_file.to_string_lossy(), self.kind)
+                keys_that_run(&self.run_file, self.kind)
             }
         };
         assert!(self.terminal.lock().submit(text));
         self.pty.write(self.command.submission(bytes));
+        if let Some(grace) = self.command.reading_grace() {
+            self.wait_for_prompt(grace, &mut ());
+        }
         Delivered::Sent
     }
 
@@ -401,7 +440,7 @@ impl Relay for Rig {
     }
 
     fn run_file(&self) -> Option<&Path> {
-        (self.kind == ShellKind::PowerShell).then_some(self.run_file.as_path())
+        takes_files(self.kind).then_some(self.run_file.as_path())
     }
 
     fn wait_for_prompt(&mut self, wait: Duration, _: &mut ()) {

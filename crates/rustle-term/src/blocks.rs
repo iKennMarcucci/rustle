@@ -313,7 +313,10 @@ impl BlockEngine {
             MarkerKind::PromptStart => self.prompt_started(marker.text(), term),
             MarkerKind::PromptEnd => self.prompt_seen(term),
             MarkerKind::ExitCode => self.code_seen(marker.exit_code(), term, parser),
-            MarkerKind::Metadata | MarkerKind::Refused | MarkerKind::Unread => {}
+            MarkerKind::LineTaken
+            | MarkerKind::Metadata
+            | MarkerKind::Refused
+            | MarkerKind::Unread => {}
         }
     }
 
@@ -639,10 +642,14 @@ impl BlockEngine {
         if self.submitted.is_some() && self.owner == ScreenOwner::Rustle {
             above.clear();
         }
-        let command = self.submitted.take().unwrap_or(command);
+        let text = self.submitted.take().unwrap_or_else(|| command.clone());
         clear_grid(term);
-        self.keep_above(above, &command);
-        self.begin(BlockKind::Command, command);
+        self.pending.extend(above);
+        if command != text {
+            self.drop_echo(&command);
+        }
+        self.keep_above(Vec::new(), &text);
+        self.begin(BlockKind::Command, text);
     }
 
     /// Stores what was printed before a command as a background block, without the shell's echo of the command.
@@ -652,9 +659,17 @@ impl BlockEngine {
     /// * `command` - The command text.
     fn keep_above(&mut self, above: Vec<FrozenLine>, command: &str) {
         self.pending.extend(above);
+        self.drop_echo(command);
+        self.push_background();
+    }
+
+    /// Leaves the shell's echo of a command, or of what it made of one, out of the pending output.
+    ///
+    /// # Arguments
+    /// * `command` - The command text.
+    fn drop_echo(&mut self, command: &str) {
         let echo = echo_lines(self.pending.iter().rev(), command);
         self.pending.truncate(self.pending.len() - echo);
-        self.push_background();
     }
 
     /// Handles a command the shell reports only after it ran: its output is already on screen.
@@ -674,15 +689,16 @@ impl BlockEngine {
             Phase::Running => self.end(None, term, parser),
             Phase::Idle => {}
         }
-        let command = self.submitted.take().unwrap_or(command);
+        let text = self.submitted.take().unwrap_or_else(|| command.clone());
         let mut output = std::mem::take(&mut self.pending);
         output.extend(self.take_all(term, parser));
-        let echo = match output.first() {
-            Some(line) if self.owner == ScreenOwner::Host && line.text().contains(&command) => 1,
-            _ => echo_lines(output.iter(), &command),
+        let echo = |command: &str| match output.first() {
+            Some(line) if self.owner == ScreenOwner::Host && line.text().contains(command) => 1,
+            _ => echo_lines(output.iter(), command),
         };
+        let echo = echo(&text).max(echo(&command));
         output.drain(..echo);
-        self.begin(BlockKind::Command, command);
+        self.begin(BlockKind::Command, text);
         if let Some(running) = self.running.as_mut() {
             running.spilled = output;
         }

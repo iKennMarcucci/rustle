@@ -1,3 +1,5 @@
+mod git_bash;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -40,8 +42,10 @@ const SIZES: [[i32; 4]; 6] = [
 const INTERRUPTED: i32 = -1_073_741_510;
 const LEARNED: &str = "Get-OnlyInTheCache";
 const LEARNED_TYPED: &str = "Get-OnlyInTheC";
-const ACROSS: &str = "'typed across the prompt'\r";
+const ACROSS: &str = "typed across the prompt";
 const VIM: &str = r"..\..\usr\bin\vim.exe";
+
+type Case = (&'static str, i32, &'static [&'static str]);
 
 struct Step {
     line: String,
@@ -49,7 +53,56 @@ struct Step {
     shows: Vec<String>,
 }
 
-const CODES: [(&str, i32, &[&str]); 25] = [
+struct Words {
+    codes: &'static [Case],
+    daily: &'static [Case],
+    several: [&'static str; 3],
+    editor: &'static str,
+    endless: [Case; 2],
+    vim: &'static str,
+    rows: &'static str,
+    resized: Case,
+    prompts: &'static [&'static str],
+    prompted: [Case; 2],
+    activate: &'static str,
+    python: [Case; 2],
+    no_python: [Case; 2],
+    wait: &'static str,
+    across: &'static str,
+    clear: [&'static str; 3],
+    early: [&'static str; 2],
+}
+
+const POWERSHELL: Words = Words {
+    codes: &CODES,
+    daily: &DAILY,
+    several: ["foreach ($n in 1..2) {", "\"turn $n\"", "}"],
+    editor: "Get-Item 'a b' | nosuchname -Flag $x; git sta",
+    endless: [
+        ("Start-Sleep 100", INTERRUPTED, &[]),
+        ("ping -t 127.0.0.1", INTERRUPTED, &[]),
+    ],
+    vim: "& '{}' -u NONE",
+    rows: "1..{} | ForEach-Object { \"row $_ .\"; if ($_ % 5 -eq 0) { Start-Sleep -Milliseconds 5 } }",
+    resized: ("'after resizing'", 0, &["after resizing"]),
+    prompts: &PROMPT_TOOLS,
+    prompted: [("'fine'", 0, &["fine"]), ("cmd /c exit 2", 2, &[])],
+    activate: r". '{}\Scripts\Activate.ps1'",
+    python: [
+        ("cmd /c exit 5", 5, &[]),
+        ("$null -ne $env:VIRTUAL_ENV", 0, &["True"]),
+    ],
+    no_python: [
+        ("cmd /c exit 6", 6, &[]),
+        ("$null -ne $env:VIRTUAL_ENV", 0, &["False"]),
+    ],
+    wait: "while (-not (Test-Path '{}')) { Start-Sleep -Milliseconds 5 }",
+    across: "'typed across the prompt'",
+    clear: ["cls", "'gone'; cls; 'kept'", "'only this'"],
+    early: ["$first = 'one'", "\"$first, two\" | Tee-Object '{}'"],
+};
+
+const CODES: [Case; 25] = [
     ("cmd /c exit 0", 0, &[]),
     ("Get-Item nofile -ErrorAction Ignore", 1, &[]),
     ("cmd /c exit 3", 3, &[]),
@@ -81,7 +134,7 @@ const CODES: [(&str, i32, &[&str]); 25] = [
     ),
 ];
 
-const DAILY: [(&str, i32, &[&str]); 9] = [
+const DAILY: [Case; 9] = [
     ("'ñandú 漢字 €'", 0, &["ñandú 漢字 €"]),
     ("cmd /c echo native", 0, &["native"]),
     (
@@ -130,22 +183,41 @@ impl Step {
     }
 }
 
-/// Uses a PowerShell as people do, through the command editor, and checks every block that Rustle stored.
+/// Puts a value in the place that a command leaves for it.
+///
+/// # Arguments
+/// * `line` - The command, with `{}` where the value goes.
+/// * `value` - The value.
+///
+/// # Returns
+/// The command.
+fn filled(line: &str, value: impl ToString) -> String {
+    line.replacen("{}", &value.to_string(), 1)
+}
+
+/// Uses a PowerShell or Git Bash as people do, through the command editor, and checks every block that Rustle stored.
 ///
 /// # Arguments
 /// * `program` - The program.
 /// * `folder` - Where the pictures go.
-/// * `shell` - The id of the PowerShell.
+/// * `shell` - The id of the shell.
 ///
 /// # Errors
 /// Returns the first thing that did not work.
 pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
-    let known = shells()
+    let kind = shells()
         .iter()
-        .any(|found| found.id == shell && found.kind == ShellKind::PowerShell);
-    if !known {
-        return Err(format!("{shell} is not a PowerShell of this PC"));
-    }
+        .find(|found| found.id == shell)
+        .map(|found| found.kind);
+    let words = match kind {
+        Some(ShellKind::PowerShell) => &POWERSHELL,
+        Some(ShellKind::Bash) => &git_bash::WORDS,
+        _ => {
+            return Err(format!(
+                "{shell} is not a PowerShell nor Git Bash of this PC"
+            ));
+        }
+    };
     let desktop = Desktop::connect()?;
     let folder = folder.join(format!("blocks-{shell}"));
     let mut session = Session::open(program, shell, &desktop, &folder)?;
@@ -157,26 +229,37 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     }
     session.picture("01-first-prompt")?;
     let mut steps = Vec::new();
-    follow(&session, &mut steps, &CODES)?;
+    follow(&session, &mut steps, words.codes)?;
     session.picture("02-codes")?;
-    follow(&session, &mut steps, &DAILY)?;
+    follow(&session, &mut steps, words.daily)?;
     session.picture("03-daily")?;
-    lines(&session, &mut steps)?;
-    editor(&session)?;
-    interrupt(&session, &mut steps)?;
-    full_screen(&session, &mut steps)?;
-    resize(&session, &mut steps)?;
-    prompts(&session, &mut steps)?;
-    environment(&session, &mut steps)?;
-    across(&session, &mut steps)?;
-    clear(&session, &mut steps)?;
+    lines(&session, &mut steps, words)?;
+    editor(&session, words)?;
+    interrupt(&session, &mut steps, words)?;
+    full_screen(&session, &mut steps, words)?;
+    if kind == Some(ShellKind::Bash) {
+        git_bash::daily(&session, &mut steps)?;
+    }
+    resize(&session, &mut steps, words)?;
+    prompts(&session, &mut steps, words)?;
+    environment(&session, &mut steps, words)?;
+    across(&session, &mut steps, words)?;
+    clear(&session, &mut steps, words)?;
     speed(&session)?;
-    let names = names_file(&session, shell)?;
+    let names = match kind {
+        Some(ShellKind::PowerShell) => Some(names_file(&session, shell)?),
+        _ => None,
+    };
     session.finish(Language::En)?;
     let stored = blocks(session.app.root())?;
     compare(&steps, &stored.blocks)?;
-    fs::write(&names, format!("c\u{1f}{LEARNED}\u{1e}")).map_err(io_context("plant a name"))?;
-    reopen(&mut session, program, &stored)?;
+    if let Some(names) = &names {
+        fs::write(names, format!("c\u{1f}{LEARNED}\u{1e}")).map_err(io_context("plant a name"))?;
+    }
+    reopen(&mut session, program, &stored, words, names.is_some())?;
+    if kind == Some(ShellKind::Bash) {
+        git_bash::places(program, &desktop, &folder)?;
+    }
     println!("blocks: {shell}: everything worked");
     Ok(())
 }
@@ -239,11 +322,7 @@ fn run(session: &Session<'_>, steps: &mut Vec<Step>, step: Step) -> XResult<()> 
 ///
 /// # Errors
 /// Returns an error when one does not end.
-fn follow(
-    session: &Session<'_>,
-    steps: &mut Vec<Step>,
-    cases: &[(&str, i32, &[&str])],
-) -> XResult<()> {
+fn follow(session: &Session<'_>, steps: &mut Vec<Step>, cases: &[Case]) -> XResult<()> {
     for (line, exit, shows) in cases {
         run(session, steps, Step::new(line, Some(*exit), shows))?;
     }
@@ -255,11 +334,13 @@ fn follow(
 /// # Arguments
 /// * `session` - The run.
 /// * `steps` - The commands typed so far.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when it does not end.
-fn lines(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
-    for line in ["foreach ($n in 1..2) {", "\"turn $n\""] {
+fn lines(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult<()> {
+    let [start, middle, end] = words.several;
+    for line in [start, middle] {
         write(line)?;
         stroke(&[VK_RETURN])?;
     }
@@ -267,10 +348,10 @@ fn lines(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     run(
         session,
         steps,
-        Step::new("}", Some(0), &["turn 1", "turn 2"]),
+        Step::new(end, Some(0), &["turn 1", "turn 2"]),
     )?;
     if let Some(step) = steps.last_mut() {
-        step.line = "foreach ($n in 1..2) {\n\"turn $n\"\n}".to_string();
+        step.line = words.several.join("\n");
     }
     Ok(())
 }
@@ -279,27 +360,29 @@ fn lines(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 ///
 /// # Arguments
 /// * `session` - The run.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when Windows does not take the keys.
-fn editor(session: &Session<'_>) -> XResult<()> {
-    write("Get-Item 'a b' | nosuchname -Flag $x; git sta")?;
+fn editor(session: &Session<'_>, words: &Words) -> XResult<()> {
+    write(words.editor)?;
     session.picture("05-editor")?;
     stroke(&[VK_ESCAPE])?;
     stroke(&[VK_CONTROL, VK_C])?;
     Ok(())
 }
 
-/// Interrupts a cmdlet and a program.
+/// Interrupts a command of the shell and a program of Windows.
 ///
 /// # Arguments
 /// * `session` - The run.
 /// * `steps` - The commands typed so far.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when one goes on.
-fn interrupt(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
-    for line in ["Start-Sleep 100", "ping -t 127.0.0.1"] {
+fn interrupt(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult<()> {
+    for (line, exit, shows) in words.endless {
         let before = prompt_count(session);
         write(line)?;
         stroke(&[VK_RETURN])?;
@@ -307,7 +390,7 @@ fn interrupt(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
         session.picture(&format!("06-running-{}", steps.len()))?;
         stroke(&[VK_CONTROL, VK_C])?;
         prompt_after(session, before, &format!("interrupting `{line}`"))?;
-        steps.push(Step::new(line, Some(INTERRUPTED), &[]));
+        steps.push(Step::new(line, Some(exit), shows));
     }
     session.picture("06-interrupted").map(|_| ())
 }
@@ -326,15 +409,16 @@ pub(super) fn vim() -> Option<PathBuf> {
 /// # Arguments
 /// * `session` - The run.
 /// * `steps` - The commands typed so far.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when it does not end.
-fn full_screen(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
+fn full_screen(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult<()> {
     let Some(vim) = vim() else {
         println!("blocks: vim: not run, Git Bash is not installed");
         return Ok(());
     };
-    let line = format!("& '{}' -u NONE", vim.display());
+    let line = filled(words.vim, vim.display());
     let before = prompt_count(session);
     write(&line)?;
     stroke(&[VK_RETURN])?;
@@ -354,13 +438,12 @@ fn full_screen(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 /// # Arguments
 /// * `session` - The run.
 /// * `steps` - The commands typed so far.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when the command does not end.
-fn resize(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
-    let line = format!(
-        "1..{ROWS} | ForEach-Object {{ \"row $_ .\"; if ($_ % 5 -eq 0) {{ Start-Sleep -Milliseconds 5 }} }}"
-    );
+fn resize(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult<()> {
+    let line = filled(words.rows, ROWS);
     let before = prompt_count(session);
     write(&line)?;
     stroke(&[VK_RETURN])?;
@@ -374,11 +457,7 @@ fn resize(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
     let rows: Vec<String> = (1..=ROWS).map(|row| format!("row {row} .")).collect();
     let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
     steps.push(Step::new(&line, Some(0), &rows));
-    run(
-        session,
-        steps,
-        Step::new("'after resizing'", Some(0), &["after resizing"]),
-    )?;
+    follow(session, steps, &[words.resized])?;
     session.picture("09-after-resizing").map(|_| ())
 }
 
@@ -387,17 +466,14 @@ fn resize(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 /// # Arguments
 /// * `session` - The run.
 /// * `steps` - The commands typed so far.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when a command does not end.
-fn prompts(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
-    for (number, prompt) in PROMPT_TOOLS.iter().enumerate() {
+fn prompts(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult<()> {
+    for (number, prompt) in words.prompts.iter().enumerate() {
         run(session, steps, Step::new(prompt, None, &[]))?;
-        follow(
-            session,
-            steps,
-            &[("'fine'", 0, &["fine"]), ("cmd /c exit 2", 2, &[])],
-        )?;
+        follow(session, steps, &words.prompted)?;
         session.picture(&format!("10-prompt-{number}"))?;
     }
     Ok(())
@@ -408,10 +484,11 @@ fn prompts(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 /// # Arguments
 /// * `session` - The run.
 /// * `steps` - The commands typed so far.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when a command does not end.
-fn environment(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
+fn environment(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult<()> {
     let folder = session.app.root().join("python");
     let made = Command::new("python")
         .args(["-m", "venv", "--without-pip"])
@@ -421,26 +498,12 @@ fn environment(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
         println!("blocks: Python environment: not run, Python is missing");
         return Ok(());
     }
-    let turn_on = format!(". '{}'", folder.join(r"Scripts\Activate.ps1").display());
+    let turn_on = filled(words.activate, folder.display());
     run(session, steps, Step::new(&turn_on, None, &[]))?;
-    follow(
-        session,
-        steps,
-        &[
-            ("cmd /c exit 5", 5, &[]),
-            ("$null -ne $env:VIRTUAL_ENV", 0, &["True"]),
-        ],
-    )?;
+    follow(session, steps, &words.python)?;
     session.picture("11-python")?;
     run(session, steps, Step::new("deactivate", None, &[]))?;
-    follow(
-        session,
-        steps,
-        &[
-            ("cmd /c exit 6", 6, &[]),
-            ("$null -ne $env:VIRTUAL_ENV", 0, &["False"]),
-        ],
-    )
+    follow(session, steps, &words.no_python)
 }
 
 /// Types a line while the prompt comes: before it, at places inside it, right before Enter and right after it.
@@ -448,16 +511,15 @@ fn environment(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 /// # Arguments
 /// * `session` - The run.
 /// * `steps` - The commands typed so far.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when a command does not end.
-fn across(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
+fn across(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult<()> {
     let gate = session.app.root().join("gate");
-    let wait = format!(
-        "while (-not (Test-Path '{}')) {{ Start-Sleep -Milliseconds 5 }}",
-        gate.display()
-    );
-    let line = ACROSS.trim_end();
+    let wait = filled(words.wait, gate.display());
+    let line = words.across;
+    let entered = format!("{line}\r");
     let enter = |text: &str| -> XResult<()> {
         write(text.trim_end())?;
         if text.ends_with('\r') {
@@ -465,12 +527,12 @@ fn across(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
         }
         Ok(())
     };
-    for place in [0, 1, line.len() / 2, line.len(), ACROSS.len()] {
+    for place in [0, 1, line.len() / 2, line.len(), entered.len()] {
         for settled in [false, true] {
             let before = prompt_count(session);
             enter(&format!("{wait}\r"))?;
             thread::sleep(PAUSE);
-            let (early, late) = ACROSS.split_at(place);
+            let (early, late) = entered.split_at(place);
             enter(early)?;
             fs::write(&gate, "").map_err(io_context("end the wait"))?;
             if settled {
@@ -480,7 +542,7 @@ fn across(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
             prompt_after(session, before + 1, "a line typed across the prompt")?;
             fs::remove_file(&gate).map_err(io_context("remove the gate"))?;
             steps.push(Step::new(&wait, Some(0), &[]));
-            steps.push(Step::new(line, Some(0), &["typed across the prompt"]));
+            steps.push(Step::new(line, Some(0), &[ACROSS]));
         }
     }
     session.picture("12-across").map(|_| ())
@@ -491,15 +553,17 @@ fn across(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
 /// # Arguments
 /// * `session` - The run.
 /// * `steps` - The commands typed so far.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when a command does not end.
-fn clear(session: &Session<'_>, steps: &mut Vec<Step>) -> XResult<()> {
-    run(session, &mut Vec::new(), Step::new("cls", None, &[]))?;
+fn clear(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult<()> {
+    let [alone, inside, after] = words.clear;
+    run(session, &mut Vec::new(), Step::new(alone, None, &[]))?;
     session.picture("12-cls")?;
-    follow(session, steps, &[("'gone'; cls; 'kept'", 0, &["kept"])])?;
+    follow(session, steps, &[(inside, 0, &["kept"])])?;
     session.picture("12-cls-inside")?;
-    follow(session, steps, &[("'only this'", 0, &["only this"])])?;
+    follow(session, steps, &[(after, 0, &["only this"])])?;
     session.picture("13-after-cls").map(|_| ())
 }
 
@@ -532,13 +596,15 @@ fn names_file(session: &Session<'_>, shell: &str) -> XResult<PathBuf> {
 ///
 /// # Arguments
 /// * `session` - The run, with a session just opened.
+/// * `words` - What the shell calls things.
 ///
 /// # Errors
 /// Returns an error when the second ran without the first.
-fn early(session: &Session<'_>) -> XResult<()> {
+fn early(session: &Session<'_>, words: &Words) -> XResult<()> {
     let proof = session.app.root().join("early.txt");
-    session.enter("$first = 'one'")?;
-    let line = format!("\"$first, two\" | Tee-Object '{}'", proof.display());
+    let [first, second] = words.early;
+    session.enter(first)?;
+    let line = filled(second, proof.display());
     let said = session.prove(&line, &proof, LIMIT)?;
     println!("blocks: two lines typed before the first prompt gave \"{said}\"");
     if said != "one, two" {
@@ -712,7 +778,7 @@ fn difference((step, block): (&Step, &Block)) -> Option<String> {
             step.line, step.exit
         ));
     }
-    if step.shows.len() == ROWS {
+    if step.shows.len() >= ROWS {
         let whole = lines == step.shows;
         return (!whole).then(|| format!("the numbered lines are not whole: {lines:?}"));
     }
@@ -728,20 +794,31 @@ fn difference((step, block): (&Step, &Block)) -> Option<String> {
 /// * `session` - The run, closed.
 /// * `program` - The program.
 /// * `stored` - The session.
+/// * `words` - What the shell calls things.
+/// * `planted` - Whether a name was left for the first prompt to know.
 ///
 /// # Errors
 /// Returns an error when the session does not come back whole.
-fn reopen(session: &mut Session<'_>, program: &Path, stored: &Stored) -> XResult<()> {
-    let before = prompt_count(session);
+fn reopen(
+    session: &mut Session<'_>,
+    program: &Path,
+    stored: &Stored,
+    words: &Words,
+    planted: bool,
+) -> XResult<()> {
+    let mut before = prompt_count(session);
     session.open_again(program)?;
     prompt_after(session, before, "a prompt after coming back")?;
-    learned(session)?;
-    prompt_after(session, before + 2, "a prompt after the learned name")?;
+    if planted {
+        learned(session)?;
+        before += 2;
+        prompt_after(session, before, "a prompt after the learned name")?;
+    }
     session.press(label(Text::NewSession))?;
-    early(session)?;
-    prompt_after(session, before + 5, "a prompt after the lines typed early")?;
+    early(session, words)?;
+    prompt_after(session, before + 3, "a prompt after the lines typed early")?;
     session.press(&stored.title)?;
-    prompt_after(session, before + 6, "a prompt of the stored session")?;
+    prompt_after(session, before + 4, "a prompt of the stored session")?;
     session.picture("14-reopened")?;
     let ready = prompt_count(session);
     stroke(&[VK_UP])?;

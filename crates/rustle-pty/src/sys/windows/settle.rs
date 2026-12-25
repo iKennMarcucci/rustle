@@ -1,12 +1,17 @@
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use super::locked;
 
 const PAUSE: Duration = Duration::from_millis(60);
 const LONGEST_PAUSE: Duration = Duration::from_millis(400);
 const PAUSE_PER_DELAY: u32 = 3;
 const NUDGE_AGAIN: Duration = Duration::from_millis(250);
 const NOBODY_ASKS: Duration = Duration::from_millis(500);
-const LONGEST: Duration = Duration::from_secs(3);
+pub const LONGEST: Duration = Duration::from_secs(3);
 const CLEAN_NUDGES: u32 = 2;
+const QUIET: Duration = Duration::from_millis(100);
+const NOBODY_ANSWERS: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -101,6 +106,62 @@ impl Settling {
             _ => silence.min(self.began + NOBODY_ASKS),
         };
         next.min(self.resized + LONGEST)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Unread(Mutex<Input>);
+
+#[derive(Debug, Default)]
+struct Input {
+    sent: Option<Instant>,
+    answered: Option<Instant>,
+    slowest: Duration,
+}
+
+impl Unread {
+    /// Notes that input goes to the console, where the program still has to read it.
+    ///
+    /// # Arguments
+    /// * `at` - When it goes, at the latest.
+    pub fn sent(&self, at: Instant) {
+        *locked(&self.0) = Input {
+            sent: Some(at),
+            ..Input::default()
+        };
+    }
+
+    /// Notes output, which a program that reads keys gives for each of them.
+    ///
+    /// # Arguments
+    /// * `now` - The current time.
+    pub fn answered(&self, now: Instant) {
+        let mut input = locked(&self.0);
+        if let Some(before) = input.answered.or(input.sent) {
+            input.slowest = input.slowest.max(now.saturating_duration_since(before));
+            input.answered = Some(now);
+        }
+    }
+
+    /// Notes that the program said it has read everything.
+    pub fn all_read(&self) {
+        *locked(&self.0) = Input::default();
+    }
+
+    /// Tells whether an MSYS2 program may have input left, which some versions throw away when a new size comes.
+    ///
+    /// # Arguments
+    /// * `now` - The current time.
+    ///
+    /// # Returns
+    /// True until it answered and went quiet, or said nothing for a second.
+    pub fn any(&self, now: Instant) -> bool {
+        let input = locked(&self.0);
+        let pause = (input.slowest * PAUSE_PER_DELAY).clamp(QUIET, LONGEST_PAUSE);
+        input.sent.is_some_and(|sent| match input.answered {
+            Some(last) => now < (last.max(sent) + pause).min(sent + LONGEST),
+            None => now < sent + NOBODY_ANSWERS,
+        })
     }
 }
 
@@ -245,6 +306,43 @@ mod tests {
             assert_eq!(settling.step(now), Step::Wait);
         }
         assert_eq!(settling.step(start + LONGEST), Step::Finished);
+    }
+
+    #[test]
+    fn input_counts_as_unread_until_the_program_answered_and_went_quiet() {
+        let start = Instant::now();
+        let at = |milliseconds: u32| start + milliseconds * MILLISECOND;
+        let unread = Unread::default();
+        unread.answered(start);
+        assert!(!unread.any(start));
+        unread.sent(at(3_000));
+        unread.answered(at(20));
+        assert!(unread.any(at(20)) && unread.any(at(2_999)));
+        unread.sent(at(180));
+        assert!(unread.any(at(180)) && unread.any(at(1_179)));
+        assert!(!unread.any(at(1_180)));
+        unread.answered(at(190));
+        assert!(unread.any(at(289)) && !unread.any(at(290)));
+        unread.sent(at(400));
+        unread.all_read();
+        assert!(!unread.any(at(400)));
+    }
+
+    #[test]
+    fn a_program_that_reads_slowly_gets_longer_pauses_but_three_seconds_at_most() {
+        let start = Instant::now();
+        let at = |milliseconds: u32| start + milliseconds * MILLISECOND;
+        let unread = Unread::default();
+        unread.sent(start);
+        unread.answered(at(60));
+        assert!(unread.any(at(239)) && !unread.any(at(240)));
+        for answer in 1..=14 {
+            unread.answered(at(200 * answer));
+        }
+        assert!(unread.any(at(2_999)) && !unread.any(at(3_000)));
+        unread.sent(at(5_000));
+        unread.answered(at(5_010));
+        assert!(!unread.any(at(5_110)));
     }
 
     #[test]

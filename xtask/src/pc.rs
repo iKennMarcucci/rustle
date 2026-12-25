@@ -59,19 +59,20 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   load <file> <seconds> <manner>   runs inside a pane for the suite frames, loud or quiet
   shells <rustle.exe> <folder>     types a command in every shell and closes them
   sessions <rustle.exe> <folder>   splits, closes and reopens a session and changes the default shell
-  blocks <rustle.exe> <folder> <shell>  uses the pwsh or powershell of this PC through the command editor
+  blocks <rustle.exe> <folder> <shell>  uses the pwsh, powershell or git-bash of this PC through the command editor
   cmd <rustle.exe> <folder> <language>  uses Command Prompt through the command editor, with exit codes in en and without in es
   cmd-prompts <rustle.exe> <folder> <on|off>  runs a thousand commands in a row, with exit codes or without
-  names <rustle.exe> <folder> <shell>  completes names in pwsh, powershell or cmd and checks what programs get
+  names <rustle.exe> <folder> <shell>  completes names in pwsh, powershell, cmd or git-bash and checks what programs get
   got <note> <argument>...         runs inside a pane for the suite names and notes its arguments
   plain <rustle.exe> <folder>      turns blocks off in Settings and types in plain terminals
   no-host <rustle.exe> <folder>    types in each shell of a copy without its conpty folder
   limited <rustle.exe> <folder>    types in each PowerShell while a policy limits it
   resize <rustle.exe> <folder>     types in every shell after each of many changes of size
+  resize-lines <rustle.exe> <folder> <shell>  runs a thousand lines in pwsh, powershell or git-bash, each beside a change of size
   jobs <rustle.exe> <folder>       makes jobs by keyboard and mouse, runs, pauses and stops them
   job-secret <rustle.exe> <folder> runs a job with a saved secret and looks for traces of it
   job-clock <rustle.exe> <folder>  waits in Spanish for a scheduled run and opens its history
-  aliases <rustle.exe> <folder> <shell>  makes, edits and removes aliases and uses them in the pwsh or powershell of this PC
+  aliases <rustle.exe> <folder> <shell>  makes, edits and removes aliases and uses them in the pwsh, powershell or git-bash of this PC
   alias-pictures <rustle.exe> <folder>  shows the Alias tab in Spanish and uses an alias in Command Prompt
   open-folder <rustle.exe> <folder> <language> <shells|quick|odd>  opens folders as Explorer does: in every shell, several at once, and what is no folder
   no-display <rustle.exe>          starts where no window can be shown and reads the message
@@ -100,7 +101,7 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["frames" | "held", _, programs @ ..] => {
             PATIENCE * (frames::ROUNDS * programs.len()) as u32
         }
-        ["names-long", ..] => PATIENCE * 2,
+        ["names-long" | "resize-lines", ..] => PATIENCE * 2,
         _ => PATIENCE,
     };
     thread::spawn(move || give_up(patience));
@@ -124,6 +125,9 @@ pub fn run(args: &[String]) -> XResult<()> {
         }
         ["sessions", program, folder] => sessions::check(Path::new(program), Path::new(folder)),
         ["resize", program, folder] => resize::check(Path::new(program), Path::new(folder)),
+        ["resize-lines", program, folder, shell] => {
+            resize::lines(Path::new(program), Path::new(folder), shell)
+        }
         ["quit", program, folder] => quit::check(Path::new(program), Path::new(folder)),
         ["blocks", program, folder, shell] => {
             blocks::check(Path::new(program), Path::new(folder), shell)

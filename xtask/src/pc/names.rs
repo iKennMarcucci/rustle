@@ -5,6 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use rustle_core::i18n::Language;
+use rustle_shell::ShellKind;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP,
 };
@@ -18,6 +19,7 @@ use super::runner::only_on_a_runner;
 use crate::util::{XResult, io_context};
 
 const CMD: &str = "cmd";
+const GIT_BASH: &str = "git-bash";
 const COPY: &str = "got.exe";
 const LIMIT: Duration = Duration::from_secs(60);
 const SHOWN: Duration = Duration::from_millis(150);
@@ -67,7 +69,7 @@ struct Drive(char);
 
 struct Typist<'a> {
     session: Session<'a>,
-    cmd: bool,
+    kind: ShellKind,
     work: PathBuf,
     runs: usize,
 }
@@ -121,7 +123,7 @@ pub fn got(name: &str, args: &[&str]) -> XResult<()> {
 /// # Arguments
 /// * `program` - The program.
 /// * `folder` - Where the pictures go.
-/// * `shell` - `pwsh`, `powershell` or `cmd`.
+/// * `shell` - `pwsh`, `powershell`, `cmd` or `git-bash`.
 ///
 /// # Errors
 /// Returns the first thing that did not work.
@@ -250,17 +252,22 @@ impl<'a> Typist<'a> {
             fs::copy(&own, place).map_err(io_context("copy this program"))?;
         }
         prompt_after(&session, 0, "the first prompt")?;
-        let cmd = shell == CMD;
+        let kind = match shell {
+            CMD => ShellKind::Cmd,
+            GIT_BASH => ShellKind::Bash,
+            _ => ShellKind::PowerShell,
+        };
         let typist = Self {
             session,
-            cmd,
+            kind,
             work,
             runs: 0,
         };
         let (place, copy) = (typist.work.display(), copy.display());
-        typist.run(&match cmd {
-            true => format!("cd /d \"{place}\"& set \"got={copy}\""),
-            false => format!("cd '{place}'; $got = '{copy}'"),
+        typist.run(&match kind {
+            ShellKind::Cmd => format!("cd /d \"{place}\"& set \"got={copy}\""),
+            ShellKind::Bash => format!("cd '{place}'; got='{copy}'"),
+            _ => format!("cd '{place}'; $got = '{copy}'"),
         })?;
         Ok(typist)
     }
@@ -289,7 +296,11 @@ impl<'a> Typist<'a> {
     fn begin(&mut self) -> XResult<String> {
         self.runs += 1;
         let note = format!("run-{}", self.runs);
-        let program = if self.cmd { "\"%got%\"" } else { "& $got" };
+        let program = match self.kind {
+            ShellKind::Cmd => "\"%got%\"",
+            ShellKind::Bash => "\"$got\"",
+            _ => "& $got",
+        };
         write(&format!("{program} pc got {note} "))?;
         Ok(note)
     }
@@ -395,14 +406,18 @@ impl<'a> Typist<'a> {
     /// # Errors
     /// Returns an error when the command does not open the file.
     fn shown_by_the_shell(&self) -> XResult<()> {
-        for part in ["06", "-d", "22"] {
-            self.pick(&format!("type {part}"), &[VK_TAB])?;
+        let (show, parts) = match self.kind {
+            ShellKind::Bash => ("cat", vec!["06", "22"]),
+            _ => ("type", vec!["06", "-d", "22"]),
+        };
+        for part in parts {
+            self.pick(&format!("{show} {part}"), &[VK_TAB])?;
             self.run("> shown.txt")?;
             let shown = self.work.join("shown.txt");
             let text = fs::read(&shown).map_err(io_context("read the output"))?;
             if readable(&text).trim() != "x" {
                 self.session.picture("wrong")?;
-                return Err(format!("`type {part}` showed {:?}", readable(&text)));
+                return Err(format!("`{show} {part}` showed {:?}", readable(&text)));
             }
             fs::remove_file(shown).map_err(io_context("remove the output"))?;
         }
@@ -416,10 +431,10 @@ impl<'a> Typist<'a> {
     fn runs_here(&mut self) -> XResult<()> {
         self.runs += 1;
         let note = format!("run-{}", self.runs);
-        let typed = if self.cmd {
-            "start /b /wait run"
-        } else {
-            ".\\run"
+        let typed = match self.kind {
+            ShellKind::Cmd => "start /b /wait run",
+            ShellKind::Bash => "./run",
+            _ => ".\\run",
         };
         self.pick(typed, &[VK_TAB])?;
         self.pick(&format!("pc got {note} 01"), &[VK_TAB])?;
@@ -478,24 +493,35 @@ impl<'a> Typist<'a> {
     fn paths(&mut self, drive: &Drive) -> XResult<()> {
         let letter = drive.0;
         let system = std::env::var("SystemRoot").map_err(|_| "SystemRoot is not set")?;
-        let (up, variable) = match self.cmd {
-            true => ("..\\", "%SystemRoot%\\explo"),
-            false => ("../", "$env:SystemRoot\\explo"),
+        let (up, variable) = match self.kind {
+            ShellKind::Cmd => ("..\\", "%SystemRoot%\\explo"),
+            _ => ("../", "$env:SystemRoot\\explo"),
         };
-        let root = format!("{letter}:\\he");
-        self.completes(&[
-            ("Big", format!("{BIG}\\")),
+        let separator = match self.kind {
+            ShellKind::Bash => "/",
+            _ => "\\",
+        };
+        let root = match self.kind {
+            ShellKind::Bash => format!("/{}/he", letter.to_ascii_lowercase()),
+            _ => format!("{letter}:\\he"),
+        };
+        let here = format!(".{separator}05");
+        let mut cases = vec![
+            ("Big", format!("{BIG}{separator}")),
             (" ../work/01", format!("{up}work{}01 my file.txt", &up[2..])),
-            (".\\05", ".\\05 it's.txt".to_string()),
-            (&root, format!("{letter}:\\{IN_DRIVE}")),
-            (variable, format!("{system}\\explorer.exe")),
-        ])?;
+            (&here, format!(".{separator}05 it's.txt")),
+            (&root, format!("{letter}:{separator}{IN_DRIVE}")),
+        ];
+        if self.kind != ShellKind::Bash {
+            cases.push((variable, format!("{system}\\explorer.exe")));
+        }
+        self.completes(&cases)?;
         let note = self.begin()?;
         self.pick("Big", &[VK_TAB])?;
         self.pick("in", &[VK_TAB])?;
         self.session.picture("02-inside")?;
         let found = self.proved(self.session.app.root(), &note)?;
-        if found != [format!("{BIG}\\in side.txt")] {
+        if found != [format!("{BIG}{separator}in side.txt")] {
             return Err(format!("going on after a folder gave {found:?}"));
         }
         Ok(())
@@ -516,8 +542,19 @@ impl<'a> Typist<'a> {
         let back = format!("cd /d \"{work}\"");
         let there = format!("Set-Location '{work}'");
         let quoted = format!("pushd \"{BIG}\"");
-        let ways: Vec<(&str, &str)> = match self.cmd {
-            true => vec![
+        let mounted = format!("cd /{}", letter.to_ascii_lowercase());
+        let home = format!("cd '{work}'");
+        let ways: Vec<(&str, &str)> = match self.kind {
+            ShellKind::Bash => vec![
+                ("cd ..", IN_WORK),
+                (&quoted, IN_BIG),
+                ("popd", IN_WORK),
+                (&mounted, IN_DRIVE),
+                ("cd -", IN_WORK),
+                ("cd /etc/ssh", NOTHING),
+                (&home, IN_WORK),
+            ],
+            ShellKind::Cmd => vec![
                 ("cd ..", IN_WORK),
                 (&quoted, IN_BIG),
                 ("popd", IN_WORK),
@@ -526,7 +563,7 @@ impl<'a> Typist<'a> {
                 (&to_root, IN_DRIVE),
                 (&back, IN_WORK),
             ],
-            false => vec![
+            _ => vec![
                 ("Set-Location ..", IN_WORK),
                 (&quoted, IN_BIG),
                 ("popd", IN_WORK),
@@ -554,7 +591,10 @@ impl<'a> Typist<'a> {
     /// Returns an error when it does not run.
     fn programs(&self) -> XResult<()> {
         self.pick("finds", &[VK_TAB])?;
-        self.run("/n x here-work.txt > found.txt")?;
+        self.run(match self.kind {
+            ShellKind::Bash => "//n x here-work.txt > found.txt",
+            _ => "/n x here-work.txt > found.txt",
+        })?;
         let found = fs::read(self.work.join("found.txt")).map_err(io_context("read the output"))?;
         let found = readable(&found);
         if found.trim() != "1:x" {

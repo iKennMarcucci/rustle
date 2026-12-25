@@ -33,7 +33,7 @@ use host::PseudoConsole;
 use job::{Job, Paused};
 pub use launch::own_environment;
 use launch::{Attributes, Launch, Started, environment_block};
-use settle::{Settling, Step, answers_cursor};
+use settle::{Settling, Step, Unread, answers_cursor};
 
 const PIPE_BYTES: u32 = 128 * 1024;
 const CLOSE_GRACE_MS: u32 = 5_000;
@@ -64,6 +64,7 @@ struct Tree {
 pub(crate) struct Console {
     tree: ProcessTree,
     host: ConsoleHost,
+    unread: Option<Arc<Unread>>,
 }
 
 #[derive(Debug, Default)]
@@ -75,12 +76,13 @@ struct Delivery {
 pub(crate) struct Reader {
     pipe: File,
     delivery: Arc<Delivery>,
+    unread: Option<Arc<Unread>>,
 }
 
 pub(crate) struct Writer {
     pipe: File,
     tree: ProcessTree,
-    settles: bool,
+    unread: Option<Arc<Unread>>,
 }
 
 pub(crate) struct Child {
@@ -250,6 +252,29 @@ impl Console {
         }
     }
 
+    /// Notes that input is about to be queued for an MSYS2 program.
+    pub(crate) fn typed(&self) {
+        if let Some(unread) = &self.unread {
+            unread.sent(Instant::now());
+        }
+    }
+
+    /// Notes that an MSYS2 program has read all input.
+    pub(crate) fn all_read(&self) {
+        if let Some(unread) = &self.unread {
+            unread.all_read();
+        }
+    }
+
+    /// Tells whether an MSYS2 program may have input left to read, which a new size could make it lose.
+    ///
+    /// # Returns
+    /// True until it answered the last input and went quiet, never for other programs.
+    pub(crate) fn unread(&self) -> bool {
+        let unread = self.unread.as_ref();
+        unread.is_some_and(|unread| unread.any(Instant::now()))
+    }
+
     /// Says no, because the console host never gives back a part of a line that a program was reading.
     ///
     /// # Returns
@@ -312,6 +337,8 @@ impl Read for Reader {
         let count = self.pipe.read(buffer);
         if !matches!(count, Ok(1..)) {
             self.delivery.finish();
+        } else if let Some(unread) = &self.unread {
+            unread.answered(Instant::now());
         }
         count
     }
@@ -344,7 +371,9 @@ impl Writer {
                     }
                 }
                 Ok(Piece::Bytes(bytes)) => input.extend(bytes),
-                Ok(Piece::Resized) => settling = self.settles.then(|| Settling::new(now)),
+                Ok(Piece::Resized) => {
+                    settling = self.unread.is_some().then(|| Settling::new(now));
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return self.pipe.write_all(&input),
             }
@@ -353,8 +382,17 @@ impl Writer {
                 Some(Step::Finished) => settling = None,
                 Some(Step::Wait) | None => {}
             }
+            if input.is_empty() {
+                continue;
+            }
             if settling.is_none() {
                 self.pipe.write_all(&std::mem::take(&mut input))?;
+            }
+            if let Some(unread) = &self.unread {
+                unread.sent(match settling {
+                    Some(_) => now + settle::LONGEST,
+                    None => Instant::now(),
+                });
             }
         }
     }
@@ -478,19 +516,22 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
     let host = console.host();
     let tree = ProcessTree::new(job, &started, Some(console))?;
     let delivery = Arc::new(Delivery::default());
+    let unread = uses_msys(&program).then(Arc::default);
     Ok(Spawned {
         console: Console {
             tree: tree.clone(),
             host,
+            unread: unread.clone(),
         },
         reader: Reader {
             pipe: reader,
             delivery: Arc::clone(&delivery),
+            unread: unread.clone(),
         },
         writer: Writer {
             pipe: writer,
             tree: tree.clone(),
-            settles: uses_msys(&program),
+            unread,
         },
         pid: started.pid,
         child: Child {

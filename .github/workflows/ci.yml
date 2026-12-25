@@ -146,6 +146,8 @@ jobs:
           suite window target/live/no-host/rustle.exe target/live/pictures/no-host
           suite panes "$program" target/live/pictures
           suite resize "$program" target/live/pictures
+          suite resize-lines "$program" target/live/pictures git-bash
+          suite resize-lines "$program" target/live/pictures pwsh
           suite sessions "$program" target/live/pictures
           suite quit "$program" target/live/pictures
           suite awake "$program" target/live/pictures
@@ -154,14 +156,17 @@ jobs:
           suite job-clock "$program" target/live/pictures
           suite aliases "$program" target/live/pictures/pwsh pwsh
           suite aliases "$program" target/live/pictures/powershell powershell
+          suite aliases "$program" target/live/pictures/git-bash git-bash
           suite alias-pictures "$program" target/live/pictures
           suite blocks "$program" target/live/pictures pwsh
           suite blocks "$program" target/live/pictures powershell
+          suite blocks "$program" target/live/pictures git-bash
           suite cmd "$program" target/live/pictures en
           suite cmd "$program" target/live/pictures es
           suite names "$program" target/live/pictures pwsh
           suite names "$program" target/live/pictures powershell
           suite names "$program" target/live/pictures cmd
+          suite names "$program" target/live/pictures git-bash
           suite cmd-prompts "$program" target/live/pictures on
           suite cmd-prompts "$program" target/live/pictures off
           suite plain "$program" target/live/pictures

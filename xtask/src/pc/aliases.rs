@@ -33,6 +33,39 @@ const PANE_MIDDLE: i32 = 380;
 const MAIN_AREA: [i32; 4] = [10, 10, 1000, 700];
 const LOW_AREA: [i32; 4] = [10, 10, 1000, 480];
 
+struct Words {
+    ready: &'static str,
+    own: [(&'static str, &'static str); 2],
+    also: &'static str,
+    says: &'static str,
+    pushed: &'static str,
+    went: &'static str,
+    undone: (&'static str, &'static str),
+}
+
+const POWERSHELL: Words = Words {
+    ready: "'ready' | Set-Content '{}'",
+    own: [("cd", "Write-Output went"), ("ls", "Write-Output listed")],
+    also: "Git Bash",
+    says: "@({line}) -join '|' | Set-Content '{proof}'",
+    pushed: "pushed|a b|-x",
+    went: "went|..",
+    undone: (
+        "('gp', 'cd', 'ls' | ForEach-Object { (Get-Alias $_).Definition })",
+        "Get-ItemProperty|Set-Location|Get-ChildItem",
+    ),
+};
+
+const BASH: Words = Words {
+    ready: "echo ready > '{}'",
+    own: [("cd", "echo went"), ("ls", "echo listed")],
+    also: "PowerShell",
+    says: "{line} > '{proof}'",
+    pushed: "pushed a b -x",
+    went: "went ..",
+    undone: ("type -t gp cd ls", "builtin\nfile"),
+};
+
 struct Profile {
     shell: &'static str,
     id: &'static str,
@@ -45,11 +78,15 @@ struct Profile {
 /// # Arguments
 /// * `program` - The program.
 /// * `folder` - Where the pictures go.
-/// * `shell` - The id of the PowerShell to use.
+/// * `shell` - The id of the PowerShell to use, or `git-bash`.
 ///
 /// # Errors
 /// Returns the first thing that did not work.
 pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
+    let words = match shell {
+        "git-bash" => &BASH,
+        _ => &POWERSHELL,
+    };
     let desktop = Desktop::connect()?;
     let board = Board::open(
         program,
@@ -77,12 +114,12 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     for (index, place) in panes.into_iter().enumerate() {
         pane(place)?;
         let opened = board.file(&format!("opened-{index}.txt"));
-        let line = format!("'ready' | Set-Content '{}'", opened.display());
+        let line = words.ready.replace("{}", &opened.display().to_string());
         board.session.prove(&line, &opened, FIRST_RUN)?;
     }
 
     board.press(Text::TabAlias)?;
-    for (name, command) in [("cd", "Write-Output went"), ("ls", "Write-Output listed")] {
+    for (name, command) in words.own {
         board.press(Text::NewAlias)?;
         write(name)?;
         strike(&[VK_TAB])?;
@@ -97,7 +134,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     board.session.picture("aliases-problems")?;
     board
         .session
-        .press(&format!("{}: Git Bash", label(Text::AliasShells)))?;
+        .press(&format!("{}: {}", label(Text::AliasShells), words.also))?;
     board.fill(Text::AliasCommandPlaceholder, "echo 'pushed'")?;
     board.fill(Text::AliasNamePlaceholder, "gp")?;
     board.session.picture("aliases-form")?;
@@ -105,14 +142,12 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     board.shows("gp")?;
     board.session.picture("aliases-list")?;
     for (index, place) in panes.into_iter().enumerate() {
-        board.says(
-            place,
-            &format!("first-{index}"),
-            "gp 'a b' -x",
-            "pushed|a b|-x",
-        )?;
-        board.says(place, &format!("cd-{index}"), "cd ..", "went|..")?;
-        board.says(place, &format!("ls-{index}"), "ls", "listed")?;
+        let says = |name: &str, line: &str, wanted: &str| {
+            board.says(words, place, &format!("{name}-{index}"), line, wanted)
+        };
+        says("first", "gp 'a b' -x", words.pushed)?;
+        says("cd", "cd ..", words.went)?;
+        says("ls", "ls", "listed")?;
     }
     println!("aliases: gp, cd and ls made in the form work in two panes of {shell} already open");
     board.session.picture("aliases-used")?;
@@ -123,7 +158,7 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     strike(&[VK_RETURN])?;
     board.shows("gp")?;
     for (index, place) in panes.into_iter().enumerate() {
-        board.says(place, &format!("second-{index}"), "gp", "pulled")?;
+        board.says(words, place, &format!("second-{index}"), "gp", "pulled")?;
     }
     println!("aliases: the edit reached both panes");
 
@@ -139,12 +174,11 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
             board.find(name).ok()?.is_empty().then_some(())
         })?;
     }
-    let asked = "('gp', 'cd', 'ls' | ForEach-Object { (Get-Alias $_).Definition })";
     for (index, place) in panes.into_iter().enumerate() {
-        let own = "Get-ItemProperty|Set-Location|Get-ChildItem";
-        board.says(place, &format!("undone-{index}"), asked, own)?;
+        let (asked, own) = words.undone;
+        board.says(words, place, &format!("undone-{index}"), asked, own)?;
     }
-    println!("aliases: once deleted, gp, cd and ls are PowerShell's own again in both panes");
+    println!("aliases: once deleted, gp, cd and ls are the shell's own again in both panes");
     let after = fs::read(&mac).map_err(io_context("read the aliases of a Mac"))?;
     if after != MAC_TEXT.as_bytes() {
         return Err("the aliases.sh of a Mac changed".to_string());
@@ -508,7 +542,7 @@ fn use_blocked(program: &Path, folder: &Path) -> XResult<()> {
     if policy("powershell") != Some(ScriptPolicy::Blocked) {
         return Err("Rustle changed the policy".to_string());
     }
-    board.says(LEFT_PANE, "blocked", "gp now", "pushed|now")?;
+    board.says(&POWERSHELL, LEFT_PANE, "blocked", "gp now", "pushed|now")?;
     println!("blocked: the panel names the policy, nothing changed it and gp works in Rustle");
     board.session.close()?;
     Ok(())
@@ -595,6 +629,7 @@ impl Board<'_> {
     /// Runs a command in a pane and checks its lines.
     ///
     /// # Arguments
+    /// * `words` - How the shell writes a file.
     /// * `across` - Where the pane is.
     /// * `name` - What the command is about, which names its proof.
     /// * `line` - The command.
@@ -602,12 +637,22 @@ impl Board<'_> {
     ///
     /// # Errors
     /// Returns an error when it says anything else.
-    fn says(&self, across: i32, name: &str, line: &str, wanted: &str) -> XResult<()> {
+    fn says(
+        &self,
+        words: &Words,
+        across: i32,
+        name: &str,
+        line: &str,
+        wanted: &str,
+    ) -> XResult<()> {
         pane(across)?;
         let proof = self.file(&format!("{name}.txt"));
-        let line = format!("@({line}) -join '|' | Set-Content '{}'", proof.display());
+        let line = words
+            .says
+            .replace("{line}", line)
+            .replace("{proof}", &proof.display().to_string());
         let said = self.session.prove(&line, &proof, FIRST_RUN)?;
-        if said == wanted {
+        if said.replace("\r\n", "\n") == wanted {
             Ok(())
         } else {
             strike(&[VK_ESCAPE])?;

@@ -152,7 +152,23 @@ impl PtyHandle {
     /// # Returns
     /// False when the writer thread has stopped.
     pub fn write(&self, bytes: Vec<u8>) -> bool {
+        if !bytes.is_empty() {
+            self.console.typed();
+        }
         self.writer.write(bytes)
+    }
+
+    /// Notes that the program said it has read all input, as a shell does when it starts a line.
+    pub fn all_read(&self) {
+        self.console.all_read();
+    }
+
+    /// Tells whether the program may not have read everything yet and would lose it with a new size.
+    ///
+    /// # Returns
+    /// True until an MSYS2 program answered the last input and went quiet, never for others.
+    pub fn unread(&self) -> bool {
+        self.console.unread()
     }
 
     /// Applies a new grid size and tells the program about it.

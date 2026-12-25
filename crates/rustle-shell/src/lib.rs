@@ -31,11 +31,15 @@ pub use metadata::ShellMetadata;
 pub use pathext::PathExt;
 pub use powershell_launch::{list_commands, powershell_string};
 pub use remote::runs_remote_in;
-pub use submission::{BASH_KEYS_LIMIT, Delivery, deliver, run_file, sanitize};
+pub use submission::{
+    BASH_KEYS_LIMIT, Delivery, GIT_BASH_RUN, deliver, deliver_to_git_bash, run_file, sanitize,
+};
 pub use syntax::{Analysis, CommandWord, Dialect, RESERVED_WORDS, Span, SpanKind};
 
 pub const USER_ZDOTDIR_VARIABLE: &str = "RUSTLE_USER_ZDOTDIR";
 pub const ALIASES_VARIABLE: &str = "RUSTLE_ALIASES";
+pub const RUN_VARIABLE: &str = "RUSTLE_RUN";
+pub const HOST_SYNC_VARIABLE: &str = "RUSTLE_HOST_SYNC";
 const ZDOTDIR_VARIABLE: &str = "ZDOTDIR";
 const ZSH_DIR: &str = "zsh";
 const BASH_RC: &str = "bash/rustle.bash";
@@ -120,7 +124,7 @@ pub struct Launch {
 /// Builds the argv and environment that start a shell with Rustle's integration.
 ///
 /// # Arguments
-/// * `request` - The shell and its own arguments, the integration folder, the nonce, the inherited `ZDOTDIR`, the alias file and the file PowerShell takes submissions from.
+/// * `request` - The shell and its own arguments, the integration folder, the nonce, the inherited `ZDOTDIR`, the alias file and the file PowerShell and Git Bash take submissions from.
 ///
 /// # Returns
 /// The launch for zsh, bash, PowerShell or cmd, or a plain login shell for other shells.
@@ -147,7 +151,7 @@ pub fn launch(request: LaunchRequest<'_>) -> Launch {
             name,
             vec![
                 "--rcfile".to_string(),
-                path_text(&request.integration_dir.join(BASH_RC)),
+                bash_path(&request, &request.integration_dir.join(BASH_RC)),
                 "-i".to_string(),
             ],
         ),
@@ -160,12 +164,23 @@ pub fn launch(request: LaunchRequest<'_>) -> Launch {
     } else if kind.integrated() {
         env.push((NONCE_VARIABLE.to_string(), request.nonce.to_string()));
     }
-    if let (ShellKind::PowerShell, Some(file)) = (kind, request.run_file) {
-        env.push((powershell_launch::RUN_VARIABLE.to_string(), path_text(file)));
+    match (kind, request.run_file) {
+        (ShellKind::PowerShell, Some(file)) => {
+            env.push((RUN_VARIABLE.to_string(), path_text(file)));
+        }
+        (ShellKind::Bash, Some(file)) => {
+            env.push((RUN_VARIABLE.to_string(), bash_path(&request, file)));
+            env.push((HOST_SYNC_VARIABLE.to_string(), "1".to_string()));
+        }
+        _ => {}
     }
     let loads_aliases = kind.integrated() && kind != ShellKind::Cmd;
     if let (true, Some(aliases)) = (loads_aliases, request.aliases) {
-        env.push((ALIASES_VARIABLE.to_string(), path_text(aliases)));
+        let aliases = match kind {
+            ShellKind::Bash => bash_path(&request, aliases),
+            _ => path_text(aliases),
+        };
+        env.push((ALIASES_VARIABLE.to_string(), aliases));
     }
     let env_remove = [USER_ZDOTDIR_VARIABLE, ALIASES_VARIABLE, NONCE_VARIABLE]
         .into_iter()
@@ -193,6 +208,22 @@ fn program_name(path: &str) -> String {
     let name = name.to_ascii_lowercase();
     name.strip_suffix(".exe")
         .map_or(name.clone(), str::to_string)
+}
+
+/// Writes a path for bash, which on Windows reads the slashes of both systems but escapes with one of them.
+///
+/// # Arguments
+/// * `request` - The launch, with a run file only for Git Bash.
+/// * `path` - The path.
+///
+/// # Returns
+/// The path, with `/` between its folders for Git Bash.
+fn bash_path(request: &LaunchRequest<'_>, path: &Path) -> String {
+    let path = path_text(path);
+    match request.run_file {
+        Some(_) => path.replace('\\', "/"),
+        None => path,
+    }
 }
 
 /// Converts a path to the text a shell receives.
@@ -326,6 +357,33 @@ mod tests {
             ]
         );
         assert_eq!(launch.env_remove, vec!["RUSTLE_USER_ZDOTDIR"]);
+    }
+
+    #[test]
+    fn git_bash_gets_paths_it_can_read_and_keeps_both_screens_in_step() {
+        let mut request = request(Path::new(r"C:\Program Files\Git\bin\bash.exe"), None);
+        let args = ["--login".to_string(), "-i".to_string()];
+        request.args = &args;
+        request.integration_dir = Path::new(r"C:\Users\Ana Ñ\shell");
+        request.aliases = Some(Path::new(r"C:\Users\Ana Ñ\aliases.bash"));
+        request.run_file = Some(Path::new(r"C:\Users\Ana Ñ\run\abc"));
+        let launch = launch(request);
+        assert_eq!(launch.kind, ShellKind::Bash);
+        assert_eq!(launch.args[0], "--rcfile");
+        assert!(launch.args[1].starts_with("C:/Users/Ana Ñ/shell"));
+        assert!(launch.args[1].ends_with("/bash/rustle.bash"));
+        assert_eq!(launch.args[2..], ["-i"]);
+        let variable = |name: &str| {
+            let mut found = launch.env.iter().filter(|(key, _)| key == name);
+            found.next().map(|(_, value)| value.as_str())
+        };
+        assert_eq!(variable("RUSTLE_NONCE"), Some("abc123"));
+        assert_eq!(variable("RUSTLE_HOST_SYNC"), Some("1"));
+        assert_eq!(variable("RUSTLE_RUN"), Some("C:/Users/Ana Ñ/run/abc"));
+        assert_eq!(
+            variable("RUSTLE_ALIASES"),
+            Some("C:/Users/Ana Ñ/aliases.bash")
+        );
     }
 
     #[test]

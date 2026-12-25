@@ -25,13 +25,16 @@ use super::ahead::{Typed, first_typed, without_wheel};
 use super::completion::AppSources;
 use super::folders::{Ask, CurrentFolder, FileCache};
 use super::generators::Outputs;
+use super::git_bash;
 use super::pane::INTERRUPT;
 use super::paths::PathCache;
 
 const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
 const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
-const POWERSHELL_STARTUP_GRACE: Duration = Duration::from_secs(20);
+const CONSOLE_STARTUP_GRACE: Duration = Duration::from_secs(20);
+const BUSY_READING_GRACE: Duration = Duration::from_secs(10);
+pub const START_GRACE: Duration = Duration::from_millis(300);
 const ITEM_CHARS: usize = 240;
 const LINE_MARK: &str = " ↵ ";
 const ELLIPSIS: char = '…';
@@ -153,6 +156,7 @@ pub struct CommandLine {
     editor: Editor,
     history: History,
     kind: ShellKind,
+    git_root: Option<String>,
     metadata: Option<ShellMetadata>,
     index: Option<CommandIndex>,
     commands: Commands,
@@ -195,6 +199,7 @@ impl CommandLine {
             editor: Editor::new(),
             history: History::new(),
             kind,
+            git_root: None,
             metadata: None,
             index: None,
             commands: Commands::default(),
@@ -239,7 +244,46 @@ impl CommandLine {
     /// * `kind` - The new shell family.
     pub fn set_kind(&mut self, kind: ShellKind) {
         self.kind = kind;
+        self.git_root = None;
         self.reset();
+    }
+
+    /// Reads the paths of the shell from now on as Git Bash writes them.
+    ///
+    /// # Arguments
+    /// * `root` - The folder it shows as `/`.
+    pub fn set_git_root(&mut self, root: String) {
+        self.git_root = Some(root);
+    }
+
+    /// Tells whether the shell reports a search path of Windows, where a file is a command by its ending.
+    ///
+    /// # Returns
+    /// True for PowerShell, cmd and Git Bash.
+    pub fn has_windows_path(&self) -> bool {
+        matches!(self.kind, ShellKind::PowerShell | ShellKind::Cmd) || self.git_root.is_some()
+    }
+
+    /// Rewrites a link of a program so that this system can open it.
+    ///
+    /// # Arguments
+    /// * `link` - The link as it was printed.
+    ///
+    /// # Returns
+    /// The link; one from Git Bash with a path of Windows.
+    pub fn local_link(&self, link: &str) -> String {
+        match &self.git_root {
+            Some(root) => git_bash::link(link, root),
+            None => link.to_string(),
+        }
+    }
+
+    /// Tells whether the shell reads its lines through the console of Windows and takes one at a time.
+    ///
+    /// # Returns
+    /// True for PowerShell and Git Bash; cmd has rules of its own.
+    fn behind_a_console(&self) -> bool {
+        self.kind == ShellKind::PowerShell || git_bash::is_git_bash(self.kind)
     }
 
     /// Forgets the shell's names and any submission in flight, keeping the text and history.
@@ -446,7 +490,10 @@ impl CommandLine {
     /// # Arguments
     /// * `metadata` - The parsed metadata.
     pub fn set_metadata(&mut self, metadata: ShellMetadata) {
-        self.metadata = Some(metadata);
+        self.metadata = Some(match &self.git_root {
+            Some(root) => git_bash::on_windows(metadata, root),
+            None => metadata,
+        });
     }
 
     /// Returns the latest metadata.
@@ -535,6 +582,7 @@ impl CommandLine {
             files: &self.files,
             outputs: &self.outputs,
             cwd,
+            git_root: self.git_root.as_deref(),
         };
         let request = Request {
             text,
@@ -1046,6 +1094,32 @@ impl CommandLine {
         self.awaiting
     }
 
+    /// Tells whether the shell may still be reading a submission.
+    ///
+    /// # Returns
+    /// True from the moment it went to PowerShell or Git Bash until the shell starts or refuses it, or the wait gets long.
+    pub fn on_its_way(&self) -> bool {
+        self.on_its_way.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Records that the shell has read a submission, whose start it reports at once or, for a subshell of bash, never.
+    pub fn line_taken(&mut self) {
+        if self.on_its_way() {
+            self.on_its_way = Some(Instant::now() + START_GRACE);
+        }
+    }
+
+    /// Returns how long keys wait for a shell that does not say whether it started a submission.
+    ///
+    /// # Returns
+    /// The limit, or `None` for shells that take keys at any time.
+    pub fn reading_grace(&self) -> Option<Duration> {
+        match self.kind {
+            ShellKind::PowerShell => Some(CONSOLE_STARTUP_GRACE),
+            kind => git_bash::is_git_bash(kind).then_some(BUSY_READING_GRACE),
+        }
+    }
+
     /// Records that a submission went to the shell.
     pub fn submitted(&mut self) {
         self.awaiting = true;
@@ -1089,11 +1163,7 @@ impl CommandLine {
         let at_prompt = terminal.phase() == Some(Phase::Idle)
             && !terminal.modes().alt_screen
             && (terminal.editing() || (self.sent.is_some() && self.in_grace()));
-        behind
-            || at_prompt
-            || terminal.holds_keys()
-            || terminal.reads_ahead()
-            || self.on_its_way.as_ref().is_some_and(recent)
+        behind || at_prompt || terminal.holds_keys() || terminal.reads_ahead() || self.on_its_way()
     }
 
     /// Decides where keys go: to the shell, after those that waited, or behind what it has not taken yet.
@@ -1194,11 +1264,11 @@ impl CommandLine {
     /// * `keys` - The keys of the submission.
     ///
     /// # Returns
-    /// The bytes to send at once; PowerShell's line editor would swallow the others, so there they wait for the command.
+    /// The bytes to send at once; behind a console of Windows the others wait for the command, because its line editor may swallow them.
     pub fn submission(&mut self, mut keys: Vec<u8>) -> Vec<u8> {
         self.submitted();
-        if self.kind == ShellKind::PowerShell {
-            self.on_its_way = Some(Instant::now());
+        if let Some(grace) = self.reading_grace() {
+            self.on_its_way = Some(Instant::now() + grace);
             return keys;
         }
         let waited = self.release();
@@ -1309,22 +1379,24 @@ impl CommandLine {
     /// Returns how long the editor takes the keys while the shell loads its startup files.
     ///
     /// # Returns
-    /// The startup grace period, longer for PowerShell, whose profiles are slow and whose prompt reads no keys meanwhile.
+    /// The startup grace period, longer behind a console of Windows, where profiles are slow.
     pub fn startup_grace(&self) -> Duration {
-        match self.kind {
-            ShellKind::PowerShell => POWERSHELL_STARTUP_GRACE,
-            _ => STARTUP_GRACE,
+        if self.behind_a_console() {
+            CONSOLE_STARTUP_GRACE
+        } else {
+            STARTUP_GRACE
         }
     }
 
     /// Returns how long the editor stays up while the shell's line editor is not ready.
     ///
     /// # Returns
-    /// The grace period, longer for PowerShell, whose prompts may run programs, and for cmd, which would lose the keys.
+    /// The grace period, longer for PowerShell and Git Bash, whose prompts may run programs, and for cmd, which would lose the keys.
     pub fn grace(&self) -> Duration {
-        match self.kind {
-            ShellKind::PowerShell | ShellKind::Cmd => CONSOLE_READY_GRACE,
-            _ => READY_GRACE,
+        if self.behind_a_console() || self.kind == ShellKind::Cmd {
+            CONSOLE_READY_GRACE
+        } else {
+            READY_GRACE
         }
     }
 }
@@ -2067,6 +2139,28 @@ mod tests {
         assert!(command.starting());
         command.reset();
         assert!(!command.starting());
+    }
+
+    #[test]
+    fn a_submission_is_on_its_way_from_sending_it_until_the_shell_starts_or_refuses_it() {
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        command.queue("dir".to_string());
+        assert!(!command.on_its_way());
+        command.take_queued();
+        command.submission(b"dir\r".to_vec());
+        assert!(command.on_its_way());
+        command.command_started();
+        assert!(!command.on_its_way());
+        command.submission(b"dir\r".to_vec());
+        command.editor_ready();
+        assert!(!command.on_its_way());
+        command.line_taken();
+        assert!(!command.on_its_way());
+        command.submission(b"dir\r".to_vec());
+        command.line_taken();
+        assert!(command.on_its_way());
+        std::thread::sleep(START_GRACE);
+        assert!(!command.on_its_way());
     }
 
     #[test]

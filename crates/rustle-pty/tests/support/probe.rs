@@ -1,5 +1,6 @@
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, exit};
@@ -11,9 +12,9 @@ use std::time::Duration;
 use rustle_pty::{Capture, PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec, capture};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Console::{
-    CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-    GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
-    SetConsoleCtrlHandler, SetConsoleMode,
+    CONSOLE_SCREEN_BUFFER_INFO, COORD, DISABLE_NEWLINE_AUTO_RETURN,
+    ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle,
+    ReadConsoleOutputCharacterW, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
@@ -93,6 +94,7 @@ pub fn run() {
         "stubborn" => stubborn(number(1)),
         "child" => child(word(1).parse().unwrap_or(0)),
         "lines" => lines(),
+        "old_msys" => super::old_msys::lines(),
         "exit" => exit(word(1).parse::<u32>().unwrap_or(0).cast_signed()),
         "sleep" => {
             println!("ready");
@@ -104,6 +106,7 @@ pub fn run() {
         "open" => open(word(1)),
         "hold" => hold(word(1)),
         "hide" => hide(),
+        "watch" => watch(word(1)),
         _ => exit(BAD_USAGE),
     }
     exit(0);
@@ -324,6 +327,101 @@ fn hold(name: &str) {
     step.tree().suspend().unwrap();
     println!("paused");
     thread::sleep(Duration::from_secs(60));
+}
+
+/// Names the files a watch talks through: the question, the answer and the one that ends it.
+///
+/// # Arguments
+/// * `name` - The watch.
+///
+/// # Returns
+/// Their paths.
+fn watch_files(name: &str) -> [PathBuf; 3] {
+    ["ask", "rows", "stop"].map(|what| clock_file(&format!("{name}-{what}")))
+}
+
+/// Writes down the console's window and its cursor each time it is asked to.
+///
+/// # Arguments
+/// * `name` - The watch.
+fn watch(name: &str) {
+    let [ask, answer, stop] = watch_files(name);
+    let mut console = OpenOptions::new();
+    let console = console.read(true).write(true).open("CONOUT$").unwrap();
+    let screen: HANDLE = console.as_raw_handle();
+    while !stop.exists() {
+        thread::sleep(Duration::from_millis(2));
+        if !ask.exists() {
+            continue;
+        }
+        let mut info = unsafe { std::mem::zeroed::<CONSOLE_SCREEN_BUFFER_INFO>() };
+        unsafe { GetConsoleScreenBufferInfo(screen, &mut info) };
+        let (window, cursor) = (info.srWindow, info.dwCursorPosition);
+        let mut text = format!("{} {}", cursor.X - window.Left, cursor.Y - window.Top);
+        for row in window.Top..=window.Bottom {
+            let mut cells = vec![0u16; (window.Right - window.Left + 1) as usize];
+            let start = COORD {
+                X: window.Left,
+                Y: row,
+            };
+            let mut read = 0;
+            unsafe {
+                ReadConsoleOutputCharacterW(
+                    screen,
+                    cells.as_mut_ptr(),
+                    cells.len() as u32,
+                    start,
+                    &mut read,
+                )
+            };
+            text.push('\n');
+            text.push_str(String::from_utf16_lossy(&cells[..read as usize]).trim_end());
+        }
+        let part = answer.with_extension("part");
+        std::fs::write(&part, text).unwrap();
+        std::fs::remove_file(&ask).unwrap();
+        std::fs::rename(part, &answer).unwrap();
+    }
+}
+
+/// Asks a watch for what its console shows.
+///
+/// # Arguments
+/// * `name` - The watch.
+///
+/// # Returns
+/// The rows of the window, and the column and the row of the cursor.
+pub fn watched(name: &str) -> (Vec<String>, (u16, u16)) {
+    let [ask, answer, _] = watch_files(name);
+    std::fs::write(ask, "").unwrap();
+    let mut left = 10_000;
+    let text = loop {
+        if let Ok(text) = std::fs::read_to_string(&answer) {
+            break text;
+        }
+        left -= 1;
+        assert!(left > 0, "the watch does not answer");
+        thread::sleep(Duration::from_millis(2));
+    };
+    std::fs::remove_file(answer).unwrap();
+    let mut lines = text.split('\n').map(str::to_string);
+    let cursor = lines.next().unwrap();
+    let (column, row) = cursor.split_once(' ').unwrap();
+    (
+        lines.collect(),
+        (column.parse().unwrap(), row.parse().unwrap()),
+    )
+}
+
+/// Ends a watch.
+///
+/// # Arguments
+/// * `name` - The watch.
+pub fn stop_watching(name: &str) {
+    let [_, _, stop] = watch_files(name);
+    std::fs::write(&stop, "").unwrap();
+    thread::sleep(Duration::from_secs(1));
+    std::fs::remove_file(stop).ok();
 }
 
 /// Makes the console host hand every byte on as it is.

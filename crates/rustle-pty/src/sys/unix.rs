@@ -172,6 +172,20 @@ impl Console {
     /// Does nothing, because no host keeps a screen of its own here.
     pub(crate) fn clear(&self) {}
 
+    /// Does nothing, because a new size leaves the input queue alone here.
+    pub(crate) fn typed(&self) {}
+
+    /// Does nothing, because a new size leaves the input queue alone here.
+    pub(crate) fn all_read(&self) {}
+
+    /// Says no, because a new size leaves the input queue alone here.
+    ///
+    /// # Returns
+    /// Always false.
+    pub(crate) fn unread(&self) -> bool {
+        false
+    }
+
     /// Tells whether a program reads whole lines without echo.
     ///
     /// # Returns

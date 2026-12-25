@@ -6,6 +6,7 @@ use rustle_shell::{PathExt, PathScanner, ShellKind, ShellMetadata, search_folder
 use super::Kind;
 
 const WINDOWS_POWERSHELL: &str = "5.";
+const SCRIPTS: [&str; 3] = ["sh", "cmd", "bat"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandEntry {
@@ -58,16 +59,16 @@ impl Commands {
         }
     }
 
-    /// Collects the names PowerShell or cmd can run, each once whatever its case.
+    /// Collects the names a shell of Windows can run, each once whatever its case.
     ///
     /// # Arguments
-    /// * `kind` - PowerShell or cmd.
+    /// * `kind` - PowerShell, cmd or the bash of Git.
     /// * `metadata` - The latest metadata from the shell, with a `PATH` split by `;`.
-    /// * `endings` - The endings `PATHEXT` lists.
+    /// * `endings` - The endings that make a file a command.
     /// * `scanner` - Lists every file of the `PATH` directories.
     ///
     /// # Returns
-    /// The names the shell reported and the programs without their endings, sorted by name.
+    /// The names the shell reported and the programs without their endings, and for bash the scripts, sorted by name.
     pub fn windows(
         kind: ShellKind,
         metadata: &ShellMetadata,
@@ -81,7 +82,8 @@ impl Commands {
         let mut found: BTreeMap<String, CommandEntry> = BTreeMap::new();
         for directory in search_folders(&metadata.path) {
             for file in scanner.executables(Path::new(directory)) {
-                if let Some(name) = endings.command(&file) {
+                let script = kind == ShellKind::Bash && is_script(&file);
+                if let Some(name) = endings.command(&file).or(script.then_some(&file)) {
                     found
                         .entry(name.to_lowercase())
                         .or_insert_with(|| CommandEntry {
@@ -199,6 +201,22 @@ impl Commands {
     /// True before the shell reported anything.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+/// Tells from its name whether bash may run a file as a script.
+///
+/// # Arguments
+/// * `file` - The file name.
+///
+/// # Returns
+/// True for a name without an ending, and for the endings of scripts of both systems.
+fn is_script(file: &str) -> bool {
+    match file.rsplit_once('.') {
+        Some((_, ending)) => SCRIPTS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(ending)),
+        None => true,
     }
 }
 
