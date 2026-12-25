@@ -287,7 +287,7 @@ pub(super) fn places(program: &Path, desktop: &Desktop, folder: &Path) -> XResul
     let is_there = |session: &Session<'_>, step: &str| -> XResult<()> {
         let proof = session.app.root().join(format!("{step}.txt"));
         let line = format!("pwd -W | tee '{}'", proof.display());
-        let said = session.prove(&line, &proof, LIMIT)?;
+        let said = session.ask(&line, &proof, LIMIT)?;
         println!("blocks: {step}: {said}");
         session.picture(&format!("17-{step}"))?;
         if real(Path::new(&said))? == real(&place)? {

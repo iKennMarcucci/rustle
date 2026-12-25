@@ -12,7 +12,7 @@ use super::desktop::{Desktop, wait_for};
 use super::keyboard::stroke;
 use super::live::{Profile, Session, label};
 use super::processes::of_sessions;
-use super::shells::{self as greetings, greeting};
+use super::shells::{self as greetings, greet};
 use crate::util::{XResult, io_context, run};
 
 const RUNNER_VARIABLE: &str = "GITHUB_ACTIONS";
@@ -108,16 +108,14 @@ fn without_git_bash(program: &Path, desktop: &Desktop, folder: &Path) -> XResult
         .ok_or("Git Bash is not installed")?;
     let stand_in = &found[0];
     let mut session = Session::open(program, GIT_BASH, desktop, folder)?;
-    let proof = session.app.root().join("before.txt");
-    session.prove(&greeting(GIT_BASH, &proof), &proof, LIMIT)?;
+    greet(&session, GIT_BASH, "before", LIMIT)?;
     session.pin()?;
     let _away = Away::hide(bash.program.clone())?;
     session.restart(program)?;
     session.press(GIT_BASH_NAME)?;
     session.named(&format::shell_replaced(Language::En, &stand_in.name))?;
     session.picture("shell-replaced")?;
-    let proof = session.app.root().join("after.txt");
-    let said = session.prove(&greeting(&stand_in.id, &proof), &proof, LIMIT)?;
+    let said = greet(&session, &stand_in.id, "after", LIMIT)?;
     println!("broken: the Git Bash session reopened with a notice: \"{said}\"");
     session.press(label(Text::NewSessionOptions))?;
     session.named(&format::install(Language::En, GIT_BASH_NAME))?;
@@ -165,8 +163,7 @@ fn with_a_silent_server(program: &Path, desktop: &Desktop, folder: &Path) -> XRe
         (session.app.family().ok()?.len() > 1).then_some(())
     })?;
     let found = started.elapsed();
-    let proof = session.app.root().join("found.txt");
-    let said = session.prove(&greeting("cmd", &proof), &proof, LIMIT)?;
+    let said = greet(&session, "cmd", "found", LIMIT)?;
     println!(
         "broken: with a silent server on the search path the window took {} ms, its menu {} ms and the shell {} ms: \"{said}\"",
         opened.as_millis(),

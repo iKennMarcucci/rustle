@@ -119,9 +119,7 @@ pub trait Relay {
             return false;
         }
         match terminal.phase() {
-            Some(Phase::Idle) => {
-                blocks::active(terminal) && (terminal.editing() || command.in_grace())
-            }
+            Some(Phase::Idle) => blocks::active(terminal) && command.at_prompt(terminal),
             Some(Phase::Starting) => {
                 command.starting()
                     && !terminal.modes().alt_screen

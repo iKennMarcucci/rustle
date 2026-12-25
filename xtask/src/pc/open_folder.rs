@@ -553,7 +553,7 @@ impl<'a> Run<'a> {
     fn answer(&self, line: &str, proof: &Path) -> XResult<String> {
         self.settle()?;
         let _ = fs::remove_file(proof);
-        let said = self.session.prove(line, proof, ANSWER)?;
+        let said = self.session.ask(line, proof, ANSWER)?;
         self.prompts.set(self.prompts.get() + 1);
         self.settle()?;
         Ok(said)
@@ -632,7 +632,9 @@ impl<'a> Run<'a> {
         if places == expected {
             Ok(())
         } else {
-            Err(format!("the sessions are in {places:?}"))
+            Err(format!(
+                "the sessions are in {places:?} instead of {expected:?}"
+            ))
         }
     }
 

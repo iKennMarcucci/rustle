@@ -853,11 +853,8 @@ impl<'a> Prompt<'a> {
         self.session.enter("set FIRST=one")?;
         let proof = self.session.app.root().join("early.txt");
         let line = format!("echo %FIRST%, two>\"{}\"", proof.display());
-        let said = self.session.prove(&line, &proof, LIMIT)?;
-        println!("cmd: two lines typed before the first prompt gave \"{said}\"");
-        if said != "one, two" {
-            return Err("the lines typed early ran out of order".to_string());
-        }
+        self.session.prove(&line, &proof, "one, two", LIMIT)?;
+        println!("cmd: two lines typed before the first prompt ran in order");
         prompt_after(&self.session, before + 3, "a prompt after the early lines")?;
         self.session.press(&stored.title)?;
         prompt_after(&self.session, before + 4, "a prompt of the stored session")?;

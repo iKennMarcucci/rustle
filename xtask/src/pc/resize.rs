@@ -16,7 +16,7 @@ use super::desktop::Desktop;
 use super::hands::{drag, scale, write};
 use super::keyboard::{clipboard, stroke};
 use super::live::Session;
-use super::shells::greeting;
+use super::shells::greet;
 use crate::util::{XResult, io_context};
 
 const STARTS: usize = 2;
@@ -47,6 +47,7 @@ struct Reader {
     name: &'static str,
     asks: String,
     ends: Vec<String>,
+    leaves: &'static str,
 }
 
 /// Changes the size of the window from the moment it opens and types a command after every change, in every shell.
@@ -65,17 +66,11 @@ pub fn check(program: &Path, folder: &Path) -> XResult<()> {
             let session = Session::open(program, &shell.id, &desktop, folder)?;
             for (step, area) in AREAS.into_iter().enumerate() {
                 session.window.place(area)?;
-                let proof = session.app.root().join(format!("{start}-{step}.txt"));
                 let asked = Instant::now();
-                session
-                    .prove(&greeting(&shell.id, &proof), &proof, LIMIT)
-                    .map_err(|error| {
-                        let _ = session.picture(&format!("stuck-{}", shell.id));
-                        format!(
-                            "{} stopped in start {start}, size {step}: {error}",
-                            shell.name
-                        )
-                    })?;
+                greet(&session, &shell.id, &format!("{start}-{step}"), LIMIT).map_err(|error| {
+                    let _ = session.picture(&format!("stuck-{}", shell.id));
+                    format!("{} in start {start}, size {step}: {error}", shell.name)
+                })?;
                 slowest = slowest.max(asked.elapsed());
                 if start == 0 {
                     session.picture(&format!("resize-{}-{step}", shell.id))?;
@@ -140,11 +135,13 @@ fn readers(root: &Path) -> Vec<Reader> {
             name: "prompt",
             asks: "cls".to_string(),
             ends: vec![format!(" >\"{}\"", file("prompt"))],
+            leaves: "one two three four",
         },
         Reader {
             name: "set",
             asks: format!("cls & echo. & set /p \"ANSWER={QUESTION}\""),
             ends: vec![String::new(), format!("%ANSWER%>\"{}\"", file("set"))],
+            leaves: "one two three four",
         },
     ];
     let python = Command::new("python").arg("--version").output();
@@ -156,6 +153,7 @@ fn readers(root: &Path) -> Vec<Reader> {
                 file("python")
             ),
             ends: vec![String::new()],
+            leaves: "echo one two three four",
         });
     }
     readers
@@ -195,17 +193,13 @@ fn read(session: &Session<'_>, reader: &Reader) -> XResult<usize> {
     for line in first {
         session.enter(line)?;
     }
-    let said = session.prove(last, &proof, LIMIT)?;
-    let said: Vec<&str> = said.split_whitespace().collect();
+    session.prove(last, &proof, reader.leaves, LIMIT)?;
     println!(
-        "resize: {name}: read {said:?}, {wrong} of {} sizes wrong",
+        "resize: {name}: read {:?}, {wrong} of {} sizes wrong",
+        reader.leaves,
         TYPED.len()
     );
-    if line.ends_with(&said.join(" ")) && said.len() >= TYPED.len() {
-        Ok(wrong)
-    } else {
-        Err(format!("{name} got another line"))
-    }
+    Ok(wrong)
 }
 
 /// Copies everything a pane shows with the mouse and Ctrl+C.

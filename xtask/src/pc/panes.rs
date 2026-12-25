@@ -18,6 +18,7 @@ use crate::util::{XResult, io_context};
 const LIMIT: Duration = Duration::from_secs(30);
 const REPLY: Duration = Duration::from_secs(5);
 const PAUSE: Duration = Duration::from_secs(1);
+const INTERRUPTED: &str = "130";
 const WIDE: [i32; 4] = [10, 10, 820, 560];
 const COLOURS: &str = "for i in 1 2 3 4 5 6; do printf \"\\e[3${i}mcolour $i \\e[4${i};30m on $i \\e[0m \"; done; echo; printf '\\e[38;2;255;120;0mtrue colour\\e[0m \\e[1mbold\\e[0m \\e[3mitalic\\e[0m \\e[4munderlined\\e[0m\\n'; ls --color=always /etc | tail -6";
 const GIT_BASH: &str = "git-bash";
@@ -83,6 +84,7 @@ fn in_bash(session: &Session<'_>, name: &str) -> String {
 /// # Errors
 /// Returns an error when the shell and the pane differ.
 fn size(session: &Session<'_>) -> XResult<()> {
+    let mut before = String::new();
     for (step, name) in ["size-1.txt", "size-2.txt"].into_iter().enumerate() {
         if step == 1 {
             session.window.place(WIDE)?;
@@ -91,25 +93,29 @@ fn size(session: &Session<'_>) -> XResult<()> {
             "stty size > '{0}.part' && mv '{0}.part' '{0}'",
             in_bash(session, name)
         );
-        let proof = session.app.root().join(name);
-        let said = session.prove(&line, &proof, LIMIT)?;
-        let pane = session
-            .app
-            .trace("frames.txt")
-            .into_iter()
-            .rev()
-            .find_map(|(_, event)| event.strip_prefix("resize ").map(str::to_string))
-            .and_then(|size| {
-                let (columns, rows) = size.split_once('x')?;
-                Some(format!("{rows} {columns}"))
-            })
-            .unwrap_or_default();
-        println!("panes: the shell sees {said}, the pane has {pane} (rows, columns)");
-        if said != pane {
-            return Err("the shell and the pane have different sizes".to_string());
-        }
+        let pane = wait_for("a new size of the pane", REPLY, || {
+            pane_size(session).filter(|size| *size != before)
+        })?;
+        session.prove(&line, &session.app.root().join(name), &pane, LIMIT)?;
+        println!("panes: the shell sees {pane}, like the pane (rows, columns)");
+        before = pane;
     }
     Ok(())
+}
+
+/// Reads the size the pane last gave its shell.
+///
+/// # Arguments
+/// * `session` - The run.
+///
+/// # Returns
+/// Rows and columns the way `stty size` prints them, or nothing before the first size.
+fn pane_size(session: &Session<'_>) -> Option<String> {
+    let events = session.app.trace("frames.txt");
+    let mut sizes = events.iter().rev();
+    let size = sizes.find_map(|(_, event)| event.strip_prefix("resize "))?;
+    let (columns, rows) = size.split_once('x')?;
+    Some(format!("{rows} {columns}"))
 }
 
 /// Writes a file with vim.
@@ -159,7 +165,7 @@ fn less(session: &Session<'_>) -> XResult<()> {
     write("q")?;
     let proof = session.app.root().join("less.txt");
     let line = format!("echo left > '{}'", in_bash(session, "less.txt"));
-    session.prove(&line, &proof, REPLY)?;
+    session.prove(&line, &proof, "left", REPLY)?;
     println!("panes: less opened, paged and left");
     Ok(())
 }
@@ -175,7 +181,7 @@ fn less(session: &Session<'_>) -> XResult<()> {
 /// Returns an error when the command does not end.
 fn print(session: &Session<'_>, line: &str, name: &str) -> XResult<()> {
     let line = format!("clear; {line}; echo printed > '{}'", in_bash(session, name));
-    session.prove(&line, &session.app.root().join(name), REPLY)?;
+    session.prove(&line, &session.app.root().join(name), "printed", REPLY)?;
     thread::sleep(PAUSE);
     Ok(())
 }
@@ -302,11 +308,8 @@ fn copy(session: &Session<'_>) -> XResult<()> {
     write("echo '")?;
     stroke(&[VK_CONTROL, VK_SHIFT, VK_V])?;
     let rest = format!("' > '{}'", in_bash(session, "pasted.txt"));
-    let pasted = session.prove(&rest, &proof, REPLY)?;
-    println!("panes: pasted \"{pasted}\"");
-    if pasted != copied {
-        return Err("the pasted text is not what was copied".to_string());
-    }
+    session.prove(&rest, &proof, &copied, REPLY)?;
+    println!("panes: pasted what was copied");
     Ok(())
 }
 
@@ -323,14 +326,10 @@ fn interrupt(session: &Session<'_>) -> XResult<()> {
     stroke(&[VK_CONTROL, VK_C])?;
     let proof = session.app.root().join("interrupted.txt");
     let line = format!("echo $? > '{}'", in_bash(session, "interrupted.txt"));
-    let code = session.prove(&line, &proof, REPLY)?;
-    println!("panes: Ctrl+C ended sleep with {code}");
+    session.prove(&line, &proof, INTERRUPTED, REPLY)?;
+    println!("panes: Ctrl+C ended sleep with {INTERRUPTED}");
     session.picture("interrupted")?;
-    if code == "130" {
-        Ok(())
-    } else {
-        Err("Ctrl+C did not interrupt".to_string())
-    }
+    Ok(())
 }
 
 /// Types in PowerShell after its window grows and shrinks, when its line editor places the cursor by itself.
@@ -351,11 +350,9 @@ fn grow(session: &Session<'_>) -> XResult<()> {
     {
         session.press(label(button))?;
         let proof = session.app.root().join(format!("grown-{step}.txt"));
-        let line = format!(
-            "\"typed after resizing, step {step}\" | Tee-Object '{}'",
-            proof.display()
-        );
-        session.prove(&line, &proof, LIMIT)?;
+        let text = format!("typed after resizing, step {step}");
+        let line = format!("\"{text}\" | Tee-Object '{}'", proof.display());
+        session.prove(&line, &proof, &text, LIMIT)?;
         write("unfinished line")?;
         session.picture(&format!("grow-{step}"))?;
         stroke(&[VK_CONTROL, VK_C])?;

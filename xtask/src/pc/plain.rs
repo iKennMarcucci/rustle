@@ -20,6 +20,7 @@ const PROMPTS: &str = "starts.txt";
 const OTHER: &str = "cmd";
 const WITH_BLOCKS: [ShellKind; 3] = [ShellKind::PowerShell, ShellKind::Cmd, ShellKind::Bash];
 const EARLY: &str = "typed early";
+const LIMITED: &str = "limited";
 const REFUSED: &str = "may not run its integration";
 const FOREIGN: &str = "console host is missing or was blocked";
 
@@ -129,7 +130,7 @@ pub fn limited(program: &Path, folder: &Path) -> XResult<()> {
     let session = Session::open(program, OTHER, &desktop, folder)?;
     prompts(&session, 1)?;
     let found = of_kinds(&[ShellKind::PowerShell]);
-    use_each(&session, "limited", &found)?;
+    use_each(&session, LIMITED, &found)?;
     no_editor(&session, 1)?;
     told(&session, REFUSED, found.len())
 }
@@ -225,14 +226,21 @@ fn use_each(session: &Session<'_>, name: &str, shells: &[ShellProfile]) -> XResu
 fn use_one(session: &Session<'_>, name: &str, shell: &ShellProfile) -> XResult<()> {
     let proof = session.app.root().join(format!("{name}-{}.txt", shell.id));
     let file = proof.display();
-    let (first, line) = match shell.kind {
+    let mode = if name == LIMITED {
+        "Constrained"
+    } else {
+        "Full"
+    };
+    let (first, line, wanted) = match shell.kind {
         ShellKind::Cmd => (
             format!("set EARLY={EARLY}"),
             format!("echo {}, %EARLY%> \"{file}\" & type \"{file}\"", shell.name),
+            format!("{}, {EARLY}", shell.name),
         ),
         ShellKind::Bash => (
             format!("early='{EARLY}'"),
             format!("echo \"{}, $early\" | tee '{file}'", shell.name),
+            format!("{}, {EARLY}", shell.name),
         ),
         _ => (
             format!("$early = '{EARLY}'"),
@@ -240,14 +248,12 @@ fn use_one(session: &Session<'_>, name: &str, shell: &ShellProfile) -> XResult<(
                 "\"$($ExecutionContext.SessionState.LanguageMode) {}, $early\" | Tee-Object '{file}'",
                 shell.name
             ),
+            format!("{mode}Language {}, {EARLY}", shell.name),
         ),
     };
     session.enter(&first)?;
-    let said = session.prove(&line, &proof, LIMIT)?;
-    println!("plain: {name}: \"{said}\"");
+    session.prove(&line, &proof, &wanted, LIMIT)?;
+    println!("plain: {name}: \"{wanted}\"");
     session.picture(&format!("{name}-{}", shell.id))?;
-    if !said.ends_with(EARLY) {
-        return Err("the lines typed early ran out of order".to_string());
-    }
     Ok(())
 }

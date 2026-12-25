@@ -32,7 +32,7 @@ use super::paths::PathCache;
 const READY_GRACE: Duration = Duration::from_millis(150);
 const STARTUP_GRACE: Duration = Duration::from_secs(5);
 const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
-const CONSOLE_STARTUP_GRACE: Duration = Duration::from_secs(20);
+const SLOW_STARTUP_GRACE: Duration = Duration::from_secs(20);
 const BUSY_READING_GRACE: Duration = Duration::from_secs(10);
 pub const START_GRACE: Duration = Duration::from_millis(300);
 const ITEM_CHARS: usize = 240;
@@ -182,6 +182,7 @@ pub struct CommandLine {
     on_its_way: Option<Instant>,
     awaiting: bool,
     idle_since: Option<Instant>,
+    launching: bool,
     started_at: Option<Instant>,
     seeded: bool,
 }
@@ -225,6 +226,7 @@ impl CommandLine {
             on_its_way: None,
             awaiting: false,
             idle_since: None,
+            launching: false,
             started_at: None,
             seeded: false,
         }
@@ -301,6 +303,7 @@ impl CommandLine {
         self.on_its_way = None;
         self.awaiting = false;
         self.idle_since = None;
+        self.launching = false;
         self.started_at = None;
     }
 
@@ -1115,7 +1118,7 @@ impl CommandLine {
     /// The limit, or `None` for shells that take keys at any time.
     pub fn reading_grace(&self) -> Option<Duration> {
         match self.kind {
-            ShellKind::PowerShell => Some(CONSOLE_STARTUP_GRACE),
+            ShellKind::PowerShell => Some(SLOW_STARTUP_GRACE),
             kind => git_bash::is_git_bash(kind).then_some(BUSY_READING_GRACE),
         }
     }
@@ -1151,7 +1154,10 @@ impl CommandLine {
     /// # Returns
     /// False once the wait is long, and for a program that asks something while the shell loads.
     pub fn holds_keys(&self, terminal: &Terminal) -> bool {
-        let recent = |since: &Instant| since.elapsed() < self.startup_grace();
+        let recent = |since: &Instant| {
+            let since = self.started_at.map_or(*since, |start| start.max(*since));
+            self.launching || since.elapsed() < self.startup_grace()
+        };
         let behind = self.queued.as_ref().is_some_and(|(_, since)| recent(since))
             && match terminal.phase() {
                 Some(Phase::Starting) => {
@@ -1357,32 +1363,51 @@ impl CommandLine {
     ///
     /// # Returns
     /// True within the grace period after a command ended.
-    pub fn in_grace(&self) -> bool {
+    fn in_grace(&self) -> bool {
         self.idle_since
             .is_some_and(|since| since.elapsed() < self.grace())
     }
 
+    /// Tells whether the editor takes the keys of an idle shell.
+    ///
+    /// # Arguments
+    /// * `terminal` - The locked terminal, which can be ahead of the markers followed so far.
+    ///
+    /// # Returns
+    /// True at the prompt, and from the moment the shell went idle for as long as its prompt may take.
+    pub fn at_prompt(&self, terminal: &Terminal) -> bool {
+        terminal.editing() || terminal.just_idle() || self.in_grace()
+    }
+
+    /// Records that the shell is about to start, which takes long while its folder is on a server that does not answer.
+    pub fn shell_launches(&mut self) {
+        self.launching = true;
+    }
+
     /// Records that the shell process started.
     pub fn shell_started(&mut self) {
+        self.launching = false;
         self.started_at = Some(Instant::now());
     }
 
-    /// Tells whether the shell started so recently that its integration may still be loading.
+    /// Tells whether the shell is about to start, or started so recently that its integration may still be loading.
     ///
     /// # Returns
-    /// True within the startup grace period.
+    /// True until the startup grace period is over.
     pub fn starting(&self) -> bool {
-        self.started_at
-            .is_some_and(|since| since.elapsed() < self.startup_grace())
+        self.launching
+            || self
+                .started_at
+                .is_some_and(|since| since.elapsed() < self.startup_grace())
     }
 
-    /// Returns how long the editor takes the keys while the shell loads its startup files.
+    /// Returns how long the shell may load its startup files without getting the keys.
     ///
     /// # Returns
-    /// The startup grace period, longer behind a console of Windows, where profiles are slow.
+    /// The startup grace period, longer behind a console of Windows, where profiles are slow and Git Bash loses the keys it finds.
     pub fn startup_grace(&self) -> Duration {
-        if self.behind_a_console() {
-            CONSOLE_STARTUP_GRACE
+        if self.behind_a_console() || self.kind == ShellKind::Other {
+            SLOW_STARTUP_GRACE
         } else {
             STARTUP_GRACE
         }
@@ -2164,6 +2189,61 @@ mod tests {
     }
 
     #[test]
+    fn a_key_between_the_shells_marker_and_the_panes_next_turn_goes_to_the_editor() {
+        let mut terminal = starting_shell();
+        for (kind, ends) in [
+            (ShellKind::PowerShell, MarkerKind::Ready),
+            (ShellKind::PowerShell, MarkerKind::CommandEnd),
+            (ShellKind::Cmd, MarkerKind::CommandEnd),
+        ] {
+            let mut command = CommandLine::new(kind);
+            terminal.feed(&mark(ends));
+            assert!(
+                command.at_prompt(&terminal),
+                "{ends:?} was not followed yet"
+            );
+            terminal.take_markers();
+            assert!(!command.at_prompt(&terminal));
+            command.went_idle();
+            assert!(command.at_prompt(&terminal));
+            terminal.feed(&mark(MarkerKind::EditorReady));
+            terminal.take_markers();
+            command.editor_ready();
+            assert!(command.at_prompt(&terminal));
+            terminal.feed(&mark(MarkerKind::CommandStart));
+            assert!(!command.at_prompt(&terminal));
+        }
+    }
+
+    #[test]
+    fn a_shell_that_waits_for_its_folder_has_its_whole_grace_period_once_it_starts() {
+        let mut command = CommandLine::new(ShellKind::Zsh);
+        command.shell_launches();
+        assert!(command.starting());
+        let long_ago = Instant::now() - STARTUP_GRACE;
+        command.queued = Some(("ls".to_string(), long_ago));
+        let terminal = starting_shell();
+        assert!(command.holds_keys(&terminal));
+        command.shell_started();
+        assert!(command.starting() && command.holds_keys(&terminal));
+        command.started_at = Some(long_ago);
+        assert!(!command.starting() && !command.holds_keys(&terminal));
+    }
+
+    #[test]
+    fn a_shell_that_loses_early_keys_may_load_for_longer_than_the_others() {
+        for (kind, loads) in [
+            (ShellKind::Zsh, false),
+            (ShellKind::PowerShell, true),
+            (ShellKind::Other, true),
+        ] {
+            let mut command = CommandLine::new(kind);
+            command.started_at = Some(Instant::now() - STARTUP_GRACE);
+            assert_eq!(command.starting(), loads, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn a_plain_shell_gets_everything_typed_early_in_order() {
         let mut command = line(ShellKind::PowerShell, "dir C:\\\ndir D:\\");
         assert_eq!(command.hand_over(), b"dir C:\\\rdir D:\\");
@@ -2274,6 +2354,25 @@ mod tests {
         assert!(!command.sent_keys());
         assert_eq!(command.take_queued().as_deref(), Some("one"));
         assert_eq!(command.release(), b"two\rthree\rfour\rfive\r");
+    }
+
+    #[test]
+    fn keys_wait_while_a_busy_shell_still_reads_what_was_typed_before_its_prompt() {
+        let mut terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::PowerShell);
+        assert!(command.route(b"ec".to_vec(), false, &terminal).is_some());
+        terminal.feed(&mark(MarkerKind::Ready));
+        command.went_idle();
+        terminal.feed(&mark(MarkerKind::Unread));
+        assert_eq!(command.route(b"ho".to_vec(), false, &terminal), None);
+        std::thread::sleep(command.grace());
+        let late = command.release();
+        assert_eq!(command.route(late, false, &terminal), None);
+        assert_eq!(command.route(b" hi\r".to_vec(), false, &terminal), None);
+        terminal.feed(&mark(MarkerKind::EditorReady));
+        command.editor_ready();
+        command.take_unread(b"ec");
+        assert_eq!(command.release(), b"echo hi\r");
     }
 
     #[test]
