@@ -140,6 +140,8 @@ jobs:
           suite() { echo "== $1"; target/debug/xtask.exe pc "$@" || failed="$failed $1"; }
           program=target/live/program/rustle.exe
           suite guard record target/live/places.txt
+          apps='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          reg query "$apps" > target/live/apps.txt || true
           suite window "$program" target/live/pictures
           suite shells "$program" target/live/pictures
           mkdir -p target/live/no-host && cp target/live/program/*.exe target/live/no-host/
@@ -188,6 +190,7 @@ jobs:
           suite ssh "$program" target/live/pictures en
           suite ssh "$program" target/live/pictures es
           suite guard compare target/live/places.txt
+          reg query "$apps" | diff target/live/apps.txt - || true
           suite as-user "$program" target/live/pictures/as-user
           suite blocked "$program" target/live/pictures
           suite cmd-macros "$program" target/live/pictures
