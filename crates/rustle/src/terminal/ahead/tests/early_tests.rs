@@ -20,7 +20,7 @@ fn shows(rig: &mut Rig, text: &str) {
 fn what_is_typed_while_a_startup_file_loads_goes_to_the_editor_and_not_to_bash() {
     let mut rig = loading(|folder| {
         format!(
-            "echo loading; {}; echo reading; IFS= read -r -t 2 taken; echo \"took <$taken>\"",
+            "echo loading; {}; echo reading; IFS= read -r -n 200 -t 2 taken; echo \"took <$taken>\"",
             wait_for_gate(ShellKind::Bash, folder)
         )
     });

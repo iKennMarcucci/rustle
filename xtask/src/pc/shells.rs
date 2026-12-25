@@ -22,7 +22,7 @@ read -r -s -p 'Password: ' word
 echo
 printf '%s' "${#word}" > "$HOME/length"
 sleep 2
-IFS= read -r -t 1 taken
+IFS= read -r -n 200 -t 1 taken
 printf '%s' "<$taken>" > "$HOME/taken"
 "#;
 const PASSWORD: &str = "Zq7-early-password";
