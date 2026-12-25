@@ -110,7 +110,6 @@ pub enum Text {
     MenuEdit,
     MenuView,
     MenuWindow,
-    About,
     Quit,
     CloseWindow,
     Minimize,
@@ -139,7 +138,6 @@ pub enum Text {
     Inputs,
     Lists,
     Overlays,
-    Feedback,
     Typography,
     Colors,
     Primary,
@@ -149,7 +147,6 @@ pub enum Text {
     Disabled,
     Small,
     Cancel,
-    Confirm,
     Delete,
     Rename,
     Duplicate,
@@ -206,7 +203,6 @@ pub enum Text {
     SessionHistory,
     Pin,
     Unpin,
-    Pinned,
     Incognito,
     IncognitoOn,
     IncognitoOff,
@@ -337,7 +333,6 @@ pub enum Text {
     CouldNotStart,
     Interrupted,
     Skipped,
-    LastRun,
     PlayBody,
     SecretNotSaved,
     ShortSecret,
@@ -550,7 +545,6 @@ pub enum Text {
     ShortcutNeedsModifier,
     ReplaceShortcut,
     NoShortcut,
-    ChangeShortcut,
     KeymapProblemsTitle,
     SectionLimits,
     SectionPrivacy,
@@ -697,8 +691,8 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Rustle borra de este equipo sus comandos y su salida. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
         ),
         Text::ResetBody => (
-            "Rustle closes every session, removes its session history, settings, aliases and logs from this PC, takes its line out of your shell's startup files, and quits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
-            "Rustle cierra todas las sesiones, borra de este equipo su historial de sesiones, sus ajustes, sus alias y sus registros, quita su línea de los archivos de inicio de tu shell y se cierra. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
+            "Rustle closes every session and removes your session history, jobs and their runs, SSH hosts, saved passwords and secrets, aliases, settings, themes and logs from this PC. It also takes its line out of your shell's startup files, and quits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
+            "Rustle cierra todas las sesiones y borra de este equipo tu historial de sesiones, tus tareas y sus ejecuciones, tus hosts SSH, las contraseñas y los secretos guardados, tus alias, tus ajustes, tus temas y los registros. También quita su línea de los archivos de inicio de tu shell y se cierra. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
         ),
         Text::RcBody => (
             "Rustle adds this line at the end of your shell's startup file, so Windows Terminal and other apps load your aliases too. Turn a file off to take the line out.",
@@ -711,6 +705,10 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
         Text::AliasReadFailed => (
             "Rustle couldn't read your aliases",
             "Rustle no pudo leer tus alias",
+        ),
+        Text::DeleteAliasBody => (
+            "Rustle removes it from your aliases. Open sessions in Rustle stop using it at their next command, other terminals in a new shell.",
+            "Rustle lo quita de tus alias. Las sesiones abiertas de Rustle dejan de usarlo en su siguiente comando; las demás terminales, al abrir un shell nuevo.",
         ),
         Text::DeleteRunBody => (
             "Rustle removes this run and its output from this PC.",
@@ -871,7 +869,6 @@ fn english(key: Text) -> &'static str {
         Text::MenuEdit => "Edit",
         Text::MenuView => "View",
         Text::MenuWindow => "Window",
-        Text::About => "About Rustle",
         Text::Quit => "Quit Rustle",
         Text::CloseWindow => "Close Window",
         Text::Minimize => "Minimize",
@@ -900,7 +897,6 @@ fn english(key: Text) -> &'static str {
         Text::Inputs => "Inputs",
         Text::Lists => "Lists",
         Text::Overlays => "Overlays",
-        Text::Feedback => "Feedback",
         Text::Typography => "Typography",
         Text::Colors => "Colors",
         Text::Primary => "Primary",
@@ -910,7 +906,6 @@ fn english(key: Text) -> &'static str {
         Text::Disabled => "Disabled",
         Text::Small => "Small",
         Text::Cancel => "Cancel",
-        Text::Confirm => "Confirm",
         Text::Delete => "Delete",
         Text::Rename => "Rename",
         Text::Duplicate => "Duplicate",
@@ -967,7 +962,6 @@ fn english(key: Text) -> &'static str {
         Text::SessionHistory => "History",
         Text::Pin => "Pin",
         Text::Unpin => "Unpin",
-        Text::Pinned => "Pinned",
         Text::Incognito => "Incognito",
         Text::IncognitoOn => "Turn On Incognito",
         Text::IncognitoOff => "Turn Off Incognito",
@@ -991,7 +985,7 @@ fn english(key: Text) -> &'static str {
         Text::ResetAllData => "Reset and Remove All Data…",
         Text::ResetTitle => "Remove all of Rustle's data?",
         Text::ResetBody => {
-            "Rustle closes every session, removes its session history, settings, aliases and logs from this Mac, takes its line out of your shell's startup files, and quits. macOS may keep local Time Machine snapshots for up to about 24 hours."
+            "Rustle closes every session and removes your session history, jobs and their runs, SSH hosts, saved passwords and secrets, aliases, settings, themes, logs and downloaded updates from this Mac. It also takes its line out of your shell's startup files, and quits. macOS may keep local Time Machine snapshots for up to about 24 hours."
         }
         Text::ResetConfirm => "Remove and Quit",
         Text::NothingToRemove => "Nothing to remove",
@@ -1009,7 +1003,7 @@ fn english(key: Text) -> &'static str {
         Text::AliasOptions => "Alias options",
         Text::DeleteAliasTitle => "Delete this alias?",
         Text::DeleteAliasBody => {
-            "Rustle removes it from aliases.sh. Shells that are already open stop using it at their next command."
+            "Rustle removes it from aliases.sh. Open sessions in Rustle stop using it at their next command, other terminals in a new shell."
         }
         Text::DiscardTitle => "Discard changes?",
         Text::DiscardBody => "What you changed in this form is lost.",
@@ -1118,7 +1112,6 @@ fn english(key: Text) -> &'static str {
         Text::CouldNotStart => "Couldn't start",
         Text::Interrupted => "Interrupted",
         Text::Skipped => "Skipped",
-        Text::LastRun => "Last run",
         Text::PlayBody => "Fill in the values for this run.",
         Text::SecretNotSaved => "Secret · not saved",
         Text::ShortSecret => "Shorter than 4 characters, so the log won't hide it",
@@ -1147,7 +1140,7 @@ fn english(key: Text) -> &'static str {
         Text::SkipClosed => "Rustle was closed",
         Text::SkipAsleep => "The Mac was asleep",
         Text::SkipBusy => "The previous run was still going",
-        Text::OutputNotKept => "Earlier output was not kept: this run reached its 10 MB limit",
+        Text::OutputNotKept => "Earlier output was not kept: this run reached its size limit",
         Text::OutputMissing => "No output was kept for this step",
         Text::StepNotRun => "This step did not run",
         Text::ScheduleOff => "Off",
@@ -1278,7 +1271,7 @@ fn english(key: Text) -> &'static str {
         }
         Text::RevealInFinder => "Reveal in Finder",
         Text::ResetDescription => {
-            "Removes sessions, settings, aliases and logs, then quits; asks first"
+            "Removes your session history, jobs, SSH hosts, saved passwords and secrets, aliases, settings, themes and logs, then quits; asks first"
         }
         Text::ResetButton => "Reset…",
         Text::ResetAllDataLabel => "Reset and Remove All Data",
@@ -1363,7 +1356,6 @@ fn english(key: Text) -> &'static str {
         Text::ShortcutNeedsModifier => "Use ⌘, ⌃ or ⌥, or a function key",
         Text::ReplaceShortcut => "Replace",
         Text::NoShortcut => "None",
-        Text::ChangeShortcut => "Change shortcut",
         Text::KeymapProblemsTitle => "Some shortcuts can't be used",
         Text::SectionLimits => "Limits",
         Text::SectionPrivacy => "Privacy",
@@ -1537,7 +1529,6 @@ fn spanish(key: Text) -> &'static str {
         Text::MenuEdit => "Edición",
         Text::MenuView => "Visualización",
         Text::MenuWindow => "Ventana",
-        Text::About => "Acerca de Rustle",
         Text::Quit => "Salir de Rustle",
         Text::CloseWindow => "Cerrar ventana",
         Text::Minimize => "Minimizar",
@@ -1566,7 +1557,6 @@ fn spanish(key: Text) -> &'static str {
         Text::Inputs => "Campos",
         Text::Lists => "Listas",
         Text::Overlays => "Superposiciones",
-        Text::Feedback => "Avisos",
         Text::Typography => "Tipografía",
         Text::Colors => "Colores",
         Text::Primary => "Principal",
@@ -1576,7 +1566,6 @@ fn spanish(key: Text) -> &'static str {
         Text::Disabled => "Desactivado",
         Text::Small => "Pequeño",
         Text::Cancel => "Cancelar",
-        Text::Confirm => "Confirmar",
         Text::Delete => "Eliminar",
         Text::Rename => "Renombrar",
         Text::Duplicate => "Duplicar",
@@ -1603,7 +1592,7 @@ fn spanish(key: Text) -> &'static str {
         Text::Layout => "Distribución",
         Text::ShowSidebar => "Mostrar barra lateral",
         Text::HideSidebar => "Ocultar barra lateral",
-        Text::CloseSession => "Cerrar sesión",
+        Text::CloseSession => "Cerrar esta sesión",
         Text::ClearBuffer => "Limpiar búfer",
         Text::ZoomIn => "Aumentar",
         Text::ZoomOut => "Reducir",
@@ -1612,7 +1601,7 @@ fn spanish(key: Text) -> &'static str {
         Text::SessionEnded => "Sesión terminada",
         Text::ExitCode => "código de salida",
         Text::Restart => "Reiniciar",
-        Text::SpawnFailed => "No se pudo iniciar la shell",
+        Text::SpawnFailed => "No se pudo iniciar el shell",
         Text::OpenLink => "Abrir enlace",
         Text::CopyLink => "Copiar enlace",
         Text::CopyCommand => "Copiar comando",
@@ -1633,7 +1622,6 @@ fn spanish(key: Text) -> &'static str {
         Text::SessionHistory => "Historial",
         Text::Pin => "Fijar",
         Text::Unpin => "Desfijar",
-        Text::Pinned => "Fijada",
         Text::Incognito => "Incógnito",
         Text::IncognitoOn => "Activar incógnito",
         Text::IncognitoOff => "Desactivar incógnito",
@@ -1657,7 +1645,7 @@ fn spanish(key: Text) -> &'static str {
         Text::ResetAllData => "Restablecer y borrar todos los datos…",
         Text::ResetTitle => "¿Borrar todos los datos de Rustle?",
         Text::ResetBody => {
-            "Rustle cierra todas las sesiones, borra de este Mac su historial de sesiones, sus ajustes, sus alias y sus registros, quita su línea de los archivos de inicio de tu shell y se cierra. macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas."
+            "Rustle cierra todas las sesiones y borra de este Mac tu historial de sesiones, tus tareas y sus ejecuciones, tus hosts SSH, las contraseñas y los secretos guardados, tus alias, tus ajustes, tus temas, los registros y las actualizaciones descargadas. También quita su línea de los archivos de inicio de tu shell y se cierra. macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas."
         }
         Text::ResetConfirm => "Borrar y salir",
         Text::NothingToRemove => "No hay nada que borrar",
@@ -1675,7 +1663,7 @@ fn spanish(key: Text) -> &'static str {
         Text::AliasOptions => "Opciones del alias",
         Text::DeleteAliasTitle => "¿Borrar este alias?",
         Text::DeleteAliasBody => {
-            "Rustle lo quita de aliases.sh. Los shells que ya están abiertos dejan de usarlo en su siguiente comando."
+            "Rustle lo quita de aliases.sh. Las sesiones abiertas de Rustle dejan de usarlo en su siguiente comando; las demás terminales, al abrir un shell nuevo."
         }
         Text::DiscardTitle => "¿Descartar los cambios?",
         Text::DiscardBody => "Se pierde lo que cambiaste en este formulario.",
@@ -1784,7 +1772,6 @@ fn spanish(key: Text) -> &'static str {
         Text::CouldNotStart => "No pudo empezar",
         Text::Interrupted => "Interrumpida",
         Text::Skipped => "Omitida",
-        Text::LastRun => "Última ejecución",
         Text::PlayBody => "Completa los valores de esta ejecución.",
         Text::SecretNotSaved => "Secreto · no se guarda",
         Text::ShortSecret => "Con menos de 4 caracteres no se oculta en el registro",
@@ -1814,7 +1801,7 @@ fn spanish(key: Text) -> &'static str {
         Text::SkipAsleep => "El Mac estaba en reposo",
         Text::SkipBusy => "La ejecución anterior seguía en marcha",
         Text::OutputNotKept => {
-            "La salida anterior no se guardó: esta ejecución llegó a su límite de 10 MB"
+            "La salida anterior no se guardó: esta ejecución llegó a su límite de tamaño"
         }
         Text::OutputMissing => "No se guardó la salida de este paso",
         Text::StepNotRun => "Este paso no se ejecutó",
@@ -1948,7 +1935,7 @@ fn spanish(key: Text) -> &'static str {
         }
         Text::RevealInFinder => "Mostrar en Finder",
         Text::ResetDescription => {
-            "Borra sesiones, ajustes, alias y registros, y luego se cierra; pregunta antes"
+            "Borra tu historial de sesiones, tareas, hosts SSH, contraseñas y secretos guardados, alias, ajustes, temas y registros, y luego se cierra; pregunta antes"
         }
         Text::ResetButton => "Restablecer…",
         Text::ResetAllDataLabel => "Restablecer y borrar todos los datos",
@@ -1963,7 +1950,7 @@ fn spanish(key: Text) -> &'static str {
         Text::FontSizeLabel => "Tamaño",
         Text::LineHeight => "Interlineado",
         Text::LineHeightDescription => {
-            "Espacio entre líneas del terminal, como múltiplo del tamaño"
+            "Espacio entre líneas de la terminal, como múltiplo del tamaño"
         }
         Text::Ligatures => "Ligaduras",
         Text::LigaturesDescription => "Une pares como -> y != cuando la fuente los tiene",
@@ -1972,7 +1959,7 @@ fn spanish(key: Text) -> &'static str {
         Text::NotInstalled => "no instalada",
         Text::CompactBlocks => "Bloques compactos",
         Text::CompactBlocksDescription => "Sin línea en blanco entre comandos",
-        Text::TerminalCursor => "Cursor del terminal",
+        Text::TerminalCursor => "Cursor de la terminal",
         Text::TerminalCursorDescription => "Programas como vim aún pueden elegir el suyo",
         Text::EditorCursor => "Cursor del editor de comandos",
         Text::EditorCursorDescription => "El cursor donde escribes los comandos",
@@ -2000,7 +1987,7 @@ fn spanish(key: Text) -> &'static str {
         Text::ThemeBackground => "Fondo",
         Text::ThemeForeground => "Texto",
         Text::ThemeAccent => "Acento",
-        Text::TerminalColors => "Colores del terminal",
+        Text::TerminalColors => "Colores de la terminal",
         Text::TerminalColorsDescription => "Normales en la primera fila, brillantes en la segunda",
         Text::StatusColors => "Colores de estado",
         Text::StatusColorsDescription => "Éxito, aviso, error e información",
@@ -2035,7 +2022,6 @@ fn spanish(key: Text) -> &'static str {
         Text::ShortcutNeedsModifier => "Usa ⌘, ⌃ u ⌥, o una tecla de función",
         Text::ReplaceShortcut => "Reemplazar",
         Text::NoShortcut => "Ninguno",
-        Text::ChangeShortcut => "Cambiar atajo",
         Text::KeymapProblemsTitle => "Algunos atajos no se pueden usar",
         Text::SectionLimits => "Límites",
         Text::SectionPrivacy => "Privacidad",
@@ -2169,6 +2155,30 @@ mod tests {
     use super::*;
 
     const SOURCE: &str = include_str!("i18n.rs");
+    const INSTALLER: &str = include_str!("../../../packaging/windows/rustle.iss");
+
+    const GOES_EN: [&str; 8] = [
+        "session history",
+        "jobs",
+        "SSH hosts",
+        "saved passwords and secrets",
+        "aliases",
+        "settings",
+        "themes",
+        "logs",
+    ];
+
+    const GOES_ES: [&str; 9] = [
+        "historial de sesiones",
+        "tareas",
+        "hosts SSH",
+        "contraseñas",
+        "secretos guardados",
+        "alias",
+        "ajustes",
+        "temas",
+        "registros",
+    ];
 
     const SAME_IN_BOTH: [&str; 19] = [
         "AppName",
@@ -2192,7 +2202,7 @@ mod tests {
         "CategoryTerminal",
     ];
 
-    const WINDOWS_TEXTS: [Text; 34] = [
+    const WINDOWS_TEXTS: [Text; 35] = [
         Text::MenuView,
         Text::ToggleSidebar,
         Text::IncognitoBody,
@@ -2201,6 +2211,7 @@ mod tests {
         Text::RcBody,
         Text::AliasSaveFailed,
         Text::AliasReadFailed,
+        Text::DeleteAliasBody,
         Text::DeleteRunBody,
         Text::JobVariablesHint,
         Text::SkipAsleep,
@@ -2231,6 +2242,7 @@ mod tests {
 
     fn names_macos(shown: &str) -> bool {
         let words = [
+            "aliases.sh",
             "Keychain",
             "Llavero",
             "Finder",
@@ -2399,6 +2411,63 @@ mod tests {
         ] {
             assert!(en(key).contains("up to 60 days with System Restore"));
             assert!(es(key).contains("hasta 60 días con Restaurar sistema"));
+        }
+    }
+
+    #[test]
+    fn a_run_that_was_cut_names_no_size_because_the_limit_is_a_setting() {
+        for (platform, language) in Platform::ALL
+            .into_iter()
+            .flat_map(|platform| Language::ALL.map(|language| (platform, language)))
+        {
+            let shown = text(platform, language, Text::OutputNotKept);
+            assert!(!shown.contains(|letter: char| letter.is_ascii_digit()));
+        }
+    }
+
+    #[test]
+    fn spanish_has_one_word_for_the_terminal_the_shell_and_the_computer() {
+        let others = [
+            "el terminal",
+            "del terminal",
+            "al terminal",
+            "un terminal",
+            "la shell",
+            "una shell",
+            "este pc",
+            "cerrar sesión",
+        ];
+        let shared = catalog("fn spanish(", "mod tests {").into_values();
+        let own = WINDOWS_TEXTS.map(|key| text(Platform::Windows, Language::Es, key));
+        for shown in shared.chain(own) {
+            let lower = shown.to_lowercase();
+            assert!(!others.iter().any(|other| lower.contains(other)), "{shown}");
+        }
+    }
+
+    #[test]
+    fn deleting_everything_names_all_that_goes_in_the_app_and_in_the_uninstaller() {
+        let asked = |start: &str| {
+            INSTALLER
+                .lines()
+                .find_map(|line| line.strip_prefix(start))
+                .unwrap()
+        };
+        for (language, uninstaller, goes) in [
+            (Language::En, asked("english.DeleteData="), &GOES_EN[..]),
+            (Language::Es, asked("spanish.DeleteData="), &GOES_ES[..]),
+        ] {
+            for shown in [
+                text(Platform::MacOs, language, Text::ResetBody),
+                text(Platform::Windows, language, Text::ResetBody),
+                text(Platform::MacOs, language, Text::ResetDescription),
+                text(Platform::Windows, language, Text::ResetDescription),
+                uninstaller,
+            ] {
+                for named in goes {
+                    assert!(shown.contains(named), "{named} is missing: {shown}");
+                }
+            }
         }
     }
 }

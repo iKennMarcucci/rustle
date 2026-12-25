@@ -206,7 +206,7 @@ impl StepShell {
         pick(
             language,
             format!("{name} is not installed on this PC"),
-            format!("{name} no está instalado en este PC"),
+            format!("{name} no está instalado en este equipo"),
         )
     }
 }

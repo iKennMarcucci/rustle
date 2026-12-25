@@ -65,8 +65,8 @@ english.OpenIn=Open in Rustle
 spanish.OpenIn=Abrir en Rustle
 english.Downgrade={#Name} %1 is installed and this is the older version %2. The older one may not read what the newer one saved.%n%nInstall version %2 anyway?
 spanish.Downgrade={#Name} %1 está instalado y esta es la versión %2, más antigua. La antigua puede no leer lo que guardó la nueva.%n%n¿Instalar la versión %2 de todos modos?
-english.DeleteData=Do you also want to delete your {#Name} history, settings and saved passwords?%n%nThis cannot be undone.
-spanish.DeleteData=¿Quieres borrar también tu historial, tus ajustes y las contraseñas guardadas de {#Name}?%n%nEsto no se puede deshacer.
+english.DeleteData=Do you also want to delete your {#Name} data?%n%nThis removes your session history, jobs and their runs, SSH hosts, saved passwords and secrets, aliases, settings, themes and logs. It cannot be undone.
+spanish.DeleteData=¿Quieres borrar también tus datos de {#Name}?%n%nSe borran tu historial de sesiones, tus tareas y sus ejecuciones, tus hosts SSH, las contraseñas y los secretos guardados, tus alias, tus ajustes, tus temas y los registros. No se puede deshacer.
 english.DataLeft=Not everything could be deleted:%n%n%1
 spanish.DataLeft=No se ha podido borrar todo:%n%n%1
 
