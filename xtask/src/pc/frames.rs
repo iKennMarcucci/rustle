@@ -22,6 +22,7 @@ use super::measure;
 use super::meter::{Clock, Effort, colours, drawn_area, hold, set_size, tap};
 use super::pulse::Pulse;
 use super::sight::{Look, Sight};
+use super::speed::forget;
 use crate::measure::write_step_summary;
 use crate::util::{XResult, io_context};
 
@@ -71,7 +72,7 @@ const RESIZED_SECONDS: usize = 5;
 const MOST_RESIZES: usize = 30 * RESIZED_SECONDS + 1;
 const MAIN_AREA: [i32; 4] = [10, 10, 1000, 700];
 const PANE_LEFT: i32 = 320;
-const BELOW_HEADER: i32 = 110;
+const TITLE: i32 = 60;
 const CORNER: i32 = 24;
 const INSET: i32 = 3;
 const BESIDE: i32 = 20;
@@ -85,6 +86,11 @@ struct Bench<'a> {
     session: Session<'a>,
     folder: &'a Path,
     clock: Clock,
+}
+
+struct Load {
+    notes: PathBuf,
+    prompts: usize,
 }
 
 struct Held {
@@ -447,12 +453,14 @@ impl<'a> Bench<'a> {
     /// * `seconds` - How long.
     ///
     /// # Returns
-    /// The file with its notes.
+    /// The run, which ends by itself.
     ///
     /// # Errors
     /// Returns an error when it does not start.
-    fn load(&self, manner: &str, seconds: u64) -> XResult<PathBuf> {
+    fn load(&self, manner: &str, seconds: u64) -> XResult<Load> {
         let notes = self.session.app.root().join(format!("{manner}.txt"));
+        forget(&notes)?;
+        let prompts = prompt_count(&self.session);
         let own = std::env::current_exe().map_err(io_context("find this program"))?;
         self.session.enter(&format!(
             "\"{}\" pc load \"{}\" {seconds} {manner}",
@@ -468,7 +476,7 @@ impl<'a> Bench<'a> {
         .inspect_err(|_| {
             let _ = self.session.picture("not-started");
         })?;
-        Ok(notes)
+        Ok(Load { notes, prompts })
     }
 
     /// Reads what the program in the pane noted.
@@ -482,22 +490,28 @@ impl<'a> Bench<'a> {
         self.clock.notes(file)
     }
 
-    /// Waits until the program in the pane ends.
+    /// Waits until the program in the pane has ended and the shell takes another line.
     ///
     /// # Arguments
-    /// * `file` - Its notes.
+    /// * `load` - The run.
     ///
     /// # Returns
     /// All it noted.
     ///
     /// # Errors
-    /// Returns an error when it does not end.
-    fn finished(&self, file: &Path) -> XResult<Vec<(f64, String)>> {
-        wait_for("ending the program in the pane", LIMIT, || {
-            let notes = self.notes(file);
-            let ended = notes.iter().any(|(_, note)| note.starts_with(DONE));
-            ended.then_some(notes)
-        })
+    /// Returns an error when it does not end or was stopped.
+    fn finished(&self, load: &Load) -> XResult<Vec<(f64, String)>> {
+        prompt_after(
+            &self.session,
+            load.prompts,
+            "ending the program in the pane",
+        )?;
+        let notes = self.notes(&load.notes);
+        if notes.iter().any(|(_, note)| note.starts_with(DONE)) {
+            Ok(notes)
+        } else {
+            Err("the program in the pane was stopped".to_string())
+        }
     }
 
     /// Leaves the window alone for a minute.
@@ -609,12 +623,12 @@ impl<'a> Bench<'a> {
     /// # Errors
     /// Returns an error when the program does not run or the window loses the keyboard.
     fn held_with_output(&self) -> XResult<Vec<Figure>> {
-        let notes = self.load(LOUD, LOUD_SECONDS)?;
+        let load = self.load(LOUD, LOUD_SECONDS)?;
         thread::sleep(WARM_UP);
         let held = self.hold()?;
         let mut figures = held.figures("with output", "title");
         let reached = held.times(KEY);
-        let notes = self.finished(&notes)?;
+        let notes = self.finished(&load)?;
         let got = since(&notes, KEY, held.before);
         let printed: f64 = notes
             .iter()
@@ -645,12 +659,12 @@ impl<'a> Bench<'a> {
     /// # Errors
     /// Returns an error when the program does not run or the window loses the keyboard.
     fn seen_with_output(&self) -> XResult<Figure> {
-        let notes = self.load(LOUD, LOUD_SECONDS)?;
+        let load = self.load(LOUD, LOUD_SECONDS)?;
         let sight = Sight::on(self.text()?, self.clock);
         thread::sleep(WARM_UP);
         let held = self.hold()?;
         let looks = sight.end()?;
-        self.finished(&notes)?;
+        self.finished(&load)?;
         Ok(stillness(&looks, &held))
     }
 
@@ -721,20 +735,18 @@ impl<'a> Bench<'a> {
     /// Whether the edges were ever empty and how often the console was resized.
     ///
     /// # Errors
-    /// Returns an error when the window or the program in the pane does not follow or its edges are not empty at rest.
+    /// Returns an error when the window or the program in the pane does not follow or its edges show something else at rest.
     fn resize(&self) -> XResult<Vec<Figure>> {
         let window = self.session.window;
-        let notes = self.load(QUIET, QUIET_SECONDS)?;
+        let load = self.load(QUIET, QUIET_SECONDS)?;
         thread::sleep(MOMENT);
-        let mut figures = vec![self.unseen_keys(&notes)?];
-        let at_rest = colours(&self.edges(0)?)?;
-        let filled = *at_rest.first().ok_or("the window has no edge")?;
-        if at_rest.iter().any(|colour| *colour != filled) {
-            return Err("the edges of the pane show more than its background at rest".to_string());
+        let mut figures = vec![self.unseen_keys(&load.notes)?];
+        let lower = colours(&self.edges(0)?[1..])?;
+        let background = *lower.first().ok_or("the window has no edge")?;
+        let is_empty = |parts: &[RECT]| mostly_other(parts, background);
+        if is_empty(&self.edges(0)?)? {
+            return Err("the edges of the pane do not show its background at rest".to_string());
         }
-        let is_empty = |parts: &[RECT]| -> XResult<bool> {
-            Ok(colours(parts)?.iter().any(|colour| *colour != filled))
-        };
         let from = self.clock.now();
         let (mut step, mut looks, mut empty, mut noticed) = (0, 0, 0, 0);
         let mut set = Vec::new();
@@ -789,7 +801,7 @@ impl<'a> Bench<'a> {
             format!("{during} in {RESIZED_SECONDS} s"),
             during <= MOST_RESIZES,
         ));
-        figures.push(self.settled_sizes(&notes)?);
+        figures.push(self.settled_sizes(&load)?);
         window.place(MAIN_AREA)?;
         Ok(figures)
     }
@@ -824,21 +836,21 @@ impl<'a> Bench<'a> {
     /// Makes the window larger and smaller with a rest after each size and counts the console resizes.
     ///
     /// # Arguments
-    /// * `notes` - The notes of the program in the pane.
+    /// * `load` - The program in the pane, which notes its sizes.
     ///
     /// # Returns
     /// The resizes Rustle made for each size, beside the sizes the program was told.
     ///
     /// # Errors
     /// Returns an error when the window cannot change or the program does not end.
-    fn settled_sizes(&self, notes: &Path) -> XResult<Figure> {
+    fn settled_sizes(&self, load: &Load) -> XResult<Figure> {
         let mut starts = Vec::new();
         for [width, height] in SETTLED_SIZES {
             starts.push(self.clock.now());
             set_size(self.session.window, width, height)?;
             thread::sleep(MOMENT);
         }
-        let told = self.finished(notes)?;
+        let told = self.finished(load)?;
         let trace = self.session.app.trace("frames.txt");
         let per_size = |events: &[(f64, String)], event: &str| -> Vec<String> {
             let ends = starts.iter().skip(1).copied().chain([f64::INFINITY]);
@@ -866,7 +878,7 @@ impl<'a> Bench<'a> {
         ))
     }
 
-    /// Finds the thin strips along the right and lower edges of the pane, where neither text nor a pinned header is.
+    /// Finds the thin strips along the right and lower edges of the pane, where nothing but headers and the lines between blocks is.
     ///
     /// # Arguments
     /// * `shift` - How far to the right to look, to find what is beside the window.
@@ -883,7 +895,7 @@ impl<'a> Bench<'a> {
             RECT {
                 left: area.right - INSET - 1 + shift,
                 right: area.right - INSET + shift,
-                top: area.top + scaled(BELOW_HEADER),
+                top: area.top + scaled(TITLE),
                 bottom: area.bottom - scaled(CORNER),
             },
             RECT {
@@ -894,6 +906,28 @@ impl<'a> Bench<'a> {
             },
         ])
     }
+}
+
+/// Tells whether the greater part of a strip shows something else than the pane's background, as a part that was never drawn does.
+///
+/// # Arguments
+/// * `strips` - The strips.
+/// * `background` - The background, which headers and lines cover only in places.
+///
+/// # Returns
+/// True for one strip at least.
+///
+/// # Errors
+/// Returns an error when Windows gives no pixels.
+fn mostly_other(strips: &[RECT], background: [u8; 4]) -> XResult<bool> {
+    let found = colours(strips)?;
+    let mut rest = found.as_slice();
+    Ok(strips.iter().any(|strip| {
+        let count = (strip.right - strip.left) * (strip.bottom - strip.top);
+        let (own, others) = rest.split_at(rest.len().min(count.max(0) as usize));
+        rest = others;
+        own.iter().filter(|colour| **colour != background).count() * 2 > own.len()
+    }))
 }
 
 /// Judges how long keys took to reach the screen.

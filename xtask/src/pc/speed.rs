@@ -15,6 +15,7 @@ use super::figures::{Figure, Limit, Verdict, table};
 use crate::measure::write_step_summary;
 use crate::util::XResult;
 use kit::Kit;
+pub use pane::forget;
 
 pub const PARTS: &str = "short|flood|interrupt|prompts|ends";
 
