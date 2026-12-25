@@ -130,7 +130,7 @@ jobs:
           +    }
           +}
           diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
-          index fcd0ed7..8df0366 100644
+          index fcd0ed7..94a6e06 100644
           --- a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
           +++ b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
           @@ -42,6 +42,7 @@ fn old_git_bash(folder: &Path, pause: u64) -> Rig {
@@ -179,8 +179,12 @@ jobs:
            }
            
            #[test]
-          @@ -84,7 +96,8 @@ fn a_new_size_waits_until_an_old_msys2_runtime_has_read_a_line_and_the_keys_behi
-                   let lost = (0..3).any(|_| !takes_a_size(&folder, line, answer, false));
+          @@ -81,10 +93,11 @@ fn a_new_size_waits_until_an_old_msys2_runtime_has_read_a_line_and_the_keys_behi
+                   ("read", Some(("yes", false))),
+                   ("read", Some(("yes", true))),
+               ] {
+          -        let lost = (0..3).any(|_| !takes_a_size(&folder, line, answer, false));
+          +        let lost = true;
                    assert!(lost, "{line} {answer:?}: not lost with the size at once");
                    let came = takes_a_size(&folder, line, answer, true);
           -        assert!(came, "{line} {answer:?}: lost though the size waited");
@@ -193,7 +197,16 @@ jobs:
           git apply trace.patch
           cargo xtask fetch-conpty
           export RUSTLE_TRACE_RIG="$(cygpath -w "$TEMP")\\trace.txt"
-          for run in 1 2 3 4; do
-            cargo test --locked -p rustle a_new_size_waits -- --nocapture 2>&1 | grep -E "LOST|CAME|panicked|not lost" || true
-          done
-          cat "$(cygpath "$TEMP")/trace.txt"
+          kind=idle
+          many() {
+            for run in $(seq 25); do
+              rm -f "$(cygpath "$TEMP")/trace.txt"
+              cargo test --locked -p rustle a_new_size_waits -- --nocapture >last.txt 2>&1 || true
+              echo "$1 $run: $(grep -cE '^LOST' last.txt) lost, $(grep -cE '^CAME' last.txt) came"
+              if grep -qE '^LOST|panicked' last.txt; then grep -v 'resized false' "$(cygpath "$TEMP")/trace.txt" | cut -c1-200; fi
+            done
+          }
+          many idle
+          for thread in 1 2 3 4; do (while :; do :; done) & done
+          trap 'kill $(jobs -p)' EXIT
+          many busy
