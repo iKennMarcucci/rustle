@@ -1,6 +1,7 @@
 mod broken;
 mod kit;
 mod player;
+mod reset;
 mod server;
 
 use std::fs;
@@ -31,6 +32,7 @@ these update an installed Rustle, so they only run on a CI runner; <files> holds
   update held <setup.exe> <files> <folder> <en|es>     updates while another program holds a file, then once it lets go
   update late <setup.exe> <files> <folder> <en|es>     starts the old version again while the update goes in
   update halfway <setup.exe> <files> <folder> <en|es>  stops Rustle at many moments of an update
+  update reset <setup.exe> <files> <folder> <en|es>    deletes everything, and uninstalls, with an update waiting or downloading
   update read-only <setup.exe> <files> <folder> <en|es>  opens a copy whose folder, and then whose files, cannot be changed";
 
 /// Runs one part of the updater's suite.
@@ -63,6 +65,7 @@ pub fn run(args: &[&str]) -> XResult<()> {
         "held" => broken::held,
         "late" => broken::late,
         "halfway" => broken::halfway,
+        "reset" => reset::check,
         "read-only" => broken::read_only,
         _ => return Err(format!("usage:\n{USAGE}")),
     };
