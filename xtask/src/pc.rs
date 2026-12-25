@@ -11,6 +11,7 @@ mod hands;
 mod install;
 mod jobs;
 mod keyboard;
+mod letters;
 mod live;
 mod load;
 mod measure;
@@ -102,6 +103,7 @@ pub fn run(args: &[String]) -> XResult<()> {
             PATIENCE * (frames::ROUNDS * programs.len()) as u32
         }
         ["names-long" | "resize-lines", ..] => PATIENCE * 2,
+        ["letters", ..] => PATIENCE * 20,
         _ => PATIENCE,
     };
     thread::spawn(move || give_up(patience));
@@ -143,6 +145,10 @@ pub fn run(args: &[String]) -> XResult<()> {
             names::check(Path::new(program), Path::new(folder), shell)
         }
         ["names-long", program, folder] => names::long(Path::new(program), Path::new(folder)),
+        ["letters", program, folder, cases, minutes] => {
+            letters::check(Path::new(program), Path::new(folder), cases, minutes)
+        }
+        ["spin"] => letters::spin(),
         ["got", note, args @ ..] => names::got(note, args),
         ["plain", program, folder] => plain::chosen(Path::new(program), Path::new(folder)),
         ["no-host", program, folder] => plain::without_host(Path::new(program), Path::new(folder)),
