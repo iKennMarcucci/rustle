@@ -17,7 +17,7 @@ use crate::terminal::command::CommandLine;
 use crate::terminal::early::{EarlyKeys, QUIET};
 use crate::terminal::git_bash::{delivery, is_git_bash, keys_that_run};
 use crate::terminal::keys::EditKey;
-use crate::terminal::pane::{Delivered, Relay, ResizeState, palette, pty_size};
+use crate::terminal::pane::{Delivered, INTERRUPT, Relay, ResizeState, palette, pty_size};
 use crate::terminal::shell::{install_integration, write_run_file};
 use crate::test_git;
 
@@ -29,6 +29,8 @@ const SIZE: GridSize = GridSize {
     cell_height: 16,
 };
 const LIMIT: Duration = Duration::from_secs(40);
+const TICK: Duration = Duration::from_millis(2);
+const ROUND: Duration = Duration::from_millis(62);
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +57,8 @@ pub struct Rig {
     sizes: ResizeState,
     wanted: GridSize,
     size_at: Instant,
+    pub flushes: bool,
+    signal: Option<(Instant, u8)>,
 }
 
 pub fn shells() -> &'static [Start] {
@@ -233,6 +237,8 @@ impl Rig {
             sizes,
             wanted: SIZE,
             size_at: Instant::now(),
+            flushes: false,
+            signal: None,
         }
     }
 
@@ -242,6 +248,12 @@ impl Rig {
 
     pub fn keep_early_keys(&mut self) {
         self.early.shell_starts(true);
+    }
+
+    fn take_signal(&mut self) {
+        if let Some((_, key)) = self.signal.take_if(|(at, _)| *at <= Instant::now()) {
+            self.pty.write(vec![key]);
+        }
     }
 
     pub fn folder(&self) -> &Path {
@@ -424,6 +436,7 @@ impl Rig {
     }
 
     pub fn pump(&mut self) {
+        self.take_signal();
         let terminal = self.terminal.clone();
         let (markers, shown) = {
             let mut terminal = terminal.lock();
@@ -469,8 +482,22 @@ impl Relay for Rig {
         &mut self.early
     }
 
-    fn transmit(&mut self, bytes: Vec<u8>) {
+    fn transmit(&mut self, mut bytes: Vec<u8>) {
+        self.take_signal();
+        if self.signal.is_some() {
+            return;
+        }
+        if self.flushes
+            && let Some(at) = bytes.iter().position(|key| *key == INTERRUPT)
+        {
+            self.signal = Some((Instant::now() + ROUND, bytes[at]));
+            bytes.truncate(at);
+        }
         self.pty.write(bytes);
+    }
+
+    fn flushes_at_signals(&self) -> bool {
+        self.flushes || self.pty.flushes_at_signals()
     }
 
     fn running(&self) -> bool {
@@ -482,7 +509,7 @@ impl Relay for Rig {
     }
 
     fn wait_for_prompt(&mut self, wait: Duration, _: &mut ()) {
-        self.late = Some(Instant::now() + wait);
+        self.late = Some(Instant::now() + wait.saturating_sub(TICK));
     }
 
     fn reported(&mut self, _: &ShellMarker, _: &mut ()) {}

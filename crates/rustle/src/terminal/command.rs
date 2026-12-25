@@ -152,6 +152,11 @@ impl RowBuilder {
     }
 }
 
+struct Stop {
+    until: Instant,
+    prompt_from: Option<usize>,
+}
+
 pub struct CommandLine {
     editor: Editor,
     history: History,
@@ -180,6 +185,7 @@ pub struct CommandLine {
     secret: bool,
     wheel: bool,
     on_its_way: Option<Instant>,
+    stopped: Option<Stop>,
     awaiting: bool,
     idle_since: Option<Instant>,
     launching: bool,
@@ -224,6 +230,7 @@ impl CommandLine {
             secret: false,
             wheel: false,
             on_its_way: None,
+            stopped: None,
             awaiting: false,
             idle_since: None,
             launching: false,
@@ -301,6 +308,7 @@ impl CommandLine {
         self.secret = false;
         self.wheel = false;
         self.on_its_way = None;
+        self.stopped = None;
         self.awaiting = false;
         self.idle_since = None;
         self.launching = false;
@@ -1101,13 +1109,22 @@ impl CommandLine {
     ///
     /// # Returns
     /// True from the moment it went to PowerShell or Git Bash until the shell starts or refuses it, or the wait gets long.
-    pub fn on_its_way(&self) -> bool {
+    fn reads_a_line(&self) -> bool {
         self.on_its_way.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Tells whether the shell may still be reading a submission or taking a signal key.
+    ///
+    /// # Returns
+    /// True while what is typed waits behind one of them.
+    pub fn on_its_way(&self) -> bool {
+        let stop = self.stopped.as_ref();
+        self.reads_a_line() || stop.is_some_and(|stop| Instant::now() < stop.until)
     }
 
     /// Records that the shell has read a submission, whose start it reports at once or, for a subshell of bash, never.
     pub fn line_taken(&mut self) {
-        if self.on_its_way() {
+        if self.reads_a_line() {
             self.on_its_way = Some(Instant::now() + START_GRACE);
         }
     }
@@ -1116,9 +1133,55 @@ impl CommandLine {
     ///
     /// # Arguments
     /// * `later` - Those already typed, which wait before all others.
-    pub fn signalled(&mut self, later: Vec<u8>) {
-        self.on_its_way = Some(Instant::now() + START_GRACE);
+    /// * `terminal` - The locked terminal.
+    pub fn signalled(&mut self, later: Vec<u8>, terminal: &Terminal) {
+        let at_prompt = terminal.modes().bracketed_paste;
+        let next_row = if at_prompt {
+            cursor_row(terminal) + 1
+        } else {
+            0
+        };
+        self.stopped = Some(Stop {
+            until: Instant::now() + START_GRACE,
+            prompt_from: (!self.awaiting).then_some(next_row),
+        });
         self.held.splice(..0, later);
+    }
+
+    /// Ends the wait behind a signal key when a shell without marks shows its next prompt.
+    ///
+    /// # Arguments
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// True when it does, which bracketed paste tells: a line editor turns it on when it begins to read.
+    pub fn reads_after_signal(&mut self, terminal: &Terminal) -> bool {
+        let reads = terminal.modes().bracketed_paste;
+        let shown = |from: usize| reads && from <= cursor_row(terminal);
+        self.stopped
+            .take_if(|stop| stop.prompt_from.is_some_and(shown))
+            .is_some()
+    }
+
+    /// Finds when the next wait is over that ends without a report of the shell.
+    ///
+    /// # Returns
+    /// The time left, or `None` when nothing waits by the clock.
+    pub fn next_limit(&self) -> Option<Duration> {
+        let now = Instant::now();
+        let queued = self.queued.as_ref().map(|(_, since)| *since);
+        [
+            self.on_its_way,
+            self.stopped.as_ref().map(|stop| stop.until),
+            self.idle_since.map(|since| since + self.grace()),
+            self.started_at.map(|since| since + self.startup_grace()),
+            queued.map(|since| since + self.startup_grace()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|until| now < *until)
+        .min()
+        .map(|until| until - now)
     }
 
     /// Returns how long keys wait for a shell that does not say whether it started a submission.
@@ -1368,6 +1431,7 @@ impl CommandLine {
     pub fn editor_ready(&mut self) {
         self.awaiting = false;
         self.on_its_way = None;
+        self.stopped = None;
         self.idle_since = None;
     }
 
@@ -1436,6 +1500,17 @@ impl CommandLine {
             READY_GRACE
         }
     }
+}
+
+/// Counts the rows above the cursor, those that left the screen included.
+///
+/// # Arguments
+/// * `terminal` - The terminal.
+///
+/// # Returns
+/// The rows.
+fn cursor_row(terminal: &Terminal) -> usize {
+    terminal.live_extent().history + usize::from(terminal.cursor_position().row)
 }
 
 /// Tells whether a completion is worth opening the menu for while typing.
@@ -2198,6 +2273,49 @@ mod tests {
         assert!(command.on_its_way());
         std::thread::sleep(START_GRACE);
         assert!(!command.on_its_way());
+    }
+
+    #[test]
+    fn keys_behind_a_signal_wait_for_the_prompt_and_not_for_the_start_of_a_command() {
+        let mut terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::Bash);
+        assert_eq!(command.next_limit(), None);
+        command.submitted();
+        command.hold(b"s");
+        command.signalled(b"l".to_vec(), &terminal);
+        assert!(command.next_limit().is_some_and(|left| left <= START_GRACE));
+        command.line_taken();
+        command.command_started();
+        terminal.feed(b"\x1b[?2004h$ ");
+        assert!(!command.reads_after_signal(&terminal));
+        assert!(command.on_its_way() && command.holds_keys(&terminal));
+        assert_eq!(command.route(b" -a".to_vec(), false, &terminal), None);
+        command.editor_ready();
+        assert!(!command.on_its_way());
+        assert_eq!(command.release(), b"ls -a");
+        command.signalled(Vec::new(), &terminal);
+        std::thread::sleep(START_GRACE);
+        assert!(!command.on_its_way() && command.next_limit().is_none());
+    }
+
+    #[test]
+    fn keys_behind_a_signal_wait_until_a_shell_without_marks_shows_its_next_prompt() {
+        for (before, stops) in [
+            (&b"\x1b[?2004h$ half"[..], &b"^C\x1b[?2004l\r\n"[..]),
+            (b"up\r\n", b"^C\r\n"),
+        ] {
+            let mut terminal = starting_shell();
+            let mut command = CommandLine::new(ShellKind::Bash);
+            assert!(!command.reads_after_signal(&terminal));
+            terminal.feed(before);
+            command.signalled(b"ls".to_vec(), &terminal);
+            assert!(!command.reads_after_signal(&terminal));
+            terminal.feed(stops);
+            assert!(!command.reads_after_signal(&terminal));
+            terminal.feed(b"\x1b[?2004h$ ");
+            assert!(command.reads_after_signal(&terminal));
+            assert!(!command.on_its_way() && !command.reads_after_signal(&terminal));
+        }
     }
 
     #[test]

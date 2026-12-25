@@ -56,6 +56,14 @@ pub trait Relay {
     /// The device, or `None` before the shell started and for programs elsewhere.
     fn pty(&self) -> Option<&PtyHandle>;
 
+    /// Tells whether the program's runtime throws away the keys right behind one that sends a signal.
+    ///
+    /// # Returns
+    /// True for the programs of Git Bash.
+    fn flushes_at_signals(&self) -> bool {
+        self.pty().is_some_and(PtyHandle::flushes_at_signals)
+    }
+
     /// Returns the keys that wait until the shell can take them in order.
     ///
     /// # Returns
@@ -263,6 +271,11 @@ pub trait Relay {
         if ready {
             self.go_on(cx);
         }
+        let terminal = self.terminal().clone();
+        let reads = self.command_mut().reads_after_signal(&terminal.lock());
+        if reads {
+            self.send_waiting(cx);
+        }
     }
 
     /// Notes that the shell has read everything when it reports about a submission that nothing followed yet.
@@ -346,6 +359,17 @@ pub trait Relay {
     fn send_waiting(&mut self, cx: &mut Self::Cx<'_>) {
         let keys = self.command_mut().release();
         self.send_input(keys, cx);
+        self.look_again(cx);
+    }
+
+    /// Looks at the keys that wait once more when the next limit of their wait is over, also after a timer that came early.
+    ///
+    /// # Arguments
+    /// * `cx` - The context.
+    fn look_again(&mut self, cx: &mut Self::Cx<'_>) {
+        if let Some(wait) = self.command().next_limit() {
+            self.wait_for_prompt(wait, cx);
+        }
     }
 
     /// Sends bytes to the shell, or keeps them behind what it has not taken yet.
@@ -373,28 +397,25 @@ pub trait Relay {
         let later = flushed.map(|at| bytes.split_off(at));
         self.write(bytes, &mut terminal, cx);
         if let Some(later) = later {
-            self.command_mut().signalled(later);
-            self.wait_for_prompt(START_GRACE, cx);
+            self.command_mut().signalled(later, &terminal);
+            self.look_again(cx);
         }
     }
 
-    /// Finds the keys that a signal key before them would take along, because no program reads them.
+    /// Finds the keys that a signal key before them would take along.
     ///
     /// # Arguments
     /// * `bytes` - The input bytes.
     /// * `terminal` - The locked terminal.
     ///
     /// # Returns
-    /// Where they begin, only for a key of Git Bash that interrupts, suspends or quits a program that shows no sign of reading.
+    /// Where they begin, only for a key of Git Bash that interrupts, suspends or quits, and not for a full-screen program, which reads its keys.
     fn flushed_from(&self, bytes: &[u8], terminal: &Terminal) -> Option<usize> {
-        let modes = terminal.modes();
-        let unread = matches!(terminal.phase(), Some(Phase::Running) | None)
-            && !modes.alt_screen
-            && !modes.bracketed_paste
-            && self.pty().is_some_and(PtyHandle::flushes_at_signals);
+        if !self.flushes_at_signals() || terminal.modes().alt_screen {
+            return None;
+        }
         let signal = |key: &u8| matches!(*key, INTERRUPT | SUSPEND | QUIT);
-        let at = bytes.iter().position(signal).filter(|_| unread)?;
-        Some(at + 1)
+        bytes.iter().position(signal).map(|at| at + 1)
     }
 }
 

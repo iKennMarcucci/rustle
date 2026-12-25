@@ -1,5 +1,68 @@
 use super::*;
 
+fn throwing_keys_away(start: Start) -> Rig {
+    let mut rig = open(start, "");
+    rig.flushes = true;
+    rig
+}
+
+#[test]
+fn a_line_typed_behind_ctrl_c_stays_whole_when_the_pane_learns_late_that_a_command_started() {
+    everywhere(|start| {
+        let mut rig = throwing_keys_away(start);
+        for (round, told) in [true, false].into_iter().cycle().take(6).enumerate() {
+            rig.enter_line("sleep 9");
+            if told {
+                rig.see("the command", |terminal| {
+                    terminal.phase() == Some(Phase::Running)
+                });
+            }
+            rig.press_unpumped("\x03");
+            let line = ran(&format!("echo {round}"), &[&round.to_string()]);
+            rig.enter_line(&line.0);
+            let whole = rig.settle(SOON, |rig| {
+                rig.terminal().editing() && titled(rig).last() == Some(&line)
+            });
+            assert!(whole, "{start:?} {told}: {:?}", rig.blocks());
+        }
+    });
+}
+
+#[test]
+fn a_line_typed_behind_ctrl_c_at_the_prompt_of_a_shell_inside_another_stays_whole() {
+    let mut rig = throwing_keys_away(Start::Zsh);
+    rig.enter_line("PS1='> ' zsh -f");
+    let shows = |rig: &Rig, wanted: &str, last: &str| {
+        let lines = rig.terminal().live_lines();
+        let mut lines = lines.iter().map(|line| line.trim_end());
+        lines.next_back() == Some(last) && (wanted == last || lines.any(|line| line == wanted))
+    };
+    rig.until("the inner prompt", |rig| shows(rig, ">", ">"));
+    for round in 0..3 {
+        rig.press("half a");
+        rig.until("the text", |rig| shows(rig, "> half a", "> half a"));
+        rig.press("\x03");
+        rig.enter_line(&format!("echo after {round}"));
+        let after = format!("after {round}");
+        rig.until("the line", |rig| shows(rig, &after, ">"));
+    }
+}
+
+#[test]
+fn a_program_that_ignores_ctrl_c_gets_what_was_typed_behind_it() {
+    everywhere(|start| {
+        let mut rig = throwing_keys_away(start);
+        let line = "trap '' INT; read x; echo \"<$x>\"; trap - INT";
+        rig.enter_line(line);
+        rig.until("the question", |rig| rig.runs(line));
+        rig.press("\x03");
+        rig.enter_line("yes");
+        let answered = rig.settle(SOON, |rig| rig.terminal().editing());
+        assert!(answered, "{start:?}: {:?}", rig.terminal().live_lines());
+        assert!(rig.blocks()[0].1.concat().contains("<yes>"), "{start:?}");
+    });
+}
+
 #[test]
 fn a_bracketed_paste_stays_one_command() {
     everywhere(|start| {
