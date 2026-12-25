@@ -850,6 +850,26 @@ fn a_size_that_waits_until_a_line_was_read_does_not_make_an_old_msys2_runtime_lo
 }
 
 #[test]
+fn a_report_of_the_focus_does_not_make_a_change_of_size_wait() {
+    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
+    let session = start(bash);
+    session.wait_screen("$");
+    wait_until(|| !session.handle.unread(), || session.screen());
+    for report in [b"\x1b[I", b"\x1b[O"] {
+        assert!(session.handle.write(report.to_vec()));
+        for _ in 0..20 {
+            assert!(!session.handle.unread(), "{report:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    session.handle.write(b"echo =$((40 + 2))=\r".to_vec());
+    assert!(session.handle.unread());
+    session.wait_screen("=42=");
+    session.handle.write(b"exit 5\r".to_vec());
+    assert_eq!(session.exit_code(), 5);
+}
+
+#[test]
 fn only_an_msys2_program_makes_a_change_of_size_wait() {
     let session = start(spec(&system32("cmd.exe"), &["/d"]));
     session.wait_screen(">");

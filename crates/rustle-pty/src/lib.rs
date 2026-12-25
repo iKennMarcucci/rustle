@@ -152,9 +152,7 @@ impl PtyHandle {
     /// # Returns
     /// False when the writer thread has stopped.
     pub fn write(&self, bytes: Vec<u8>) -> bool {
-        if !bytes.is_empty() {
-            self.console.typed();
-        }
+        self.console.typed(&bytes);
         self.writer.write(bytes)
     }
 

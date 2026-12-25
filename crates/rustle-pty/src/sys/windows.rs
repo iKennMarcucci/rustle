@@ -33,7 +33,7 @@ use host::PseudoConsole;
 use job::{Job, Paused};
 pub use launch::own_environment;
 use launch::{Attributes, Launch, Started, environment_block};
-use settle::{Settling, Step, Unread, answers_cursor};
+use settle::{Settling, Step, Unread, answers_cursor, needs_reading};
 
 const PIPE_BYTES: u32 = 128 * 1024;
 const CLOSE_GRACE_MS: u32 = 5_000;
@@ -253,8 +253,11 @@ impl Console {
     }
 
     /// Notes that input is about to be queued for an MSYS2 program.
-    pub(crate) fn typed(&self) {
-        if let Some(unread) = &self.unread {
+    ///
+    /// # Arguments
+    /// * `bytes` - The input.
+    pub(crate) fn typed(&self, bytes: &[u8]) {
+        if let Some(unread) = self.unread.as_ref().filter(|_| needs_reading(bytes)) {
             unread.sent(Instant::now());
         }
     }
@@ -355,6 +358,7 @@ impl Writer {
     pub(crate) fn serve(mut self, queue: &Receiver<Piece>) -> io::Result<()> {
         let mut settling: Option<Settling> = None;
         let mut input = Vec::new();
+        let mut typed = false;
         loop {
             let piece = match &settling {
                 Some(state) => {
@@ -370,7 +374,10 @@ impl Writer {
                         state.answered(now);
                     }
                 }
-                Ok(Piece::Bytes(bytes)) => input.extend(bytes),
+                Ok(Piece::Bytes(bytes)) => {
+                    typed |= needs_reading(&bytes);
+                    input.extend(bytes);
+                }
                 Ok(Piece::Resized) => {
                     settling = self.unread.is_some().then(|| Settling::new(now));
                 }
@@ -388,12 +395,13 @@ impl Writer {
             if settling.is_none() {
                 self.pipe.write_all(&std::mem::take(&mut input))?;
             }
-            if let Some(unread) = &self.unread {
+            if let Some(unread) = self.unread.as_ref().filter(|_| typed) {
                 unread.sent(match settling {
                     Some(_) => now + settle::LONGEST,
                     None => Instant::now(),
                 });
             }
+            typed &= settling.is_some();
         }
     }
 

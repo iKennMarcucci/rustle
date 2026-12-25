@@ -165,6 +165,17 @@ impl Unread {
     }
 }
 
+/// Tells whether bytes are input that a program would miss, which a report of the focus is not.
+///
+/// # Arguments
+/// * `bytes` - One piece of input.
+///
+/// # Returns
+/// False for `ESC[I` and `ESC[O`, which the console host asked for and no program answers.
+pub fn needs_reading(bytes: &[u8]) -> bool {
+    !matches!(bytes, b"" | b"\x1b[I" | b"\x1b[O")
+}
+
 /// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
 ///
 /// # Arguments
@@ -343,6 +354,16 @@ mod tests {
         unread.sent(at(5_000));
         unread.answered(at(5_010));
         assert!(!unread.any(at(5_110)));
+    }
+
+    #[test]
+    fn a_report_of_the_focus_is_no_input_to_wait_for() {
+        for report in [&b""[..], b"\x1b[I", b"\x1b[O"] {
+            assert!(!needs_reading(report), "{report:?}");
+        }
+        for input in [&b"I"[..], b"\x1b", b"\x1b[A", b"\x1bOA", b"\x1b[Ils\r"] {
+            assert!(needs_reading(input), "{input:?}");
+        }
     }
 
     #[test]
