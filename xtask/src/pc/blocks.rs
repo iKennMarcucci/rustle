@@ -578,7 +578,7 @@ fn clear(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult
 ///
 /// # Errors
 /// Returns an error when it does not come.
-fn names_file(session: &Session<'_>, shell: &str) -> XResult<PathBuf> {
+pub(super) fn names_file(session: &Session<'_>, shell: &str) -> XResult<PathBuf> {
     let folder = app_dirs()
         .moved_to(session.app.root())
         .state

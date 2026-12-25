@@ -5,9 +5,10 @@ use std::thread;
 use std::time::Duration;
 
 use rustle_session::RECORDED_LINES;
+use rustle_shell::ShellKind;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_A;
 
-use super::super::blocks::blocks;
+use super::super::blocks::{blocks, names_file};
 use super::super::desktop::{Shown, capture};
 use super::super::figures::{Figure, longest_gap};
 use super::super::frames::since;
@@ -230,7 +231,7 @@ fn taken(notes: &[(f64, String)]) -> Option<f64> {
     Some(to - from)
 }
 
-/// Measures a flood in a pane of Rustle, which gets some keys meanwhile, and closes it.
+/// Measures a flood in a pane of Rustle, which gets some keys meanwhile, once a PowerShell has told its commands.
 ///
 /// # Arguments
 /// * `suite` - The run.
@@ -253,6 +254,9 @@ fn in_pane(
 ) -> XResult<Vec<Figure>> {
     let notes = suite.kit.file(NOTES);
     forget(&notes)?;
+    if place.kind == ShellKind::PowerShell {
+        names_file(&pane.session, &place.shell)?;
+    }
     let before = pane.prompts();
     let pulse = Pulse::beside(pane.clock);
     let watched = pour_in(&pane, &notes, text);

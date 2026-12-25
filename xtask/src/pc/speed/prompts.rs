@@ -51,6 +51,11 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
         if short && shell.kind == ShellKind::Bash {
             continue;
         }
+        println!(
+            "speed: {}: {:.0} ms to a first prompt on the bare host before any other",
+            shell.name,
+            on_bare_host(suite, &shell, PROMPT)?
+        );
         let (mut ours, mut bare, mut marked) = (Vec::new(), Vec::new(), Vec::new());
         for _ in 0..rounds {
             ours.push(in_rustle(suite, &shell)?);
