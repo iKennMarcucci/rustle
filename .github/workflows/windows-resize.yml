@@ -179,7 +179,7 @@ jobs:
           exit $wrong
 
   rounds:
-    needs: [build, shapes]
+    needs: [build, repairs, shapes]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 40
@@ -220,16 +220,16 @@ jobs:
           & 'C:\Program Files\Git\usr\bin\uname.exe' -a
       - name: With the repair
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --count 1000 --seconds 600
+          ./check/rustle-check.exe resize ${{ matrix.check }} --count 1000 --seconds 420
           exit $LASTEXITCODE
       - name: With the repair, busy
         if: always()
         run: |
-          ./check/rustle-check.exe resize ${{ matrix.check }} --load all --count 1000 --seconds 240
+          ./check/rustle-check.exe resize ${{ matrix.check }} --load all --count 1000 --seconds 180
           exit $LASTEXITCODE
 
   cause:
-    needs: [build, shapes]
+    needs: [build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 40
