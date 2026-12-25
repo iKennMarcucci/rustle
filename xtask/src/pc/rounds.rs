@@ -9,6 +9,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use super::desktop::{Control, Shown, point_at, right_click, strike, wait_for};
+use super::hands::write;
 use super::keyboard::{letter, stroke};
 use super::pictures::{NAMED, REPLY, Tour};
 use crate::util::XResult;
@@ -18,11 +19,38 @@ const CAPTIONS: [i32; 2] = [150, 45];
 const MENU_REACH: i32 = 80;
 const NOTICE: Duration = Duration::from_secs(1);
 const SESSIONS: [VIRTUAL_KEY; 2] = [VK_CONTROL, letter(b'1')];
-const PAGES: [([VIRTUAL_KEY; 2], Text, Text); 3] = [
-    ([VK_CONTROL, letter(b'2')], Text::TabJobs, Text::NewJob),
-    ([VK_CONTROL, letter(b'3')], Text::TabControl, Text::NewHost),
-    ([VK_CONTROL, letter(b'4')], Text::TabAlias, Text::NewAlias),
+const PAGES: [([VIRTUAL_KEY; 2], Text, Text, &[Text]); 3] = [
+    (
+        [VK_CONTROL, letter(b'2')],
+        Text::TabJobs,
+        Text::NewJob,
+        &JOB_FIELDS,
+    ),
+    (
+        [VK_CONTROL, letter(b'3')],
+        Text::TabControl,
+        Text::NewHost,
+        &[
+            Text::Name,
+            Text::HostAddress,
+            Text::HostUser,
+            Text::HostPort,
+        ],
+    ),
+    (
+        [VK_CONTROL, letter(b'4')],
+        Text::TabAlias,
+        Text::NewAlias,
+        &[Text::Name, Text::Command, Text::Description],
+    ),
 ];
+const JOB_FIELDS: [Text; 4] = [
+    Text::Name,
+    Text::Description,
+    Text::Command,
+    Text::JobFolder,
+];
+const TWO_VARIABLES: &str = "echo {{hidden}} {{shown}}";
 const IDLE_IN_EMPTY_FORMS: [Text; 4] = [Text::Save, Text::MoveUp, Text::MoveDown, Text::RemoveStep];
 
 /// Tells whether a control is a window button, drawn by the app or hidden by Windows, which Tab leaves out.
@@ -70,6 +98,22 @@ impl Tour<'_> {
         })
     }
 
+    /// Presses Tab until a control of a given name has the keyboard.
+    ///
+    /// # Arguments
+    /// * `name` - The name.
+    ///
+    /// # Errors
+    /// Returns an error when Tab never stops there.
+    fn tab_to(&self, name: &str) -> XResult<()> {
+        for _ in 0..MOST_STOPS {
+            if self.next_stop()?.name == name {
+                return Ok(());
+            }
+        }
+        Err(format!("Tab never stops at \"{name}\""))
+    }
+
     /// Goes round a window with Tab and notes its stops and the controls it misses.
     ///
     /// # Arguments
@@ -77,14 +121,23 @@ impl Tour<'_> {
     /// * `idle` - The buttons that cannot be used now.
     /// * `within` - The part Tab stays in, or `None` for the whole window.
     ///
+    /// # Returns
+    /// Its stops.
+    ///
     /// # Errors
     /// Returns an error when Tab does not come back to where it started.
-    pub fn walk(&self, window: Shown, idle: &[Text], within: Option<RECT>) -> XResult<()> {
+    pub fn walk(
+        &self,
+        window: Shown,
+        idle: &[Text],
+        within: Option<RECT>,
+    ) -> XResult<Vec<Control>> {
         let mut stops: Vec<Control> = Vec::new();
         while stops.len() < MOST_STOPS {
             let stop = self.next_stop()?;
             if stops.first().is_some_and(|first| first.id == stop.id) {
-                return self.note_missed(window, idle, within, &stops);
+                self.note_missed(window, idle, within, &stops)?;
+                return Ok(stops);
             }
             let line = format!("Tab {}\n", stop.name);
             self.names.borrow_mut().push_str(&line);
@@ -129,7 +182,30 @@ impl Tour<'_> {
         Ok(())
     }
 
-    /// Waits until a control of a given name has the keyboard.
+    /// Notes the fields that a screen reader calls anything but their labels, and the labels that name no field.
+    ///
+    /// # Arguments
+    /// * `form` - The form's name.
+    /// * `stops` - Where Tab stopped in it.
+    /// * `labels` - The labels of its fields.
+    fn note_names(&self, form: &str, stops: &[Control], labels: &[String]) {
+        let fields: Vec<&String> = stops
+            .iter()
+            .filter(|stop| stop.kind == UIA_EditControlTypeId)
+            .map(|stop| &stop.name)
+            .collect();
+        let strange = fields
+            .iter()
+            .filter(|name| !labels.contains(name))
+            .map(|name| format!("{form} has a field called \"{name}\", which is no label"));
+        let absent = labels
+            .iter()
+            .filter(|label| !fields.contains(label))
+            .map(|label| format!("{form} has no field called \"{label}\""));
+        self.problems.borrow_mut().extend(strange.chain(absent));
+    }
+
+    /// Waits until a control of a given text has the keyboard.
     ///
     /// # Arguments
     /// * `name` - Its text.
@@ -137,7 +213,17 @@ impl Tour<'_> {
     /// # Errors
     /// Returns an error when something else has it.
     fn has_keyboard(&self, name: Text) -> XResult<()> {
-        let name = self.say(name);
+        self.keyboard_is_in(self.say(name))
+    }
+
+    /// Waits until a control of a given name has the keyboard.
+    ///
+    /// # Arguments
+    /// * `name` - The name.
+    ///
+    /// # Errors
+    /// Returns an error when something else has it.
+    fn keyboard_is_in(&self, name: &str) -> XResult<()> {
         wait_for(&format!("giving the keyboard to \"{name}\""), REPLY, || {
             self.desktop
                 .focused()
@@ -283,6 +369,61 @@ impl Tour<'_> {
         strike(&[VK_ESCAPE])
     }
 
+    /// Uses an option of a form and waits until it gives the keyboard to the field it opens.
+    ///
+    /// # Arguments
+    /// * `option` - The option.
+    /// * `field` - The name of the field.
+    ///
+    /// # Errors
+    /// Returns an error when the option or the field does not come.
+    fn opens(&self, option: Text, field: &str) -> XResult<()> {
+        self.tab_to(self.say(option))?;
+        strike(&[VK_RETURN])?;
+        self.keyboard_is_in(field)
+    }
+
+    /// Fills a job until its form shows one of each field, notes their names and leaves without saving.
+    ///
+    /// # Arguments
+    /// * `main` - The main window, on the Jobs tab.
+    /// * `form` - Where the form is.
+    ///
+    /// # Errors
+    /// Returns an error when a field does not come or the keyboard is lost.
+    fn whole_job(&self, main: Shown, form: RECT) -> XResult<()> {
+        let inside = |group, label| format!("{}: {}", self.say(group), self.say(label));
+        let retries = inside(Text::IfItFails, Text::PolicyRetry);
+        let secret = self.say(Text::SecretValuePlaceholder);
+        let variable = inside(Text::JobEnvironment, Text::Name);
+        let value = inside(Text::JobEnvironment, Text::EnvValuePlaceholder);
+        let every = inside(Text::JobSchedule, Text::ScheduleEvery);
+        let cron = inside(Text::JobSchedule, Text::ScheduleCron);
+        self.press(main, Text::NewJob)?;
+        self.has_keyboard(Text::Name)?;
+        self.tab_to(self.say(Text::Command))?;
+        write(TWO_VARIABLES)?;
+        self.opens(Text::PolicyRetry, &retries)?;
+        self.tab_to(self.say(Text::SecretVariable))?;
+        strike(&[VK_RETURN])?;
+        self.opens(Text::SaveInKeychain, secret)?;
+        self.opens(Text::AddEnvVar, &variable)?;
+        self.opens(Text::ScheduleEvery, &every)?;
+        self.opens(Text::ScheduleCron, &cron)?;
+        self.picture("whole-job", main)?;
+        let stops = self.walk(main, &IDLE_IN_EMPTY_FORMS, Some(form))?;
+        let labels = [Text::DefaultValue, Text::SecretValuePlaceholder]
+            .iter()
+            .chain(&JOB_FIELDS)
+            .map(|label| self.say(*label).to_string())
+            .chain([retries, variable, value, cron])
+            .collect::<Vec<_>>();
+        self.note_names("a whole job", &stops, &labels);
+        strike(&[VK_ESCAPE])?;
+        self.press(main, Text::Discard)?;
+        self.gone(main, Text::Save)
+    }
+
     /// Goes round the other tabs the sidebar shows and the form of each, and leaves a form and comes back.
     ///
     /// # Arguments
@@ -292,7 +433,7 @@ impl Tour<'_> {
     /// Returns an error when the keyboard is lost.
     pub fn pages(&self, main: Shown) -> XResult<()> {
         let shown = self.desktop.controls(main)?;
-        for (show, tab, create) in PAGES {
+        for (show, tab, create, labels) in PAGES {
             if !shown.iter().any(|control| control.name == self.say(tab)) {
                 println!("pictures: the sidebar has no tab for \"{}\"", self.say(tab));
                 continue;
@@ -316,7 +457,12 @@ impl Tour<'_> {
                 right: save.right,
                 bottom: save.bottom,
             };
-            self.walk(main, &IDLE_IN_EMPTY_FORMS, Some(form))?;
+            let stops = self.walk(main, &IDLE_IN_EMPTY_FORMS, Some(form))?;
+            let labels: Vec<String> = labels
+                .iter()
+                .map(|label| self.say(*label).to_string())
+                .collect();
+            self.note_names(&format!("{create:?}"), &stops, &labels);
             strike(&SESSIONS)?;
             self.has_keyboard(Text::Search)?;
             strike(&show)?;
@@ -326,6 +472,9 @@ impl Tour<'_> {
             }
             strike(&[VK_ESCAPE])?;
             self.gone(main, Text::Save)?;
+            if create == Text::NewJob {
+                self.whole_job(main, form)?;
+            }
         }
         strike(&SESSIONS)?;
         strike(&[VK_ESCAPE])
