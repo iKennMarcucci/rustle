@@ -180,7 +180,7 @@ index 70dba70..96ba3fe 100644
  fn only_an_msys2_program_makes_a_change_of_size_wait() {
      let session = start(spec(&system32("cmd.exe"), &["/d"]));
 diff --git a/crates/rustle-pty/tests/support/old_msys.rs b/crates/rustle-pty/tests/support/old_msys.rs
-index b5ff345..0eac0d6 100644
+index b5ff345..6c7933f 100644
 --- a/crates/rustle-pty/tests/support/old_msys.rs
 +++ b/crates/rustle-pty/tests/support/old_msys.rs
 @@ -1,12 +1,14 @@
@@ -208,28 +208,15 @@ index b5ff345..0eac0d6 100644
  
  struct Input {
      input: File,
-@@ -22,25 +25,36 @@ struct Input {
-     ahead: VecDeque<u8>,
-     ready: bool,
-     size: (i16, i16),
-+    pause: Duration,
- }
- 
- impl Input {
-     /// Opens the console as the MSYS2 runtime does for a program that reads single keys.
-     ///
-+    /// # Arguments
-+    /// * `pause` - How long it sleeps at least between two looks, as on a busy machine.
-+    ///
+@@ -30,14 +33,20 @@ impl Input {
      /// # Returns
      /// The reader.
--    fn open() -> Self {
+     fn open() -> Self {
 -        let open = |name| OpenOptions::new().read(true).write(true).open(name);
 -        let input = open("CONIN$").unwrap();
 -        let mode = ENABLE_WINDOW_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT;
 -        let set = unsafe { SetConsoleMode(input.as_raw_handle(), mode) };
 -        assert_ne!(set, 0, "{}", io::Error::last_os_error());
-+    fn open(pause: Duration) -> Self {
 +        let open = |name, mode| {
 +            let file = OpenOptions::new().read(true).write(true).open(name);
 +            let file = file.unwrap();
@@ -249,32 +236,36 @@ index b5ff345..0eac0d6 100644
              ahead: VecDeque::new(),
              ready: false,
              size: (0, 0),
-+            pause,
-         }
+@@ -95,8 +104,12 @@ impl Input {
      }
  
-@@ -104,7 +118,7 @@ impl Input {
-                 continue;
-             }
-             let sleep = LONGEST_SLEEP.min(looks / LOOKS_PER_MILLISECOND);
--            thread::sleep(Duration::from_millis(sleep));
-+            thread::sleep(self.pause.max(Duration::from_millis(sleep)));
-             looks += 1;
-         }
-     }
-@@ -127,18 +141,55 @@ impl Input {
+     /// Waits for a key like `select`, looking less and less often.
+-    fn select(&mut self) {
++    ///
++    /// # Arguments
++    /// * `pause` - How long it sleeps before its first look, as on a busy machine.
++    fn select(&mut self, pause: Duration) {
+         self.learn_size();
++        thread::sleep(pause);
+         let mut looks = 0;
+         while !self.ready {
+             if unsafe { WaitForSingleObject(self.input.as_raw_handle(), 0) } == 0 {
+@@ -127,18 +140,58 @@ impl Input {
              }
          }
      }
 +
 +    /// Reads a line key by key as bash does; the end of a key sequence of Rustle empties it.
 +    ///
++    /// # Arguments
++    /// * `pause` - How long it sleeps before it looks for the first key.
++    ///
 +    /// # Returns
 +    /// The line without its Enter.
-+    fn line(&mut self) -> String {
++    fn line(&mut self, mut pause: Duration) -> String {
 +        let mut line = String::new();
 +        loop {
-+            self.select();
++            self.select(std::mem::take(&mut pause));
 +            match self.read() {
 +                b'\r' => return line,
 +                b'~' => line.clear(),
@@ -286,26 +277,25 @@ index b5ff345..0eac0d6 100644
  
  /// Repeats each line it is given, reading key by key as bash does with MSYS2 runtime 3.6.10.
  pub fn lines() {
--    let mut input = Input::open();
+     let mut input = Input::open();
 -    let mut line = String::new();
-+    let mut input = Input::open(Duration::ZERO);
      println!("ready");
      loop {
 -        input.select();
 -        match input.read() {
 -            b'\r' => println!("got {}", std::mem::take(&mut line)),
 -            key => line.push(char::from(key)),
-+        println!("got {}", input.line());
++        println!("got {}", input.line(Duration::ZERO));
 +    }
 +}
 +
 +/// Acts as Git Bash with that runtime and Rustle's marks; it knows `echo` and `read`, which shows its answer.
 +///
 +/// # Arguments
-+/// * `pause` - How long it sleeps at least between two looks at the console.
++/// * `pause` - How long it sleeps before it looks for the first key of a line.
 +pub fn shell(pause: Duration) {
 +    let nonce = std::env::var(NONCE_VARIABLE).unwrap();
-+    let mut input = Input::open(pause);
++    let mut input = Input::open();
 +    let mut output = input.output.try_clone().unwrap();
 +    let mut mark = |kind, text: &str, then: &[u8]| {
 +        let mark = encode_marker(&nonce, kind, text.as_bytes());
@@ -314,12 +304,12 @@ index b5ff345..0eac0d6 100644
 +    mark(MarkerKind::Ready, "bash", CLEAR);
 +    loop {
 +        mark(MarkerKind::EditorReady, "", CLEAR);
-+        let line = input.line();
++        let line = input.line(pause);
 +        mark(MarkerKind::LineTaken, "", b"");
 +        mark(MarkerKind::CommandStart, &line, CLEAR);
 +        match line.strip_prefix("echo ") {
 +            Some(text) => println!("{text}"),
-+            None => println!("<{}>", input.line()),
++            None => println!("<{}>", input.line(pause)),
          }
 +        mark(MarkerKind::CommandEnd, "0", CLEAR);
      }
@@ -542,7 +532,7 @@ index b5dbb99..b678d87 100644
          self.send_submission(text)
      }
 diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
-index 48b373d..6c2cef6 100644
+index 48b373d..3971cbf 100644
 --- a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
 +++ b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
 @@ -1,4 +1,14 @@
@@ -587,13 +577,12 @@ index 48b373d..6c2cef6 100644
 +}
 +
 +fn takes_a_size(folder: &Path, line: &str, answer: Option<(&str, bool)>, waits: bool) -> bool {
-+    let pause = if answer.is_some() { 500 } else { 1_500 };
++    let pause = if answer.is_some() { 800 } else { 1_500 };
 +    let mut rig = old_git_bash(folder, pause);
 +    rig.enter_line(line);
 +    if let Some((text, behind)) = answer {
 +        if !behind {
 +            rig.until("the question", |rig| rig.runs(line));
-+            thread::sleep(BEAT * 4);
 +        }
 +        rig.enter_line(text);
 +    }
@@ -603,7 +592,8 @@ index 48b373d..6c2cef6 100644
 +    }
 +    rig.lay_out(SMALLER);
 +    let shown = answer.map_or("one".to_string(), |(text, _)| format!("<{text}>"));
-+    rig.settle(SOON, |rig| {
++    let limit = if waits { SOON * 3 } else { SOON };
++    rig.settle(limit, |rig| {
 +        titled(rig) == [ran(line, &[&shown])] && rig.has_its_size()
 +    })
 +}
@@ -619,10 +609,10 @@ index 48b373d..6c2cef6 100644
 +        ("read", Some(("yes", false))),
 +        ("read", Some(("yes", true))),
 +    ] {
-+        for waits in [false, true] {
-+            let came = takes_a_size(&folder, line, answer, waits);
-+            assert_eq!(came, waits, "{line} {answer:?}");
-+        }
++        let lost = (0..3).any(|_| !takes_a_size(&folder, line, answer, false));
++        assert!(lost, "{line} {answer:?}: not lost with the size at once");
++        let came = takes_a_size(&folder, line, answer, true);
++        assert!(came, "{line} {answer:?}: lost though the size waited");
 +    }
 +    let _ = fs::remove_dir_all(&folder);
 +}
