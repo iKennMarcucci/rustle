@@ -234,12 +234,11 @@ fn stop_once(
     let notes = suite.kit.file(NOTES);
     forget(&notes)?;
     let before = pane.prompts();
-    if round == 0 {
-        pane.enter(flood.line)?;
+    let entered = if round == 0 {
+        pane.enter(flood.line)?
     } else {
-        pane.again()?;
-    }
-    let entered = pane.clock.now();
+        pane.again()?
+    };
     if early.is_none() {
         soon("starting the flood", START_LIMIT, || {
             let said = pane.clock.notes(&notes);

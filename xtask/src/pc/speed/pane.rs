@@ -13,7 +13,7 @@ use super::super::frames::since;
 use super::super::hands::write;
 use super::super::keyboard::stroke;
 use super::super::live::{App, Profile, Session, settings_with};
-use super::super::meter::Clock;
+use super::super::meter::{Clock, tap};
 use super::super::processes::Watched;
 use super::Suite;
 use super::kit::TOOL;
@@ -140,21 +140,27 @@ impl<'a> Pane<'a> {
     /// # Arguments
     /// * `line` - The line.
     ///
+    /// # Returns
+    /// When Enter went down, on Rustle's clock.
+    ///
     /// # Errors
-    /// Returns an error when Windows does not take the keys.
-    pub fn enter(&self, line: &str) -> XResult<()> {
+    /// Returns an error when Rustle is not in front or Windows does not take the keys.
+    pub fn enter(&self, line: &str) -> XResult<f64> {
         write(line)?;
-        stroke(&[VK_RETURN])
+        tap(self.session.window, VK_RETURN, &self.clock)
     }
 
     /// Runs the last line again, from the history.
     ///
+    /// # Returns
+    /// When Enter went down, on Rustle's clock.
+    ///
     /// # Errors
-    /// Returns an error when Windows does not take the keys.
-    pub fn again(&self) -> XResult<()> {
+    /// Returns an error when Rustle is not in front or Windows does not take the keys.
+    pub fn again(&self) -> XResult<f64> {
         stroke(&[VK_UP])?;
         thread::sleep(RECALL);
-        stroke(&[VK_RETURN])
+        tap(self.session.window, VK_RETURN, &self.clock)
     }
 
     /// Counts the prompts so far.
