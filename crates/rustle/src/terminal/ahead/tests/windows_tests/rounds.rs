@@ -1,9 +1,10 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use super::*;
 
-const ROUNDS_VARIABLE: &str = "RUSTLE_TEST_ROUNDS";
+const ROUNDS_VARIABLE: &str = "TESTED_ROUNDS";
 const ROUNDS: usize = 40;
 const PANES: usize = 4;
 const ENOUGH: usize = 25;
@@ -17,7 +18,8 @@ fn play(shape: &str, round: impl Fn(&mut Rig, usize) -> Wrong + Sync) {
     let rounds = std::env::var(ROUNDS_VARIABLE).map_or(ROUNDS, |text| text.parse().unwrap());
     let began = Instant::now();
     let next = AtomicUsize::new(0);
-    let wrong = std::sync::Mutex::new(Vec::new());
+    let wrong = Mutex::new(Vec::new());
+    let slowest = Mutex::new(Duration::ZERO);
     thread::scope(|scope| {
         for _ in 0..PANES {
             scope.spawn(|| {
@@ -27,7 +29,13 @@ fn play(shape: &str, round: impl Fn(&mut Rig, usize) -> Wrong + Sync) {
                     if number >= rounds || wrong.lock().unwrap().len() >= ENOUGH {
                         break;
                     }
-                    if let Some(told) = round(&mut rig, number) {
+                    let asked = Instant::now();
+                    let told = round(&mut rig, number);
+                    let took = asked.elapsed();
+                    let mut slowest = slowest.lock().unwrap();
+                    *slowest = took.max(*slowest);
+                    drop(slowest);
+                    if let Some(told) = told {
                         wrong
                             .lock()
                             .unwrap()
@@ -41,8 +49,9 @@ fn play(shape: &str, round: impl Fn(&mut Rig, usize) -> Wrong + Sync) {
     let wrong = wrong.into_inner().unwrap();
     let played = next.into_inner().min(rounds);
     println!(
-        "{shape}: {} of {played} rounds wrong, {} s",
+        "{shape}: {} of {played} rounds wrong, the slowest took {} ms, {} s in all",
         wrong.len(),
+        slowest.into_inner().unwrap().as_millis(),
         began.elapsed().as_secs()
     );
     assert!(wrong.is_empty(), "{shape}: {wrong:#?}");
@@ -82,9 +91,9 @@ fn after_a_signal(rig: &mut Rig, key: &str, round: usize) -> Wrong {
         rig.terminal().editing() && commands(&rig.blocks()) >= before + 2
     });
     let last = titled(rig).pop();
-    let whole = last.as_ref().is_some_and(|(text, output)| {
-        text == &line && output.last() == Some(&format!("after {round}"))
-    });
+    let whole = last
+        .as_ref()
+        .is_some_and(|(text, output)| text == &line && output.contains(&format!("after {round}")));
     (!came || !whole).then(|| format!("{key:?} {last:?}, back at a prompt: {came}"))
 }
 

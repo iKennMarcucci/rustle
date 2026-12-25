@@ -13,7 +13,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  ROUNDS: 400
 
 jobs:
   rounds:
@@ -21,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [before, after]
+        code: [before, after, unheld]
     runs-on: windows-2025
     timeout-minutes: 80
     defaults:
@@ -38,6 +37,13 @@ jobs:
           cp .github/before.patch /tmp/before.patch
           git checkout --detach 637bf54
           git apply /tmp/before.patch
+      - name: Let every size go at once
+        if: matrix.code == 'unheld'
+        run: |
+          sed -i 's/^        let submits = self.command().on_its_way();$/        if true { return false; }\n&/' crates/rustle/src/terminal/pane/relay.rs
+          sed -i 's/^        let unread = self.pty.as_ref().is_some_and(PtyHandle::unread);$/        let unread = false;/' crates/rustle/src/jobs/runner.rs
+          git diff
+          test "$(git diff --stat | tail -1 | grep -c '2 files')" = 1
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
@@ -57,19 +63,38 @@ jobs:
           cargo test --locked -p rustle --bin rustle --no-run --message-format=json > target/built.json
           jq -r 'select(.executable != null and .target.name == "rustle") | .executable' target/built.json | tail -1 | tr '\\' '/' > target/tests.txt
           cat target/tests.txt
+      - name: Build the test of the prompt's cost
+        run: |
+          cargo test --locked -p rustle-pty --test git_bash_prompt --no-run --message-format=json > target/built.json
+          jq -r 'select(.executable != null and .target.name == "git_bash_prompt") | .executable' target/built.json | tail -1 | tr '\\' '/' > target/cost.txt
+      - name: Measure the prompt
+        run: |
+          for try in 1 2 3 4 5; do
+            for git in 'C:\old-git' 'C:\Program Files\Git'; do
+              echo "== $git"
+              TESTED_GIT="$git" "$(cat target/cost.txt)" --nocapture 2>&1 | grep 'a prompt takes' || true
+            done
+          done
       - name: Repeat the three shapes
         run: |
           tests=$(cat target/tests.txt)
           for git in 'C:\old-git' 'C:\Program Files\Git'; do
             for shape in a_line_typed_right_after_ctrl_c a_line_typed_behind_another the_prompt_comes_back; do
               echo "== $git $shape"
-              RUSTLE_TEST_GIT="$git" RUSTLE_TEST_ROUNDS=$ROUNDS "$tests" --nocapture --test-threads=1 "rounds::$shape" 2>&1 | grep -v '^$' | cut -c1-600 || true
+              TESTED_GIT="$git" TESTED_ROUNDS=${{ matrix.code == 'after' && 2000 || 400 }} "$tests" --nocapture --test-threads=1 "rounds::$shape" 2>&1 | grep -v '^$' | cut -c1-600 || true
             done
+          done
+      - name: Answer a job while its size changes
+        if: matrix.code != 'before' && !cancelled()
+        run: |
+          for try in 1 2 3; do
+            TESTED_GIT='C:\old-git' "$(cat target/tests.txt)" an_answer_is_not_lost --nocapture 2>&1 | tail -12 | cut -c1-600 || true
           done
       - name: Run the other tests of Git Bash with the old runtime
         if: matrix.code == 'after' && !cancelled()
         run: |
-          export RUSTLE_TEST_GIT='C:\old-git'
+          export TESTED_GIT='C:\old-git'
           "$(cat target/tests.txt)" terminal:: || failed=1
-          cargo test --locked -p rustle-pty --test git_bash --test git_bash_prompt --no-fail-fast -- --nocapture --test-threads=2 || failed=1
+          "$(cat target/tests.txt)" jobs:: || failed=1
+          cargo test --locked -p rustle-pty --test git_bash --no-fail-fast -- --nocapture --test-threads=2 || failed=1
           exit ${failed:-0}

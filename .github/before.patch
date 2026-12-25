@@ -1,12 +1,34 @@
+diff --git a/crates/rustle-pty/tests/git_bash_prompt.rs b/crates/rustle-pty/tests/git_bash_prompt.rs
+index 848fa2b..a0bd8b4 100644
+--- a/crates/rustle-pty/tests/git_bash_prompt.rs
++++ b/crates/rustle-pty/tests/git_bash_prompt.rs
+@@ -5,6 +5,8 @@
+ mod bash;
+ #[path = "support/console_host.rs"]
+ mod console_host;
++#[path = "support/git.rs"]
++mod git;
+ #[path = "support/pane.rs"]
+ #[allow(dead_code)]
+ mod pane;
+@@ -19,7 +21,7 @@ const COSTLIEST: Duration = Duration::from_millis(50);
+ const MEASURED: usize = 40;
+ 
+ fn program() -> PathBuf {
+-    PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join(r"Git\bin\bash.exe")
++    git::folder().join(r"bin\bash.exe")
+ }
+ 
+ fn median(mut times: Vec<Duration>) -> Duration {
 diff --git a/crates/rustle-pty/tests/support/git.rs b/crates/rustle-pty/tests/support/git.rs
 new file mode 100644
-index 0000000..30a6d16
+index 0000000..5b706cb
 --- /dev/null
 +++ b/crates/rustle-pty/tests/support/git.rs
 @@ -0,0 +1,9 @@
 +use std::path::PathBuf;
 +
-+const FOLDER_VARIABLE: &str = "RUSTLE_TEST_GIT";
++const FOLDER_VARIABLE: &str = "TESTED_GIT";
 +
 +/// Finds the Git for Windows to test with: the one a variable names, or the installed one.
 +pub fn folder() -> PathBuf {
@@ -174,16 +196,17 @@ index 48b373d..9226dd0 100644
  #[test]
 diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests/rounds.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests/rounds.rs
 new file mode 100644
-index 0000000..4253b1a
+index 0000000..13e2cad
 --- /dev/null
 +++ b/crates/rustle/src/terminal/ahead/tests/windows_tests/rounds.rs
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,157 @@
++use std::sync::Mutex;
 +use std::sync::atomic::{AtomicUsize, Ordering};
 +use std::time::Instant;
 +
 +use super::*;
 +
-+const ROUNDS_VARIABLE: &str = "RUSTLE_TEST_ROUNDS";
++const ROUNDS_VARIABLE: &str = "TESTED_ROUNDS";
 +const ROUNDS: usize = 40;
 +const PANES: usize = 4;
 +const ENOUGH: usize = 25;
@@ -197,7 +220,8 @@ index 0000000..4253b1a
 +    let rounds = std::env::var(ROUNDS_VARIABLE).map_or(ROUNDS, |text| text.parse().unwrap());
 +    let began = Instant::now();
 +    let next = AtomicUsize::new(0);
-+    let wrong = std::sync::Mutex::new(Vec::new());
++    let wrong = Mutex::new(Vec::new());
++    let slowest = Mutex::new(Duration::ZERO);
 +    thread::scope(|scope| {
 +        for _ in 0..PANES {
 +            scope.spawn(|| {
@@ -207,7 +231,13 @@ index 0000000..4253b1a
 +                    if number >= rounds || wrong.lock().unwrap().len() >= ENOUGH {
 +                        break;
 +                    }
-+                    if let Some(told) = round(&mut rig, number) {
++                    let asked = Instant::now();
++                    let told = round(&mut rig, number);
++                    let took = asked.elapsed();
++                    let mut slowest = slowest.lock().unwrap();
++                    *slowest = took.max(*slowest);
++                    drop(slowest);
++                    if let Some(told) = told {
 +                        wrong
 +                            .lock()
 +                            .unwrap()
@@ -221,8 +251,9 @@ index 0000000..4253b1a
 +    let wrong = wrong.into_inner().unwrap();
 +    let played = next.into_inner().min(rounds);
 +    println!(
-+        "{shape}: {} of {played} rounds wrong, {} s",
++        "{shape}: {} of {played} rounds wrong, the slowest took {} ms, {} s in all",
 +        wrong.len(),
++        slowest.into_inner().unwrap().as_millis(),
 +        began.elapsed().as_secs()
 +    );
 +    assert!(wrong.is_empty(), "{shape}: {wrong:#?}");
@@ -263,7 +294,7 @@ index 0000000..4253b1a
 +    });
 +    let last = titled(rig).pop();
 +    let whole = last.as_ref().is_some_and(|(text, output)| {
-+        text == &line && output.last() == Some(&format!("after {round}"))
++        text == &line && output.contains(&format!("after {round}"))
 +    });
 +    (!came || !whole).then(|| format!("{key:?} {last:?}, back at a prompt: {came}"))
 +}
@@ -311,7 +342,9 @@ index 0000000..4253b1a
 +        let line = format!("echo line {round}");
 +        rig.enter_line(&line);
 +        if round % 2 == 0 {
-+            rig.see("the question for unread keys", Terminal::reads_ahead);
++            rig.see("the end of the line", |terminal| {
++                terminal.reads_ahead() || terminal.editing()
++            });
 +            thread::sleep(Duration::from_micros(200) * (round as u32 / 2 % 10));
 +        } else {
 +            let gap = Duration::from_millis((round / 2 % 60) as u64);

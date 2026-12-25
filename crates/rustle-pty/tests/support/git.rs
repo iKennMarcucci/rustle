@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-const FOLDER_VARIABLE: &str = "RUSTLE_TEST_GIT";
+const FOLDER_VARIABLE: &str = "TESTED_GIT";
 
 /// Finds the Git for Windows to test with: the one a variable names, or the installed one.
 pub fn folder() -> PathBuf {
