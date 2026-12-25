@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 
 use rustle_core::dirs::DATA_ROOT_VARIABLE;
 use rustle_core::i18n::Text;
@@ -9,13 +10,15 @@ use super::kit::{DATA, Installed, Kit, Listing, PROGRAM, STAGING, program_files,
 use super::player::Player;
 use super::remove;
 use super::server::{Offer, Pace};
+use crate::pc::desktop::wait_for;
 use crate::pc::live::all_gone;
 use crate::pc::processes::running;
 use crate::util::{XResult, io_context};
 
 const HELPER: &str = "rustle-helper.exe";
+const LIMIT: Duration = Duration::from_secs(30);
 
-/// Deletes everything from the app while an update waits and while one is downloading, then uninstalls while one waits.
+/// Deletes everything from the app while an update waits, is downloading or is being looked for, then uninstalls while one waits.
 ///
 /// # Arguments
 /// * `copy` - The installed copy.
@@ -31,12 +34,22 @@ pub fn check(copy: &Installed<'_>) -> XResult<()> {
         ..kit.good()?
     }
     .serve()?;
+    let silent = Offer {
+        pace: Pace::Silent,
+        ..kit.good()?
+    }
+    .serve()?;
     let mut player = kit.ready(&server)?;
     player.prove("powershell", "waiting")?;
     leaves_nothing(kit, &mut player, "waiting", &before)?;
     let mut player = kit.play(&slow)?;
     player.press(Text::UpdateNow)?;
     leaves_nothing(kit, &mut player, "downloading", &before)?;
+    let mut player = kit.play(&silent)?;
+    wait_for("looking for an update", LIMIT, || {
+        silent.was_asked().then_some(())
+    })?;
+    leaves_nothing(kit, &mut player, "being looked for", &before)?;
     let mut player = kit.ready(&server)?;
     let family = player.family()?;
     player.kill();
