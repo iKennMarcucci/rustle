@@ -1113,8 +1113,12 @@ impl CommandLine {
     }
 
     /// Records that a signal key went to a program whose runtime throws away the keys that come right behind it.
-    pub fn signalled(&mut self) {
+    ///
+    /// # Arguments
+    /// * `later` - Those already typed, which wait before all others.
+    pub fn signalled(&mut self, later: Vec<u8>) {
         self.on_its_way = Some(Instant::now() + START_GRACE);
+        self.held.splice(..0, later);
     }
 
     /// Returns how long keys wait for a shell that does not say whether it started a submission.

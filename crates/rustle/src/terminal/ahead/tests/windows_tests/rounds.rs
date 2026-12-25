@@ -80,12 +80,16 @@ fn after_a_signal(rig: &mut Rig, key: &str, round: usize) -> Wrong {
     rig.enter_line("sleep 600");
     rig.until("the program", |rig| rig.runs("sleep 600"));
     thread::sleep(Duration::from_millis(60 + (round * 7 % 50) as u64));
-    rig.press(key);
-    thread::sleep(Duration::from_millis((round % 16 * 4) as u64));
     let line = format!("kill -9 %% 2> /dev/null; echo after {round}");
-    for letter in line.chars().chain(['\r']) {
-        rig.press(&letter.to_string());
-        thread::sleep(KEY * (round / 16 % 2) as u32);
+    if round.is_multiple_of(5) {
+        rig.send(format!("{key}{line}\r").as_bytes());
+    } else {
+        rig.press(key);
+        thread::sleep(Duration::from_millis((round % 16 * 4) as u64));
+        for letter in line.chars().chain(['\r']) {
+            rig.press(&letter.to_string());
+            thread::sleep(KEY * (round / 16 % 2) as u32);
+        }
     }
     let came = rig.settle(PATIENCE, |rig| {
         rig.terminal().editing() && commands(&rig.blocks()) >= before + 2

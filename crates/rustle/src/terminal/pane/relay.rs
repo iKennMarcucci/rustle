@@ -362,36 +362,39 @@ pub trait Relay {
         let secret = self.pty().is_some_and(PtyHandle::hides_input);
         let ended = !secret && self.command().sent_secret();
         let length = bytes.len();
-        let Some(bytes) = self.command_mut().route(bytes, secret, &terminal) else {
+        let Some(mut bytes) = self.command_mut().route(bytes, secret, &terminal) else {
             trace::frame(format_args!("hold {length}"));
             return;
         };
         if ended && let Some(pty) = self.pty() {
             pty.drop_unread();
         }
-        let flushes = self.flushes_later_keys(&bytes, &terminal);
+        let flushed = self.flushed_from(&bytes, &terminal);
+        let later = flushed.map(|at| bytes.split_off(at));
         self.write(bytes, &mut terminal, cx);
-        if flushes {
-            self.command_mut().signalled();
+        if let Some(later) = later {
+            self.command_mut().signalled(later);
             self.wait_for_prompt(START_GRACE, cx);
         }
     }
 
-    /// Tells whether bytes end with a signal key that takes the keys right behind it along, because no program reads them.
+    /// Finds the keys that a signal key before them would take along, because no program reads them.
     ///
     /// # Arguments
     /// * `bytes` - The input bytes.
     /// * `terminal` - The locked terminal.
     ///
     /// # Returns
-    /// True for the keys of Git Bash that interrupt, suspend or quit a program that shows no sign of reading keys.
-    fn flushes_later_keys(&self, bytes: &[u8], terminal: &Terminal) -> bool {
+    /// Where they begin, only for a key of Git Bash that interrupts, suspends or quits a program that shows no sign of reading.
+    fn flushed_from(&self, bytes: &[u8], terminal: &Terminal) -> Option<usize> {
         let modes = terminal.modes();
-        matches!(bytes.last(), Some(&(INTERRUPT | SUSPEND | QUIT)))
-            && self.pty().is_some_and(PtyHandle::flushes_at_signals)
-            && matches!(terminal.phase(), Some(Phase::Running) | None)
+        let unread = matches!(terminal.phase(), Some(Phase::Running) | None)
             && !modes.alt_screen
             && !modes.bracketed_paste
+            && self.pty().is_some_and(PtyHandle::flushes_at_signals);
+        let signal = |key: &u8| matches!(*key, INTERRUPT | SUSPEND | QUIT);
+        let at = bytes.iter().position(signal).filter(|_| unread)?;
+        Some(at + 1)
     }
 }
 
