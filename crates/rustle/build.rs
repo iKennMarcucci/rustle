@@ -3,8 +3,10 @@ use std::path::Path;
 use std::{env, fs};
 
 use miniz_oxide::deflate::compress_to_vec;
+use rustle_core::repeats::fold;
 
 const FONTS: &str = "../../assets/fonts";
+const DEFLATE_LEVEL: u8 = 10;
 const FACES: [&str; 4] = ["Regular", "Bold", "Italic", "BoldItalic"];
 
 /// Compresses the fonts and embeds the Windows resources; other systems keep the icon and the version in their bundle.
@@ -19,17 +21,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Writes a DEFLATE copy of each font face, which takes half the room in the program.
+/// Writes a small copy of each font face, without what the faces before it already hold.
 ///
 /// # Errors
 /// Returns an error when a face cannot be read or its copy cannot be written.
 fn compress_fonts() -> Result<(), Box<dyn Error>> {
     let folder = env::var("OUT_DIR")?;
+    let mut known = Vec::new();
     for face in FACES {
         let source = format!("{FONTS}/JetBrainsMono-{face}.ttf");
         println!("cargo::rerun-if-changed={source}");
-        let packed = compress_to_vec(&fs::read(source)?, 9);
-        fs::write(Path::new(&folder).join(format!("{face}.deflate")), packed)?;
+        let face_bytes = fs::read(source)?;
+        let packed = compress_to_vec(&fold(&known, &face_bytes), DEFLATE_LEVEL);
+        fs::write(Path::new(&folder).join(format!("{face}.packed")), packed)?;
+        known.extend_from_slice(&face_bytes);
     }
     Ok(())
 }
