@@ -147,6 +147,7 @@ fn terminal(name: &str, args: &[String]) -> i32 {
                 .and_then(|(first, last)| Some((first.parse().ok()?, last.parse().ok()?))),
             still: args.iter().any(|arg| arg == "--still"),
             storm: args.iter().any(|arg| arg == "--storm"),
+            subshell: args.iter().any(|arg| arg == "--subshell"),
             stacks: args.iter().any(|arg| arg == "--stacks"),
             rest: option(args, "--rest").and_then(|text| text.parse().ok()),
             looks: option(args, "--looks")

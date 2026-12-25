@@ -18,7 +18,11 @@ if [ -n "$__rustle_nonce" ]; then
   __rustle_aliases_names=
   __rustle_empty=
   __rustle_reset=
+  __rustle_taken=
   if [ "$__rustle_sync" = 1 ]; then
+    if [ $(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] )) -ge 404 ]; then
+      __rustle_taken=$'\033]7777;'$__rustle_nonce$';A;\007'
+    fi
     __rustle_empty=$'\033[H\033[J\033[3J'
     __rustle_reset=$'\033[?1049l\033[?9l\033[?1000l\033[?1002l\033[?1003l\033[?1005l\033[?1006l\033[?1l\033[?66l\033[?25h\033[m\033[r'
   fi
@@ -203,6 +207,7 @@ __rustle_ready" ;;
     local code=$? REPLY
     PS1=
     PS2=
+    PS0=$__rustle_taken
     if [ -z "$__rustle_history_known" ]; then
       __rustle_history_known=1
       __rustle_latest_history

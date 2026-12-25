@@ -43,6 +43,7 @@ const NEAR_GROUP: i64 = 5;
 const DEBUGGER: &str = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe";
 const ANOTHER_ORDER: &str = "every key came, in another order";
 const WRONG_BLOCKS: &str = "the shell went on, but the blocks are wrong";
+const LATE_SIZE: &str = "the new size waited until the subshell had ended";
 const BASH_PROMPT: &str = "~$ ";
 const BASH_ERROR: &str = "bash: ";
 const REDRAWN: &str = "$ ";
@@ -77,6 +78,7 @@ pub struct Options<'a> {
     pub near: Option<(i64, i64)>,
     pub still: bool,
     pub storm: bool,
+    pub subshell: bool,
     pub stacks: bool,
     pub rest: Option<u64>,
     pub looks: usize,
@@ -242,7 +244,7 @@ impl Round {
 /// Returns the system error, or what was on screen when a shell does not start.
 pub fn run(options: &Options<'_>) -> Result<i32> {
     let mut report = Report::new(&format!(
-        "S7 input after a resize, {}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, near {:?}, still {}, storm {}, rest {:?}, repair {:?}",
+        "S7 input after a resize, {}, {:?}, {}, {} busy threads, seed {}, printing {:?}, delay {:?}, steps {:?}, pause {:?}, late {}, near {:?}, still {}, storm {}, subshell {}, rest {:?}, repair {:?}",
         options.shell_path().display(),
         options.layer,
         name(options.host),
@@ -256,6 +258,7 @@ pub fn run(options: &Options<'_>) -> Result<i32> {
         options.near,
         options.still,
         options.storm,
+        options.subshell,
         options.rest,
         options.repair
     ));
@@ -326,7 +329,8 @@ fn rounds(report: &mut Report, options: &Options<'_>) -> Result<()> {
             }
         }
         let what = problem.split_once(':').map_or(&*problem, |(what, _)| what);
-        let look = if problem.starts_with(WRONG_BLOCKS) || failures > options.looks {
+        let went_on = problem.starts_with(WRONG_BLOCKS) || problem == LATE_SIZE;
+        let look = if went_on || failures > options.looks {
             "not looked at".to_string()
         } else {
             bench.examine(&mut pane, &round, failures)
@@ -565,6 +569,7 @@ impl<'a> Bench<'a> {
         let number = round.number;
         let text = match self.options.program.shell() {
             Family::PowerShell => format!("'r{number}'"),
+            Family::Bash if self.options.subshell => format!("(sleep 1; echo r{number})"),
             Family::Cmd | Family::Bash => format!("echo r{number}"),
         };
         let late = self.options.late || round.near.is_some();
@@ -575,7 +580,11 @@ impl<'a> Bench<'a> {
             Ok(blocks) => {
                 let right = matches!(blocks.as_slice(), [block]
                     if block.command.as_ref() == Some(&text) && block.lines == [format!("r{number}")]);
-                (!right).then(|| format!("{WRONG_BLOCKS}: {blocks:?}"))
+                if !right {
+                    return Some(format!("{WRONG_BLOCKS}: {blocks:?}"));
+                }
+                (self.options.subshell && !sized_before_the_end(pane))
+                    .then(|| LATE_SIZE.to_string())
             }
         }
     }
@@ -1032,6 +1041,23 @@ fn total(shell: Family, number: usize) -> String {
 /// True when it came.
 fn appears(pane: &mut Pane, text: &str, silence: Duration) -> bool {
     becomes(pane, silence, |pane| visible(&pane.record).contains(text))
+}
+
+/// Tells whether a subshell line got the new size while it ran.
+///
+/// # Arguments
+/// * `pane` - The pane, back at its prompt.
+///
+/// # Returns
+/// False when the first size of the round came after the shell reported the end of the line.
+fn sized_before_the_end(pane: &Pane) -> bool {
+    let resized = pane
+        .trace
+        .iter()
+        .find_map(|(at, event)| matches!(event, Event::Resized(..)).then_some(*at));
+    let mut markers = pane.screen.markers.iter().rev();
+    let ended = markers.find_map(|(kind, at)| (*kind == b'E').then_some(*at));
+    matches!((resized, ended), (Some(resized), Some(ended)) if resized < ended)
 }
 
 /// Tells whether the shell waits for a command.

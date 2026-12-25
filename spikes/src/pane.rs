@@ -22,6 +22,7 @@ const LONGEST_QUIET_KEYS: Duration = Duration::from_millis(400);
 const QUIET_PER_DELAY: u32 = 3;
 const LONGEST_READ: Duration = Duration::from_secs(3);
 const LONGEST_START: Duration = Duration::from_secs(10);
+const START_GRACE: Duration = Duration::from_millis(300);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static PANES: AtomicU32 = AtomicU32::new(0);
 
@@ -478,26 +479,31 @@ impl Pane {
     /// * `asked` - When the size was asked for, which bounds the wait for keys of Git Bash.
     ///
     /// # Returns
-    /// True until typed keys were answered, and for Git Bash also from a submission until the shell starts it.
+    /// True until typed keys were answered, and for Git Bash also from a submission until the shell starts or has read it.
     fn holds_size(&self, asked: Instant) -> bool {
         let silence = self.last_input.max(self.last_output).elapsed();
         let typed = self.last_input.elapsed();
         let unread = match self.screen.shell {
             Family::PowerShell => typed < LONGEST_HOLD && silence < QUIET_KEYS,
             Family::Bash => {
+                let last = |kinds: &[u8]| {
+                    let mut markers = self.screen.markers.iter().rev();
+                    let marker = markers.find(|(kind, _)| kinds.contains(kind));
+                    marker.map(|(_, at)| *at)
+                };
                 let on_its_way = self.screen.phase == Phase::Submitted
-                    && self.submitted.elapsed() < LONGEST_START;
-                let mut markers = self.screen.markers.iter().rev();
-                let started = markers
-                    .find(|(kind, _)| *kind == b'C')
-                    .is_some_and(|(_, at)| *at > self.last_input);
+                    && match last(b"A").filter(|taken| *taken >= self.submitted) {
+                        Some(taken) => taken.elapsed() < START_GRACE,
+                        None => self.submitted.elapsed() < LONGEST_START,
+                    };
+                let all_read = last(b"AC").is_some_and(|at| at > self.last_input);
                 let pause = self.slowest_answer * QUIET_PER_DELAY;
                 let reads = if self.last_output > self.last_input {
                     typed < LONGEST_READ && silence < pause.clamp(QUIET_KEYS, LONGEST_QUIET_KEYS)
                 } else {
                     typed < LONGEST_HOLD
                 };
-                let unread = !self.input.is_empty() || reads && !started;
+                let unread = !self.input.is_empty() || reads && !all_read;
                 self.repair == Repair::BothWait
                     && (on_its_way || unread && asked.elapsed() < LONGEST_READ)
             }

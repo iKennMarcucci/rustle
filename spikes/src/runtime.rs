@@ -20,6 +20,7 @@ const RECORDS: usize = 2048;
 const LONGEST_SLEEP: u64 = 80;
 const SLEEP_STEPS_PER_MILLISECOND: u64 = 8;
 const CODE_PAGE: u32 = 65001;
+const SUBSHELL_TIME: Duration = Duration::from_secs(1);
 
 struct Input {
     input: OwnedHandle,
@@ -186,12 +187,19 @@ pub fn shell(blocks: bool) -> Result<()> {
             b'~' => line.clear(),
             b'\r' => {
                 let text = String::from_utf8_lossy(&line).into_owned();
-                let said = echo(&text).unwrap_or_default();
-                let answer = if blocks {
-                    let (started, ended) = (mark('C', &text), mark('D', "0"));
-                    format!("{started}{CLEAR}{said}\r\n{ended}{RESET}{CLEAR}{prompt}")
-                } else {
-                    format!("\r\n{said}\r\n{prompt}")
+                let inside = in_subshell(&text);
+                if blocks {
+                    console::write(&keys.output, mark('A', "").as_bytes())?;
+                }
+                if inside.is_some() {
+                    std::thread::sleep(SUBSHELL_TIME);
+                }
+                let said = echo(inside.unwrap_or(&text)).unwrap_or_default();
+                let ended = mark('D', "0") + RESET + CLEAR + &prompt;
+                let answer = match (blocks, inside) {
+                    (true, None) => format!("{}{CLEAR}{said}\r\n{ended}", mark('C', &text)),
+                    (true, Some(_)) => format!("{said}\r\n{}{CLEAR}{ended}", mark('E', &text)),
+                    (false, _) => format!("\r\n{said}\r\n{prompt}"),
                 };
                 console::write(&keys.output, answer.as_bytes())?;
                 line.clear();
@@ -204,6 +212,17 @@ pub fn shell(blocks: bool) -> Result<()> {
             }
         }
     }
+}
+
+/// Finds what a line of the check runs in a subshell, whose start bash tells to nobody.
+///
+/// # Arguments
+/// * `line` - The line, such as `(sleep 1; echo r1)`.
+///
+/// # Returns
+/// The command after the sleep, or `None` for a line without a subshell.
+fn in_subshell(line: &str) -> Option<&str> {
+    line.strip_prefix("(sleep 1; ")?.strip_suffix(')')
 }
 
 /// Runs the only command the stand-in knows.
@@ -232,5 +251,7 @@ mod tests {
         assert_eq!(echo("echo r7").as_deref(), Some("r7"));
         assert_eq!(echo("echo r$((7+10000))_").as_deref(), Some("r10007_"));
         assert_eq!(echo("cho r7"), None);
+        assert_eq!(in_subshell("(sleep 1; echo r7)"), Some("echo r7"));
+        assert_eq!(in_subshell("echo r7"), None);
     }
 }
