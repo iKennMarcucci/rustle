@@ -26,7 +26,7 @@ const SETTLES: Duration = Duration::from_millis(700);
 const STILL: f64 = 300.0;
 const OUTPUT: Limit = Limit {
     target: 100.0,
-    runner: 400.0,
+    runner: 200.0,
 };
 const FOX: &str = "the quick brown fox jumps over the lazy dog and runs away";
 pub const POWERSHELL_FLOOD: &str =

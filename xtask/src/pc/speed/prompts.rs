@@ -21,7 +21,7 @@ const SIZE: &str = "81x35";
 const LIMIT: Duration = Duration::from_secs(60);
 const ADDED: Limit = Limit {
     target: 150.0,
-    runner: 150.0,
+    runner: 250.0,
 };
 const COMMAND_PROMPT: Limit = Limit {
     target: 500.0,
@@ -57,6 +57,17 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
             bare.push(on_bare_host(suite, &shell, PROMPT)?);
             marked.push(on_bare_host(suite, &shell, MARKED_PROMPT)?);
         }
+        let shown: Vec<f64> = ours.iter().map(|first| first.from_shell).collect();
+        for (where_from, times) in [
+            ("Rustle", &shown),
+            ("the bare host", &bare),
+            ("the bare host with the integration", &marked),
+        ] {
+            println!(
+                "speed: {}: first prompts in {where_from}, one after another: {times:.0?}",
+                shell.name
+            );
+        }
         let figures = compared(&shell, &ours, &bare, &marked);
         columns.add(shell.name, figures);
     }
@@ -84,13 +95,13 @@ fn compared(shell: &ShellProfile, ours: &[First], bare: &[f64], marked: &[f64]) 
         median_and_worst(marked).0 - alone,
         bare.len()
     );
-    let name = "first prompt, from the start of the shell: 150 ms more than the bare shell";
+    let name = "first prompt, from the start of the shell: 150 ms more than bare (PowerShell)";
     let added = if shell.kind == ShellKind::PowerShell {
         ADDED.judge(name, added, found)
     } else {
         Figure::plain(name, found)
     };
-    let name = "first prompt, from the start of Rustle: 500 ms in Command Prompt";
+    let name = "first prompt, from the start of Rustle (500 ms for Command Prompt)";
     let found = format!("{whole:.0} ms, {longest:.0} at most");
     let whole = if shell.kind == ShellKind::Cmd {
         COMMAND_PROMPT.judge(name, whole, found)

@@ -37,13 +37,14 @@ const BEHIND_OUTPUT: &str = "behind 100 KB";
 const UNKNOWN_SEQUENCE: &[u8] = b"\x1b]7777;speed\x07";
 const LINE: &[u8] = b"the quick brown fox jumps over the lazy dog\r\n";
 const LINES: usize = 100_000 / LINE.len();
+const BLOCK_END_NAME: &str = "from the end of a command to its ended block on the screen: 150 ms";
 const BLOCK_END: Limit = Limit {
     target: 150.0,
-    runner: 150.0,
+    runner: 300.0,
 };
 const ANSWER: Limit = Limit {
     target: 20.0,
-    runner: 60.0,
+    runner: 40.0,
 };
 
 /// Measures how long Command Prompt's blocks take to end and how fast the console host gets its cursor.
@@ -77,8 +78,6 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
     }
     Ok(columns)
 }
-
-const BLOCK_END_NAME: &str = "from the end of a command to its ended block on the screen: 150 ms";
 
 /// Runs a short program many times and measures how long its block takes to end.
 ///

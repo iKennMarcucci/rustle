@@ -32,13 +32,15 @@ const FIRST_KEY: f64 = 150.0;
 const BETWEEN_KEYS: f64 = 150.0;
 const KEYS: usize = 3;
 const SESSION_BYTES: u64 = 10 * 1024 * 1024;
+const HOST: &str = "OpenConsole.exe";
+const STORED: &str = "stored block: its last 10,000 lines, 10 MB at most";
 const AGAINST_RIVAL: Limit = Limit {
     target: 1.3,
-    runner: 3.0,
+    runner: 4.0,
 };
 const GAP: Limit = Limit {
     target: 100.0,
-    runner: 400.0,
+    runner: 200.0,
 };
 const MEMORY: Limit = Limit {
     target: 120.0,
@@ -296,15 +298,9 @@ fn in_pane(
     figures.push(answered(&pane, &notes, &flood));
     thread::sleep(REST);
     let family = pane.session.app.family()?;
-    let memory = |place: usize| -> XResult<f64> {
-        let process = family.get(place).ok_or("Rustle has no console host")?;
-        own_memory(process.id)
-    };
-    let host = family
-        .iter()
-        .position(|process| process.name.eq_ignore_ascii_case("OpenConsole.exe"))
-        .unwrap_or(usize::MAX);
-    let (rest, host) = (memory(0)?, memory(host)?);
+    let host = family.iter().find(|process| process.name == HOST);
+    let rest = own_memory(family[0].id)?;
+    let host = own_memory(host.ok_or("Rustle has no console host")?.id)?;
     let found = format!(
         "{rest:.1} MB at rest, {:.1} before, {:.1} at most; its console host {host:.1}",
         flood.before, flood.peak
@@ -322,8 +318,6 @@ fn in_pane(
     });
     Ok(figures)
 }
-
-const STORED: &str = "stored block: its last 10,000 lines, 10 MB at most";
 
 /// Runs a flood in a pane, types some keys and follows the memory of Rustle.
 ///

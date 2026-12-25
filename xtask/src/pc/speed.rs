@@ -151,3 +151,32 @@ fn median_and_worst(times: &[f64]) -> (f64, f64) {
         worst.copied().unwrap_or_default(),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_middle_and_the_worst_do_not_depend_on_the_order() {
+        assert_eq!(median_and_worst(&[9.0, 1.0, 5.0]), (5.0, 9.0));
+        assert_eq!(median_and_worst(&[4.0]), (4.0, 4.0));
+        assert_eq!(median_and_worst(&[]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_figure_over_its_target_passes_on_a_runner_alone_and_only_up_to_the_limit() {
+        let limit = Limit {
+            target: 1.3,
+            runner: 2.0,
+        };
+        let verdict = |value: f64| limit.judge("name", value, String::new()).verdict;
+        let between = if on_a_runner() {
+            Verdict::Allowed
+        } else {
+            Verdict::Missed
+        };
+        assert_eq!(verdict(1.3), Verdict::Met);
+        assert_eq!(verdict(1.9), between);
+        assert_eq!(verdict(2.1), Verdict::Missed);
+    }
+}
