@@ -55,12 +55,19 @@ impl Drop for Away {
 /// # Errors
 /// Returns an error outside a CI runner.
 pub fn only_on_a_runner() -> XResult<()> {
-    match std::env::var_os(RUNNER_VARIABLE) {
-        Some(_) => Ok(()),
-        None => {
-            Err("this suite only runs on a CI runner, where nobody can lose anything".to_string())
-        }
+    if on_a_runner() {
+        Ok(())
+    } else {
+        Err("this suite only runs on a CI runner, where nobody can lose anything".to_string())
     }
+}
+
+/// Tells whether this is a machine of GitHub's, which has no graphics card and no user.
+///
+/// # Returns
+/// True on a CI runner.
+pub fn on_a_runner() -> bool {
+    std::env::var_os(RUNNER_VARIABLE).is_some()
 }
 
 /// Uses every shell as a user's double click starts it, with their own profile, home and history.

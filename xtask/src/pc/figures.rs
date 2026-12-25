@@ -8,6 +8,7 @@ const LATE: f64 = 0.95;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Verdict {
     Met,
+    Allowed,
     Missed,
     Unmeasured,
     Absent,
@@ -40,6 +41,18 @@ impl Figure {
     pub fn judged(name: &str, found: String, met: bool) -> Self {
         let verdict = if met { Verdict::Met } else { Verdict::Missed };
         Self::new(name, found, verdict)
+    }
+
+    /// Reports a figure that misses its target only as far as a machine without a graphics card needs.
+    ///
+    /// # Arguments
+    /// * `name` - What it measures, with the target.
+    /// * `found` - What was found.
+    ///
+    /// # Returns
+    /// The figure, which does not count as a failure.
+    pub fn allowed(name: &str, found: String) -> Self {
+        Self::new(name, found, Verdict::Allowed)
     }
 
     /// Reports a figure without a target of its own.
@@ -103,6 +116,7 @@ impl Figure {
         let found = &self.found;
         match self.verdict {
             Verdict::Met => format!("{found} [met]"),
+            Verdict::Allowed => format!("{found} [not met, allowed on this machine]"),
             Verdict::Missed => format!("{found} [not met]"),
             Verdict::Unmeasured | Verdict::Absent => format!("[not measured] {found}"),
             Verdict::Untargeted => found.clone(),

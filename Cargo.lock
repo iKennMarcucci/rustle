@@ -5907,6 +5907,7 @@ dependencies = [
  "rustle-alias",
  "rustle-core",
  "rustle-editor",
+ "rustle-pty",
  "rustle-session",
  "rustle-shell",
  "rustle-store",

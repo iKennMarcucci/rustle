@@ -31,6 +31,7 @@ mod runner;
 mod sessions;
 mod shells;
 mod sight;
+mod speed;
 mod ssh;
 mod typing;
 mod update;
@@ -55,6 +56,8 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   memory <rustle.exe>              measures the memory of a quiet session
   frames <folder> <rustle.exe>...  compares copies of Rustle: rest, held key, resize and waking up
   held <folder> <rustle.exe>...    watches the screen itself while a key is held with output
+  speed <rustle.exe> <folder> <short|flood|interrupt|prompts|ends>  measures output, Ctrl+C, first prompts and ends of blocks against their targets, beside Windows Terminal
+  inside <part>...                 runs inside a pane for the suite speed
   awake <rustle.exe> <folder>      hides, covers and leaves the window and checks that it draws again
   load <file> <seconds> <manner>   runs inside a pane for the suite frames, loud or quiet
   shells <rustle.exe> <folder>     types a command in every shell and closes them
@@ -102,6 +105,7 @@ pub fn run(args: &[String]) -> XResult<()> {
             PATIENCE * (frames::ROUNDS * programs.len()) as u32
         }
         ["names-long" | "resize-lines", ..] => PATIENCE * 2,
+        ["speed", ..] => PATIENCE * 4,
         _ => PATIENCE,
     };
     thread::spawn(move || give_up(patience));
@@ -119,6 +123,10 @@ pub fn run(args: &[String]) -> XResult<()> {
             frames::check_held(Path::new(folder), programs)
         }
         ["awake", program, folder] => awake::check(Path::new(program), Path::new(folder)),
+        ["speed", program, folder, part] => {
+            speed::check(Path::new(program), Path::new(folder), part)
+        }
+        ["inside", part @ ..] => speed::inside(part),
         ["load", notes, seconds, manner] => load::run(Path::new(notes), seconds, manner),
         ["shells", program, folder] => {
             shells::check(Path::new(program), Path::new(folder), Profile::None)

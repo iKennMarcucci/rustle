@@ -440,13 +440,7 @@ impl<'a> Bench<'a> {
     /// # Returns
     /// Each note with its moment on Rustle's clock.
     fn notes(&self, file: &Path) -> Vec<(f64, String)> {
-        let text = fs::read_to_string(file).unwrap_or_default();
-        text.lines()
-            .filter_map(|line| {
-                let (time, note) = line.split_once(' ')?;
-                Some((self.clock.at(time.parse().ok()?), note.to_string()))
-            })
-            .collect()
+        self.clock.notes(file)
     }
 
     /// Waits until the program in the pane ends.
@@ -977,7 +971,7 @@ fn key_to_frame(case: &str) -> String {
 ///
 /// # Returns
 /// The moments.
-fn since(events: &[(f64, String)], event: &str, from: f64) -> Vec<f64> {
+pub fn since(events: &[(f64, String)], event: &str, from: f64) -> Vec<f64> {
     events
         .iter()
         .filter(|(at, name)| *at >= from && name.starts_with(event))

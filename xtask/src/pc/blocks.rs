@@ -669,6 +669,7 @@ pub(super) fn speed(session: &Session<'_>) -> XResult<()> {
 
 pub(super) struct Stored {
     pub(super) title: String,
+    pub(super) bytes: u64,
     pub(super) blocks: Vec<Block>,
 }
 
@@ -723,6 +724,7 @@ pub(super) fn sessions(root: &Path) -> XResult<Vec<Stored>> {
             .collect();
         Ok(Stored {
             title: session.display_title().to_string(),
+            bytes: session.bytes,
             blocks,
         })
     });
