@@ -38,7 +38,7 @@ jobs:
       - name: Nothing stays when the clock cuts it off
         if: always()
         run: |
-          $command = (Get-Content -Raw builds/d0b455b/late.ps1).Replace('AddSeconds(570)', 'AddSeconds(70)')
+          $command = (Get-Content -Raw builds/d0b455b/late.ps1).Replace('AddSeconds(560)', 'AddSeconds(70)')
           $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
           $begun = Get-Date
           powershell -NoProfile -EncodedCommand $encoded | Select-Object -Last 14

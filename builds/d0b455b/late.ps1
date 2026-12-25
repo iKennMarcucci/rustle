@@ -1,10 +1,10 @@
 & {
-  $end = (Get-Date).AddSeconds(570)
+  $end = (Get-Date).AddSeconds(560)
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
   $folder = 'C:\rustle-pruebas\d0b455b-late'
   New-Item -ItemType Directory -Force "$folder\tmp" | Out-Null
-  curl.exe -sSfL --max-time 60 -o "$folder\check.zip" 'https://raw.githubusercontent.com/iKennMarcucci/rustle/57cd83395d1d325d62adcc41b0a41d7b93d51909/builds/d0b455b/rustle-check-d0b455b.zip'
+  curl.exe -sSfL --retry 3 --retry-max-time 40 --max-time 60 -o "$folder\check.zip" 'https://raw.githubusercontent.com/iKennMarcucci/rustle/57cd83395d1d325d62adcc41b0a41d7b93d51909/builds/d0b455b/rustle-check-d0b455b.zip'
   if ($LASTEXITCODE) { throw 'the download failed' }
   if ((Get-FileHash "$folder\check.zip" -Algorithm SHA256).Hash -ne 'dbb7fd4527b1b07b7ac92f02f46a107c32e197c0d07249fcbd04e45531ce7164') { throw 'wrong hash, stop here' }
   Expand-Archive -Force "$folder\check.zip" $folder
@@ -25,8 +25,8 @@
     "$quick plain $after --repair no --seconds 20"
     "$quick plain $after --repair input --seconds 25"
     "$bash plain $after --repair both --seconds 40"
-    "$bash blocks $growing --repair both --seconds 40"
     "$bash blocks $around --subshell --repair both --seconds 20"
+    "$bash blocks $growing --repair both --seconds 40"
   )
   $below = {
     param($process)
