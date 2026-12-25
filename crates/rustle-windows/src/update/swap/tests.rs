@@ -433,6 +433,27 @@ fn a_discarded_update_leaves_the_old_files_of_an_unfinished_swap() {
 }
 
 #[test]
+fn everything_where_updates_wait_may_go_once_the_old_files_are_back() {
+    let copy = Copy::new("whole");
+    let before = copy.listing();
+    let make_whole = || installer(FROM).make_whole(&copy.staging, &copy.installed);
+    assert!(make_whole().is_ok());
+    assert_eq!(copy.waiting(), Some(version(TO)));
+    copy.stop_after(copy.steps() - 1, NEVER);
+    assert_ne!(copy.listing(), before);
+    let held = copy.hold(HELPER);
+    assert!(make_whole().is_err());
+    assert!(copy.staging.join(JOURNAL).exists());
+    assert!(copy.staging.join(OLD).join(HELPER).exists());
+    assert_eq!(copy.waiting(), None);
+    drop(held);
+    assert!(make_whole().is_ok());
+    clear(&copy.staging);
+    assert!(!copy.staging.exists());
+    assert_eq!(copy.listing(), before);
+}
+
+#[test]
 fn a_release_that_changed_while_it_waited_is_not_installed() {
     let copy = Copy::new("changed");
     let before = copy.listing();

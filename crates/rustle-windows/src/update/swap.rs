@@ -399,6 +399,23 @@ impl Install {
         }
     }
 
+    /// Puts back what a swap that was cut short had changed, so that nothing where updates wait is needed any more.
+    ///
+    /// # Arguments
+    /// * `staging` - Where updates wait.
+    /// * `installed` - The program folder.
+    ///
+    /// # Errors
+    /// Returns the I/O error while an old file cannot go back; the release that waits is forgotten all the same.
+    pub fn make_whole(&self, staging: &Path, installed: &Path) -> io::Result<()> {
+        if is_replaced(installed, &self.running) {
+            return Ok(());
+        }
+        Place { staging, installed }
+            .repair(&self.running)
+            .inspect_err(|_| Release::forget(staging))
+    }
+
     /// Starts the version an update installed while this copy waited for the older one to end.
     ///
     /// # Arguments
