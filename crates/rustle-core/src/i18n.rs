@@ -691,8 +691,8 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Rustle borra de este equipo sus comandos y su salida. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
         ),
         Text::ResetBody => (
-            "Rustle closes every session and removes your session history, jobs and their runs, SSH hosts, saved passwords and secrets, aliases, settings, themes and logs from this PC. It also takes its line out of your shell's startup files, and quits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
-            "Rustle cierra todas las sesiones y borra de este equipo tu historial de sesiones, tus tareas y sus ejecuciones, tus hosts SSH, las contraseñas y los secretos guardados, tus alias, tus ajustes, tus temas y los registros. También quita su línea de los archivos de inicio de tu shell y se cierra. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
+            "Rustle closes every session and removes your session history, jobs and their runs, SSH hosts, saved passwords and secrets, aliases, settings, themes, logs and downloaded updates from this PC. It also takes its line out of your shell's startup files, and quits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
+            "Rustle cierra todas las sesiones y borra de este equipo tu historial de sesiones, tus tareas y sus ejecuciones, tus hosts SSH, las contraseñas y los secretos guardados, tus alias, tus ajustes, tus temas, los registros y las actualizaciones descargadas. También quita su línea de los archivos de inicio de tu shell y se cierra. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
         ),
         Text::RcBody => (
             "Rustle adds this line at the end of your shell's startup file, so Windows Terminal and other apps load your aliases too. Turn a file off to take the line out.",
@@ -2453,6 +2453,13 @@ mod tests {
                 .find_map(|line| line.strip_prefix(start))
                 .unwrap()
         };
+        for platform in [Platform::MacOs, Platform::Windows] {
+            let shown = |language| text(platform, language, Text::ResetBody);
+            assert!(shown(Language::En).contains("logs and downloaded updates from"));
+            assert!(
+                shown(Language::Es).contains("los registros y las actualizaciones descargadas")
+            );
+        }
         for (language, uninstaller, goes) in [
             (Language::En, asked("english.DeleteData="), &GOES_EN[..]),
             (Language::Es, asked("spanish.DeleteData="), &GOES_ES[..]),

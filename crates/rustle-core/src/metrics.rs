@@ -34,12 +34,9 @@ pub mod size {
     pub const FOCUS_RING: f32 = 2.0;
     pub const TAB_STRIP: f32 = 36.0;
     pub const LIST_ROW: f32 = 44.0;
-    pub const PANE_HEADER: f32 = 28.0;
     pub const CONTROL_SM: f32 = 24.0;
     pub const CONTROL_MD: f32 = 28.0;
     pub const ICON: f32 = 16.0;
-    pub const EDITOR_PADDING_X: f32 = 12.0;
-    pub const EDITOR_PADDING_Y: f32 = 10.0;
     pub const PANE_GUTTER: f32 = 1.0;
     pub const PANE_GUTTER_HIT: f32 = 6.0;
     pub const SCROLLBAR: f32 = 6.0;
@@ -102,7 +99,6 @@ impl Motion {
     }
 }
 
-pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 pub const TOAST_LIFETIME: Duration = Duration::from_millis(4000);
 
 #[derive(Debug, Clone, Copy, PartialEq)]

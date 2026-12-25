@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rustle_core::dirs::{AppDirs, DATA_ROOT_VARIABLE};
 use rustle_shell::ShellProfile;
@@ -28,7 +29,7 @@ mod system {
     use rustle_remote::Members;
     use rustle_shell::{ShellKind, ShellProfile};
     use rustle_term::ScreenOwner;
-    use rustle_update::Version;
+    use rustle_update::{Version, bundle_of};
 
     use super::MissingShell;
     use super::login_env::{EnvSource, PRINT_ENV_FLAG, print_env};
@@ -199,6 +200,31 @@ mod system {
         } else {
             Relaunch::Open
         })
+    }
+
+    /// Finds what an update replaces.
+    ///
+    /// # Returns
+    /// The bundle this copy runs from, or `None` for a program outside of one.
+    pub fn installed() -> Option<PathBuf> {
+        bundle_of(&std::env::current_exe().ok()?)
+    }
+
+    /// Does nothing: on macOS an update goes in whole, in one step.
+    ///
+    /// # Arguments
+    /// * `_running` - The version that is running.
+    /// * `_staging` - Where updates wait.
+    /// * `_installed` - The installed bundle.
+    ///
+    /// # Errors
+    /// Never.
+    pub fn end_unfinished_update(
+        _running: &Version,
+        _staging: &Path,
+        _installed: &Path,
+    ) -> io::Result<()> {
+        Ok(())
     }
 
     /// Lets the app start: on macOS no copy waits for another one to end.
@@ -489,6 +515,31 @@ mod system {
         Install::new(running.clone(), own_environment)
     }
 
+    /// Finds what an update replaces.
+    ///
+    /// # Returns
+    /// The program folder, or `None` for a program without the files that go with it.
+    pub fn installed() -> Option<PathBuf> {
+        Probe::current("").installed()
+    }
+
+    /// Puts back what an update that was cut short had replaced.
+    ///
+    /// # Arguments
+    /// * `running` - The version that is running.
+    /// * `staging` - Where updates wait.
+    /// * `installed` - The program folder.
+    ///
+    /// # Errors
+    /// Returns the I/O error while an old file cannot go back, which then has to stay where updates wait.
+    pub fn end_unfinished_update(
+        running: &Version,
+        staging: &Path,
+        installed: &Path,
+    ) -> io::Result<()> {
+        installer(running, false).make_whole(staging, installed)
+    }
+
     /// Starts the version an update installed while this copy waited for the older one to end.
     ///
     /// # Arguments
@@ -665,13 +716,24 @@ pub struct MissingShell {
 /// The folders.
 pub fn app_dirs() -> AppDirs {
     let dirs = system_dirs();
-    match std::env::var_os(DATA_ROOT_VARIABLE).filter(|root| !root.is_empty()) {
-        Some(root) => {
-            let root = PathBuf::from(root);
-            dirs.moved_to(&std::path::absolute(&root).unwrap_or(root))
-        }
+    match data_root() {
+        Some(root) => dirs.moved_to(root),
         None => dirs,
     }
+}
+
+/// Reads `RUSTLE_DATA_ROOT` once, so that a relative one stays in the folder Rustle was started from.
+///
+/// # Returns
+/// Its full path, `None` when it is not set.
+fn data_root() -> Option<&'static Path> {
+    static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = std::env::var_os(DATA_ROOT_VARIABLE).filter(|root| !root.is_empty())?;
+        let root = PathBuf::from(root);
+        Some(std::path::absolute(&root).unwrap_or(root))
+    })
+    .as_deref()
 }
 
 /// Returns the folders with the startup files of the shells of Windows, both inside the data root of an isolated run.

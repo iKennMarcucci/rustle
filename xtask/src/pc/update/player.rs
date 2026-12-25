@@ -478,6 +478,20 @@ impl<'a> Player<'a> {
         Ok(())
     }
 
+    /// Deletes everything Rustle keeps, from its menu, and waits until nothing it started is left.
+    ///
+    /// # Errors
+    /// Returns an error when the menu or the question does not appear, or something stays.
+    pub fn delete_everything(&mut self) -> XResult<()> {
+        self.press(Text::AppMenu)?;
+        self.press(Text::ResetAllData)?;
+        let started = self.family()?;
+        self.press(Text::ResetConfirm)?;
+        all_gone(&started)?;
+        self.over = true;
+        Ok(())
+    }
+
     /// Ends the process without asking it, as a power cut would.
     pub fn kill(&mut self) {
         if std::mem::replace(&mut self.over, true) {

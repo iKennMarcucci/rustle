@@ -142,6 +142,18 @@ impl Probe {
             folder: program.and_then(|program| program.parent().map(Path::to_path_buf)),
         }
     }
+
+    /// Finds the installation this copy runs from.
+    ///
+    /// # Returns
+    /// Its folder, or `None` for a program without the files that go with it.
+    pub fn installed(&self) -> Option<PathBuf> {
+        self.folder.clone().filter(|folder| {
+            [PROGRAM, HELPER, CONSOLE_FOLDER]
+                .iter()
+                .all(|name| folder.join(name).exists())
+        })
+    }
 }
 
 /// Tells whether this user may replace a file, even while another program holds it.
@@ -204,11 +216,7 @@ fn facts_of(folder: Option<PathBuf>, allows: Allows) -> BundleFacts {
 
 impl BundleProbe for Probe {
     fn facts(&self) -> BundleFacts {
-        let folder = self.folder.clone().filter(|folder| {
-            [PROGRAM, HELPER, CONSOLE_FOLDER]
-                .iter()
-                .all(|name| folder.join(name).exists())
-        });
+        let folder = self.installed();
         let allows = folder.as_deref().map_or(Allows::Nothing, try_out);
         facts_of(folder, allows)
     }
