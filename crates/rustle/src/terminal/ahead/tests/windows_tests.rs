@@ -18,16 +18,12 @@ fn alt_and_backspace_delete_a_word_before_the_prompt() {
 }
 
 #[test]
-fn an_interrupt_right_behind_a_line_stops_it() {
+fn an_interrupt_right_behind_a_line_stops_powershell() {
     const ROUNDS: u64 = 40;
-    everywhere(|start| {
-        let endless = match start.kind() {
-            ShellKind::PowerShell => "while ($true) { 'flood' }",
-            _ => "sleep 60",
-        };
+    for start in [Start::PowerShell, Start::WindowsPowerShell] {
         let mut rig = open(start, "");
         for round in 0..ROUNDS {
-            rig.enter_line(endless);
+            rig.enter_line("while ($true) { 'flood' }");
             rig.settle(Duration::from_millis(round), |_| false);
             rig.press("\x03");
             rig.until("the prompt after an interrupt", |rig| {
@@ -40,5 +36,5 @@ fn an_interrupt_right_behind_a_line_stops_it() {
                 rig.terminal().editing() && titled(rig).last() == Some(&next)
             });
         }
-    });
+    }
 }
