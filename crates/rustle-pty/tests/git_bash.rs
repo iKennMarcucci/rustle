@@ -158,6 +158,7 @@ fn a_full_screen_program_of_git_leaves_the_pane_as_it_was() {
     pane.submit("git log");
     shows("commit number 79");
     pane.resize((110, 40));
+    shows("commit number 74");
     pane.press(b" ");
     shows("commit number 70");
     pane.press(b"q");
