@@ -542,7 +542,7 @@ index b5dbb99..b678d87 100644
          self.send_submission(text)
      }
 diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
-index 48b373d..60c9008 100644
+index 48b373d..6c2cef6 100644
 --- a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
 +++ b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
 @@ -1,4 +1,14 @@
@@ -560,7 +560,7 @@ index 48b373d..60c9008 100644
  
  #[test]
  fn alt_and_backspace_delete_a_word_before_the_prompt() {
-@@ -16,3 +26,64 @@ fn alt_and_backspace_delete_a_word_before_the_prompt() {
+@@ -16,3 +26,65 @@ fn alt_and_backspace_delete_a_word_before_the_prompt() {
          assert_eq!(rig.command.buffer().text(), "echo a e", "{start:?}");
      });
  }
@@ -593,6 +593,7 @@ index 48b373d..60c9008 100644
 +    if let Some((text, behind)) = answer {
 +        if !behind {
 +            rig.until("the question", |rig| rig.runs(line));
++            thread::sleep(BEAT * 4);
 +        }
 +        rig.enter_line(text);
 +    }
