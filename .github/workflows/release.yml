@@ -390,7 +390,7 @@ jobs:
           retention-days: 7
 
   publish:
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     needs: files
     if: ${{ !cancelled() && github.event_name == 'push' && needs.files.result == 'success' }}
     permissions:
