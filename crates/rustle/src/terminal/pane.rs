@@ -3207,8 +3207,8 @@ impl Render for TerminalPane {
             .bg(background)
             .child(TerminalElement::new(cx.entity()))
             .children(search)
-            .children(completions)
             .children(toggle)
+            .children(completions)
             .children(banner)
             .children(menu)
     }
