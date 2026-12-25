@@ -604,12 +604,25 @@ impl Terminal {
         self.engine.as_ref().and_then(BlockEngine::running)
     }
 
-    /// Counts the oldest lines the running block has let go of, as too much output or a clear makes it do.
+    /// Counts the lines a block has let go of from its start since it began, because there was too much output.
+    ///
+    /// # Arguments
+    /// * `id` - The block, finished or running.
     ///
     /// # Returns
-    /// The lines.
-    pub fn shed_lines(&self) -> usize {
-        self.engine.as_ref().map_or(0, BlockEngine::shed_lines)
+    /// The lines, none for every block but the oldest.
+    pub fn shed_lines(&self, id: BlockId) -> usize {
+        self.engine
+            .as_ref()
+            .map_or(0, |engine| engine.shed_lines(id))
+    }
+
+    /// Counts how often the blocks were cleared, by the user or by the shell.
+    ///
+    /// # Returns
+    /// The count.
+    pub fn clears(&self) -> u64 {
+        self.engine.as_ref().map_or(0, BlockEngine::clears)
     }
 
     /// Returns the working directory the shell last reported.

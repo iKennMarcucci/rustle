@@ -423,21 +423,27 @@ fn a_flood_keeps_its_newest_lines_and_older_blocks_go_first() {
         term.feed(next.as_bytes());
         fed += 7;
         assert!(held(&term) <= LIMIT);
-        let (_, lines) = term.running_block().unwrap();
-        let first = term.shed_lines();
+        let (info, lines) = term.running_block().unwrap();
+        let first = term.shed_lines(info.id);
         let expected = numbers(first + lines.len()).split_off(first);
         assert!(lines.iter().map(FrozenLine::text).eq(expected));
     }
     assert!(term.blocks().is_empty());
     term.feed(&mark(MarkerKind::CommandEnd, "0"));
-    let lines = term.blocks()[0].lines.len();
-    let kept = numbers(fed).split_off(fed - lines);
-    assert_eq!(texts(&term.blocks()[0]), kept);
+    let block = &term.blocks()[0];
+    let lines = block.lines.len();
+    assert_eq!(term.shed_lines(block.info.id), fed - lines);
+    assert_eq!(texts(block), numbers(fed).split_off(fed - lines));
     term.feed(&command("small", "x\r\n", "0"));
     assert_eq!(names(&term), ["flood", "small"]);
     term.feed(&command("more", &(numbers(200).join("\r\n") + "\r\n"), "0"));
     assert_eq!(names(&term), ["flood", "small", "more"]);
-    assert!(term.blocks()[0].lines.len() < lines);
+    let [flood, small, _] = term.blocks() else {
+        panic!("three blocks");
+    };
+    assert!(flood.lines.len() < lines);
+    assert_eq!(term.shed_lines(flood.info.id), fed - flood.lines.len());
+    assert_eq!(term.shed_lines(small.info.id), 0);
     assert_eq!(
         term.blocks()[0].lines.last().unwrap().text(),
         fed.to_string()

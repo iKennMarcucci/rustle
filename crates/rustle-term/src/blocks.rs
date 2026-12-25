@@ -77,7 +77,6 @@ struct Running {
     info: BlockInfo,
     clock: Instant,
     spilled: Vec<FrozenLine>,
-    shed: usize,
     cleared: bool,
 }
 
@@ -97,6 +96,8 @@ pub(crate) struct BlockEngine {
     revision: u64,
     limits: Limits,
     held: usize,
+    shed: Option<(BlockId, usize)>,
+    clears: u64,
     restored: u64,
     cmd: Option<CmdPrompt>,
 }
@@ -129,6 +130,8 @@ impl BlockEngine {
             revision: 0,
             limits,
             held: 0,
+            shed: None,
+            clears: 0,
             restored: 0,
             cmd: None,
         }
@@ -197,12 +200,25 @@ impl BlockEngine {
             .map(|running| (&running.info, running.spilled.as_slice()))
     }
 
-    /// Counts the oldest lines the running block has let go of, as too much output or a clear makes it do.
+    /// Counts the lines a block has let go of from its start since it began, because there was too much output.
+    ///
+    /// # Arguments
+    /// * `id` - The block, finished or running.
     ///
     /// # Returns
-    /// The lines.
-    pub fn shed_lines(&self) -> usize {
-        self.running.as_ref().map_or(0, |running| running.shed)
+    /// The lines, none for every block but the oldest.
+    pub fn shed_lines(&self, id: BlockId) -> usize {
+        self.shed
+            .filter(|(oldest, _)| *oldest == id)
+            .map_or(0, |(_, lines)| lines)
+    }
+
+    /// Counts how often the blocks were cleared.
+    ///
+    /// # Returns
+    /// The count.
+    pub fn clears(&self) -> u64 {
+        self.clears
     }
 
     /// Returns the working directory the shell last reported.
@@ -442,6 +458,7 @@ impl BlockEngine {
     pub fn clear_blocks(&mut self) {
         self.blocks.clear();
         self.pending.clear();
+        self.clears += 1;
         self.revision += 1;
     }
 
@@ -458,7 +475,6 @@ impl BlockEngine {
         self.clear_blocks();
         self.clear_rows(term);
         if let Some(running) = self.running.as_mut() {
-            running.shed += running.spilled.len();
             running.spilled.clear();
             running.cleared = true;
         }
@@ -524,18 +540,25 @@ impl BlockEngine {
         }
         let mut excess = self.held - self.limits.held / 4 * 3;
         let mut emptied = 0;
+        let mut cut = None;
         for block in &mut self.blocks {
+            if excess == 0 {
+                break;
+            }
             let count = block.lines.len();
-            if excess == 0 || drop_oldest(&mut block.lines, &mut excess) < count {
+            let gone = drop_oldest(&mut block.lines, &mut excess);
+            if gone < count {
+                cut = Some((block.info.id, gone));
                 break;
             }
             emptied += 1;
         }
         self.blocks.drain(..emptied);
-        let gone = drop_oldest(self.target(), &mut excess);
-        if let Some(running) = self.running.as_mut() {
-            running.shed += gone;
+        if excess > 0 {
+            let gone = drop_oldest(self.target(), &mut excess);
+            cut = self.running.as_ref().map(|running| (running.info.id, gone));
         }
+        self.shed = cut.map(|(id, gone)| (id, self.shed_lines(id) + gone));
         self.held = self.limits.held / 4 * 3;
         self.revision += 1;
     }
@@ -789,7 +812,6 @@ impl BlockEngine {
             info,
             clock: Instant::now(),
             spilled: Vec::new(),
-            shed: 0,
             cleared: false,
         });
         self.phase = Phase::Running;
@@ -804,12 +826,16 @@ impl BlockEngine {
     /// * `lines` - Output still in the grid.
     /// * `ended` - When the command ended.
     fn complete(&mut self, exit: Option<i32>, lines: Vec<FrozenLine>, ended: Instant) {
+        if self.running.is_none() {
+            return;
+        }
+        let added = weight(&lines);
+        self.target().extend(lines);
+        self.shed(added);
         let Some(running) = self.running.take() else {
             return;
         };
-        let added = weight(&lines);
         let mut output = running.spilled;
-        output.extend(lines);
         if self.owner == ScreenOwner::Host {
             frozen::join_cut_lines(&mut output);
         }
@@ -828,7 +854,6 @@ impl BlockEngine {
             });
         }
         self.revision += 1;
-        self.shed(added);
     }
 
     /// Stores pending idle output as a background block when it has content.
