@@ -1,0 +1,138 @@
+name: Updater, rounds
+
+on:
+  push:
+    branches: [feature/windows-updater]
+
+concurrency:
+  group: updater-rounds-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  race:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo test --locked -p rustle-store --lib -- --nocapture every_setting
+      - run: cargo test --locked -p rustle-store --test windows_race -- --nocapture
+
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      OLDER: 0.6.0-dev.${{ github.run_number }}
+      NEWER: 0.7.0-dev.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Write down what happens at quit and at start
+        run: git apply .github/updater-trace.patch
+      - name: Make two throwaway certificates and trust one of them in the builds to test
+        run: |
+          packaging/throwaway-certificate.sh target/signing
+          packaging/throwaway-certificate.sh target/other "Rustle other"
+          pin="$(sha1sum < target/signing/certificate.der | cut -d ' ' -f 1)"
+          certificate="$(od -An -v -tx1 target/signing/certificate.der | tr -d ' \r\n')"
+          printf 'RUSTLE_UPDATE_PIN=%s\nRUSTLE_UPDATE_CERTIFICATE=%s\n' "$pin" "$certificate" >> "$GITHUB_ENV"
+      - name: Build and pack two versions
+        run: |
+          for version in "$OLDER" "$NEWER"; do
+            export RUSTLE_BUILD_VERSION="$version"
+            cargo build --release --locked -p rustle -p rustle-helper
+            cargo xtask package-windows
+            for file in dist/rustle-windows/licenses/* dist/rustle-windows/rustle-helper.exe; do
+              printf '%s' "$version" >> "$file"
+            done
+            cargo xtask release-windows
+          done
+          mkdir -p target/files
+          cp "dist/Rustle-$NEWER-windows-x64.zip" target/files/
+          cp "dist/Rustle-$OLDER-windows-x64.zip" target/files/older.zip
+          cp "dist/Rustle-$NEWER-windows-x64.zip" target/files/outside.zip
+      - name: Sign them
+        run: |
+          sign() {
+            SIGNING_P12="$(cat "$1/signing.p12.base64")" SIGNING_PASSWORD="$(cat "$1/password.txt")" \
+              packaging/windows/sign.sh "$1/certificate.der" "${@:2}"
+          }
+          newer="target/files/Rustle-$NEWER-windows-x64.zip"
+          sign target/other "$newer"
+          mv "$newer.p7s" target/files/other.p7s
+          sign target/signing target/files/*.zip
+          rm target/{signing,other}/{signing.p12.base64,password.txt}
+          mkdir -p target/suites
+          mv target/files target/suites/files
+          cp target/debug/xtask.exe "dist/Rustle-$OLDER-windows-x64-setup.exe" target/suites/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: suites
+          path: target/suites
+          retention-days: 3
+
+  rounds:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: unzipped, disk: quiet, shard: 1, rounds: 8 }
+          - { part: unzipped, disk: quiet, shard: 2, rounds: 8 }
+          - { part: unzipped, disk: busy, shard: 1, rounds: 8 }
+          - { part: unzipped, disk: busy, shard: 2, rounds: 8 }
+          - { part: reset, disk: quiet, shard: 1, rounds: 2 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: suites
+          path: C:/Users/Public/rustle-suites
+      - name: Repeat ${{ matrix.part }}
+        env:
+          PART: ${{ matrix.part }}
+          DISK: ${{ matrix.disk }}
+          ROUNDS: ${{ matrix.rounds }}
+        run: |
+          folder='C:\Users\Public\rustle-suites'
+          setup="$(cd "$folder" && ls *-setup.exe)"
+          if [ "$DISK" = busy ]; then
+            (while true; do dd if=/dev/zero of=/c/Users/Public/load.bin bs=1M count=400 conv=fsync 2>/dev/null; done) &
+          fi
+          for round in $(seq "$ROUNDS"); do
+            echo "== $PART, disk $DISK, round $round"
+            pictures="$folder\\pictures\\$round"
+            case "$PART" in
+              unzipped) "$folder/xtask.exe" pc ordinary-user "$folder" update unzipped "$folder\files" "$pictures" en ;;
+              *) "$folder/xtask.exe" pc ordinary-user "$folder" update "$PART" "$folder\\$setup" "$folder\files" "$pictures" en ;;
+            esac || failed="$failed $round"
+          done
+          if [ -n "$failed" ]; then echo "failed rounds of $ROUNDS:$failed"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.part }}-${{ matrix.disk }}-${{ matrix.shard }}
+          path: C:/Users/Public/rustle-suites/pictures
+          retention-days: 3
