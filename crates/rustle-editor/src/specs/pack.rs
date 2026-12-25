@@ -34,6 +34,7 @@ struct Stored {
 
 pub struct SpecPack {
     data: Cow<'static, [u8]>,
+    start: usize,
     names: Vec<(String, usize)>,
     chunks: Vec<Chunk>,
     decompress: Decompress,
@@ -83,12 +84,12 @@ pub fn encode(entries: &[(String, Spec)], compress: impl Fn(&[u8]) -> Option<Vec
             names.entry(name.clone()).or_insert(chunk);
         }
     }
-    let mut index = Vec::new();
-    put_size(&mut index, names.len());
+    let mut out = MAGIC.to_vec();
+    put_size(&mut out, names.len());
     for (name, chunk) in &names {
-        put_size(&mut index, name.len());
-        index.extend_from_slice(name.as_bytes());
-        put_size(&mut index, *chunk);
+        put_size(&mut out, name.len());
+        out.extend_from_slice(name.as_bytes());
+        put_size(&mut out, *chunk);
     }
     let smaller = |raw: &[u8]| {
         compress(raw)
@@ -100,22 +101,17 @@ pub fn encode(entries: &[(String, Spec)], compress: impl Fn(&[u8]) -> Option<Vec
         .map(|(_, spec)| Writer::chunk(spec))
         .collect();
     let mut data = Vec::new();
-    put_size(&mut index, entries.len());
+    put_size(&mut out, entries.len());
     for ((_, spec), chunk) in entries.iter().zip(store(&raws, smaller)) {
         let base = chunk.base.map_or(0, |base| base + 1);
         for number in [base, chunk.bytes.len(), chunk.folded] {
-            put_size(&mut index, number);
+            put_size(&mut out, number);
         }
         let description = spec.description.as_deref().unwrap_or_default();
-        put_size(&mut index, description.len());
-        index.extend_from_slice(description.as_bytes());
+        put_size(&mut out, description.len());
+        out.extend_from_slice(description.as_bytes());
         data.extend_from_slice(&chunk.bytes);
     }
-    let stored = smaller(&index);
-    let mut out = MAGIC.to_vec();
-    put_size(&mut out, stored.len());
-    put_size(&mut out, index.len());
-    out.extend_from_slice(&stored);
     out.extend_from_slice(&data);
     out
 }
@@ -187,14 +183,10 @@ impl SpecPack {
     /// The pack, or `None` when the index is damaged.
     pub fn open(data: impl Into<Cow<'static, [u8]>>, decompress: Decompress) -> Option<Self> {
         let data = data.into();
-        let mut header = Reader::new(&data);
-        if header.take(MAGIC.len())? != MAGIC {
+        let mut reader = Reader::new(&data);
+        if reader.take(MAGIC.len())? != MAGIC {
             return None;
         }
-        let (stored, raw) = (header.number()?, header.number()?);
-        let index = restore(header.take(stored)?, raw, decompress)?;
-        let mut offset = data.len() - header.rest().len();
-        let mut reader = Reader::new(&index);
         let count = reader.count()?;
         let mut names = Vec::with_capacity(count);
         for _ in 0..count {
@@ -204,6 +196,7 @@ impl SpecPack {
         }
         let count = reader.count()?;
         let mut chunks = Vec::with_capacity(count);
+        let mut offset = 0usize;
         for _ in 0..count {
             let base = reader.number()?.checked_sub(1);
             let (stored, folded) = (reader.number()?, reader.number()?);
@@ -224,9 +217,9 @@ impl SpecPack {
                 .iter()
                 .filter_map(|chunk| chunk.base)
                 .all(|base| chunks.get(base).is_some_and(|base| base.base.is_none()));
-        let whole = reader.rest().is_empty() && offset == data.len();
-        drop(index);
-        (whole && sorted && linked).then(|| Self {
+        let stored = reader.rest().len();
+        (offset == stored && sorted && linked).then(|| Self {
+            start: data.len() - stored,
             data,
             names,
             chunks,
@@ -324,27 +317,11 @@ impl SpecPack {
     /// Its bytes, still without those it shares with its base, or `None` when damaged.
     fn unpack(&self, chunk: &Chunk) -> Option<Cow<'_, [u8]>> {
         let end = chunk.offset.checked_add(chunk.stored)?;
-        restore(
-            self.data.get(chunk.offset..end)?,
-            chunk.folded,
-            self.decompress,
-        )
-    }
-}
-
-/// Decompresses stored bytes unless they were stored as they are.
-///
-/// # Arguments
-/// * `stored` - The bytes in the pack.
-/// * `raw` - Their size before compression.
-/// * `decompress` - Restores compressed bytes of a known size.
-///
-/// # Returns
-/// The bytes, or `None` when damaged.
-fn restore(stored: &[u8], raw: usize, decompress: Decompress) -> Option<Cow<'_, [u8]>> {
-    if stored.len() == raw {
-        Some(Cow::Borrowed(stored))
-    } else {
-        decompress(stored, raw).map(Cow::Owned)
+        let stored = self.data.get(self.start..)?.get(chunk.offset..end)?;
+        if chunk.stored == chunk.folded {
+            Some(Cow::Borrowed(stored))
+        } else {
+            (self.decompress)(stored, chunk.folded).map(Cow::Owned)
+        }
     }
 }
