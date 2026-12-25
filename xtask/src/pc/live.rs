@@ -268,6 +268,24 @@ pub fn variables(root: &Path) -> [(&'static str, OsString); 5] {
     ]
 }
 
+/// Prepares Git for a repository of a suite, without the settings of the user.
+///
+/// # Arguments
+/// * `folder` - The repository.
+/// * `words` - What Git is told to do.
+///
+/// # Returns
+/// The command.
+pub fn git(folder: &Path, words: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "user.name=Ana", "-c", "user.email=ana@example.com"])
+        .args(words)
+        .current_dir(folder);
+    command
+}
+
 /// Starts a copy of Rustle on given folders.
 ///
 /// # Arguments
