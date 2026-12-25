@@ -180,7 +180,7 @@ index 70dba70..96ba3fe 100644
  fn only_an_msys2_program_makes_a_change_of_size_wait() {
      let session = start(spec(&system32("cmd.exe"), &["/d"]));
 diff --git a/crates/rustle-pty/tests/support/old_msys.rs b/crates/rustle-pty/tests/support/old_msys.rs
-index b5ff345..b7b373a 100644
+index b5ff345..bdc9083 100644
 --- a/crates/rustle-pty/tests/support/old_msys.rs
 +++ b/crates/rustle-pty/tests/support/old_msys.rs
 @@ -1,12 +1,14 @@
@@ -236,7 +236,7 @@ index b5ff345..b7b373a 100644
              ahead: VecDeque::new(),
              ready: false,
              size: (0, 0),
-@@ -95,8 +104,12 @@ impl Input {
+@@ -95,8 +104,14 @@ impl Input {
      }
  
      /// Waits for a key like `select`, looking less and less often.
@@ -246,11 +246,13 @@ index b5ff345..b7b373a 100644
 +    /// * `pause` - How long it sleeps before its first look, as on a busy machine.
 +    fn select(&mut self, pause: Duration) {
          self.learn_size();
-+        thread::sleep(pause);
++        if !pause.is_zero() {
++            thread::sleep(pause);
++        }
          let mut looks = 0;
          while !self.ready {
              if unsafe { WaitForSingleObject(self.input.as_raw_handle(), 0) } == 0 {
-@@ -127,18 +140,58 @@ impl Input {
+@@ -127,18 +142,58 @@ impl Input {
              }
          }
      }
@@ -315,7 +317,7 @@ index b5ff345..b7b373a 100644
      }
  }
 diff --git a/crates/rustle/Cargo.toml b/crates/rustle/Cargo.toml
-index 7bae2b5..c9a558b 100644
+index 9a6dde1..f02e5c9 100644
 --- a/crates/rustle/Cargo.toml
 +++ b/crates/rustle/Cargo.toml
 @@ -39,6 +39,13 @@ rustle-macos.workspace = true
@@ -331,7 +333,7 @@ index 7bae2b5..c9a558b 100644
 +
  [build-dependencies]
  miniz_oxide.workspace = true
- 
+ rustle-core.workspace = true
 diff --git a/crates/rustle/src/terminal/ahead/tests.rs b/crates/rustle/src/terminal/ahead/tests.rs
 index d6e7027..282900a 100644
 --- a/crates/rustle/src/terminal/ahead/tests.rs
