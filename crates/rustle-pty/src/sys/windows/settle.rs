@@ -165,15 +165,19 @@ impl Unread {
     }
 }
 
-/// Tells whether bytes are input that a program would miss, which a report of the focus is not.
+/// Tells whether bytes are input that a program would miss, which reports to the console host are not.
 ///
 /// # Arguments
 /// * `bytes` - One piece of input.
 ///
 /// # Returns
-/// False for `ESC[I` and `ESC[O`, which the console host asked for and no program answers.
+/// False for the focus, `ESC[I` and `ESC[O`, and for answers to cursor questions alone.
 pub fn needs_reading(bytes: &[u8]) -> bool {
-    !matches!(bytes, b"" | b"\x1b[I" | b"\x1b[O")
+    let answers = bytes.strip_prefix(b"\x1b").is_some_and(|rest| {
+        let mut parts = rest.split(|byte| *byte == b'\x1b');
+        parts.all(is_cursor_place)
+    });
+    !answers && !matches!(bytes, b"" | b"\x1b[I" | b"\x1b[O")
 }
 
 /// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
@@ -184,15 +188,24 @@ pub fn needs_reading(bytes: &[u8]) -> bool {
 /// # Returns
 /// True for an answer, alone or among others.
 pub fn answers_cursor(bytes: &[u8]) -> bool {
-    bytes.split(|byte| *byte == b'\x1b').skip(1).any(|part| {
-        part.strip_prefix(b"[")
-            .and_then(|part| part.strip_suffix(b"R"))
-            .is_some_and(|place| {
-                place.contains(&b';')
-                    && place
-                        .iter()
-                        .all(|byte| byte.is_ascii_digit() || *byte == b';')
-            })
+    let mut parts = bytes.split(|byte| *byte == b'\x1b').skip(1);
+    parts.any(is_cursor_place)
+}
+
+/// Tells whether a sequence says where the cursor is.
+///
+/// # Arguments
+/// * `sequence` - The sequence without its Escape.
+///
+/// # Returns
+/// True for text such as `[12;40R`.
+fn is_cursor_place(sequence: &[u8]) -> bool {
+    let place = sequence
+        .strip_prefix(b"[")
+        .and_then(|rest| rest.strip_suffix(b"R"));
+    place.is_some_and(|place| {
+        let known = |byte: &u8| byte.is_ascii_digit() || *byte == b';';
+        place.contains(&b';') && place.iter().all(known)
     })
 }
 
@@ -357,8 +370,14 @@ mod tests {
     }
 
     #[test]
-    fn a_report_of_the_focus_is_no_input_to_wait_for() {
-        for report in [&b""[..], b"\x1b[I", b"\x1b[O"] {
+    fn reports_of_the_focus_and_the_cursor_are_no_input_to_wait_for() {
+        for report in [
+            &b""[..],
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[12;40R",
+            b"\x1b[1;1R\x1b[2;1R",
+        ] {
             assert!(!needs_reading(report), "{report:?}");
         }
         for input in [&b"I"[..], b"\x1b", b"\x1b[A", b"\x1bOA", b"\x1b[Ils\r"] {
