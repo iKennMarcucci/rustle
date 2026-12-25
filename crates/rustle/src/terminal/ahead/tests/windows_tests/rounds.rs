@@ -9,9 +9,10 @@ const ROUNDS_VARIABLE: &str = "TESTED_ROUNDS";
 const ROUNDS: usize = 40;
 const PANES: usize = 4;
 const ENOUGH: usize = 25;
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(10);
 const KEY: Duration = Duration::from_millis(8);
 const SIZES: [(u16, u16); 2] = [(90, 28), (100, 30)];
+const PROGRAM: &str = "perl -e '$|=1; print qq(up\\n); sleep 600'";
 
 type Wrong = Option<String>;
 
@@ -77,9 +78,11 @@ fn told(rig: &mut Rig, before: usize, lines: &[Ran]) -> Wrong {
 
 fn after_a_signal(rig: &mut Rig, key: &str, round: usize) -> Wrong {
     let before = commands(&rig.blocks());
-    rig.enter_line("sleep 600");
-    rig.until("the program", |rig| rig.runs("sleep 600"));
-    thread::sleep(Duration::from_millis(60 + (round * 7 % 50) as u64));
+    rig.enter_line(PROGRAM);
+    rig.until("the program", |rig| {
+        rig.runs(PROGRAM) && rig.terminal().live_lines() == ["up"]
+    });
+    thread::sleep(Duration::from_millis((round * 7 % 50) as u64));
     let line = format!("kill -9 %% 2> /dev/null; echo after {round}");
     if round.is_multiple_of(5) {
         rig.send(format!("{key}{line}\r").as_bytes());
