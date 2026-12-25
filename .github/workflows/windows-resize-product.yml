@@ -18,7 +18,7 @@ env:
 jobs:
   product:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          ref: 4a519718d02b19caa9ccdd0df362703ca1549a13
+          ref: 5ee37ea3a903f2f473e9c61a68015bf476d5d1fe
           path: product
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -53,11 +53,11 @@ jobs:
           repeat() {
             failed=0
             for run in $(seq 10); do
-              for test in git_bash_runs_every_line a_size_that_waits; do
-                cargo test --locked -p rustle-pty --test conpty $test >last.txt 2>&1 || { failed=$((failed + 1)); cat last.txt; }
+              for test in 'rustle-pty --test conpty git_bash_runs_every_line' 'rustle-pty --test conpty a_size_that_waits' 'rustle a_new_size_waits' 'rustle a_program_whose_start'; do
+                cargo test --locked -p $test >last.txt 2>&1 || { failed=$((failed + 1)); cat last.txt; }
               done
             done
-            echo "$1: $failed of 20 runs failed"
+            echo "$1: $failed of 40 runs failed"
             [ $failed -eq 0 ]
           }
           idle=0
@@ -66,6 +66,33 @@ jobs:
           trap 'kill $(jobs -p)' EXIT
           repeat busy
           [ $idle -eq 0 ]
+      - name: Without a part of the rule a test fails
+        if: ${{ !cancelled() }}
+        run: |
+          passed=0
+          without() {
+            cp "$2" kept.txt
+            sed -i "$3" "$2"
+            cmp -s "$2" kept.txt && { echo "$1: nothing was changed"; passed=1; }
+            cargo test --locked -p $4 >last.txt 2>&1 || true
+            if grep -q 'test result: FAILED' last.txt; then
+              echo "$1: fails"
+              grep -A3 panicked last.txt
+            else
+              echo "$1: does not fail"
+              tail -30 last.txt
+              passed=1
+            fi
+            cp kept.txt "$2"
+          }
+          relay=crates/rustle/src/terminal/pane/relay.rs
+          size='rustle a_new_size_waits'
+          without 'no rule' $relay 's/if self.loses_input(asked) {/if false {/' "$size"
+          without 'no wait for a submission' $relay 's/let submits = self.command().on_its_way();/let submits = false;/' "$size"
+          without 'no wait for typed keys' $relay 's/(submits || pty.unread())/submits/' "$size"
+          without 'no end when the line was read' $relay 's/self.command_mut().line_taken();//' 'rustle a_program_whose_start'
+          without 'focus counts as keys' crates/rustle-pty/src/sys/windows/settle.rs 's/ | b"\\x1b\[I" | b"\\x1b\[O")/)/' 'rustle-pty --test conpty a_report_of_the_focus'
+          exit $passed
       - name: Type in the real program with the edit
         if: ${{ !cancelled() }}
         run: |
@@ -75,6 +102,7 @@ jobs:
           for run in 1 2 3; do
             cargo xtask pc resize new/rustle.exe target/probe/new-$run
           done
+          cargo xtask pc resize-lines new/rustle.exe target/probe/lines git-bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:

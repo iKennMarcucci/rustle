@@ -1,779 +1,922 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index e5a22f5..00280fa 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3954,6 +3954,7 @@ dependencies = [
+  "rustle-windows",
+  "unicode-segmentation",
+  "unicode-width",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
 diff --git a/crates/rustle-pty/src/lib.rs b/crates/rustle-pty/src/lib.rs
-index 9980cdc..53435c0 100644
+index 53435c0..7a44e2a 100644
 --- a/crates/rustle-pty/src/lib.rs
 +++ b/crates/rustle-pty/src/lib.rs
-@@ -152,9 +152,25 @@ impl PtyHandle {
+@@ -152,9 +152,7 @@ impl PtyHandle {
      /// # Returns
      /// False when the writer thread has stopped.
      pub fn write(&self, bytes: Vec<u8>) -> bool {
-+        if !bytes.is_empty() {
-+            self.console.typed();
-+        }
+-        if !bytes.is_empty() {
+-            self.console.typed();
+-        }
++        self.console.typed(&bytes);
          self.writer.write(bytes)
      }
  
-+    /// Notes that the program said it has read all input, as a shell does when it starts a line.
-+    pub fn all_read(&self) {
-+        self.console.all_read();
-+    }
-+
-+    /// Tells whether the program may not have read everything yet and would lose it with a new size.
-+    ///
-+    /// # Returns
-+    /// True until an MSYS2 program answered the last input and went quiet, never for others.
-+    pub fn unread(&self) -> bool {
-+        self.console.unread()
-+    }
-+
-     /// Applies a new grid size and tells the program about it.
-     ///
-     /// # Arguments
 diff --git a/crates/rustle-pty/src/sys/unix.rs b/crates/rustle-pty/src/sys/unix.rs
-index 57da69b..d8acd06 100644
+index d8acd06..0bf19a4 100644
 --- a/crates/rustle-pty/src/sys/unix.rs
 +++ b/crates/rustle-pty/src/sys/unix.rs
-@@ -172,6 +172,20 @@ impl Console {
-     /// Does nothing, because no host keeps a screen of its own here.
+@@ -173,7 +173,7 @@ impl Console {
      pub(crate) fn clear(&self) {}
  
-+    /// Does nothing, because a new size leaves the input queue alone here.
-+    pub(crate) fn typed(&self) {}
-+
-+    /// Does nothing, because a new size leaves the input queue alone here.
-+    pub(crate) fn all_read(&self) {}
-+
-+    /// Says no, because a new size leaves the input queue alone here.
-+    ///
-+    /// # Returns
-+    /// Always false.
-+    pub(crate) fn unread(&self) -> bool {
-+        false
-+    }
-+
-     /// Tells whether a program reads whole lines without echo.
-     ///
-     /// # Returns
+     /// Does nothing, because a new size leaves the input queue alone here.
+-    pub(crate) fn typed(&self) {}
++    pub(crate) fn typed(&self, _: &[u8]) {}
+ 
+     /// Does nothing, because a new size leaves the input queue alone here.
+     pub(crate) fn all_read(&self) {}
 diff --git a/crates/rustle-pty/src/sys/windows.rs b/crates/rustle-pty/src/sys/windows.rs
-index ee53a8d..f8605e7 100644
+index f8605e7..da5d826 100644
 --- a/crates/rustle-pty/src/sys/windows.rs
 +++ b/crates/rustle-pty/src/sys/windows.rs
 @@ -33,7 +33,7 @@ use host::PseudoConsole;
  use job::{Job, Paused};
  pub use launch::own_environment;
  use launch::{Attributes, Launch, Started, environment_block};
--use settle::{Settling, Step, answers_cursor};
-+use settle::{Settling, Step, Unread, answers_cursor};
+-use settle::{Settling, Step, Unread, answers_cursor};
++use settle::{Settling, Step, Unread, answers_cursor, needs_reading};
  
  const PIPE_BYTES: u32 = 128 * 1024;
  const CLOSE_GRACE_MS: u32 = 5_000;
-@@ -64,6 +64,7 @@ struct Tree {
- pub(crate) struct Console {
-     tree: ProcessTree,
-     host: ConsoleHost,
-+    unread: Option<Arc<Unread>>,
- }
- 
- #[derive(Debug, Default)]
-@@ -75,12 +76,13 @@ struct Delivery {
- pub(crate) struct Reader {
-     pipe: File,
-     delivery: Arc<Delivery>,
-+    unread: Option<Arc<Unread>>,
- }
- 
- pub(crate) struct Writer {
-     pipe: File,
-     tree: ProcessTree,
--    settles: bool,
-+    unread: Option<Arc<Unread>>,
- }
- 
- pub(crate) struct Child {
-@@ -250,6 +252,29 @@ impl Console {
-         }
+@@ -253,8 +253,11 @@ impl Console {
      }
  
-+    /// Notes that input is about to be queued for an MSYS2 program.
-+    pub(crate) fn typed(&self) {
-+        if let Some(unread) = &self.unread {
-+            unread.sent(Instant::now());
-+        }
-+    }
-+
-+    /// Notes that an MSYS2 program has read all input.
-+    pub(crate) fn all_read(&self) {
-+        if let Some(unread) = &self.unread {
-+            unread.all_read();
-+        }
-+    }
-+
-+    /// Tells whether an MSYS2 program may have input left to read, which a new size could make it lose.
+     /// Notes that input is about to be queued for an MSYS2 program.
+-    pub(crate) fn typed(&self) {
+-        if let Some(unread) = &self.unread {
 +    ///
-+    /// # Returns
-+    /// True until it answered the last input and went quiet, never for other programs.
-+    pub(crate) fn unread(&self) -> bool {
-+        let unread = self.unread.as_ref();
-+        unread.is_some_and(|unread| unread.any(Instant::now()))
-+    }
-+
-     /// Says no, because the console host never gives back a part of a line that a program was reading.
-     ///
-     /// # Returns
-@@ -312,6 +337,8 @@ impl Read for Reader {
-         let count = self.pipe.read(buffer);
-         if !matches!(count, Ok(1..)) {
-             self.delivery.finish();
-+        } else if let Some(unread) = &self.unread {
-+            unread.answered(Instant::now());
++    /// # Arguments
++    /// * `bytes` - The input.
++    pub(crate) fn typed(&self, bytes: &[u8]) {
++        if let Some(unread) = self.unread.as_ref().filter(|_| needs_reading(bytes)) {
+             unread.sent(Instant::now());
          }
-         count
      }
-@@ -344,7 +371,9 @@ impl Writer {
+@@ -355,6 +358,7 @@ impl Writer {
+     pub(crate) fn serve(mut self, queue: &Receiver<Piece>) -> io::Result<()> {
+         let mut settling: Option<Settling> = None;
+         let mut input = Vec::new();
++        let mut typed = false;
+         loop {
+             let piece = match &settling {
+                 Some(state) => {
+@@ -370,7 +374,10 @@ impl Writer {
+                         state.answered(now);
                      }
                  }
-                 Ok(Piece::Bytes(bytes)) => input.extend(bytes),
--                Ok(Piece::Resized) => settling = self.settles.then(|| Settling::new(now)),
-+                Ok(Piece::Resized) => {
-+                    settling = self.unread.is_some().then(|| Settling::new(now));
+-                Ok(Piece::Bytes(bytes)) => input.extend(bytes),
++                Ok(Piece::Bytes(bytes)) => {
++                    typed |= needs_reading(&bytes);
++                    input.extend(bytes);
 +                }
-                 Err(RecvTimeoutError::Timeout) => {}
-                 Err(RecvTimeoutError::Disconnected) => return self.pipe.write_all(&input),
-             }
-@@ -353,9 +382,18 @@ impl Writer {
-                 Some(Step::Finished) => settling = None,
-                 Some(Step::Wait) | None => {}
-             }
-+            if input.is_empty() {
-+                continue;
-+            }
+                 Ok(Piece::Resized) => {
+                     settling = self.unread.is_some().then(|| Settling::new(now));
+                 }
+@@ -388,12 +395,13 @@ impl Writer {
              if settling.is_none() {
                  self.pipe.write_all(&std::mem::take(&mut input))?;
              }
-+            if let Some(unread) = &self.unread {
-+                unread.sent(match settling {
-+                    Some(_) => now + settle::LONGEST,
-+                    None => Instant::now(),
-+                });
-+            }
+-            if let Some(unread) = &self.unread {
++            if let Some(unread) = self.unread.as_ref().filter(|_| typed) {
+                 unread.sent(match settling {
+                     Some(_) => now + settle::LONGEST,
+                     None => Instant::now(),
+                 });
+             }
++            typed &= settling.is_some();
          }
      }
  
-@@ -478,19 +516,22 @@ pub(crate) fn spawn(spec: &SpawnSpec) -> io::Result<Spawned> {
-     let host = console.host();
-     let tree = ProcessTree::new(job, &started, Some(console))?;
-     let delivery = Arc::new(Delivery::default());
-+    let unread = uses_msys(&program).then(Arc::default);
-     Ok(Spawned {
-         console: Console {
-             tree: tree.clone(),
-             host,
-+            unread: unread.clone(),
-         },
-         reader: Reader {
-             pipe: reader,
-             delivery: Arc::clone(&delivery),
-+            unread: unread.clone(),
-         },
-         writer: Writer {
-             pipe: writer,
-             tree: tree.clone(),
--            settles: uses_msys(&program),
-+            unread,
-         },
-         pid: started.pid,
-         child: Child {
 diff --git a/crates/rustle-pty/src/sys/windows/settle.rs b/crates/rustle-pty/src/sys/windows/settle.rs
-index dd8184e..c4469de 100644
+index c4469de..48d876a 100644
 --- a/crates/rustle-pty/src/sys/windows/settle.rs
 +++ b/crates/rustle-pty/src/sys/windows/settle.rs
-@@ -1,12 +1,17 @@
-+use std::sync::Mutex;
- use std::time::{Duration, Instant};
- 
-+use super::locked;
-+
- const PAUSE: Duration = Duration::from_millis(60);
- const LONGEST_PAUSE: Duration = Duration::from_millis(400);
- const PAUSE_PER_DELAY: u32 = 3;
- const NUDGE_AGAIN: Duration = Duration::from_millis(250);
- const NOBODY_ASKS: Duration = Duration::from_millis(500);
--const LONGEST: Duration = Duration::from_secs(3);
-+pub const LONGEST: Duration = Duration::from_secs(3);
- const CLEAN_NUDGES: u32 = 2;
-+const QUIET: Duration = Duration::from_millis(100);
-+const NOBODY_ANSWERS: Duration = Duration::from_secs(1);
- 
- #[derive(Debug, Clone, Copy, PartialEq, Eq)]
- pub enum Step {
-@@ -104,6 +109,62 @@ impl Settling {
+@@ -165,6 +165,17 @@ impl Unread {
      }
  }
  
-+#[derive(Debug, Default)]
-+pub struct Unread(Mutex<Input>);
-+
-+#[derive(Debug, Default)]
-+struct Input {
-+    sent: Option<Instant>,
-+    answered: Option<Instant>,
-+    slowest: Duration,
-+}
-+
-+impl Unread {
-+    /// Notes that input goes to the console, where the program still has to read it.
-+    ///
-+    /// # Arguments
-+    /// * `at` - When it goes, at the latest.
-+    pub fn sent(&self, at: Instant) {
-+        *locked(&self.0) = Input {
-+            sent: Some(at),
-+            ..Input::default()
-+        };
-+    }
-+
-+    /// Notes output, which a program that reads keys gives for each of them.
-+    ///
-+    /// # Arguments
-+    /// * `now` - The current time.
-+    pub fn answered(&self, now: Instant) {
-+        let mut input = locked(&self.0);
-+        if let Some(before) = input.answered.or(input.sent) {
-+            input.slowest = input.slowest.max(now.saturating_duration_since(before));
-+            input.answered = Some(now);
-+        }
-+    }
-+
-+    /// Notes that the program said it has read everything.
-+    pub fn all_read(&self) {
-+        *locked(&self.0) = Input::default();
-+    }
-+
-+    /// Tells whether an MSYS2 program may have input left, which some versions throw away when a new size comes.
-+    ///
-+    /// # Arguments
-+    /// * `now` - The current time.
-+    ///
-+    /// # Returns
-+    /// True until it answered and went quiet, or said nothing for a second.
-+    pub fn any(&self, now: Instant) -> bool {
-+        let input = locked(&self.0);
-+        let pause = (input.slowest * PAUSE_PER_DELAY).clamp(QUIET, LONGEST_PAUSE);
-+        input.sent.is_some_and(|sent| match input.answered {
-+            Some(last) => now < (last.max(sent) + pause).min(sent + LONGEST),
-+            None => now < sent + NOBODY_ANSWERS,
-+        })
-+    }
++/// Tells whether bytes are input that a program would miss, which a report of the focus is not.
++///
++/// # Arguments
++/// * `bytes` - One piece of input.
++///
++/// # Returns
++/// False for `ESC[I` and `ESC[O`, which the console host asked for and no program answers.
++pub fn needs_reading(bytes: &[u8]) -> bool {
++    !matches!(bytes, b"" | b"\x1b[I" | b"\x1b[O")
 +}
 +
  /// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
  ///
  /// # Arguments
-@@ -247,6 +308,43 @@ mod tests {
-         assert_eq!(settling.step(start + LONGEST), Step::Finished);
+@@ -345,6 +356,16 @@ mod tests {
+         assert!(!unread.any(at(5_110)));
      }
  
 +    #[test]
-+    fn input_counts_as_unread_until_the_program_answered_and_went_quiet() {
-+        let start = Instant::now();
-+        let at = |milliseconds: u32| start + milliseconds * MILLISECOND;
-+        let unread = Unread::default();
-+        unread.answered(start);
-+        assert!(!unread.any(start));
-+        unread.sent(at(3_000));
-+        unread.answered(at(20));
-+        assert!(unread.any(at(20)) && unread.any(at(2_999)));
-+        unread.sent(at(180));
-+        assert!(unread.any(at(180)) && unread.any(at(1_179)));
-+        assert!(!unread.any(at(1_180)));
-+        unread.answered(at(190));
-+        assert!(unread.any(at(289)) && !unread.any(at(290)));
-+        unread.sent(at(400));
-+        unread.all_read();
-+        assert!(!unread.any(at(400)));
-+    }
-+
-+    #[test]
-+    fn a_program_that_reads_slowly_gets_longer_pauses_but_three_seconds_at_most() {
-+        let start = Instant::now();
-+        let at = |milliseconds: u32| start + milliseconds * MILLISECOND;
-+        let unread = Unread::default();
-+        unread.sent(start);
-+        unread.answered(at(60));
-+        assert!(unread.any(at(239)) && !unread.any(at(240)));
-+        for answer in 1..=14 {
-+            unread.answered(at(200 * answer));
++    fn a_report_of_the_focus_is_no_input_to_wait_for() {
++        for report in [&b""[..], b"\x1b[I", b"\x1b[O"] {
++            assert!(!needs_reading(report), "{report:?}");
 +        }
-+        assert!(unread.any(at(2_999)) && !unread.any(at(3_000)));
-+        unread.sent(at(5_000));
-+        unread.answered(at(5_010));
-+        assert!(!unread.any(at(5_110)));
++        for input in [&b"I"[..], b"\x1b", b"\x1b[A", b"\x1bOA", b"\x1b[Ils\r"] {
++            assert!(needs_reading(input), "{input:?}");
++        }
 +    }
 +
      #[test]
      fn only_cursor_reports_count_as_answers() {
          assert!(answers_cursor(b"\x1b[12;40R"));
 diff --git a/crates/rustle-pty/tests/conpty.rs b/crates/rustle-pty/tests/conpty.rs
-index 42f87b9..5ac1970 100644
+index 70dba70..96ba3fe 100644
 --- a/crates/rustle-pty/tests/conpty.rs
 +++ b/crates/rustle-pty/tests/conpty.rs
-@@ -11,6 +11,10 @@ mod console_host;
- #[allow(dead_code)]
+@@ -12,7 +12,7 @@ mod console_host;
  mod random;
  
-+#[path = "support/old_msys.rs"]
-+#[allow(unsafe_code)]
-+mod old_msys;
-+
- use std::io::{BufRead, BufReader, Write};
- use std::path::{Path, PathBuf};
- use std::process::{Command, Stdio};
-@@ -38,6 +42,7 @@ const CREATE_NEW_CONSOLE: u32 = 0x10;
- const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
- const SLOW_ANSWER: Duration = Duration::from_millis(5);
- const CHANGES: u16 = 60;
-+const TRIES: usize = 20;
- const HOST_FAREWELL: &str = "\u{1b}[?1004l\u{1b}[?9001l";
+ #[path = "support/old_msys.rs"]
+-#[allow(unsafe_code)]
++#[allow(unsafe_code, dead_code)]
+ mod old_msys;
  
- struct Session {
-@@ -787,6 +792,72 @@ fn a_native_program_in_front_of_git_bash_gets_a_paste_and_ctrl_c_after_a_change_
-     }
+ use std::io::{BufRead, BufReader, Write};
+@@ -849,6 +849,26 @@ fn a_size_that_waits_until_a_line_was_read_does_not_make_an_old_msys2_runtime_lo
+     let _ = std::fs::remove_dir_all(&folder);
  }
  
 +#[test]
-+fn git_bash_runs_every_line_when_a_change_of_size_waits_until_it_was_read() {
++fn a_report_of_the_focus_does_not_make_a_change_of_size_wait() {
 +    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
-+    let session = start_answering(bash, SLOW_ANSWER);
++    let session = start(bash);
 +    session.wait_screen("$");
-+    for change in 1..=CHANGES {
-+        let line = format!("echo =$((1000 + {change}))=\r");
-+        assert!(session.handle.write(line.into_bytes()));
-+        assert!(session.handle.unread());
-+        wait_until(|| !session.handle.unread(), || session.screen());
-+        session.resize(100 + 20 * (change % 2), 30);
-+        session.wait_screen(&format!("={}=", 1000 + change));
++    wait_until(|| !session.handle.unread(), || session.screen());
++    for report in [b"\x1b[I", b"\x1b[O"] {
++        assert!(session.handle.write(report.to_vec()));
++        for _ in 0..20 {
++            assert!(!session.handle.unread(), "{report:?}");
++            thread::sleep(Duration::from_millis(5));
++        }
 +    }
++    session.handle.write(b"echo =$((40 + 2))=\r".to_vec());
++    assert!(session.handle.unread());
++    session.wait_screen("=42=");
 +    session.handle.write(b"exit 5\r".to_vec());
 +    assert_eq!(session.exit_code(), 5);
 +}
 +
-+fn old_msys_gets_a_line(folder: &Path, waits: bool) -> bool {
-+    let (program, args, variable) = probe::command("old_msys");
-+    let copy = folder.join("shell.exe");
-+    if !copy.exists() {
-+        std::fs::copy(program, &copy).unwrap();
-+        std::fs::write(folder.join("msys-2.0.dll"), "").unwrap();
-+    }
-+    let session = start(SpawnSpec {
-+        args,
-+        env: vec![variable],
-+        ..spec(&copy, &[])
-+    });
-+    session.wait_screen("ready");
-+    thread::sleep(Duration::from_millis(200));
-+    assert!(session.handle.write(b"line\r".to_vec()));
-+    if waits {
-+        wait_until(|| !session.handle.unread(), || session.screen());
-+    } else {
-+        thread::sleep(Duration::from_millis(1));
-+    }
-+    session.resize(120, 30);
-+    let deadline = Instant::now() + Duration::from_secs(2);
-+    while Instant::now() < deadline && !session.screen().contains("got line") {
-+        thread::sleep(Duration::from_millis(10));
-+    }
-+    session.screen().contains("got line")
-+}
-+
-+#[test]
-+fn a_size_that_waits_until_a_line_was_read_does_not_make_an_old_msys2_runtime_lose_it() {
-+    let folder = std::env::temp_dir().join(format!("rustle-old-msys-{}", std::process::id()));
-+    std::fs::create_dir_all(&folder).unwrap();
-+    let lost = (0..TRIES).any(|_| !old_msys_gets_a_line(&folder, false));
-+    assert!(lost, "the stand-in never lost a line");
-+    for attempt in 0..TRIES {
-+        assert!(old_msys_gets_a_line(&folder, true), "line {attempt}");
-+    }
-+    let _ = std::fs::remove_dir_all(&folder);
-+}
-+
-+#[test]
-+fn only_an_msys2_program_makes_a_change_of_size_wait() {
-+    let session = start(spec(&system32("cmd.exe"), &["/d"]));
-+    session.wait_screen(">");
-+    assert!(session.handle.write(b"exit 5\r".to_vec()));
-+    assert!(!session.handle.unread());
-+    assert_eq!(session.exit_code(), 5);
-+}
-+
- fn captured(argv: &[&str], timeout: Duration, limit: usize) -> (Option<Vec<u8>>, Duration) {
-     let argv: Vec<String> = argv.iter().map(|word| word.to_string()).collect();
-     captured_with(&argv, &[], timeout, limit)
+ #[test]
+ fn only_an_msys2_program_makes_a_change_of_size_wait() {
+     let session = start(spec(&system32("cmd.exe"), &["/d"]));
 diff --git a/crates/rustle-pty/tests/support/old_msys.rs b/crates/rustle-pty/tests/support/old_msys.rs
-new file mode 100644
-index 0000000..b5ff345
---- /dev/null
+index b5ff345..0eac0d6 100644
+--- a/crates/rustle-pty/tests/support/old_msys.rs
 +++ b/crates/rustle-pty/tests/support/old_msys.rs
-@@ -0,0 +1,144 @@
-+use std::collections::VecDeque;
-+use std::fs::{File, OpenOptions};
-+use std::io;
-+use std::os::windows::io::AsRawHandle;
-+use std::thread;
-+use std::time::Duration;
-+
-+use windows_sys::Win32::System::Console::{
-+    CONSOLE_SCREEN_BUFFER_INFO, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_WINDOW_INPUT,
-+    GetConsoleScreenBufferInfo, INPUT_RECORD, KEY_EVENT, PeekConsoleInputW, ReadConsoleInputW,
-+    SetConsoleMode, WINDOW_BUFFER_SIZE_EVENT,
-+};
-+use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
-+
-+const RECORDS: usize = 256;
-+const LONGEST_SLEEP: u64 = 10;
-+const LOOKS_PER_MILLISECOND: u64 = 8;
-+
-+struct Input {
-+    input: File,
-+    output: File,
-+    ahead: VecDeque<u8>,
-+    ready: bool,
-+    size: (i16, i16),
-+}
-+
-+impl Input {
-+    /// Opens the console as the MSYS2 runtime does for a program that reads single keys.
-+    ///
-+    /// # Returns
-+    /// The reader.
-+    fn open() -> Self {
-+        let open = |name| OpenOptions::new().read(true).write(true).open(name);
-+        let input = open("CONIN$").unwrap();
-+        let mode = ENABLE_WINDOW_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT;
-+        let set = unsafe { SetConsoleMode(input.as_raw_handle(), mode) };
-+        assert_ne!(set, 0, "{}", io::Error::last_os_error());
-+        Self {
-+            input,
-+            output: open("CONOUT$").unwrap(),
-+            ahead: VecDeque::new(),
-+            ready: false,
-+            size: (0, 0),
-+        }
-+    }
-+
-+    /// Reads the size of the window, as the runtime does before it waits.
-+    ///
-+    /// # Returns
-+    /// True when it is another one.
-+    fn learn_size(&mut self) -> bool {
-+        let mut info = unsafe { std::mem::zeroed::<CONSOLE_SCREEN_BUFFER_INFO>() };
-+        unsafe { GetConsoleScreenBufferInfo(self.output.as_raw_handle(), &mut info) };
-+        let window = info.srWindow;
-+        let size = (window.Right - window.Left, window.Bottom - window.Top);
-+        std::mem::replace(&mut self.size, size) != size
-+    }
-+
-+    /// Goes through the waiting events as runtime 3.6.10 does, which throws away the keys before a new size when `select` looks.
-+    ///
+@@ -1,12 +1,14 @@
+ use std::collections::VecDeque;
+ use std::fs::{File, OpenOptions};
+-use std::io;
++use std::io::{self, Write};
+ use std::os::windows::io::AsRawHandle;
+ use std::thread;
+ use std::time::Duration;
+ 
++use rustle_core::shell::{MarkerKind, NONCE_VARIABLE, encode_marker};
+ use windows_sys::Win32::System::Console::{
+-    CONSOLE_SCREEN_BUFFER_INFO, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_WINDOW_INPUT,
++    CONSOLE_SCREEN_BUFFER_INFO, ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT,
++    ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT, ENABLE_WRAP_AT_EOL_OUTPUT,
+     GetConsoleScreenBufferInfo, INPUT_RECORD, KEY_EVENT, PeekConsoleInputW, ReadConsoleInputW,
+     SetConsoleMode, WINDOW_BUFFER_SIZE_EVENT,
+ };
+@@ -15,6 +17,7 @@ use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+ const RECORDS: usize = 256;
+ const LONGEST_SLEEP: u64 = 10;
+ const LOOKS_PER_MILLISECOND: u64 = 8;
++const CLEAR: &[u8] = b"\x1b[H\x1b[J\x1b[3J";
+ 
+ struct Input {
+     input: File,
+@@ -22,25 +25,36 @@ struct Input {
+     ahead: VecDeque<u8>,
+     ready: bool,
+     size: (i16, i16),
++    pause: Duration,
+ }
+ 
+ impl Input {
+     /// Opens the console as the MSYS2 runtime does for a program that reads single keys.
+     ///
 +    /// # Arguments
-+    /// * `reads` - True for `read`, which takes one key, false for `select`, which takes none.
-+    fn look(&mut self, reads: bool) {
-+        let handle = self.input.as_raw_handle();
-+        let mut records = vec![unsafe { std::mem::zeroed::<INPUT_RECORD>() }; RECORDS];
-+        let mut count = 0;
-+        unsafe { PeekConsoleInputW(handle, records.as_mut_ptr(), RECORDS as u32, &mut count) };
-+        let (mut seen, mut keys, mut resized) = (0, false, false);
-+        for record in &records[..count as usize] {
-+            seen += 1;
-+            match u32::from(record.EventType) {
-+                KEY_EVENT => {
-+                    let key = unsafe { record.Event.KeyEvent };
-+                    let unit = unsafe { key.uChar.UnicodeChar };
-+                    if key.bKeyDown == 0 || unit == 0 {
-+                        continue;
-+                    }
-+                    self.ahead.push_back(unit as u8);
-+                    self.ready = true;
-+                    keys = true;
-+                }
-+                WINDOW_BUFFER_SIZE_EVENT => resized = self.learn_size(),
-+                _ => {}
-+            }
-+            if resized || reads && keys {
-+                break;
-+            }
-+        }
-+        if !reads {
-+            self.ahead.clear();
-+        }
-+        if seen > 0 && (reads || resized || !keys) {
-+            unsafe { ReadConsoleInputW(handle, records.as_mut_ptr(), seen, &mut count) };
-+        }
-+    }
-+
-+    /// Waits for a key like `select`, looking less and less often.
-+    fn select(&mut self) {
-+        self.learn_size();
-+        let mut looks = 0;
-+        while !self.ready {
-+            if unsafe { WaitForSingleObject(self.input.as_raw_handle(), 0) } == 0 {
-+                self.look(false);
-+                continue;
-+            }
-+            let sleep = LONGEST_SLEEP.min(looks / LOOKS_PER_MILLISECOND);
-+            thread::sleep(Duration::from_millis(sleep));
-+            looks += 1;
-+        }
-+    }
-+
-+    /// Reads one key like `read`, which trusts what `select` found and else waits for the next event.
++    /// * `pause` - How long it sleeps at least between two looks, as on a busy machine.
 +    ///
-+    /// # Returns
-+    /// The key.
-+    fn read(&mut self) -> u8 {
-+        loop {
-+            while !self.ready {
-+                self.learn_size();
-+                unsafe { WaitForSingleObject(self.input.as_raw_handle(), INFINITE) };
-+                self.look(true);
-+            }
-+            let key = self.ahead.pop_front();
-+            self.ready = !self.ahead.is_empty();
-+            if let Some(key) = key {
-+                return key;
-+            }
-+        }
-+    }
-+}
-+
-+/// Repeats each line it is given, reading key by key as bash does with MSYS2 runtime 3.6.10.
-+pub fn lines() {
-+    let mut input = Input::open();
-+    let mut line = String::new();
-+    println!("ready");
-+    loop {
-+        input.select();
-+        match input.read() {
-+            b'\r' => println!("got {}", std::mem::take(&mut line)),
-+            key => line.push(char::from(key)),
-+        }
-+    }
-+}
-diff --git a/crates/rustle-pty/tests/support/probe.rs b/crates/rustle-pty/tests/support/probe.rs
-index 4fcb592..e4a644b 100644
---- a/crates/rustle-pty/tests/support/probe.rs
-+++ b/crates/rustle-pty/tests/support/probe.rs
-@@ -93,6 +93,7 @@ pub fn run() {
-         "stubborn" => stubborn(number(1)),
-         "child" => child(word(1).parse().unwrap_or(0)),
-         "lines" => lines(),
-+        "old_msys" => super::old_msys::lines(),
-         "exit" => exit(word(1).parse::<u32>().unwrap_or(0).cast_signed()),
-         "sleep" => {
-             println!("ready");
-diff --git a/crates/rustle/src/terminal/command.rs b/crates/rustle/src/terminal/command.rs
-index 0542cba..7ab4c5b 100644
---- a/crates/rustle/src/terminal/command.rs
-+++ b/crates/rustle/src/terminal/command.rs
-@@ -32,6 +32,7 @@ const READY_GRACE: Duration = Duration::from_millis(150);
- const STARTUP_GRACE: Duration = Duration::from_secs(5);
- const CONSOLE_READY_GRACE: Duration = Duration::from_secs(3);
- const POWERSHELL_STARTUP_GRACE: Duration = Duration::from_secs(20);
-+const LONGEST_START: Duration = Duration::from_secs(10);
- const ITEM_CHARS: usize = 240;
- const LINE_MARK: &str = " ↵ ";
- const ELLIPSIS: char = '…';
-@@ -176,7 +177,7 @@ pub struct CommandLine {
-     secret: bool,
-     wheel: bool,
-     on_its_way: Option<Instant>,
--    awaiting: bool,
-+    awaiting: Option<Instant>,
-     idle_since: Option<Instant>,
-     started_at: Option<Instant>,
-     seeded: bool,
-@@ -218,7 +219,7 @@ impl CommandLine {
-             secret: false,
-             wheel: false,
-             on_its_way: None,
--            awaiting: false,
-+            awaiting: None,
-             idle_since: None,
-             started_at: None,
-             seeded: false,
-@@ -255,7 +256,7 @@ impl CommandLine {
-         self.secret = false;
-         self.wheel = false;
-         self.on_its_way = None;
--        self.awaiting = false;
-+        self.awaiting = None;
-         self.idle_since = None;
-         self.started_at = None;
-     }
-@@ -1043,12 +1044,21 @@ impl CommandLine {
      /// # Returns
-     /// True between the submission and the next start or ready marker.
-     pub fn awaiting(&self) -> bool {
--        self.awaiting
-+        self.awaiting.is_some()
-+    }
+     /// The reader.
+-    fn open() -> Self {
+-        let open = |name| OpenOptions::new().read(true).write(true).open(name);
+-        let input = open("CONIN$").unwrap();
+-        let mode = ENABLE_WINDOW_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT;
+-        let set = unsafe { SetConsoleMode(input.as_raw_handle(), mode) };
+-        assert_ne!(set, 0, "{}", io::Error::last_os_error());
++    fn open(pause: Duration) -> Self {
++        let open = |name, mode| {
++            let file = OpenOptions::new().read(true).write(true).open(name);
++            let file = file.unwrap();
++            let set = unsafe { SetConsoleMode(file.as_raw_handle(), mode) };
++            assert_ne!(set, 0, "{}", io::Error::last_os_error());
++            file
++        };
++        let shows = ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT;
+         Self {
+-            input,
+-            output: open("CONOUT$").unwrap(),
++            input: open(
++                "CONIN$",
++                ENABLE_WINDOW_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT,
++            ),
++            output: open("CONOUT$", shows | ENABLE_VIRTUAL_TERMINAL_PROCESSING),
+             ahead: VecDeque::new(),
+             ready: false,
+             size: (0, 0),
++            pause,
+         }
+     }
+ 
+@@ -104,7 +118,7 @@ impl Input {
+                 continue;
+             }
+             let sleep = LONGEST_SLEEP.min(looks / LOOKS_PER_MILLISECOND);
+-            thread::sleep(Duration::from_millis(sleep));
++            thread::sleep(self.pause.max(Duration::from_millis(sleep)));
+             looks += 1;
+         }
+     }
+@@ -127,18 +141,55 @@ impl Input {
+             }
+         }
+     }
 +
-+    /// Tells whether the shell may still be reading a submission.
++    /// Reads a line key by key as bash does; the end of a key sequence of Rustle empties it.
 +    ///
 +    /// # Returns
-+    /// True from the moment it was sent until the shell starts or refuses it, for ten seconds at most.
-+    pub fn on_its_way(&self) -> bool {
-+        let recent = |since: Instant| since.elapsed() < LONGEST_START;
-+        self.awaiting.is_some_and(recent) && self.queued.is_none()
++    /// The line without its Enter.
++    fn line(&mut self) -> String {
++        let mut line = String::new();
++        loop {
++            self.select();
++            match self.read() {
++                b'\r' => return line,
++                b'~' => line.clear(),
++                key => line.push(char::from(key)),
++            }
++        }
++    }
+ }
+ 
+ /// Repeats each line it is given, reading key by key as bash does with MSYS2 runtime 3.6.10.
+ pub fn lines() {
+-    let mut input = Input::open();
+-    let mut line = String::new();
++    let mut input = Input::open(Duration::ZERO);
+     println!("ready");
+     loop {
+-        input.select();
+-        match input.read() {
+-            b'\r' => println!("got {}", std::mem::take(&mut line)),
+-            key => line.push(char::from(key)),
++        println!("got {}", input.line());
++    }
++}
++
++/// Acts as Git Bash with that runtime and Rustle's marks; it knows `echo` and `read`, which shows its answer.
++///
++/// # Arguments
++/// * `pause` - How long it sleeps at least between two looks at the console.
++pub fn shell(pause: Duration) {
++    let nonce = std::env::var(NONCE_VARIABLE).unwrap();
++    let mut input = Input::open(pause);
++    let mut output = input.output.try_clone().unwrap();
++    let mut mark = |kind, text: &str, then: &[u8]| {
++        let mark = encode_marker(&nonce, kind, text.as_bytes());
++        output.write_all(&[&mark, then].concat()).unwrap();
++    };
++    mark(MarkerKind::Ready, "bash", CLEAR);
++    loop {
++        mark(MarkerKind::EditorReady, "", CLEAR);
++        let line = input.line();
++        mark(MarkerKind::LineTaken, "", b"");
++        mark(MarkerKind::CommandStart, &line, CLEAR);
++        match line.strip_prefix("echo ") {
++            Some(text) => println!("{text}"),
++            None => println!("<{}>", input.line()),
+         }
++        mark(MarkerKind::CommandEnd, "0", CLEAR);
+     }
+ }
+diff --git a/crates/rustle/Cargo.toml b/crates/rustle/Cargo.toml
+index 7bae2b5..c9a558b 100644
+--- a/crates/rustle/Cargo.toml
++++ b/crates/rustle/Cargo.toml
+@@ -39,6 +39,13 @@ rustle-macos.workspace = true
+ [target.'cfg(windows)'.dependencies]
+ rustle-windows.workspace = true
+ 
++[target.'cfg(windows)'.dev-dependencies]
++windows-sys = { workspace = true, features = [
++    "Win32_Foundation",
++    "Win32_System_Console",
++    "Win32_System_Threading",
++] }
++
+ [build-dependencies]
+ miniz_oxide.workspace = true
+ 
+diff --git a/crates/rustle/src/terminal/ahead/tests.rs b/crates/rustle/src/terminal/ahead/tests.rs
+index d6e7027..282900a 100644
+--- a/crates/rustle/src/terminal/ahead/tests.rs
++++ b/crates/rustle/src/terminal/ahead/tests.rs
+@@ -487,9 +487,9 @@ fn a_program_whose_start_the_shell_does_not_tell_gets_its_keys_and_a_new_size()
+                         lines.iter().any(|line| line == "Go on?")
+                     };
+                     assert!(rig.settle(SOON, shows), "{start:?} {line}");
+-                    let free = rig.settle(SOON, |rig| !rig.holds_a_size());
+-                    assert!(free, "{start:?} {line}: a new size waits");
+-                    rig.resize((90, 30 - number as u16));
++                    rig.lay_out((90, 30 - number as u16));
++                    let resized = rig.settle(SOON, Rig::has_its_size);
++                    assert!(resized, "{start:?} {line}: a new size waits");
+                 }
+                 rig.enter_line("yes");
+             }
+diff --git a/crates/rustle/src/terminal/ahead/tests/rig.rs b/crates/rustle/src/terminal/ahead/tests/rig.rs
+index b5dbb99..b678d87 100644
+--- a/crates/rustle/src/terminal/ahead/tests/rig.rs
++++ b/crates/rustle/src/terminal/ahead/tests/rig.rs
+@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
+ use rustle_core::platform::Platform;
+ use rustle_core::shell::{ShellMarker, UNREAD_END};
+ use rustle_core::theme::{Appearance, Theme};
+-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
++use rustle_pty::{PtyCallbacks, PtyHandle, Purpose, SpawnSpec};
+ use rustle_shell::{Delivery, LaunchRequest, ShellKind, launch, sanitize};
+ use rustle_term::{GridSize, OutputFeed, SharedTerminal, Terminal};
+ 
+@@ -16,13 +16,16 @@ use crate::platform::{PLATFORM, SCREEN_OWNER};
+ use crate::terminal::command::CommandLine;
+ use crate::terminal::git_bash::{delivery, is_git_bash, keys_that_run};
+ use crate::terminal::keys::EditKey;
+-use crate::terminal::pane::{Delivered, Relay, palette};
++use crate::terminal::pane::{Delivered, Relay, ResizeState, palette, pty_size};
+ use crate::terminal::shell::{install_integration, write_run_file};
+ 
+ const NONCE: &str = "5ca1ab1e0ddba11c0ffee00d15ea5e01";
+-const COLUMNS: u16 = 100;
+-const ROWS: u16 = 30;
+-const CELL: (u16, u16) = (8, 16);
++const SIZE: GridSize = GridSize {
++    columns: 100,
++    rows: 30,
++    cell_width: 8,
++    cell_height: 16,
++};
+ const LIMIT: Duration = Duration::from_secs(40);
+ static FOLDERS: AtomicUsize = AtomicUsize::new(0);
+ 
+@@ -44,6 +47,8 @@ pub struct Rig {
+     folder: PathBuf,
+     run_file: PathBuf,
+     late: Option<Instant>,
++    sizes: ResizeState,
++    wanted: GridSize,
+ }
+ 
+ pub fn shells() -> &'static [Start] {
+@@ -85,6 +90,14 @@ impl Start {
+     }
+ }
+ 
++pub fn grid((columns, rows): (u16, u16)) -> GridSize {
++    GridSize {
++        columns,
++        rows,
++        ..SIZE
++    }
++}
++
+ pub fn wait_for(kind: ShellKind, file: &Path) -> String {
+     match kind {
+         ShellKind::PowerShell => format!(
+@@ -116,6 +129,15 @@ impl Rig {
      }
  
-     /// Records that a submission went to the shell.
-     pub fn submitted(&mut self) {
--        self.awaiting = true;
-+        self.awaiting = Some(Instant::now());
-         self.idle_since = None;
-     }
- 
-@@ -1271,14 +1281,14 @@ impl CommandLine {
- 
-     /// Records that a command started.
-     pub fn command_started(&mut self) {
--        self.awaiting = false;
-+        self.awaiting = None;
-         self.on_its_way = None;
-         self.idle_since = None;
-     }
- 
-     /// Records that the shell's line editor is ready again.
-     pub fn editor_ready(&mut self) {
--        self.awaiting = false;
-+        self.awaiting = None;
-         self.on_its_way = None;
-         self.idle_since = None;
-     }
-@@ -2069,6 +2079,24 @@ mod tests {
-         assert!(!command.starting());
-     }
- 
-+    #[test]
-+    fn a_submission_is_on_its_way_from_sending_it_until_the_shell_starts_or_refuses_it() {
-+        let mut command = CommandLine::new(ShellKind::Bash);
-+        command.queue("ls".to_string());
-+        assert!(!command.on_its_way());
-+        command.take_queued();
-+        command.submission(b"ls\n".to_vec());
-+        assert!(command.on_its_way());
-+        command.command_started();
-+        assert!(!command.on_its_way());
-+        command.submission(b"ls\n".to_vec());
-+        command.editor_ready();
-+        assert!(!command.on_its_way());
-+        command.submission(b"ls\n".to_vec());
-+        command.awaiting = Instant::now().checked_sub(LONGEST_START);
-+        assert!(command.awaiting() && !command.on_its_way());
+     pub fn open(start: Start, profile: impl Fn(&Path) -> String, answer: Option<Duration>) -> Self {
++        Self::open_as(start, profile, answer, |_| {})
 +    }
 +
-     #[test]
-     fn a_plain_shell_gets_everything_typed_early_in_order() {
-         let mut command = line(ShellKind::PowerShell, "dir C:\\\ndir D:\\");
++    pub fn open_as(
++        start: Start,
++        profile: impl Fn(&Path) -> String,
++        answer: Option<Duration>,
++        change: impl FnOnce(&mut SpawnSpec),
++    ) -> Self {
+         if PLATFORM == Platform::Windows {
+             super::console_host::bring_console_host();
+         }
+@@ -161,7 +183,7 @@ impl Rig {
+             env.push(("CHERE_INVOKING".into(), "1".into()));
+         }
+         env.push(("TERM".into(), "xterm-256color".into()));
+-        let spec = SpawnSpec {
++        let mut spec = SpawnSpec {
+             purpose: Purpose::Pane,
+             program,
+             argv0: Some(launch.argv0),
+@@ -174,20 +196,10 @@ impl Rig {
+                 .map(String::from)
+                 .collect(),
+             clear_env: false,
+-            size: PtySize {
+-                cols: COLUMNS,
+-                rows: ROWS,
+-                cell_width: CELL.0,
+-                cell_height: CELL.1,
+-            },
+-        };
+-        let size = GridSize {
+-            columns: COLUMNS,
+-            rows: ROWS,
+-            cell_width: CELL.0,
+-            cell_height: CELL.1,
++            size: pty_size(SIZE),
+         };
+-        let mut terminal = Terminal::new(size, palette(&Theme::builtin(Appearance::Dark)), 5_000)
++        change(&mut spec);
++        let mut terminal = Terminal::new(SIZE, palette(&Theme::builtin(Appearance::Dark)), 5_000)
+             .with_owner(SCREEN_OWNER);
+         terminal.set_marker_nonce(NONCE);
+         terminal.start_shell_blocks();
+@@ -208,6 +220,8 @@ impl Rig {
+         let mut command = CommandLine::new(kind);
+         command.shell_started();
+         let late = Some(Instant::now() + command.startup_grace());
++        let mut sizes = ResizeState::default();
++        sizes.apply(SIZE, &terminal, None);
+         Self {
+             command,
+             kind,
+@@ -216,6 +230,8 @@ impl Rig {
+             folder,
+             run_file,
+             late,
++            sizes,
++            wanted: SIZE,
+         }
+     }
+ 
+@@ -328,25 +344,13 @@ impl Rig {
+         self.send_input(bytes.to_vec(), &mut ());
+     }
+ 
+-    pub fn resize(&mut self, (cols, rows): (u16, u16)) {
+-        let (cell_width, cell_height) = CELL;
+-        self.terminal.lock().resize(GridSize {
+-            columns: cols,
+-            rows,
+-            cell_width,
+-            cell_height,
+-        });
+-        let size = PtySize {
+-            cols,
+-            rows,
+-            cell_width,
+-            cell_height,
+-        };
+-        self.pty.resize(size).unwrap();
++    pub fn lay_out(&mut self, size: (u16, u16)) {
++        self.wanted = grid(size);
++        self.request_resize(self.wanted, &mut ());
+     }
+ 
+-    pub fn holds_a_size(&self) -> bool {
+-        self.pty.unread() || self.command.on_its_way()
++    pub fn has_its_size(&self) -> bool {
++        self.terminal.lock().size() == self.wanted
+     }
+ 
+     pub fn turn_wheel(&mut self, lines: i32) {
+@@ -413,6 +417,7 @@ impl Rig {
+             self.late = None;
+             self.send_waiting(&mut ());
+         }
++        self.request_resize(self.wanted, &mut ());
+     }
+ }
+ 
+@@ -449,6 +454,17 @@ impl Relay for Rig {
+ 
+     fn reported(&mut self, _: &ShellMarker, _: &mut ()) {}
+ 
++    fn sizes(&mut self) -> &mut ResizeState {
++        &mut self.sizes
++    }
++
++    fn wait_to_resize(&mut self, _: Duration, _: &mut ()) {}
++
++    fn apply_size(&mut self, size: GridSize) {
++        self.sizes.apply(size, &self.terminal, None);
++        self.pty.resize(pty_size(size)).unwrap();
++    }
++
+     fn deliver(&mut self, text: &str, _: &mut ()) -> Delivered {
+         self.send_submission(text)
+     }
+diff --git a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
+index 48b373d..60c9008 100644
+--- a/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
++++ b/crates/rustle/src/terminal/ahead/tests/windows_tests.rs
+@@ -1,4 +1,14 @@
++#[path = "../../../../../rustle-pty/tests/support/old_msys.rs"]
++#[allow(unsafe_code, dead_code)]
++mod old_msys;
++
++use super::rig::grid;
+ use super::*;
++use crate::terminal::pane::Relay;
++
++const PAUSE_VARIABLE: &str = "RUSTLE_OLD_MSYS_PAUSE";
++const STAND_IN: &str = "terminal::ahead::tests::windows_tests::the_old_msys2_runtime";
++const SMALLER: (u16, u16) = (80, 24);
+ 
+ #[test]
+ fn alt_and_backspace_delete_a_word_before_the_prompt() {
+@@ -16,3 +26,64 @@ fn alt_and_backspace_delete_a_word_before_the_prompt() {
+         assert_eq!(rig.command.buffer().text(), "echo a e", "{start:?}");
+     });
+ }
++
++#[test]
++fn the_old_msys2_runtime() {
++    if let Ok(pause) = std::env::var(PAUSE_VARIABLE) {
++        old_msys::shell(Duration::from_millis(pause.parse().unwrap()));
++    }
++}
++
++fn old_git_bash(folder: &Path, pause: u64) -> Rig {
++    let profile = |_: &Path| String::new();
++    let mut rig = Rig::open_as(Start::Bash, profile, Some(Duration::ZERO), |spec| {
++        spec.program = folder.join("bash.exe");
++        spec.argv0 = None;
++        spec.args = [STAND_IN, "--exact", "--nocapture"]
++            .map(String::from)
++            .into();
++        spec.env.push((PAUSE_VARIABLE.into(), pause.to_string()));
++    });
++    rig.until("the first prompt", |rig| rig.terminal().editing());
++    rig
++}
++
++fn takes_a_size(folder: &Path, line: &str, answer: Option<(&str, bool)>, waits: bool) -> bool {
++    let pause = if answer.is_some() { 500 } else { 1_500 };
++    let mut rig = old_git_bash(folder, pause);
++    rig.enter_line(line);
++    if let Some((text, behind)) = answer {
++        if !behind {
++            rig.until("the question", |rig| rig.runs(line));
++        }
++        rig.enter_line(text);
++    }
++    thread::sleep(BEAT);
++    if !waits {
++        rig.apply_size(grid(SMALLER));
++    }
++    rig.lay_out(SMALLER);
++    let shown = answer.map_or("one".to_string(), |(text, _)| format!("<{text}>"));
++    rig.settle(SOON, |rig| {
++        titled(rig) == [ran(line, &[&shown])] && rig.has_its_size()
++    })
++}
++
++#[test]
++fn a_new_size_waits_until_an_old_msys2_runtime_has_read_a_line_and_the_keys_behind_it() {
++    let folder = std::env::temp_dir().join(format!("rustle-old-bash-{}", std::process::id()));
++    fs::create_dir_all(&folder).unwrap();
++    fs::copy(std::env::current_exe().unwrap(), folder.join("bash.exe")).unwrap();
++    fs::write(folder.join("msys-2.0.dll"), "").unwrap();
++    for (line, answer) in [
++        ("echo one", None),
++        ("read", Some(("yes", false))),
++        ("read", Some(("yes", true))),
++    ] {
++        for waits in [false, true] {
++            let came = takes_a_size(&folder, line, answer, waits);
++            assert_eq!(came, waits, "{line} {answer:?}");
++        }
++    }
++    let _ = fs::remove_dir_all(&folder);
++}
 diff --git a/crates/rustle/src/terminal/pane.rs b/crates/rustle/src/terminal/pane.rs
-index d065c11..284eaf5 100644
+index 17e160a..dad0397 100644
 --- a/crates/rustle/src/terminal/pane.rs
 +++ b/crates/rustle/src/terminal/pane.rs
-@@ -82,6 +82,7 @@ use super::{
+@@ -83,7 +83,6 @@ use super::{
  const HISTORY_LINES: usize = 10_000;
  const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(3_333);
  const RESIZE_INTERVAL: Duration = Duration::from_millis(33);
-+const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
+-const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
  const STATS_REFRESH: Duration = Duration::from_secs(1);
  const CURSOR_BLINK: Duration = Duration::from_millis(530);
  const MAX_WHEEL_REPORTS: i32 = 12;
-@@ -172,6 +173,7 @@ struct ResizeState {
+@@ -169,14 +168,14 @@ struct MouseState {
+     wheel_lines: f32,
+ }
+ 
+-enum Channel {
++pub enum Channel {
+     Pty(PtyHandle),
+     Run(RunHandle),
+     Remote(ConnectionHandle),
+ }
+ 
+ #[derive(Default)]
+-struct ResizeState {
++pub struct ResizeState {
      applied: Option<GridSize>,
      applied_at: Option<Instant>,
      pending: Option<GridSize>,
-+    asked_at: Option<Instant>,
-     timer: Option<Task<()>>,
-     frozen: bool,
+@@ -361,7 +360,7 @@ fn shell_terminal(size: GridSize, theme: &Theme) -> SharedTerminal {
+ ///
+ /// # Returns
+ /// The same dimensions for `TIOCSWINSZ`.
+-fn pty_size(size: GridSize) -> PtySize {
++pub fn pty_size(size: GridSize) -> PtySize {
+     PtySize {
+         cols: size.columns,
+         rows: size.rows,
+@@ -408,13 +407,41 @@ impl Channel {
  }
-@@ -1025,9 +1027,11 @@ impl TerminalPane {
-     fn request_resize(&mut self, size: GridSize, cx: &mut Context<Self>) {
-         if self.resize.applied == Some(size) {
-             self.resize.pending = None;
-+            self.resize.asked_at = None;
-             return;
+ 
+ impl ResizeState {
++    /// Notes the size the layout asks for.
++    ///
++    /// # Arguments
++    /// * `size` - The wanted grid size.
++    ///
++    /// # Returns
++    /// When another size was asked for first, or `None` when it is the present one or is looked at again later.
++    fn ask(&mut self, size: GridSize) -> Option<Instant> {
++        if self.applied == Some(size) {
++            self.pending = None;
++            self.asked_at = None;
++            return None;
++        }
++        self.pending = Some(size);
++        let asked = *self.asked_at.get_or_insert_with(Instant::now);
++        (!self.frozen && self.timer.is_none()).then_some(asked)
++    }
++
++    /// Finds how long a size waits so that it does not come too soon after the last one.
++    ///
++    /// # Returns
++    /// What is left of the resize interval.
++    fn pause(&self) -> Duration {
++        self.applied_at.map_or(Duration::ZERO, |applied| {
++            RESIZE_INTERVAL.saturating_sub(applied.elapsed())
++        })
++    }
++
+     /// Resizes the grid and the program's terminal, and records it in the frame trace.
+     ///
+     /// # Arguments
+     /// * `size` - The new grid size.
+     /// * `terminal` - The grid.
+     /// * `channel` - The program, once it runs.
+-    fn apply(&mut self, size: GridSize, terminal: &SharedTerminal, channel: Option<&Channel>) {
++    pub fn apply(&mut self, size: GridSize, terminal: &SharedTerminal, channel: Option<&Channel>) {
+         terminal.lock().resize(size);
+         if let Some(channel) = channel {
+             channel.resize(size);
+@@ -1026,76 +1053,6 @@ impl TerminalPane {
          }
-         self.resize.pending = Some(size);
-+        self.resize.asked_at.get_or_insert_with(Instant::now);
-         if self.resize.frozen || self.resize.timer.is_some() {
-             return;
-         }
-@@ -1035,17 +1039,23 @@ impl TerminalPane {
-             .resize
-             .applied_at
-             .map_or(RESIZE_INTERVAL, |applied| applied.elapsed());
--        if elapsed >= RESIZE_INTERVAL {
-+        let wait = if self.loses_input() {
+     }
+ 
+-    /// Applies a grid size now, or after the resize interval when resizes come quickly.
+-    ///
+-    /// # Arguments
+-    /// * `size` - The wanted grid size.
+-    /// * `cx` - The pane's context.
+-    fn request_resize(&mut self, size: GridSize, cx: &mut Context<Self>) {
+-        if self.resize.applied == Some(size) {
+-            self.resize.pending = None;
+-            self.resize.asked_at = None;
+-            return;
+-        }
+-        self.resize.pending = Some(size);
+-        self.resize.asked_at.get_or_insert_with(Instant::now);
+-        if self.resize.frozen || self.resize.timer.is_some() {
+-            return;
+-        }
+-        let elapsed = self
+-            .resize
+-            .applied_at
+-            .map_or(RESIZE_INTERVAL, |applied| applied.elapsed());
+-        let wait = if self.loses_input() {
+-            RESIZE_INTERVAL
+-        } else {
+-            RESIZE_INTERVAL.saturating_sub(elapsed)
+-        };
+-        if wait.is_zero() {
+-            self.apply_pending_resize();
+-            return;
+-        }
+-        self.resize.timer = Some(cx.spawn(async move |this, cx| {
+-            cx.background_executor().timer(wait).await;
+-            this.update(cx, |this, cx| {
+-                this.resize.timer = None;
+-                if !this.resize.frozen
+-                    && let Some(size) = this.resize.pending
+-                {
+-                    this.request_resize(size, cx);
+-                    cx.notify();
+-                }
+-            })
+-            .ok();
+-        }));
+-    }
+-
+-    /// Tells whether the shell could lose what it has not read yet if it got the pending size now.
+-    ///
+-    /// # Returns
+-    /// True while a submission is on its way to Git Bash or, for three seconds at most, while other input is.
+-    fn loses_input(&self) -> bool {
+-        let Some(Channel::Pty(pty)) = &self.channel else {
+-            return false;
+-        };
+-        let asked = self.resize.asked_at;
+-        let recent = asked.is_some_and(|asked| asked.elapsed() < LONGEST_RESIZE_WAIT);
+-        let submits = self.command.on_its_way();
+-        submits && is_git_bash(self.command.kind()) || recent && (submits || pty.unread())
+-    }
+-
+-    /// Resizes the terminal grid and the PTY to the pending size, which waits while cmd's prompt is not settled.
+-    fn apply_pending_resize(&mut self) {
+-        if self.terminal.lock().holds_keys() {
+-            return;
+-        }
+-        if let Some(size) = self.resize.pending.take() {
+-            self.resize.asked_at = None;
+-            self.resize
+-                .apply(size, &self.terminal, self.channel.as_ref());
+-        }
+-    }
+-
+     /// Starts the shell away from the main thread and the task that turns its output into redraws.
+     ///
+     /// # Arguments
+diff --git a/crates/rustle/src/terminal/pane/relay.rs b/crates/rustle/src/terminal/pane/relay.rs
+index 5ba2a4f..4630f51 100644
+--- a/crates/rustle/src/terminal/pane/relay.rs
++++ b/crates/rustle/src/terminal/pane/relay.rs
+@@ -1,19 +1,22 @@
+ use std::path::Path;
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ 
+ use gpui::Context;
+ use rustle_core::shell::{MarkerKind, ShellMarker};
+ use rustle_pty::PtyHandle;
+-use rustle_term::{Phase, SharedTerminal, Terminal};
++use rustle_term::{GridSize, Phase, SharedTerminal, Terminal};
+ 
+-use super::{Channel, PaneStatus, TerminalPane, folder_of_disk};
++use super::{Channel, PaneStatus, RESIZE_INTERVAL, ResizeState, TerminalPane, folder_of_disk};
+ use crate::platform::PLATFORM;
+ use crate::terminal::ahead::Typed;
+ use crate::terminal::blocks;
+ use crate::terminal::command::{CommandLine, START_GRACE};
++use crate::terminal::git_bash::is_git_bash;
+ use crate::terminal::keys::EditKey;
+ use crate::trace;
+ 
++const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum Delivered {
+     Sent,
+@@ -106,6 +109,74 @@ pub trait Relay {
+     /// * `cx` - The context.
+     fn write(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, cx: &mut Self::Cx<'_>);
+ 
++    /// Returns the size the pane has and the one that waits.
++    ///
++    /// # Returns
++    /// The sizes, to change them.
++    fn sizes(&mut self) -> &mut ResizeState;
++
++    /// Calls `request_resize` for the waiting size after a while.
++    ///
++    /// # Arguments
++    /// * `wait` - How long it waits at least.
++    /// * `cx` - The context.
++    fn wait_to_resize(&mut self, wait: Duration, cx: &mut Self::Cx<'_>);
++
++    /// Gives a size to the terminal grid and the program at once.
++    ///
++    /// # Arguments
++    /// * `size` - The new grid size.
++    fn apply_size(&mut self, size: GridSize);
++
++    /// Applies a grid size now, or later when sizes come quickly or the shell could lose what it has not read.
++    ///
++    /// # Arguments
++    /// * `size` - The wanted grid size.
++    /// * `cx` - The context.
++    fn request_resize(&mut self, size: GridSize, cx: &mut Self::Cx<'_>) {
++        let Some(asked) = self.sizes().ask(size) else {
++            return;
++        };
++        let wait = if self.loses_input(asked) {
 +            RESIZE_INTERVAL
 +        } else {
-+            RESIZE_INTERVAL.saturating_sub(elapsed)
++            self.sizes().pause()
 +        };
 +        if wait.is_zero() {
-             self.apply_pending_resize();
-             return;
++            self.apply_pending_resize();
++        } else {
++            self.wait_to_resize(wait, cx);
++        }
++    }
++
++    /// Tells whether the shell could lose what it has not read yet if it got a new size now.
++    ///
++    /// # Arguments
++    /// * `asked` - When a new size was asked for first.
++    ///
++    /// # Returns
++    /// True while a submission is on its way to Git Bash or, for three seconds at most, while other input is.
++    fn loses_input(&self, asked: Instant) -> bool {
++        let Some(pty) = self.pty() else {
++            return false;
++        };
++        let submits = self.command().on_its_way();
++        submits && is_git_bash(self.command().kind())
++            || asked.elapsed() < LONGEST_RESIZE_WAIT && (submits || pty.unread())
++    }
++
++    /// Applies the size that waits, unless cmd's prompt is not settled.
++    fn apply_pending_resize(&mut self) {
++        if self.terminal().lock().holds_keys() {
++            return;
++        }
++        let sizes = self.sizes();
++        sizes.asked_at = None;
++        if let Some(size) = sizes.pending.take() {
++            self.apply_size(size);
++        }
++    }
++
+     /// Tells whether the editor is on screen.
+     ///
+     /// # Arguments
+@@ -306,6 +377,31 @@ impl Relay for TerminalPane {
          }
--        let wait = RESIZE_INTERVAL - elapsed;
-         self.resize.timer = Some(cx.spawn(async move |this, cx| {
-             cx.background_executor().timer(wait).await;
-             this.update(cx, |this, cx| {
-                 this.resize.timer = None;
--                if !this.resize.frozen {
--                    this.apply_pending_resize();
+     }
+ 
++    fn sizes(&mut self) -> &mut ResizeState {
++        &mut self.resize
++    }
++
++    fn wait_to_resize(&mut self, wait: Duration, cx: &mut Context<Self>) {
++        self.resize.timer = Some(cx.spawn(async move |this, cx| {
++            cx.background_executor().timer(wait).await;
++            this.update(cx, |this, cx| {
++                this.resize.timer = None;
 +                if !this.resize.frozen
 +                    && let Some(size) = this.resize.pending
 +                {
 +                    this.request_resize(size, cx);
-                     cx.notify();
-                 }
-             })
-@@ -1053,12 +1063,27 @@ impl TerminalPane {
-         }));
-     }
- 
-+    /// Tells whether Git Bash could lose what it has not read yet if it got the pending size now.
-+    ///
-+    /// # Returns
-+    /// True while a submission is on its way or, for three seconds at most, while keys are.
-+    fn loses_input(&self) -> bool {
-+        let Some(Channel::Pty(pty)) = &self.channel else {
-+            return false;
-+        };
-+        let git_bash = PLATFORM == Platform::Windows && self.command.kind() == ShellKind::Bash;
-+        let asked = self.resize.asked_at;
-+        git_bash && self.command.on_its_way()
-+            || pty.unread() && asked.is_some_and(|asked| asked.elapsed() < LONGEST_RESIZE_WAIT)
++                    cx.notify();
++                }
++            })
++            .ok();
++        }));
 +    }
 +
-     /// Resizes the terminal grid and the PTY to the pending size, which waits while cmd's prompt is not settled.
-     fn apply_pending_resize(&mut self) {
-         if self.terminal.lock().holds_keys() {
-             return;
-         }
-         if let Some(size) = self.resize.pending.take() {
-+            self.resize.asked_at = None;
-             self.resize
-                 .apply(size, &self.terminal, self.channel.as_ref());
-         }
-diff --git a/crates/rustle/src/terminal/pane/relay.rs b/crates/rustle/src/terminal/pane/relay.rs
-index 6686b30..9263e87 100644
---- a/crates/rustle/src/terminal/pane/relay.rs
-+++ b/crates/rustle/src/terminal/pane/relay.rs
-@@ -155,6 +155,9 @@ pub trait Relay {
-                 }
-                 MarkerKind::CommandStart | MarkerKind::LateStart => {
-                     self.command_mut().command_started();
-+                    if let Some(pty) = self.pty() {
-+                        pty.all_read();
-+                    }
-                     self.send_waiting(cx);
-                 }
-                 MarkerKind::ExitCode => {
++    fn apply_size(&mut self, size: GridSize) {
++        self.resize
++            .apply(size, &self.terminal, self.channel.as_ref());
++    }
++
+     fn deliver(&mut self, text: &str, cx: &mut Context<Self>) -> Delivered {
+         self.deliver_submission(text, cx)
+     }
