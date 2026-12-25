@@ -13,6 +13,10 @@ pub const APP_NAME: &str = "Rustle.app";
 const ENTITLEMENTS: &str = "packaging/Rustle.entitlements";
 const BINARY: &str = "Contents/MacOS/rustle";
 const LICENSES: &str = "Contents/Resources/licenses";
+const SPANISH: (&str, &str) = (
+    "packaging/es.lproj/InfoPlist.strings",
+    "Contents/Resources/es.lproj",
+);
 
 /// Returns the file name of the disk image for the version being packaged.
 ///
@@ -53,6 +57,13 @@ pub fn bundle() -> XResult<PathBuf> {
     )
     .map_err(io_context("copy binary"))?;
     ship(System::MacOs, &app.join(LICENSES))?;
+    let (questions, spanish) = SPANISH;
+    fs::create_dir_all(app.join(spanish)).map_err(io_context("create the Spanish folder"))?;
+    fs::copy(
+        root.join(questions),
+        app.join(spanish).join("InfoPlist.strings"),
+    )
+    .map_err(io_context("copy the Spanish questions"))?;
     let plist = fs::read_to_string(root.join("packaging/Info.plist"))
         .map_err(io_context("read Info.plist"))?
         .replace("__VERSION__", &version)
@@ -140,7 +151,34 @@ pub fn dmg(reuse: bool) -> XResult<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::build_number;
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn questions(file: &str) -> BTreeMap<String, String> {
+        let json = output(
+            Command::new("plutil")
+                .args(["-convert", "json", "-o", "-"])
+                .arg(workspace_root().join(file)),
+        )
+        .unwrap();
+        let all: BTreeMap<String, serde_json::Value> = serde_json::from_str(&json).unwrap();
+        all.into_iter()
+            .filter(|(key, _)| key.ends_with("UsageDescription"))
+            .map(|(key, text)| (key, text.as_str().unwrap().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn every_permission_question_is_also_in_spanish() {
+        let english = questions("packaging/Info.plist");
+        let spanish = questions(SPANISH.0);
+        assert!(!english.is_empty());
+        assert!(english.keys().eq(spanish.keys()));
+        for (key, text) in &spanish {
+            assert!(text.starts_with("Un programa ") && text != &english[key]);
+        }
+    }
 
     #[test]
     fn bundle_version_drops_the_pre_release_suffix() {
