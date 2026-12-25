@@ -31,7 +31,6 @@ mod runner;
 mod sessions;
 mod shells;
 mod sight;
-mod size;
 mod ssh;
 mod typing;
 mod update;
@@ -102,7 +101,6 @@ pub fn run(args: &[String]) -> XResult<()> {
             PATIENCE * (frames::ROUNDS * programs.len()) as u32
         }
         ["names-long", ..] => PATIENCE * 2,
-        ["size", ..] => PATIENCE * 20,
         _ => PATIENCE,
     };
     thread::spawn(move || give_up(patience));
@@ -118,9 +116,6 @@ pub fn run(args: &[String]) -> XResult<()> {
         }
         ["held", folder, programs @ ..] if !programs.is_empty() => {
             frames::check_held(Path::new(folder), programs)
-        }
-        ["size", folder, rounds, programs @ ..] if !programs.is_empty() => {
-            size::check(Path::new(folder), rounds, programs)
         }
         ["awake", program, folder] => awake::check(Path::new(program), Path::new(folder)),
         ["load", notes, seconds, manner] => load::run(Path::new(notes), seconds, manner),
