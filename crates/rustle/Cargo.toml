@@ -41,6 +41,7 @@ rustle-windows.workspace = true
 
 [build-dependencies]
 miniz_oxide.workspace = true
+rustle-core.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource.workspace = true
