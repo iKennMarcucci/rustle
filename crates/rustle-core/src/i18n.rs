@@ -712,6 +712,10 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "Rustle couldn't read your aliases",
             "Rustle no pudo leer tus alias",
         ),
+        Text::DeleteAliasBody => (
+            "Rustle removes it from your aliases. Shells that are already open stop using it at their next command.",
+            "Rustle lo quita de tus alias. Los shells que ya están abiertos dejan de usarlo en su siguiente comando.",
+        ),
         Text::DeleteRunBody => (
             "Rustle removes this run and its output from this PC.",
             "Rustle borra de este equipo esta ejecución y su salida.",
@@ -2216,7 +2220,7 @@ mod tests {
         "CategoryTerminal",
     ];
 
-    const WINDOWS_TEXTS: [Text; 34] = [
+    const WINDOWS_TEXTS: [Text; 35] = [
         Text::MenuView,
         Text::ToggleSidebar,
         Text::IncognitoBody,
@@ -2225,6 +2229,7 @@ mod tests {
         Text::RcBody,
         Text::AliasSaveFailed,
         Text::AliasReadFailed,
+        Text::DeleteAliasBody,
         Text::DeleteRunBody,
         Text::JobVariablesHint,
         Text::SkipAsleep,
@@ -2255,6 +2260,7 @@ mod tests {
 
     fn names_macos(shown: &str) -> bool {
         let words = [
+            "aliases.sh",
             "Keychain",
             "Llavero",
             "Finder",
