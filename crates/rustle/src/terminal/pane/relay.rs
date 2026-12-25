@@ -249,12 +249,12 @@ pub trait Relay {
                 MarkerKind::EditorReady => {
                     let waits = self.terminal().lock().editing();
                     if waits {
+                        let mut unread = marker.payload.clone();
+                        unread.extend(self.early().give_back());
                         self.command_mut().editor_ready();
+                        self.command_mut().take_unread(&unread);
                     }
-                    let mut unread = marker.payload.clone();
-                    unread.extend(self.early().give_back());
-                    self.command_mut().take_unread(&unread);
-                    ready = true;
+                    ready |= waits;
                 }
                 _ => {}
             }

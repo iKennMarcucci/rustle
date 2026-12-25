@@ -65,3 +65,25 @@ fn a_prompt_followed_after_the_next_line_went_out_does_not_end_the_wait_for_that
         assert_eq!(titled(&rig), lines, "{start:?}");
     });
 }
+
+#[test]
+fn a_prompt_followed_after_the_next_line_went_out_leaves_the_keys_behind_that_line_alone() {
+    everywhere(|start| {
+        let mut rig = Rig::open(start, |_| String::new(), Some(ANSWER));
+        rig.until("the first prompt", |rig| rig.terminal().editing());
+        rig.enter_line("echo one");
+        rig.see("the question for unread keys", Terminal::reads_ahead);
+        rig.close_gate();
+        let line = wait_for_gate(rig.kind(), rig.folder());
+        rig.press(&line);
+        rig.see("the prompt", Terminal::editing);
+        rig.press_unpumped("\r");
+        rig.press_unpumped("l");
+        rig.until("a busy shell", |rig| rig.runs(&line));
+        rig.open_gate();
+        rig.see("the question for unread keys", Terminal::reads_ahead);
+        rig.press("s");
+        rig.until("the prompt", |rig| rig.terminal().editing());
+        assert_eq!(rig.command.buffer().text(), "ls", "{start:?}");
+    });
+}
