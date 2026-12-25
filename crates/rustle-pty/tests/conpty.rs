@@ -815,6 +815,25 @@ fn git_bash_runs_every_line_when_a_change_of_size_waits_until_it_was_read() {
     assert_eq!(session.exit_code(), 5);
 }
 
+#[test]
+fn a_line_typed_behind_ctrl_c_right_after_a_change_of_size_runs_whole() {
+    let bash = spec(&git_bash(), &["--norc", "-i"]);
+    let session = start_answering(bash, SLOW_ANSWER);
+    session.wait_screen("$");
+    for change in 1..=CHANGES {
+        let line = format!("perl -e '$|=1; print 1000 + {change}, qq(=up\\n); sleep 600'\r");
+        session.handle.write(line.into_bytes());
+        session.wait_screen(&format!("{}=up", 1000 + change));
+        session.resize(100 + 20 * (change % 2), 30);
+        session.handle.write(b"\x03".to_vec());
+        let line = format!("echo =$((1000 + {change}))=\r");
+        session.handle.write(line.into_bytes());
+        session.wait_screen(&format!("={}=", 1000 + change));
+    }
+    session.handle.write(b"exit 5\r".to_vec());
+    assert_eq!(session.exit_code(), 5);
+}
+
 fn old_msys_gets_a_line(folder: &Path, waits: bool) -> bool {
     let (program, args, variable) = probe::command("old_msys");
     let copy = folder.join("shell.exe");

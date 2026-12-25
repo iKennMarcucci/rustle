@@ -33,7 +33,7 @@ use host::PseudoConsole;
 use job::{Job, Paused};
 pub use launch::own_environment;
 use launch::{Attributes, Launch, Started, environment_block};
-use settle::{Settling, Step, Unread, answers_cursor, needs_reading};
+use settle::{Settling, Step, Unread, answers_cursor, behind_signal, needs_reading};
 
 const PIPE_BYTES: u32 = 128 * 1024;
 const CLOSE_GRACE_MS: u32 = 5_000;
@@ -356,7 +356,7 @@ impl Read for Reader {
 }
 
 impl Writer {
-    /// Writes what is queued in order; input waits until an MSYS2 program has taken a new size.
+    /// Writes what is queued in order; input waits until an MSYS2 program has taken a new size, and then a signal key.
     ///
     /// # Arguments
     /// * `queue` - The bytes, and the sizes the host was given.
@@ -365,16 +365,16 @@ impl Writer {
     /// Returns the Windows error when the host is gone.
     pub(crate) fn serve(mut self, queue: &Receiver<Piece>) -> io::Result<()> {
         let mut settling: Option<Settling> = None;
+        let mut flushes: Option<Instant> = None;
         let mut input = Vec::new();
         let mut typed = false;
         loop {
-            let piece = match &settling {
-                Some(state) => {
-                    queue.recv_timeout(state.due().saturating_duration_since(Instant::now()))
-                }
+            let piece = match settling.as_ref().map(Settling::due).or(flushes) {
+                Some(due) => queue.recv_timeout(due.saturating_duration_since(Instant::now())),
                 None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             let now = Instant::now();
+            let kept = settling.is_some() || flushes.is_some();
             match piece {
                 Ok(Piece::Bytes(bytes)) if answers_cursor(&bytes) => {
                     self.pipe.write_all(&bytes)?;
@@ -397,19 +397,24 @@ impl Writer {
                 Some(Step::Finished) => settling = None,
                 Some(Step::Wait) | None => {}
             }
+            flushes = flushes.filter(|until| now < *until);
             if input.is_empty() {
                 continue;
             }
-            if settling.is_none() {
-                self.pipe.write_all(&std::mem::take(&mut input))?;
+            if settling.is_none() && flushes.is_none() {
+                let behind = behind_signal(&input).filter(|_| kept);
+                let later = behind.map_or_else(Vec::new, |at| input.split_off(at));
+                self.pipe.write_all(&std::mem::replace(&mut input, later))?;
+                flushes = behind.map(|_| Instant::now() + settle::FLUSH);
             }
             if let Some(unread) = self.unread.as_ref().filter(|_| typed) {
-                unread.sent(match settling {
-                    Some(_) => now + settle::LONGEST,
-                    None => Instant::now(),
+                unread.sent(if input.is_empty() {
+                    Instant::now()
+                } else {
+                    now + settle::LONGEST
                 });
             }
-            typed &= settling.is_some();
+            typed &= !input.is_empty();
         }
     }
 

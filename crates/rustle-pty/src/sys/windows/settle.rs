@@ -12,6 +12,8 @@ pub const LONGEST: Duration = Duration::from_secs(3);
 const CLEAN_NUDGES: u32 = 2;
 const QUIET: Duration = Duration::from_millis(100);
 const NOBODY_ANSWERS: Duration = Duration::from_secs(1);
+const SIGNALS: [u8; 3] = [0x03, 0x1a, 0x1c];
+pub const FLUSH: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -209,6 +211,18 @@ fn is_cursor_place(sequence: &[u8]) -> bool {
     })
 }
 
+/// Finds the input that an MSYS2 program loses if it comes together with the signal key before it.
+///
+/// # Arguments
+/// * `input` - The input.
+///
+/// # Returns
+/// Where it begins, right behind the first key that interrupts, suspends or quits; `None` without one.
+pub fn behind_signal(input: &[u8]) -> Option<usize> {
+    let at = input.iter().position(|byte| SIGNALS.contains(byte))?;
+    Some(at + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,9 +394,25 @@ mod tests {
         ] {
             assert!(!needs_reading(report), "{report:?}");
         }
-        for input in [&b"I"[..], b"\x1b", b"\x1b[A", b"\x1bOA", b"\x1b[Ils\r"] {
+        for input in [
+            &b"I"[..],
+            b"\x1b",
+            b"\x1b[A",
+            b"\x1bOA",
+            b"\x1b[Ils\r",
+            b"\x1b[1;1Rls\r",
+            b"\x1b[?1;2c\x1b[1;1R",
+        ] {
             assert!(needs_reading(input), "{input:?}");
         }
+    }
+
+    #[test]
+    fn what_a_signal_key_takes_along_begins_right_behind_it() {
+        assert_eq!(behind_signal(b"ls\r"), None);
+        assert_eq!(behind_signal(b"\x03"), Some(1));
+        assert_eq!(behind_signal(b"ab\x1als\x03"), Some(3));
+        assert_eq!(behind_signal(b"\x1c\x03"), Some(1));
     }
 
     #[test]
