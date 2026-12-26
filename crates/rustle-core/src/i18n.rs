@@ -683,12 +683,12 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
         Text::MenuView => ("View", "Ver"),
         Text::ToggleSidebar => ("Toggle Sidebar", "Alternar barra lateral"),
         Text::IncognitoBody => (
-            "Rustle deletes what it saved for this session and stops saving it. Windows may keep restore points that still contain it, usually for about 3 days and up to 60 days with System Restore.",
-            "Rustle borra lo que guardó de esta sesión y deja de guardarla. Windows puede conservar puntos de restauración que aún lo contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
+            "Rustle deletes what it saved for this session and stops saving it. Windows may keep restore points that still contain it, usually for about 3 days and up to 60 days with System Restore. Your shell may still keep its own history of commands.",
+            "Rustle borra lo que guardó de esta sesión y deja de guardarla. Windows puede conservar puntos de restauración que aún lo contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema. Tu shell puede seguir guardando su propio historial de comandos.",
         ),
         Text::DeleteSessionBody => (
-            "Rustle removes its commands and output from this PC. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
-            "Rustle borra de este equipo sus comandos y su salida. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema.",
+            "Rustle removes its commands and output from this PC. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore. Your shell's own history of commands is not deleted.",
+            "Rustle borra de este equipo sus comandos y su salida. Windows puede conservar puntos de restauración que aún los contengan, normalmente unos 3 días y hasta 60 días con Restaurar sistema. El historial de comandos propio de tu shell no se borra.",
         ),
         Text::ResetBody => (
             "Rustle closes every session and removes your session history, jobs and their runs, SSH hosts, saved passwords and secrets, aliases, settings, themes, logs and downloaded updates from this PC. It also takes its line out of your shell's startup files, and quits. Windows may keep restore points that still contain them, usually for about 3 days and up to 60 days with System Restore.",
@@ -801,12 +801,16 @@ fn windows(language: Language, key: Text) -> Option<&'static str> {
             "El disco donde está Rustle no permite cambiar sus archivos de forma segura. Copia Rustle antes a este equipo.",
         ),
         Text::UpdateManualHint => (
-            "Close Rustle and run this command in another terminal, such as Windows PowerShell:",
-            "Cierra Rustle y ejecuta este comando en otra terminal, como Windows PowerShell:",
+            "Close Rustle and run this command in Windows PowerShell:",
+            "Cierra Rustle y ejecuta este comando en Windows PowerShell:",
         ),
         Text::ReasonNotOfficial => (
             "This copy wasn't built by Rustle's release process, so it doesn't update itself.",
             "Esta copia no salió del proceso de publicación de Rustle, así que no se actualiza sola.",
+        ),
+        Text::ReasonNotBundled => (
+            "Some of Rustle's files are missing from its folder.",
+            "Faltan archivos en la carpeta de Rustle.",
         ),
         _ => return None,
     };
@@ -967,14 +971,14 @@ fn english(key: Text) -> &'static str {
         Text::IncognitoOff => "Turn Off Incognito",
         Text::IncognitoTitle => "Turn on incognito?",
         Text::IncognitoBody => {
-            "Rustle deletes what it saved for this session and stops saving it. macOS may keep local Time Machine snapshots for up to about 24 hours."
+            "Rustle deletes what it saved for this session and stops saving it. macOS may keep local Time Machine snapshots for up to about 24 hours. Your shell may still keep its own history of commands."
         }
         Text::TurnOn => "Turn On",
         Text::SessionOptions => "Session Options",
         Text::DeleteAll => "Delete All…",
         Text::DeleteSessionTitle => "Delete this session?",
         Text::DeleteSessionBody => {
-            "Rustle removes its commands and output from this Mac. macOS may keep local Time Machine snapshots for up to about 24 hours."
+            "Rustle removes its commands and output from this Mac. macOS may keep local Time Machine snapshots for up to about 24 hours. Your shell's own history of commands is not deleted."
         }
         Text::DeleteAllTitle => "Delete all history?",
         Text::DeleteFailed => "Rustle could not delete everything; try again",
@@ -1018,9 +1022,9 @@ fn english(key: Text) -> &'static str {
         Text::AliasReservedWord => "This is a shell keyword",
         Text::AliasDuplicate => "Another Rustle alias has this name",
         Text::AliasEmptyCommand => "Write the command it runs",
-        Text::AliasCommandTooLong => "Use at most 4096 characters",
+        Text::AliasCommandTooLong => "Use at most 4096 bytes",
         Text::AliasOneLine => "Use a single line",
-        Text::AliasDescriptionTooLong => "Use at most 200 characters",
+        Text::AliasDescriptionTooLong => "Use at most 200 bytes",
         Text::OtherTerminals => "Other terminals",
         Text::SetUp => "Set up…",
         Text::RcTitle => "Use your aliases in other terminals",
@@ -1057,7 +1061,7 @@ fn english(key: Text) -> &'static str {
         Text::RunJob => "Run",
         Text::EditJob => "Edit job",
         Text::DeleteJobTitle => "Delete this job?",
-        Text::DeleteJobBody => "The job and its run history are removed.",
+        Text::DeleteJobBody => "The job, its run history and the secrets saved for it are removed.",
         Text::NeverRun => "Never run",
         Text::JobSteps => "Steps",
         Text::JobShell => "Shell",
@@ -1121,7 +1125,7 @@ fn english(key: Text) -> &'static str {
         Text::QuitRunningTitle => "Stop running jobs?",
         Text::StopAndQuit => "Stop and quit",
         Text::DeleteRunningJobBody => {
-            "This job is running. Rustle stops it, then deletes the job and its run history."
+            "This job is running. Rustle stops it, then deletes the job, its run history and the secrets saved for it."
         }
         Text::EnvNotCaptured => {
             "Rustle couldn't read your shell's environment, so this run uses Rustle's own."
@@ -1368,9 +1372,13 @@ fn english(key: Text) -> &'static str {
         Text::SessionCountLabel => "Most Sessions",
         Text::SessionCountDescription => "Past this, the least recently used go first · 1–5000",
         Text::SessionSizeLabel => "Size per Session",
-        Text::SessionSizeDescription => "Longer sessions lose their oldest output · 1–100 MB",
+        Text::SessionSizeDescription => {
+            "Longer sessions lose their oldest commands and output · 1–100 MB"
+        }
         Text::TotalSizeLabel => "Total Size",
-        Text::TotalSizeDescription => "Room for every stored session · 16–8192 MB",
+        Text::TotalSizeDescription => {
+            "Past this, the least recently used sessions go first · 16–8192 MB"
+        }
         Text::JobRunsLabel => "Runs per Job",
         Text::JobRunsDescription => "Past this, each job’s oldest runs go first · 1–200",
         Text::JobDaysLabel => "Keep Runs For",
@@ -1432,7 +1440,7 @@ fn english(key: Text) -> &'static str {
         }
         Text::ReasonNotWritable => "Rustle can't write to the folder it's installed in.",
         Text::ReasonNotOfficial => "This build isn't signed with Rustle's certificate.",
-        Text::ProblemOffline => "No internet connection",
+        Text::ProblemOffline => "The connection to GitHub failed",
         Text::ProblemRateLimited => "GitHub asked Rustle to wait; it will try again later",
         Text::ProblemFeedUnreadable => "The list of releases could not be read",
         Text::ProblemDownloadFailed => "The download failed",
@@ -1627,14 +1635,14 @@ fn spanish(key: Text) -> &'static str {
         Text::IncognitoOff => "Desactivar incógnito",
         Text::IncognitoTitle => "¿Activar incógnito?",
         Text::IncognitoBody => {
-            "Rustle borra lo que guardó de esta sesión y deja de guardarla. macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas."
+            "Rustle borra lo que guardó de esta sesión y deja de guardarla. macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas. Tu shell puede seguir guardando su propio historial de comandos."
         }
         Text::TurnOn => "Activar",
         Text::SessionOptions => "Opciones de la sesión",
         Text::DeleteAll => "Borrar todo…",
         Text::DeleteSessionTitle => "¿Borrar esta sesión?",
         Text::DeleteSessionBody => {
-            "Rustle borra de este Mac sus comandos y su salida. macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas."
+            "Rustle borra de este Mac sus comandos y su salida. macOS puede conservar instantáneas locales de Time Machine hasta unas 24 horas. El historial de comandos propio de tu shell no se borra."
         }
         Text::DeleteAllTitle => "¿Borrar todo el historial?",
         Text::DeleteFailed => "Rustle no pudo borrarlo todo; inténtalo de nuevo",
@@ -1678,9 +1686,9 @@ fn spanish(key: Text) -> &'static str {
         Text::AliasReservedWord => "Es una palabra reservada del shell",
         Text::AliasDuplicate => "Ya hay un alias de Rustle con este nombre",
         Text::AliasEmptyCommand => "Escribe el comando que ejecuta",
-        Text::AliasCommandTooLong => "Usa como máximo 4096 caracteres",
+        Text::AliasCommandTooLong => "Usa como máximo 4096 bytes",
         Text::AliasOneLine => "Usa una sola línea",
-        Text::AliasDescriptionTooLong => "Usa como máximo 200 caracteres",
+        Text::AliasDescriptionTooLong => "Usa como máximo 200 bytes",
         Text::OtherTerminals => "Otras terminales",
         Text::SetUp => "Configurar…",
         Text::RcTitle => "Usa tus alias en otras terminales",
@@ -1717,7 +1725,9 @@ fn spanish(key: Text) -> &'static str {
         Text::RunJob => "Ejecutar",
         Text::EditJob => "Editar tarea",
         Text::DeleteJobTitle => "¿Borrar esta tarea?",
-        Text::DeleteJobBody => "Se borran la tarea y su historial de ejecuciones.",
+        Text::DeleteJobBody => {
+            "Se borran la tarea, su historial de ejecuciones y los secretos guardados para ella."
+        }
         Text::NeverRun => "Nunca se ejecutó",
         Text::JobSteps => "Pasos",
         Text::JobShell => "Shell",
@@ -1781,7 +1791,7 @@ fn spanish(key: Text) -> &'static str {
         Text::QuitRunningTitle => "¿Detener las tareas en marcha?",
         Text::StopAndQuit => "Detener y salir",
         Text::DeleteRunningJobBody => {
-            "Esta tarea está en marcha. Rustle la detiene y después borra la tarea y su historial de ejecuciones."
+            "Esta tarea está en marcha. Rustle la detiene y después borra la tarea, su historial de ejecuciones y los secretos guardados para ella."
         }
         Text::EnvNotCaptured => {
             "Rustle no pudo leer el entorno de tu shell; esta ejecución usa el de Rustle."
@@ -1882,9 +1892,9 @@ fn spanish(key: Text) -> &'static str {
         Text::ConnectionsClosed => "Sus conexiones abiertas se cierran.",
         Text::QuitBusyTitle => "¿Detener lo que está en marcha?",
         Text::SaveInKeychain => "Guardar en el Llavero",
-        Text::ReplaceSaved => "Reemplazar el guardado",
-        Text::AnswerNotAccepted => "No fue aceptado — inténtalo de nuevo",
-        Text::SavedNotAccepted => "El guardado no fue aceptado",
+        Text::ReplaceSaved => "Reemplazar la guardada",
+        Text::AnswerNotAccepted => "No fue aceptada — inténtalo de nuevo",
+        Text::SavedNotAccepted => "La guardada no fue aceptada",
         Text::SavedMissing => "El secreto guardado ya no está en el Llavero",
         Text::HostKeyTitle => "¿Confiar en este host?",
         Text::TrustAndConnect => "Confiar y conectar",
@@ -2034,13 +2044,17 @@ fn spanish(key: Text) -> &'static str {
             "Se borran las sesiones cerradas sin usar ese tiempo · 1–365 días"
         }
         Text::SessionCountLabel => "Máximo de sesiones",
-        Text::SessionCountDescription => "Al pasarlo, se borran primero las menos usadas · 1–5000",
+        Text::SessionCountDescription => {
+            "Al pasarlo, se borran primero las que llevan más tiempo sin usarse · 1–5000"
+        }
         Text::SessionSizeLabel => "Tamaño por sesión",
         Text::SessionSizeDescription => {
-            "Las sesiones más largas pierden su salida más antigua · 1–100 MB"
+            "Las sesiones más largas pierden sus comandos más antiguos, con su salida · 1–100 MB"
         }
         Text::TotalSizeLabel => "Tamaño total",
-        Text::TotalSizeDescription => "Espacio para todas las sesiones guardadas · 16–8192 MB",
+        Text::TotalSizeDescription => {
+            "Al pasarlo, se borran primero las sesiones que llevan más tiempo sin usarse · 16–8192 MB"
+        }
         Text::JobRunsLabel => "Ejecuciones por tarea",
         Text::JobRunsDescription => {
             "Al pasarlo, se borran primero las más antiguas de cada tarea · 1–200"
@@ -2106,7 +2120,7 @@ fn spanish(key: Text) -> &'static str {
         }
         Text::ReasonNotWritable => "Rustle no puede escribir en la carpeta donde está instalado.",
         Text::ReasonNotOfficial => "Esta build no está firmada con el certificado de Rustle.",
-        Text::ProblemOffline => "No hay conexión a internet",
+        Text::ProblemOffline => "La conexión con GitHub falló",
         Text::ProblemRateLimited => "GitHub pidió esperar; Rustle lo intentará más tarde",
         Text::ProblemFeedUnreadable => "No se pudo leer la lista de versiones",
         Text::ProblemDownloadFailed => "La descarga falló",
@@ -2202,7 +2216,7 @@ mod tests {
         "CategoryTerminal",
     ];
 
-    const WINDOWS_TEXTS: [Text; 35] = [
+    const WINDOWS_TEXTS: [Text; 36] = [
         Text::MenuView,
         Text::ToggleSidebar,
         Text::IncognitoBody,
@@ -2238,6 +2252,7 @@ mod tests {
         Text::ReasonReadOnly,
         Text::UpdateManualHint,
         Text::ReasonNotOfficial,
+        Text::ReasonNotBundled,
     ];
 
     fn names_macos(shown: &str) -> bool {
@@ -2411,6 +2426,28 @@ mod tests {
         ] {
             assert!(en(key).contains("up to 60 days with System Restore"));
             assert!(es(key).contains("hasta 60 días con Restaurar sistema"));
+        }
+    }
+
+    #[test]
+    fn a_deletion_ends_with_what_the_shell_itself_keeps() {
+        let deleted = [
+            "Your shell's own history of commands is not deleted.",
+            "El historial de comandos propio de tu shell no se borra.",
+        ];
+        let incognito = [
+            "Your shell may still keep its own history of commands.",
+            "Tu shell puede seguir guardando su propio historial de comandos.",
+        ];
+        for platform in Platform::ALL {
+            for (at, language) in [Language::En, Language::Es].into_iter().enumerate() {
+                let session = text(platform, language, Text::DeleteSessionBody);
+                let all = crate::format::delete_all_body(platform, language, 2, 10);
+                assert!(session.ends_with(deleted[at]), "{session}");
+                assert!(all.ends_with(deleted[at]), "{all}");
+                let shown = text(platform, language, Text::IncognitoBody);
+                assert!(shown.ends_with(incognito[at]), "{shown}");
+            }
         }
     }
 

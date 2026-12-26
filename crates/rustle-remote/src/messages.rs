@@ -59,8 +59,8 @@ impl Problem {
                 "No puede empezar con un guion".into(),
             ),
             Problem::UserTooLong => (
-                format!("Use at most {MAX_USER_BYTES} characters"),
-                format!("Usa como máximo {MAX_USER_BYTES} caracteres"),
+                format!("Use at most {MAX_USER_BYTES} bytes"),
+                format!("Usa como máximo {MAX_USER_BYTES} bytes"),
             ),
             Problem::UserInvalid => (
                 "Spaces, quotes and @ : / \\ ` $ % { } are not allowed".into(),

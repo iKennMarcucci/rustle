@@ -1678,7 +1678,7 @@ impl Workspace {
                     .unwrap_or_default();
                 (
                     Text::DisconnectTitle,
-                    format::still_connected(language, &name),
+                    format::ends_connection(language, &name),
                     false,
                     Text::DisconnectAndClose,
                 )
