@@ -115,6 +115,27 @@ fn live_rows_cover_history_and_the_written_screen() {
 }
 
 #[test]
+fn a_live_row_that_goes_on_gives_its_blanks_and_no_part_of_another_row() {
+    let mut term = terminal(10, 6);
+    let lines = ["one two  three", "漢字<漢字漢字", "end   "];
+    term.feed(lines.join("\r\n").as_bytes());
+    let rows: Vec<(String, bool)> = (0..5).map(|row| term.live_text(row, 0..10)).collect();
+    let expected = [
+        ("one two  t", true),
+        ("hree", false),
+        ("漢字<漢字", true),
+        ("漢字", false),
+        ("end", false),
+    ];
+    assert_eq!(
+        rows,
+        expected.map(|(text, wraps)| (text.to_string(), wraps))
+    );
+    assert_eq!(term.live_text(0, 7..9), ("  ".to_string(), true));
+    assert_eq!(term.live_text(2, 9..10), (String::new(), true));
+}
+
+#[test]
 fn frozen_text_urls_are_found_hit_and_painted_when_hovered() {
     let lines = frozen(
         "see https://example.com/a_(b), and \x1b]8;;https://x.io\x1b\\label\x1b]8;;\x1b\\ or http:// end\r\n",

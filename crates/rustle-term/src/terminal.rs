@@ -8,6 +8,7 @@ use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side as GridSide};
 use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{
     CursorShape as AnsiCursorShape, CursorStyle, Handler, NamedColor, Processor, StdSyncHandler,
@@ -830,22 +831,27 @@ impl Terminal {
     /// * `cells` - The columns to copy.
     ///
     /// # Returns
-    /// The text without trailing blanks, and whether the row continues on the next one.
+    /// The text, without trailing blanks where the line ends, and whether the row continues on the next one.
     pub fn live_text(&self, index: usize, cells: Range<u16>) -> (String, bool) {
         if index >= self.live_count() {
             return (String::new(), false);
         }
         let line = self.live_line(index);
         let wraps = frozen::wraps(&self.term, line);
-        let end = usize::from(cells.end).min(self.term.columns());
+        let last = &self.term.grid()[line][Column(self.term.columns() - 1)];
+        let spacer = last.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER);
+        let end = usize::from(cells.end).min(self.term.columns() - usize::from(spacer));
         if usize::from(cells.start) >= end {
             return (String::new(), wraps);
         }
-        let text = self.term.bounds_to_string(
+        let mut text = self.term.bounds_to_string(
             Point::new(line, Column(usize::from(cells.start))),
             Point::new(line, Column(end - 1)),
         );
-        (text.trim_end().to_string(), wraps)
+        if !wraps {
+            text.truncate(text.trim_end().len());
+        }
+        (text, wraps)
     }
 
     /// Builds paintable rows for wrapped rows of a frozen line.
