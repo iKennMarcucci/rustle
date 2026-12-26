@@ -1,0 +1,90 @@
+name: Windows interrupt
+
+on:
+  push:
+    branches: ["feature/windows-terminal"]
+    paths: [".github/workflows/windows-interrupt.yml"]
+
+concurrency:
+  group: windows-interrupt-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  interrupt:
+    name: Early Ctrl+C, high contrast and broken copies of the suites
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTLE_BUILD_VERSION: 0.6.0-dev.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo xtask fetch-conpty
+      - name: Press Ctrl+C right behind a line
+        run: for round in 1 2 3; do cargo test --locked -p rustle --bin rustle an_interrupt; done
+      - name: The test fails when nothing wakes the key that waits
+        if: ${{ !cancelled() }}
+        run: |
+          relay=crates/rustle/src/terminal/pane/relay.rs
+          perl -0pi -e 's/ else if let Some\(wait\) = self\.command\(\)\.interrupt_wait\(\) \{\r?\n\s*self\.wait_for_prompt\(wait, cx\);\r?\n\s*\}//' $relay
+          git diff $relay
+          ! git diff --quiet $relay || exit 1
+          if cargo test --locked -p rustle --bin rustle an_interrupt_right_behind 2>&1 | tee target/red.txt; then exit 1; fi
+          git checkout $relay
+          grep "an_interrupt_right_behind_a_line_stops_powershell ... FAILED" target/red.txt
+      - run: cargo build --release --locked -p rustle -p rustle-helper
+      - run: cargo xtask package-windows
+      - run: cargo build --release --locked -p xtask
+      - name: Press Ctrl+C in the first moments after Enter in Rustle
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: target/release/xtask.exe pc speed dist/rustle-windows/rustle.exe target/live/probe probe
+      - name: Use high contrast
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: target/debug/xtask.exe pc contrast dist/rustle-windows/rustle.exe target/live/contrast
+      - name: The suite notices high contrast that is not on, and a window that does not follow it
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          suite=xtask/src/pc/contrast.rs
+          must_fail() {
+            ! git diff --quiet $suite || exit 1
+            if cargo xtask pc contrast dist/rustle-windows/rustle.exe "target/live/$1" 2>&1 | tee "target/$1.txt"; then exit 1; fi
+            git checkout $suite
+            grep "$2" "target/$1.txt"
+          }
+          sed -i "s/flags: self.flags | HCF_HIGHCONTRASTON,/flags: self.flags,/" $suite
+          must_fail contrast-off "Windows took the setting but is not in high contrast"
+          sed -i "s/settings(\"dark\")/settings(\"light\")/" $suite
+          must_fail contrast-light "high contrast changes while open"
+      - name: The suite notices a loop that never ran
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          suite=xtask/src/pc/speed/interrupt.rs
+          sed -i "s/for place in places() {/for place in places().into_iter().filter(|place| !place.blocks) {/; s/ShellKind::Cmd => format!(\"for .*/ShellKind::Cmd => \"rem nothing\".to_string(),/" $suite
+          git diff $suite
+          cargo build --release --locked -p xtask
+          if target/release/xtask.exe pc speed dist/rustle-windows/rustle.exe target/live/no-loop interrupt 2>&1 | tee target/no-loop.txt; then exit 1; fi
+          git checkout $suite
+          grep "has ended by itself" target/no-loop.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: rustle-windows-interrupt
+          path: target/live
+          retention-days: 7

@@ -76,6 +76,7 @@ pub fn check(program: &Path, folder: &Path, part: &str) -> XResult<()> {
         "interrupt" => vec![(part, interrupt::measure(&suite, false)?)],
         "prompts" => vec![(part, prompts::measure(&suite, false)?)],
         "ends" => vec![(part, ends::measure(&suite, false)?)],
+        "probe" => vec![(part, interrupt::probe(&suite)?)],
         _ => return Err(format!("{part} is not one of {PARTS}")),
     };
     for (part, columns) in &parts {
