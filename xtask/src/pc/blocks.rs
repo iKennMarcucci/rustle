@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use rustle_core::i18n::{Language, Text};
 use rustle_core::settings::Settings;
@@ -21,6 +21,7 @@ use super::desktop::{Desktop, wait_for};
 use super::hands::write;
 use super::keyboard::stroke;
 use super::live::{Session, label};
+use super::meter::Clock;
 use crate::util::{XResult, io_context};
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -29,6 +30,8 @@ const PAUSE: Duration = Duration::from_millis(700);
 const DRAG: Duration = Duration::from_millis(60);
 const PROMPTS: &str = "starts.txt";
 const FRAMES: &str = "frames.txt";
+const SLOWEST: usize = 3;
+const BESIDE: Duration = Duration::from_millis(5);
 const ROWS: usize = 1500;
 const HOME: [i32; 4] = [10, 10, 1000, 700];
 const SIZES: [[i32; 4]; 6] = [
@@ -245,13 +248,14 @@ pub fn check(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     environment(&session, &mut steps, words)?;
     across(&session, &mut steps, words)?;
     clear(&session, &mut steps, words)?;
-    speed(&session)?;
+    let slowest = speed(&session)?;
     let names = match kind {
         Some(ShellKind::PowerShell) => Some(names_file(&session, shell)?),
         _ => None,
     };
     session.finish(Language::En)?;
     let stored = blocks(session.app.root())?;
+    name_slowest(&slowest, &stored.blocks);
     compare(&steps, &stored.blocks)?;
     if let Some(names) = &names {
         fs::write(names, format!("c\u{1f}{LEARNED}\u{1e}")).map_err(io_context("plant a name"))?;
@@ -289,10 +293,7 @@ pub(super) fn prompt_after(session: &Session<'_>, before: usize, what: &str) -> 
     let ended = wait_for(what, LIMIT, || {
         (prompt_count(session) > before).then_some(())
     });
-    if ended.is_err() {
-        session.picture("stuck")?;
-    }
-    ended
+    ended.inspect_err(|_| session.explain("stuck"))
 }
 
 /// Types a command, waits for its end and notes it.
@@ -637,28 +638,49 @@ fn learned(session: &Session<'_>) -> XResult<()> {
 /// # Arguments
 /// * `session` - The run.
 ///
+/// # Returns
+/// The longest waits in milliseconds, each with the moment its block started.
+///
 /// # Errors
 /// Returns an error when nothing was measured.
-pub(super) fn speed(session: &Session<'_>) -> XResult<()> {
+pub(super) fn speed(session: &Session<'_>) -> XResult<Vec<(f64, SystemTime)>> {
     let mut sent = None;
     let mut waits = Vec::new();
     for (time, event) in session.app.trace(FRAMES) {
         match event.as_str() {
             "submit" => sent = Some(time),
-            "command" => waits.extend(sent.take().map(|sent| time - sent)),
+            "command" => waits.extend(sent.take().map(|sent| (time - sent, time))),
             _ => {}
         }
     }
-    waits.sort_by(f64::total_cmp);
-    let at = |share: usize| waits.get(waits.len() * share / 100).copied();
-    let (Some(median), Some(most), Some(last)) = (at(50), at(95), waits.last()) else {
+    waits.sort_by(|one, other| one.0.total_cmp(&other.0));
+    let at = |share: usize| waits.get(waits.len() * share / 100).map(|wait| wait.0);
+    let (Some(median), Some(most), Some((last, _))) = (at(50), at(95), waits.last()) else {
         return Err("no command was measured".to_string());
     };
     println!(
         "blocks: {} submissions, to the start of the block: median {median:.1} ms, 95 % {most:.1} ms, worst {last:.1} ms",
         waits.len()
     );
-    Ok(())
+    let clock = Clock::of(&session.app)?;
+    let slowest = waits.iter().rev().take(SLOWEST);
+    Ok(slowest
+        .map(|(wait, time)| (*wait, clock.0 + Duration::from_secs_f64(time / 1000.0)))
+        .collect())
+}
+
+/// Prints which commands took longest to start.
+///
+/// # Arguments
+/// * `slowest` - The waits in milliseconds, each with the moment its block started.
+/// * `blocks` - The stored blocks, in order.
+pub(super) fn name_slowest(slowest: &[(f64, SystemTime)], blocks: &[Block]) {
+    for (wait, started) in slowest {
+        let mut before = blocks.iter().rev();
+        let block = before.find(|block| block.info.started <= *started + BESIDE);
+        let command = block.map_or("", |block| block.info.command.as_str());
+        println!("blocks: {wait:.1} ms for {command:?}");
+    }
 }
 
 pub(super) struct Stored {

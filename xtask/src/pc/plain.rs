@@ -12,7 +12,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_OEM_COMMA};
 use super::desktop::{Desktop, click, point_at, wait_for};
 use super::keyboard::stroke;
 use super::live::{Session, label};
-use crate::util::XResult;
+use super::shells::{BASH_STARTUP, HELD_KEYS};
+use crate::util::{XResult, io_context};
 
 const LIMIT: Duration = Duration::from_secs(45);
 const SETTINGS_AREA: [i32; 4] = [120, 80, 800, 600];
@@ -20,6 +21,8 @@ const PROMPTS: &str = "starts.txt";
 const OTHER: &str = "cmd";
 const WITH_BLOCKS: [ShellKind; 3] = [ShellKind::PowerShell, ShellKind::Cmd, ShellKind::Bash];
 const EARLY: &str = "typed early";
+const BASH_PRINTS: &str = "echo 'Agent pid 1234'\nsleep 2\n";
+const PLAIN: &str = "plain";
 const LIMITED: &str = "limited";
 const REFUSED: &str = "may not run its integration";
 const FOREIGN: &str = "console host is missing or was blocked";
@@ -74,6 +77,8 @@ fn prompt_count(session: &Session<'_>) -> usize {
 pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
     let desktop = Desktop::connect()?;
     let mut session = Session::open(program, OTHER, &desktop, folder)?;
+    let startup = session.app.root().join("state").join(BASH_STARTUP);
+    fs::write(startup, BASH_PRINTS).map_err(io_context("write a startup file"))?;
     let found = of_kinds(&WITH_BLOCKS);
     let first = found.first().ok_or("no shell with blocks")?;
     prompts(&session, 1)?;
@@ -96,7 +101,7 @@ pub fn chosen(program: &Path, folder: &Path) -> XResult<()> {
     let before = prompt_count(&session);
     session.press(label(Text::Restart))?;
     use_one(&session, "restarted", first)?;
-    use_each(&session, "plain", &found)?;
+    use_each(&session, PLAIN, &found)?;
     no_editor(&session, before)
 }
 
@@ -251,8 +256,13 @@ fn use_one(session: &Session<'_>, name: &str, shell: &ShellProfile) -> XResult<(
             format!("{mode}Language {}, {EARLY}", shell.name),
         ),
     };
+    let limit = if name == PLAIN && shell.kind == ShellKind::Bash {
+        HELD_KEYS
+    } else {
+        LIMIT
+    };
     session.enter(&first)?;
-    session.prove(&line, &proof, &wanted, LIMIT)?;
+    session.prove(&line, &proof, &wanted, limit)?;
     println!("plain: {name}: \"{wanted}\"");
     session.picture(&format!("{name}-{}", shell.id))?;
     Ok(())

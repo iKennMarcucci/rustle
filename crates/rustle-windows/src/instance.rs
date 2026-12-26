@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rustle_core::dirs::LOCK_FILE;
 use rustle_core::opening::Opening;
 use windows_sys::Win32::Foundation::{
     ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
@@ -33,7 +34,6 @@ pub const RUNNING_MUTEX: &str = if TEST_COPY {
 } else {
     r"Local\io.github.ikennmarcucci.Rustle"
 };
-pub const LOCK_FILE: &str = "rustle.lock";
 const SHOW: [u8; 4] = *b"show";
 const OPEN: [u8; 4] = *b"open";
 const VERSION: u8 = 1;

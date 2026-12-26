@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 pub const DATA_ROOT_VARIABLE: &str = "RUSTLE_DATA_ROOT";
 pub const CONFIG_DIR: &str = ".config/rustle";
+pub const LOCK_FILE: &str = "rustle.lock";
 const MAC_STATE: &str = "Library/Application Support/io.github.ikennmarcucci.Rustle";
 const MAC_CACHE: &str = "Library/Caches/io.github.ikennmarcucci.Rustle";
 const MAC_LOGS: &str = "Library/Logs/Rustle";

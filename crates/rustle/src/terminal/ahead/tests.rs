@@ -1,5 +1,7 @@
 #[path = "../../../../rustle-pty/tests/support/console_host.rs"]
 mod console_host;
+mod early_tests;
+mod order_tests;
 mod rig;
 #[cfg(unix)]
 mod unix_tests;
@@ -13,7 +15,7 @@ use std::time::Duration;
 
 use rustle_core::platform::Platform;
 use rustle_shell::ShellKind;
-use rustle_term::Phase;
+use rustle_term::{Phase, Terminal};
 
 use super::*;
 use crate::platform::PLATFORM;
@@ -26,6 +28,7 @@ const SESSIONS: usize = 40;
 const LINES: usize = 4;
 const SECRET: &str = "hunter2";
 const AT_ONCE: usize = 2;
+const INTERRUPTS: usize = 8;
 
 fn everywhere(check: impl Fn(Start) + Sync) {
     for pair in shells().chunks(AT_ONCE) {
@@ -81,7 +84,7 @@ fn type_across(rig: &mut Rig, line: &str, at: usize, pace: usize) {
                 1 => rig.until("the prompt", |rig| {
                     rig.terminal().editing() || at == keys.len()
                 }),
-                2 => rig.see_prompt(),
+                2 => rig.see("the prompt", Terminal::editing),
                 more => thread::sleep(Duration::from_millis(more as u64)),
             }
         }
@@ -125,7 +128,7 @@ fn profiles(start: Start) -> [&'static str; 2] {
             "bindkey -v; PS1='%~ > '; RPS1=right; KEYTIMEOUT=1",
             "bindkey '^[[23;8~' kill-word; bindkey -s '^[[5999~x' y; precmd() { echo; }; PS1=$'a\\nb '",
         ],
-        Start::Bash => [
+        Start::Bash | Start::PlainBash => [
             "set -o vi; PS1='\\w > '",
             "bind '\"\\e[23;8~\": \"garbage\"'; PROMPT_COMMAND='true; false'; PS1='a\\nb '",
         ],
@@ -487,9 +490,11 @@ fn a_program_whose_start_the_shell_does_not_tell_gets_its_keys_and_a_new_size() 
                         lines.iter().any(|line| line == "Go on?")
                     };
                     assert!(rig.settle(SOON, shows), "{start:?} {line}");
-                    let free = rig.settle(SOON, |rig| !rig.holds_a_size());
-                    assert!(free, "{start:?} {line}: a new size waits");
-                    rig.resize((90, 30 - number as u16));
+                    let begun = PLATFORM == Platform::Windows || start == Start::Zsh;
+                    assert_eq!(rig.runs(line), begun, "{start:?} {line}");
+                    rig.lay_out((90, 30 - number as u16));
+                    let resized = rig.settle(SOON, Rig::has_its_size);
+                    assert!(resized, "{start:?} {line}: a new size waits");
                 }
                 rig.enter_line("yes");
             }
@@ -547,6 +552,36 @@ fn a_password_is_never_shown_or_kept() {
         assert_eq!(rig.command.buffer().text(), "");
         assert_unseen(&mut rig, SECRET);
     });
+}
+
+#[test]
+fn without_blocks_a_line_typed_right_after_ctrl_c_arrives_whole() {
+    let mut rig = Rig::launch(Start::PlainBash, |_| "PS1='> '".to_string());
+    let at_a_prompt = |rig: &Rig, wanted: &str| {
+        let lines = rig.terminal().live_lines();
+        let last = lines.last().is_some_and(|line| line.trim_end() == ">");
+        last && lines.iter().any(|line| line.trim_end() == wanted)
+    };
+    rig.until("the first prompt", |rig| at_a_prompt(rig, ">"));
+    for round in 0..INTERRUPTS {
+        rig.enter_line("sleep 600");
+        rig.settle(BEAT * 10, |_| false);
+        rig.press("\x03");
+        rig.enter_line(&format!("echo after {round}"));
+        rig.until("the line", |rig| {
+            at_a_prompt(rig, &format!("after {round}"))
+        });
+        rig.press("half a line");
+        rig.until("half a line", |rig| {
+            let lines = rig.terminal().live_lines();
+            lines.last().is_some_and(|line| line == "> half a line")
+        });
+        rig.press("\x03");
+        rig.enter_line(&format!("echo then {round}"));
+        rig.until("the line at the prompt", |rig| {
+            at_a_prompt(rig, &format!("then {round}"))
+        });
+    }
 }
 
 #[test]
@@ -630,25 +665,26 @@ fn a_shell_that_gets_no_answer_goes_on_without_one() {
     });
 }
 
+fn assert_nothing_is_lost(start: Start, late: Duration) {
+    let mut rig = Rig::open(start, |_| String::new(), Some(late));
+    rig.until("the first prompt", |rig| rig.terminal().editing());
+    busy(&mut rig);
+    rig.enter_line("echo one");
+    rig.press("echo two");
+    rig.open_gate();
+    rig.until("the text that is left", |rig| {
+        rig.command.buffer().text() == "echo two"
+    });
+    rig.press("\r");
+    finished(&mut rig, 3);
+    let blocks = titled(&rig);
+    assert_eq!(blocks[1], ran("echo one", &["one"]), "{start:?}");
+    assert_eq!(blocks[2], ran("echo two", &["two"]), "{start:?}");
+}
+
 #[test]
 fn nothing_typed_is_lost_when_rustle_answers_late() {
-    everywhere(|start| {
-        let late = Duration::from_millis(1_500);
-        let mut rig = Rig::open(start, |_| String::new(), Some(late));
-        rig.until("the first prompt", |rig| rig.terminal().editing());
-        busy(&mut rig);
-        rig.enter_line("echo one");
-        rig.press("echo two");
-        rig.open_gate();
-        rig.until("the text that is left", |rig| {
-            rig.command.buffer().text() == "echo two"
-        });
-        rig.press("\r");
-        finished(&mut rig, 3);
-        let blocks = titled(&rig);
-        assert_eq!(blocks[1], ran("echo one", &["one"]), "{start:?}");
-        assert_eq!(blocks[2], ran("echo two", &["two"]), "{start:?}");
-    });
+    everywhere(|start| assert_nothing_is_lost(start, Duration::from_millis(1_500)));
 }
 
 #[test]

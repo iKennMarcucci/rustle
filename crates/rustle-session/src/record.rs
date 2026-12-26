@@ -102,6 +102,7 @@ pub struct Usage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
     Io(String),
+    Unavailable(String),
     Database(String),
     Corrupt(String),
     Residue(String),
@@ -192,6 +193,7 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StoreError::Io(message) => write!(f, "storage I/O failed: {message}"),
+            StoreError::Unavailable(message) => write!(f, "session index not free: {message}"),
             StoreError::Database(message) => write!(f, "session index failed: {message}"),
             StoreError::Corrupt(message) => write!(f, "stored data is damaged: {message}"),
             StoreError::Residue(message) => write!(f, "deletion left data behind: {message}"),

@@ -154,6 +154,11 @@ impl RowBuilder {
     }
 }
 
+struct Stop {
+    until: Instant,
+    prompt_from: Option<usize>,
+}
+
 pub struct CommandLine {
     editor: Editor,
     history: History,
@@ -181,6 +186,7 @@ pub struct CommandLine {
     sent: Option<usize>,
     secret: bool,
     wheel: bool,
+    stopped: Option<Stop>,
     on_its_way: Option<Instant>,
     launches_until: Option<Instant>,
     awaiting: bool,
@@ -226,6 +232,7 @@ impl CommandLine {
             sent: None,
             secret: false,
             wheel: false,
+            stopped: None,
             on_its_way: None,
             launches_until: None,
             awaiting: false,
@@ -304,6 +311,7 @@ impl CommandLine {
         self.sent = None;
         self.secret = false;
         self.wheel = false;
+        self.stopped = None;
         self.on_its_way = None;
         self.launches_until = None;
         self.awaiting = false;
@@ -1106,15 +1114,80 @@ impl CommandLine {
     ///
     /// # Returns
     /// True from the moment it went to PowerShell or Git Bash until the shell starts or refuses it, or the wait gets long.
-    pub fn on_its_way(&self) -> bool {
+    fn reads_a_line(&self) -> bool {
         self.on_its_way.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Tells whether the shell may still be reading a submission or taking a signal key.
+    ///
+    /// # Returns
+    /// True while what is typed waits behind one of them.
+    pub fn on_its_way(&self) -> bool {
+        let stop = self.stopped.as_ref();
+        self.reads_a_line() || stop.is_some_and(|stop| Instant::now() < stop.until)
     }
 
     /// Records that the shell has read a submission, whose start it reports at once or, for a subshell of bash, never.
     pub fn line_taken(&mut self) {
-        if self.on_its_way() {
+        if self.reads_a_line() {
             self.on_its_way = Some(Instant::now() + START_GRACE);
         }
+    }
+
+    /// Records that a signal key went to a program whose runtime throws away the keys that come right behind it.
+    ///
+    /// # Arguments
+    /// * `later` - Those already typed, which wait before all others.
+    /// * `terminal` - The locked terminal.
+    pub fn signalled(&mut self, later: Vec<u8>, terminal: &Terminal) {
+        let at_prompt = terminal.modes().bracketed_paste;
+        let next_row = if at_prompt {
+            cursor_row(terminal) + 1
+        } else {
+            0
+        };
+        self.stopped = Some(Stop {
+            until: Instant::now() + START_GRACE,
+            prompt_from: (!self.awaiting).then_some(next_row),
+        });
+        self.held.splice(..0, later);
+    }
+
+    /// Ends the wait behind a signal key when a shell without marks shows its next prompt.
+    ///
+    /// # Arguments
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// True when it does, which bracketed paste tells: a line editor turns it on when it begins to read.
+    pub fn reads_after_signal(&mut self, terminal: &Terminal) -> bool {
+        let reads = terminal.modes().bracketed_paste;
+        let shown = |from: usize| reads && from <= cursor_row(terminal);
+        self.stopped
+            .take_if(|stop| stop.prompt_from.is_some_and(shown))
+            .is_some()
+    }
+
+    /// Finds when the next wait is over that ends without a report of the shell.
+    ///
+    /// # Returns
+    /// The time left, or `None` when nothing waits by the clock.
+    pub fn next_limit(&self) -> Option<Duration> {
+        let now = Instant::now();
+        let queued = self.queued.as_ref().map(|(_, since)| *since);
+        [
+            self.on_its_way,
+            self.launches_until,
+            self.stopped.as_ref().map(|stop| stop.until),
+            self.idle_since.map(|since| since + self.grace()),
+            self.started_at.map(|since| since + self.startup_grace()),
+            queued.map(|since| since + self.startup_grace()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|until| now < *until)
+        .min()
+        .map(|until| until - now)
     }
 
     /// Returns how long keys wait for a shell that does not say whether it started a submission.
@@ -1194,6 +1267,9 @@ impl CommandLine {
             return None;
         }
         if !interrupts && self.holds_keys(terminal) {
+            if self.queued.is_none() && (terminal.reads_ahead() || terminal.editing()) {
+                self.sent.get_or_insert(self.held.len());
+            }
             self.hold(&keys);
             return None;
         }
@@ -1212,10 +1288,33 @@ impl CommandLine {
         Some(waited)
     }
 
-    /// Tells whether keys went to the shell or its programs since the last prompt and may come back.
+    /// Decides where keys go as `route` does, and when to look again at those that wait.
+    ///
+    /// # Arguments
+    /// * `keys` - The bytes for the shell.
+    /// * `secret` - True while a program asks for something without showing it.
+    /// * `terminal` - The locked terminal.
     ///
     /// # Returns
-    /// True until the next prompt, when what nobody read is typed into the editor.
+    /// The bytes to send now.
+    ///
+    /// # Errors
+    /// Returns the time until the next limit of the wait, also of one that ends just now, or `None` when only the shell ends it.
+    pub fn send_or_wait(
+        &mut self,
+        keys: Vec<u8>,
+        secret: bool,
+        terminal: &Terminal,
+    ) -> Result<Vec<u8>, Option<Duration>> {
+        let before = self.next_limit();
+        let sent = self.route(keys, secret, terminal);
+        sent.ok_or_else(|| before.into_iter().chain(self.next_limit()).min())
+    }
+
+    /// Tells whether keys went to the shell or its programs since the last prompt and may come back, or wait for the next one.
+    ///
+    /// # Returns
+    /// True until that prompt, when what nobody read and what waited is typed into the editor.
     pub fn sent_keys(&self) -> bool {
         self.sent.is_some()
     }
@@ -1390,6 +1489,7 @@ impl CommandLine {
     /// Records that the shell's line editor is ready again.
     pub fn editor_ready(&mut self) {
         self.awaiting = false;
+        self.stopped = None;
         self.on_its_way = None;
         self.launches_until = None;
         self.idle_since = None;
@@ -1460,6 +1560,17 @@ impl CommandLine {
             READY_GRACE
         }
     }
+}
+
+/// Counts the rows above the cursor, those that left the screen included.
+///
+/// # Arguments
+/// * `terminal` - The terminal.
+///
+/// # Returns
+/// The rows.
+fn cursor_row(terminal: &Terminal) -> usize {
+    terminal.live_extent().history + usize::from(terminal.cursor_position().row)
 }
 
 /// Tells whether a completion is worth opening the menu for while typing.
@@ -1931,19 +2042,23 @@ mod tests {
         }
         let mut command = line(ShellKind::Zsh, "cat ");
         let mut arrivals = command.read_folders_aside();
-        let mut news = || {
+        let mut news = |command: &CommandLine| {
             let asked = Instant::now();
             while asked.elapsed() < Duration::from_secs(10) {
                 match arrivals.try_recv() {
                     Ok(true) => return true,
                     Ok(false) => {}
-                    Err(_) => std::thread::sleep(Duration::from_millis(1)),
+                    Err(_) => {
+                        command.files.begin(Ask::Typing);
+                        command.files.look(&folder);
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                 }
             }
             false
         };
         command.suggest(&folder, &folder, false);
-        assert!(news());
+        assert!(news(&command));
         assert!(!command.menu_open(), "a bare file list waits for Tab");
         command.waiting = Some(true);
         command.suggest(&folder, &folder, false);
@@ -1966,9 +2081,7 @@ mod tests {
         fs::remove_file(folder.join("b.txt")).unwrap();
         fs::write(folder.join("c1.txt"), "").unwrap();
         std::thread::sleep(Duration::from_millis(150));
-        command.files.begin(Ask::Typing);
-        command.files.look(&folder);
-        assert!(news());
+        assert!(news(&command));
         assert_eq!(command.folder_arrived(true), Some(true));
         command.suggest(&folder, &folder, true);
         assert_eq!(picked(&command), ("d.txt".to_string(), 1, 4));
@@ -1976,9 +2089,7 @@ mod tests {
             fs::remove_file(folder.join(name)).unwrap();
         }
         std::thread::sleep(Duration::from_millis(150));
-        command.files.begin(Ask::Typing);
-        command.files.look(&folder);
-        assert!(news());
+        assert!(news(&command));
         command.waiting = Some(true);
         assert_eq!(command.folder_arrived(true), Some(true));
         command.suggest(&folder, &folder, true);
@@ -2222,6 +2333,64 @@ mod tests {
         assert!(command.on_its_way());
         std::thread::sleep(START_GRACE);
         assert!(!command.on_its_way());
+    }
+
+    #[test]
+    fn keys_behind_a_signal_wait_for_the_prompt_and_not_for_the_start_of_a_command() {
+        let mut terminal = starting_shell();
+        let mut command = CommandLine::new(ShellKind::Bash);
+        assert_eq!(command.next_limit(), None);
+        command.submitted();
+        command.hold(b"s");
+        command.signalled(b"l".to_vec(), &terminal);
+        assert!(command.next_limit().is_some_and(|left| left <= START_GRACE));
+        command.line_taken();
+        command.command_started();
+        terminal.feed(b"\x1b[?2004h$ ");
+        assert!(!command.reads_after_signal(&terminal));
+        assert!(command.on_its_way() && command.holds_keys(&terminal));
+        assert_eq!(command.route(b" -a".to_vec(), false, &terminal), None);
+        command.editor_ready();
+        assert!(!command.on_its_way());
+        assert_eq!(command.release(), b"ls -a");
+        command.signalled(Vec::new(), &terminal);
+        std::thread::sleep(START_GRACE);
+        assert!(!command.on_its_way() && command.next_limit().is_none());
+    }
+
+    #[test]
+    fn keys_that_wait_by_the_clock_always_know_when_to_be_looked_at_again() {
+        let terminal = starting_shell();
+        for keys in [&b"k"[..], &[INTERRUPT]] {
+            for _ in 0..2_000 {
+                let mut command = CommandLine::new(ShellKind::PowerShell);
+                command.launches_until = Some(Instant::now() + Duration::from_micros(20));
+                command.on_its_way = command.launches_until.filter(|_| keys != [INTERRUPT]);
+                while let Err(left) = command.send_or_wait(keys.to_vec(), false, &terminal) {
+                    assert!(left.is_some(), "{keys:?} would wait for good");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keys_behind_a_signal_wait_until_a_shell_without_marks_shows_its_next_prompt() {
+        for (before, stops) in [
+            (&b"\x1b[?2004h$ half"[..], &b"^C\x1b[?2004l\r\n"[..]),
+            (b"up\r\n", b"^C\r\n"),
+        ] {
+            let mut terminal = starting_shell();
+            let mut command = CommandLine::new(ShellKind::Bash);
+            assert!(!command.reads_after_signal(&terminal));
+            terminal.feed(before);
+            command.signalled(b"ls".to_vec(), &terminal);
+            assert!(!command.reads_after_signal(&terminal));
+            terminal.feed(stops);
+            assert!(!command.reads_after_signal(&terminal));
+            terminal.feed(b"\x1b[?2004h$ ");
+            assert!(command.reads_after_signal(&terminal));
+            assert!(!command.on_its_way() && !command.reads_after_signal(&terminal));
+        }
     }
 
     #[test]

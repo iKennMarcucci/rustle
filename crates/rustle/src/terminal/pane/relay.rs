@@ -1,18 +1,26 @@
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 use rustle_core::shell::{MarkerKind, ShellMarker};
 use rustle_pty::PtyHandle;
-use rustle_term::{Phase, SharedTerminal, Terminal};
+use rustle_term::{GridSize, Phase, SharedTerminal, Terminal};
 
-use super::{Channel, PaneStatus, TerminalPane, folder_of_disk};
+use super::{
+    Channel, INTERRUPT, LONGEST_RESIZE_WAIT, PaneStatus, RESIZE_INTERVAL, ResizeState,
+    TerminalPane, folder_of_disk,
+};
 use crate::platform::PLATFORM;
 use crate::terminal::ahead::Typed;
 use crate::terminal::blocks;
 use crate::terminal::command::{CommandLine, START_GRACE};
+use crate::terminal::early::EarlyKeys;
+use crate::terminal::git_bash::is_git_bash;
 use crate::terminal::keys::EditKey;
 use crate::trace;
+
+const SUSPEND: u8 = 0x1a;
+const QUIT: u8 = 0x1c;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivered {
@@ -47,6 +55,26 @@ pub trait Relay {
     /// # Returns
     /// The device, or `None` before the shell started and for programs elsewhere.
     fn pty(&self) -> Option<&PtyHandle>;
+
+    /// Tells whether the program's runtime throws away the keys right behind one that sends a signal.
+    ///
+    /// # Returns
+    /// True for the programs of Git Bash.
+    fn flushes_at_signals(&self) -> bool {
+        self.pty().is_some_and(PtyHandle::flushes_at_signals)
+    }
+
+    /// Returns the keys that wait until the shell can take them in order.
+    ///
+    /// # Returns
+    /// The keys and the rule that lets them go.
+    fn early(&mut self) -> &mut EarlyKeys;
+
+    /// Writes bytes to the shell, or keeps them until it has started.
+    ///
+    /// # Arguments
+    /// * `bytes` - The bytes.
+    fn transmit(&mut self, bytes: Vec<u8>);
 
     /// Tells whether something takes the keys at all.
     ///
@@ -105,6 +133,66 @@ pub trait Relay {
     /// * `terminal` - The locked terminal.
     /// * `cx` - The context.
     fn write(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, cx: &mut Self::Cx<'_>);
+
+    /// Returns the size the pane has and the one that waits.
+    ///
+    /// # Returns
+    /// The sizes, to change them.
+    fn sizes(&mut self) -> &mut ResizeState;
+
+    /// Calls `request_resize` for the waiting size after a while.
+    ///
+    /// # Arguments
+    /// * `wait` - How long it waits at least.
+    /// * `cx` - The context.
+    fn wait_to_resize(&mut self, wait: Duration, cx: &mut Self::Cx<'_>);
+
+    /// Gives a size to the terminal grid and the program, without letting go of the grid in between.
+    ///
+    /// # Arguments
+    /// * `size` - The new grid size.
+    /// * `terminal` - The locked terminal, whose shell asks for nothing until both have the size.
+    fn apply_size(&mut self, size: GridSize, terminal: &mut Terminal);
+
+    /// Applies a grid size now, or later when sizes come quickly or the shell could lose what it has not read.
+    ///
+    /// # Arguments
+    /// * `size` - The wanted grid size.
+    /// * `cx` - The context.
+    fn request_resize(&mut self, size: GridSize, cx: &mut Self::Cx<'_>) {
+        let Some(asked) = self.sizes().ask(size) else {
+            return;
+        };
+        let terminal = self.terminal().clone();
+        let mut terminal = terminal.lock();
+        let wait = if self.loses_input(asked, &terminal) {
+            RESIZE_INTERVAL
+        } else {
+            self.sizes().pause()
+        };
+        if !wait.is_zero() {
+            self.wait_to_resize(wait, cx);
+        } else if !terminal.holds_keys() {
+            self.apply_size(size, &mut terminal);
+        }
+    }
+
+    /// Tells whether the shell could lose what it has not read yet if it got a new size now.
+    ///
+    /// # Arguments
+    /// * `asked` - When a new size was asked for first.
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// True while Git Bash reads a submission or an answer of Rustle and, for three seconds at most, other input.
+    fn loses_input(&self, asked: Instant, terminal: &Terminal) -> bool {
+        let Some(pty) = self.pty() else {
+            return false;
+        };
+        let submits = self.command().on_its_way();
+        is_git_bash(self.command().kind()) && (submits || terminal.reads_ahead())
+            || asked.elapsed() < LONGEST_RESIZE_WAIT && (submits || pty.unread())
+    }
 
     /// Tells whether the editor is on screen.
     ///
@@ -170,9 +258,14 @@ pub trait Relay {
                     self.wait_for_prompt(self.command().grace(), cx);
                 }
                 MarkerKind::EditorReady => {
-                    self.command_mut().editor_ready();
-                    self.command_mut().take_unread(&marker.payload);
-                    ready = true;
+                    let waits = self.terminal().lock().editing();
+                    if waits {
+                        let mut unread = marker.payload.clone();
+                        unread.extend(self.early().give_back());
+                        self.command_mut().editor_ready();
+                        self.command_mut().take_unread(&unread);
+                    }
+                    ready |= waits;
                 }
                 _ => {}
             }
@@ -180,6 +273,11 @@ pub trait Relay {
         }
         if ready {
             self.go_on(cx);
+        }
+        let terminal = self.terminal().clone();
+        let reads = self.command_mut().reads_after_signal(&terminal.lock());
+        if reads {
+            self.send_waiting(cx);
         }
     }
 
@@ -222,13 +320,63 @@ pub trait Relay {
         }
     }
 
+    /// Writes what was typed before the shell could take it in order, unless it still cannot.
+    ///
+    /// # Arguments
+    /// * `terminal` - The locked terminal.
+    fn send_early(&mut self, terminal: &Terminal) {
+        let starting = self.command().starting();
+        let keys = self.early().take(terminal, starting);
+        if !keys.is_empty() {
+            self.transmit(keys);
+        }
+    }
+
+    /// Looks at a shell that has shown nothing new for a while and may ask something.
+    fn went_quiet(&mut self) {
+        let terminal = self.terminal().clone();
+        let terminal = terminal.lock();
+        self.early().went_quiet(&terminal);
+        self.send_early(&terminal);
+    }
+
+    /// Sends a submission to a shell at its prompt, which has loaded even if its report was not followed yet.
+    ///
+    /// # Arguments
+    /// * `keys` - The keys of the submission.
+    /// * `terminal` - The locked terminal.
+    /// * `cx` - The context.
+    fn send_submission(&mut self, keys: Vec<u8>, terminal: &mut Terminal, cx: &mut Self::Cx<'_>) {
+        let mut bytes = self.early().give_back();
+        bytes.extend(self.command_mut().submission(keys));
+        self.write(bytes, terminal, cx);
+        if let Some(grace) = self.command().reading_grace() {
+            self.wait_for_prompt(grace, cx);
+        }
+    }
+
     /// Sends the keys that waited for a command to start, or for a prompt that is late.
     ///
     /// # Arguments
     /// * `cx` - The context.
     fn send_waiting(&mut self, cx: &mut Self::Cx<'_>) {
         let keys = self.command_mut().release();
-        self.send_input(keys, cx);
+        if keys.is_empty() {
+            self.look_again(self.command().next_limit(), cx);
+        } else {
+            self.send_input(keys, cx);
+        }
+    }
+
+    /// Looks at the keys that wait once more when the next limit of their wait is over, also after a timer that came early.
+    ///
+    /// # Arguments
+    /// * `left` - The time until then, if anything waits by the clock.
+    /// * `cx` - The context.
+    fn look_again(&mut self, left: Option<Duration>, cx: &mut Self::Cx<'_>) {
+        if let Some(wait) = left {
+            self.wait_for_prompt(wait, cx);
+        }
     }
 
     /// Sends bytes to the shell, or keeps them behind what it has not taken yet.
@@ -244,14 +392,40 @@ pub trait Relay {
         let mut terminal = terminal.lock();
         let secret = self.pty().is_some_and(PtyHandle::hides_input);
         let ended = !secret && self.command().sent_secret();
-        if let Some(bytes) = self.command_mut().route(bytes, secret, &terminal) {
-            if ended && let Some(pty) = self.pty() {
-                pty.drop_unread();
+        let length = bytes.len();
+        let mut bytes = match self.command_mut().send_or_wait(bytes, secret, &terminal) {
+            Ok(bytes) => bytes,
+            Err(left) => {
+                trace::frame(format_args!("hold {length}"));
+                return self.look_again(left, cx);
             }
-            self.write(bytes, &mut terminal, cx);
-        } else if let Some(wait) = self.command().interrupt_wait() {
-            self.wait_for_prompt(wait, cx);
+        };
+        if ended && let Some(pty) = self.pty() {
+            pty.drop_unread();
         }
+        let flushed = self.flushed_from(&bytes, &terminal);
+        let later = flushed.map(|at| bytes.split_off(at));
+        self.write(bytes, &mut terminal, cx);
+        if let Some(later) = later {
+            self.command_mut().signalled(later, &terminal);
+        }
+        self.look_again(self.command().next_limit(), cx);
+    }
+
+    /// Finds the keys that a signal key before them would take along.
+    ///
+    /// # Arguments
+    /// * `bytes` - The input bytes.
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// Where they begin, only for a key of Git Bash that interrupts, suspends or quits, and not for a full-screen program, which reads its keys.
+    fn flushed_from(&self, bytes: &[u8], terminal: &Terminal) -> Option<usize> {
+        if !self.flushes_at_signals() || terminal.modes().alt_screen {
+            return None;
+        }
+        let signal = |key: &u8| matches!(*key, INTERRUPT | SUSPEND | QUIT);
+        bytes.iter().position(signal).map(|at| at + 1)
     }
 }
 
@@ -277,6 +451,18 @@ impl Relay for TerminalPane {
         }
     }
 
+    fn early(&mut self) -> &mut EarlyKeys {
+        &mut self.early
+    }
+
+    fn transmit(&mut self, bytes: Vec<u8>) {
+        trace::frame(format_args!("send {}", bytes.len()));
+        match &self.channel {
+            Some(channel) => channel.write(bytes),
+            None => self.early.push(bytes),
+        }
+    }
+
     fn running(&self) -> bool {
         self.status == PaneStatus::Running
     }
@@ -290,8 +476,15 @@ impl Relay for TerminalPane {
     }
 
     fn reported(&mut self, marker: &ShellMarker, cx: &mut Context<Self>) {
+        trace::frame(format_args!(
+            "mark {:?} {}",
+            marker.kind,
+            marker.payload.len()
+        ));
         match marker.kind {
-            MarkerKind::CommandStart | MarkerKind::LateStart => trace::frame("command"),
+            MarkerKind::LineTaken | MarkerKind::CommandStart | MarkerKind::LateStart => {
+                trace::frame("command");
+            }
             MarkerKind::EditorReady => {
                 trace::start("prompt");
                 if let Some(text) = self.typed_later.take() {
@@ -307,6 +500,30 @@ impl Relay for TerminalPane {
             MarkerKind::Refused => self.go_plain(cx),
             _ => {}
         }
+    }
+
+    fn sizes(&mut self) -> &mut ResizeState {
+        &mut self.resize
+    }
+
+    fn wait_to_resize(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        self.resize.timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                this.resize.timer = None;
+                if !this.resize.frozen
+                    && let Some(size) = this.resize.pending
+                {
+                    this.request_resize(size, cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn apply_size(&mut self, size: GridSize, terminal: &mut Terminal) {
+        self.resize.apply(size, terminal, self.channel.as_ref());
     }
 
     fn deliver(&mut self, text: &str, cx: &mut Context<Self>) -> Delivered {

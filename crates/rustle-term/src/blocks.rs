@@ -84,6 +84,7 @@ struct Running {
     clock: Instant,
     spilled: Vec<FrozenLine>,
     cleared: bool,
+    unnamed: bool,
 }
 
 pub(crate) struct BlockEngine {
@@ -348,10 +349,8 @@ impl BlockEngine {
             MarkerKind::PromptStart => self.prompt_started(marker.text(), term),
             MarkerKind::PromptEnd => self.prompt_seen(term),
             MarkerKind::ExitCode => self.code_seen(marker.exit_code(), term, parser),
-            MarkerKind::LineTaken
-            | MarkerKind::Metadata
-            | MarkerKind::Refused
-            | MarkerKind::Unread => {}
+            MarkerKind::LineTaken => self.line_taken(term, parser),
+            MarkerKind::Metadata | MarkerKind::Refused | MarkerKind::Unread => {}
         }
     }
 
@@ -651,8 +650,7 @@ impl BlockEngine {
     /// * `parser` - The parser.
     fn ready<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
         if self.phase == Phase::Running && self.is_cmd() {
-            let lines = self.take_all(term, parser);
-            self.target().extend(lines);
+            self.move_all(term, parser);
         }
         if self.phase != Phase::Starting {
             return;
@@ -690,6 +688,7 @@ impl BlockEngine {
         match self.phase {
             Phase::Starting => self.ready(term, parser),
             Phase::Running => {
+                self.goes_on(None);
                 let lines = self.take_finished(term, parser);
                 self.complete(None, lines, Instant::now(), term.columns());
                 self.phase = Phase::Idle;
@@ -712,6 +711,69 @@ impl BlockEngine {
         self.editing = true;
     }
 
+    /// Starts the block of a submission the shell has read, because bash never tells the start of a subshell.
+    ///
+    /// # Arguments
+    /// * `term` - The terminal.
+    /// * `parser` - The parser.
+    fn line_taken<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
+        if self.phase != Phase::Idle || self.submitted.is_none() {
+            return;
+        }
+        self.take_input(term, parser);
+        let text = self.submitted.take().unwrap_or_default();
+        self.begin(BlockKind::Command, text);
+        if let Some(running) = self.running.as_mut() {
+            running.unnamed = true;
+        }
+    }
+
+    /// Goes on with the block that began when the shell had read its line, behind what was printed before.
+    ///
+    /// # Arguments
+    /// * `command` - What the shell reports, such as the text `!!` stood for; `None` when it told nothing.
+    ///
+    /// # Returns
+    /// False when the shell reports the start of another block.
+    fn goes_on(&mut self, command: Option<&str>) -> bool {
+        let Some(mut running) = self.running.take_if(|running| running.unnamed) else {
+            return false;
+        };
+        let stored = self.blocks.len();
+        self.keep_input(command, &running.info.command);
+        running.unnamed = false;
+        if self.blocks.len() > stored {
+            running.info.id = self.fresh_id();
+        }
+        self.running = Some(running);
+        true
+    }
+
+    /// Takes the rows above a command's output, which hold nothing but its echo when Rustle owns the screen.
+    ///
+    /// # Arguments
+    /// * `term` - The terminal.
+    /// * `parser` - The parser.
+    fn take_input<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
+        let above = self.take_finished(term, parser);
+        if self.submitted.is_none() || self.owner == ScreenOwner::Host {
+            self.pending.extend(above);
+        }
+        clear_grid(term);
+    }
+
+    /// Stores what was printed before a command, without the shell's echo of the text and of what it made of it.
+    ///
+    /// # Arguments
+    /// * `command` - What the shell reports, if it told anything.
+    /// * `text` - The submitted text.
+    fn keep_input(&mut self, command: Option<&str>, text: &str) {
+        if let Some(command) = command.filter(|command| *command != text) {
+            self.drop_echo(command);
+        }
+        self.keep_above(Vec::new(), text);
+    }
+
     /// Handles the command-start marker: the input rows are discarded and a block starts.
     ///
     /// # Arguments
@@ -724,22 +786,17 @@ impl BlockEngine {
         term: &mut Term<T>,
         parser: &mut Parser,
     ) {
+        if self.goes_on(Some(&command)) {
+            return self.move_all(term, parser);
+        }
         match self.phase {
             Phase::Starting => self.ready(term, parser),
             Phase::Running => self.end(None, term, parser),
             Phase::Idle => {}
         }
-        let mut above = self.take_finished(term, parser);
-        if self.submitted.is_some() && self.owner == ScreenOwner::Rustle {
-            above.clear();
-        }
+        self.take_input(term, parser);
         let text = self.submitted.take().unwrap_or_else(|| command.clone());
-        clear_grid(term);
-        self.pending.extend(above);
-        if command != text {
-            self.drop_echo(&command);
-        }
-        self.keep_above(Vec::new(), &text);
+        self.keep_input(Some(&command), &text);
         self.begin(BlockKind::Command, text);
     }
 
@@ -775,6 +832,9 @@ impl BlockEngine {
         term: &mut Term<T>,
         parser: &mut Parser,
     ) {
+        if self.goes_on(Some(&command)) {
+            return self.move_all(term, parser);
+        }
         match self.phase {
             Phase::Starting => self.ready(term, parser),
             Phase::Running => self.end(None, term, parser),
@@ -783,15 +843,27 @@ impl BlockEngine {
         let text = self.submitted.take().unwrap_or_else(|| command.clone());
         let mut output = std::mem::take(&mut self.pending);
         output.extend(self.take_all(term, parser));
-        let echo = |command: &str| match output.first() {
-            Some(line) if self.owner == ScreenOwner::Host && line.text().contains(command) => 1,
-            _ => echo_lines(output.iter(), command),
-        };
+        let echo = |command: &str| self.first_echo(&output, command);
         let echo = echo(&text).max(echo(&command));
         output.drain(..echo);
         self.begin(BlockKind::Command, text);
         if let Some(running) = self.running.as_mut() {
             running.spilled = output;
+        }
+    }
+
+    /// Counts the lines at the start of a block's output that hold the shell's echo of its command.
+    ///
+    /// # Arguments
+    /// * `output` - The lines.
+    /// * `command` - The command text.
+    ///
+    /// # Returns
+    /// How many lines to drop; a host may have put other text beside the echo.
+    fn first_echo(&self, output: &[FrozenLine], command: &str) -> usize {
+        match output.first() {
+            Some(line) if self.owner == ScreenOwner::Host && line.text().contains(command) => 1,
+            _ => echo_lines(output.iter(), command),
         }
     }
 
@@ -809,6 +881,7 @@ impl BlockEngine {
     ) {
         flush_sync(term, parser);
         reset_modes(self.owner, term);
+        self.goes_on(None);
         let lines = self.take_all(term, parser);
         self.complete(exit, lines, Instant::now(), term.columns());
         self.phase = Phase::Idle;
@@ -827,6 +900,7 @@ impl BlockEngine {
             clock: Instant::now(),
             spilled: Vec::new(),
             cleared: false,
+            unnamed: false,
         });
         self.phase = Phase::Running;
         self.editing = false;
@@ -900,10 +974,8 @@ impl BlockEngine {
     /// # Returns
     /// The header with a fresh id, the current directory and the start time.
     fn info(&mut self, kind: BlockKind, command: String) -> BlockInfo {
-        let id = BlockId(self.next_id);
-        self.next_id += 1;
         BlockInfo {
-            id,
+            id: self.fresh_id(),
             kind,
             command,
             cwd: self.cwd.clone(),
@@ -911,6 +983,16 @@ impl BlockEngine {
             started: SystemTime::now(),
             duration: None,
         }
+    }
+
+    /// Numbers a block behind all others.
+    ///
+    /// # Returns
+    /// The number.
+    fn fresh_id(&mut self) -> BlockId {
+        let id = BlockId(self.next_id);
+        self.next_id += 1;
+        id
     }
 
     /// Copies what no block holds yet without what the user typed, leaving the grid as the host knows it.
@@ -1008,6 +1090,16 @@ impl BlockEngine {
         frozen::trim_trailing_empty(&mut lines);
         self.clear_rows(term);
         lines
+    }
+
+    /// Moves everything in the grid into the running block.
+    ///
+    /// # Arguments
+    /// * `term` - The terminal.
+    /// * `parser` - The parser.
+    fn move_all<T: EventListener>(&mut self, term: &mut Term<T>, parser: &mut Parser) {
+        let lines = self.take_all(term, parser);
+        self.target().extend(lines);
     }
 
     /// Picks where spilled lines go.

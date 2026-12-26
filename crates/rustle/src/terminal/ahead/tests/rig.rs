@@ -8,28 +8,36 @@ use std::time::{Duration, Instant};
 use rustle_core::platform::Platform;
 use rustle_core::shell::{ShellMarker, UNREAD_END};
 use rustle_core::theme::{Appearance, Theme};
-use rustle_pty::{PtyCallbacks, PtyHandle, PtySize, Purpose, SpawnSpec};
+use rustle_pty::{PtyCallbacks, PtyHandle, Purpose, SpawnSpec};
 use rustle_shell::{Delivery, LaunchRequest, ShellKind, launch, sanitize};
 use rustle_term::{GridSize, OutputFeed, SharedTerminal, Terminal};
 
 use crate::platform::{PLATFORM, SCREEN_OWNER};
 use crate::terminal::command::CommandLine;
+use crate::terminal::early::{EarlyKeys, QUIET};
 use crate::terminal::git_bash::{delivery, is_git_bash, keys_that_run};
 use crate::terminal::keys::EditKey;
-use crate::terminal::pane::{Delivered, Relay, palette};
+use crate::terminal::pane::{Delivered, INTERRUPT, Relay, ResizeState, palette, pty_size};
 use crate::terminal::shell::{install_integration, write_run_file};
+use crate::test_git;
 
 const NONCE: &str = "5ca1ab1e0ddba11c0ffee00d15ea5e01";
-const COLUMNS: u16 = 100;
-const ROWS: u16 = 30;
-const CELL: (u16, u16) = (8, 16);
+const SIZE: GridSize = GridSize {
+    columns: 100,
+    rows: 30,
+    cell_width: 8,
+    cell_height: 16,
+};
 const LIMIT: Duration = Duration::from_secs(40);
+const TICK: Duration = Duration::from_millis(2);
+const ROUND: Duration = Duration::from_millis(62);
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Start {
     Zsh,
     Bash,
+    PlainBash,
     PowerShell,
     WindowsPowerShell,
 }
@@ -44,6 +52,13 @@ pub struct Rig {
     folder: PathBuf,
     run_file: PathBuf,
     late: Option<Instant>,
+    early: EarlyKeys,
+    quiet_at: Instant,
+    sizes: ResizeState,
+    wanted: GridSize,
+    size_at: Instant,
+    pub flushes: bool,
+    signal: Option<(Instant, u8)>,
 }
 
 pub fn shells() -> &'static [Start] {
@@ -62,6 +77,7 @@ impl Start {
         match self {
             Self::Zsh => ShellKind::Zsh,
             Self::Bash => ShellKind::Bash,
+            Self::PlainBash => ShellKind::Other,
             Self::PowerShell | Self::WindowsPowerShell => ShellKind::PowerShell,
         }
     }
@@ -72,10 +88,10 @@ impl Start {
         };
         match self {
             Self::Zsh => PathBuf::from("/bin/zsh"),
-            Self::Bash if PLATFORM == Platform::Windows => {
-                under("ProgramFiles", r"Git\bin\bash.exe")
+            Self::Bash | Self::PlainBash if PLATFORM == Platform::Windows => {
+                test_git::folder().join(r"bin\bash.exe")
             }
-            Self::Bash => PathBuf::from("/bin/bash"),
+            Self::Bash | Self::PlainBash => PathBuf::from("/bin/bash"),
             Self::PowerShell => under("ProgramFiles", r"PowerShell\7\pwsh.exe"),
             Self::WindowsPowerShell => under(
                 "SystemRoot",
@@ -142,7 +158,7 @@ impl Rig {
         }
         let scripts = install_integration(&folder).unwrap();
         let run_file = folder.join("run");
-        let launch = launch(LaunchRequest {
+        let mut launch = launch(LaunchRequest {
             program: &program,
             args: &args,
             integration_dir: &scripts,
@@ -151,6 +167,10 @@ impl Rig {
             aliases: None,
             run_file: takes_files(kind).then_some(run_file.as_path()),
         });
+        if !kind.integrated() {
+            launch.args = ["--login", "-i"].map(String::from).into();
+            launch.env.clear();
+        }
         let mut env = launch.env;
         if kind != ShellKind::PowerShell {
             env.push(("HOME".into(), folder.to_string_lossy().into_owned()));
@@ -174,23 +194,14 @@ impl Rig {
                 .map(String::from)
                 .collect(),
             clear_env: false,
-            size: PtySize {
-                cols: COLUMNS,
-                rows: ROWS,
-                cell_width: CELL.0,
-                cell_height: CELL.1,
-            },
+            size: pty_size(SIZE),
         };
-        let size = GridSize {
-            columns: COLUMNS,
-            rows: ROWS,
-            cell_width: CELL.0,
-            cell_height: CELL.1,
-        };
-        let mut terminal = Terminal::new(size, palette(&Theme::builtin(Appearance::Dark)), 5_000)
+        let mut terminal = Terminal::new(SIZE, palette(&Theme::builtin(Appearance::Dark)), 5_000)
             .with_owner(SCREEN_OWNER);
-        terminal.set_marker_nonce(NONCE);
-        terminal.start_shell_blocks();
+        if kind.integrated() {
+            terminal.set_marker_nonce(NONCE);
+            terminal.start_shell_blocks();
+        }
         let terminal = SharedTerminal::new(terminal);
         let mut feed = OutputFeed::new(terminal.clone());
         let callbacks = PtyCallbacks {
@@ -205,9 +216,14 @@ impl Rig {
             closed: Box::new(|| {}),
             exited: Box::new(|_| {}),
         };
+        let mut early = EarlyKeys::default();
+        let loses_keys = PLATFORM == Platform::Windows && kind == ShellKind::Other;
+        early.shell_starts(is_git_bash(kind) || loses_keys);
         let mut command = CommandLine::new(kind);
         command.shell_started();
         let late = Some(Instant::now() + command.startup_grace());
+        let mut sizes = ResizeState::default();
+        sizes.apply(SIZE, &mut terminal.lock(), None);
         Self {
             command,
             kind,
@@ -216,11 +232,28 @@ impl Rig {
             folder,
             run_file,
             late,
+            early,
+            quiet_at: Instant::now() + QUIET,
+            sizes,
+            wanted: SIZE,
+            size_at: Instant::now(),
+            flushes: false,
+            signal: None,
         }
     }
 
     pub fn kind(&self) -> ShellKind {
         self.kind
+    }
+
+    pub fn keep_early_keys(&mut self) {
+        self.early.shell_starts(true);
+    }
+
+    fn take_signal(&mut self) {
+        if let Some((_, key)) = self.signal.take_if(|(at, _)| *at <= Instant::now()) {
+            self.pty.write(vec![key]);
+        }
     }
 
     pub fn folder(&self) -> &Path {
@@ -302,9 +335,10 @@ impl Rig {
         );
     }
 
-    pub fn see_prompt(&self) {
+    pub fn see(&self, what: &str, there: impl Fn(&Terminal) -> bool) {
         let began = Instant::now();
-        while began.elapsed() < LIMIT && !self.terminal().editing() {
+        while !there(&self.terminal()) {
+            assert!(began.elapsed() < LIMIT, "{what} did not come");
             thread::sleep(Duration::from_micros(100));
         }
     }
@@ -317,6 +351,10 @@ impl Rig {
 
     pub fn press(&mut self, key: &str) {
         self.pump();
+        self.press_unpumped(key);
+    }
+
+    pub fn press_unpumped(&mut self, key: &str) {
         match key {
             _ if !self.editor_active() => self.send(key.as_bytes()),
             "\r" => self.enter(),
@@ -328,25 +366,17 @@ impl Rig {
         self.send_input(bytes.to_vec(), &mut ());
     }
 
-    pub fn resize(&mut self, (cols, rows): (u16, u16)) {
-        let (cell_width, cell_height) = CELL;
-        self.terminal.lock().resize(GridSize {
-            columns: cols,
+    pub fn lay_out(&mut self, (columns, rows): (u16, u16)) {
+        self.wanted = GridSize {
+            columns,
             rows,
-            cell_width,
-            cell_height,
-        });
-        let size = PtySize {
-            cols,
-            rows,
-            cell_width,
-            cell_height,
+            ..SIZE
         };
-        self.pty.resize(size).unwrap();
+        self.request_resize(self.wanted, &mut ());
     }
 
-    pub fn holds_a_size(&self) -> bool {
-        self.pty.unread() || self.command.on_its_way()
+    pub fn has_its_size(&self) -> bool {
+        self.terminal.lock().size() == self.wanted
     }
 
     pub fn turn_wheel(&mut self, lines: i32) {
@@ -354,7 +384,7 @@ impl Rig {
         self.pty.write(keys);
     }
 
-    fn send_submission(&mut self, text: &str) -> Delivered {
+    fn submit(&mut self, text: &str) -> Delivered {
         if !self.terminal.lock().editing() {
             return Delivered::NotYet;
         }
@@ -365,11 +395,10 @@ impl Rig {
                 keys_that_run(&self.run_file, self.kind)
             }
         };
-        assert!(self.terminal.lock().submit(text));
-        self.pty.write(self.command.submission(bytes));
-        if let Some(grace) = self.command.reading_grace() {
-            self.wait_for_prompt(grace, &mut ());
-        }
+        let terminal = self.terminal.clone();
+        let mut terminal = terminal.lock();
+        assert!(terminal.submit(text));
+        self.send_submission(bytes, &mut terminal, &mut ());
         Delivered::Sent
     }
 
@@ -404,17 +433,31 @@ impl Rig {
         let text = sanitize(&self.command.take());
         if !self.terminal.lock().editing() {
             self.command.queue(text);
-        } else if self.send_submission(&text) != Delivered::Sent {
+        } else if self.submit(&text) != Delivered::Sent {
             self.command.restore(&text);
         }
     }
 
-    fn pump(&mut self) {
-        let markers = self.terminal.lock().take_markers();
+    pub fn pump(&mut self) {
+        self.take_signal();
+        let terminal = self.terminal.clone();
+        let (markers, shown) = {
+            let mut terminal = terminal.lock();
+            self.send_early(&terminal);
+            (terminal.take_markers(), terminal.take_dirty())
+        };
         self.follow(&markers, &mut ());
+        if shown {
+            self.quiet_at = Instant::now() + QUIET;
+        } else if self.quiet_at <= Instant::now() && self.early.loading() {
+            self.went_quiet();
+        }
         if self.late.is_some_and(|late| late <= Instant::now()) {
             self.late = None;
             self.send_waiting(&mut ());
+        }
+        if self.size_at <= Instant::now() {
+            self.request_resize(self.wanted, &mut ());
         }
     }
 }
@@ -438,6 +481,28 @@ impl Relay for Rig {
         Some(&self.pty)
     }
 
+    fn early(&mut self) -> &mut EarlyKeys {
+        &mut self.early
+    }
+
+    fn transmit(&mut self, mut bytes: Vec<u8>) {
+        self.take_signal();
+        if self.signal.is_some() {
+            return;
+        }
+        if self.flushes
+            && let Some(at) = bytes.iter().position(|key| *key == INTERRUPT)
+        {
+            self.signal = Some((Instant::now() + ROUND, bytes[at]));
+            bytes.truncate(at);
+        }
+        self.pty.write(bytes);
+    }
+
+    fn flushes_at_signals(&self) -> bool {
+        self.flushes || self.pty.flushes_at_signals()
+    }
+
     fn running(&self) -> bool {
         true
     }
@@ -447,13 +512,26 @@ impl Relay for Rig {
     }
 
     fn wait_for_prompt(&mut self, wait: Duration, _: &mut ()) {
-        self.late = Some(Instant::now() + wait);
+        self.late = Some(Instant::now() + wait.saturating_sub(TICK));
     }
 
     fn reported(&mut self, _: &ShellMarker, _: &mut ()) {}
 
+    fn sizes(&mut self) -> &mut ResizeState {
+        &mut self.sizes
+    }
+
+    fn wait_to_resize(&mut self, wait: Duration, _: &mut ()) {
+        self.size_at = Instant::now() + wait;
+    }
+
+    fn apply_size(&mut self, size: GridSize, terminal: &mut Terminal) {
+        self.sizes.apply(size, terminal, None);
+        self.pty.resize(pty_size(size)).unwrap();
+    }
+
     fn deliver(&mut self, text: &str, _: &mut ()) -> Delivered {
-        self.send_submission(text)
+        self.submit(text)
     }
 
     fn type_text(&mut self, text: &str, _: &mut ()) {
@@ -466,7 +544,8 @@ impl Relay for Rig {
 
     fn write(&mut self, bytes: Vec<u8>, terminal: &mut Terminal, _: &mut ()) {
         terminal.keys_sent(&bytes);
-        self.pty.write(bytes);
+        self.early.push(bytes);
+        self.send_early(terminal);
     }
 }
 

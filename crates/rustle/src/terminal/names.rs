@@ -9,7 +9,7 @@ use gpui::{App, BorrowAppContext, Global, Task};
 use rustle_pty::{Capture, capture};
 use rustle_shell::{ShellMetadata, ShellProfile, list_commands};
 
-use crate::platform::{app_dirs, session_environment};
+use crate::platform::{app_dirs, home_dir, session_environment};
 
 const FOLDER: &str = "commands";
 const FRESH: Duration = Duration::from_secs(24 * 60 * 60);
@@ -145,11 +145,10 @@ impl Source {
     /// # Returns
     /// The names, or `None` when it did not answer.
     fn ask(&self) -> Option<Vec<String>> {
-        let folder = self.file.parent()?;
-        fs::create_dir_all(folder).ok()?;
+        fs::create_dir_all(self.file.parent()?).ok()?;
         let text = capture(&Capture {
             argv: &self.argv,
-            cwd: folder,
+            cwd: &home_dir(),
             env: &session_environment().unwrap_or_default(),
             timeout: TIMEOUT,
             limit: MAX_NAMES,
@@ -177,6 +176,9 @@ impl Source {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    mod windows_tests;
+
     use std::path::Path;
 
     use rustle_shell::ShellKind;

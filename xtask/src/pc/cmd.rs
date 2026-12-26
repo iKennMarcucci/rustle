@@ -14,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_C, VK_CONTROL, VK_ESCAPE, VK_F3, VK_OEM_COMMA, VK_RETURN, VK_SHIFT, VK_UP, VK_V,
 };
 
-use super::blocks::{Stored, blocks, prompt_after, prompt_count, speed, vim};
+use super::blocks::{Stored, blocks, name_slowest, prompt_after, prompt_count, speed, vim};
 use super::desktop::{Desktop, wait_for};
 use super::hands::write;
 use super::keyboard::stroke;
@@ -139,8 +139,9 @@ pub fn check(program: &Path, folder: &Path, language: &str) -> XResult<()> {
     prompt.too_long()?;
     prompt.follow(&corpus::NESTED)?;
     prompt.run("echo last one", Code::Is(0), Output::Lines("last one"))?;
-    speed(&prompt.session)?;
+    let slowest = speed(&prompt.session)?;
     let stored = prompt.close()?;
+    name_slowest(&slowest, &stored.blocks);
     prompt.reopen(program, &stored)?;
     println!("cmd: {language}: everything worked");
     Ok(())

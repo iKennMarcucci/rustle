@@ -36,7 +36,9 @@ use crate::platform;
 use crate::settings::SettingsCenter;
 
 pub(crate) use blocks::{display_path, format_duration};
-pub(crate) use pane::{LOCALE_VARIABLES, REMOVED_ENV, default_locale, palette};
+pub(crate) use pane::{
+    LOCALE_VARIABLES, LONGEST_RESIZE_WAIT, REMOVED_ENV, RESIZE_INTERVAL, default_locale, palette,
+};
 pub use pane::{PaneEvent, PaneStatus, TerminalPane};
 pub(crate) use sample::{FontSample, SampleSpan};
 

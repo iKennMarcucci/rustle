@@ -8,7 +8,7 @@ const HOST_COLUMNS: &str =
 
 impl From<SqlError> for HostStoreError {
     fn from(error: SqlError) -> Self {
-        HostStoreError::Database(error.0)
+        HostStoreError::Database(error.message)
     }
 }
 

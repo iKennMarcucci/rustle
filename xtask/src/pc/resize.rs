@@ -256,49 +256,90 @@ pub fn lines(program: &Path, folder: &Path, shell: &str) -> XResult<()> {
     session.enter(&first)?;
     prompt_after(&session, 1, "setting the names")?;
     let begun = Instant::now();
-    for round in 0..ROUNDS {
-        let before = prompt_count(&session);
-        match round {
-            0 => write(line)?,
-            _ => stroke(&[VK_UP])?,
-        }
-        let gap = GAP * (round / 2 % GAPS) as u32;
-        let (key, size) = match round % 2 {
-            0 => (gap, Duration::ZERO),
-            _ => (Duration::ZERO, gap),
-        };
-        thread::scope(|scope| {
-            let enter = scope.spawn(move || {
-                thread::sleep(key);
-                stroke(&[VK_RETURN])
-            });
-            thread::sleep(size);
-            session.window.stretch(AREAS[round % AREAS.len()])?;
-            enter.join().map_err(|_| "Enter was not sent")?
-        })?;
-        prompt_after(&session, before, &format!("round {round}"))?;
-    }
+    let mut played = 0;
+    let stopped: XResult<()> = (0..ROUNDS).try_for_each(|round| {
+        play(&session, line, round)?;
+        played += 1;
+        Ok(())
+    });
     let took = begun.elapsed().as_secs();
-    session.picture("ran")?;
-    session.finish(Language::En)?;
-    let ran = fs::read_to_string(&proof).map_err(io_context("read the rounds"))?;
-    let numbers: Vec<String> = (0..ROUNDS).map(|round| round.to_string()).collect();
-    if !ran.lines().eq(numbers.iter()) {
-        return Err(format!("{ROUNDS} lines were sent and these ran: {ran}"));
+    let _ = session.picture("ran");
+    let closed = session.finish(Language::En);
+    let compared = closed.and_then(|_| whole(session.app.root(), &proof, played));
+    if let Err(error) = stopped {
+        let compared = compared.map_or_else(|wrong| wrong, |()| "all right".to_string());
+        return Err(format!(
+            "{error}; the {played} rounds before it: {compared}"
+        ));
     }
-    let stored = blocks(session.app.root())?.blocks;
-    let shown = stored[1..].iter().map(|block| {
+    compared?;
+    println!("resize-lines: {shell}: {ROUNDS} lines beside a change of size in {took} s, 0 lost");
+    Ok(())
+}
+
+/// Runs the line again with Enter and a change of size at the same moment, and waits for the prompt.
+///
+/// # Arguments
+/// * `session` - The run.
+/// * `line` - The line, typed in the first round and taken from the history in the others.
+/// * `round` - The round, which says how far apart both are and which comes first.
+///
+/// # Errors
+/// Returns an error when no prompt comes.
+fn play(session: &Session<'_>, line: &str, round: usize) -> XResult<()> {
+    let before = prompt_count(session);
+    match round {
+        0 => write(line)?,
+        _ => stroke(&[VK_UP])?,
+    }
+    let gap = GAP * (round / 2 % GAPS) as u32;
+    let (key, size) = match round % 2 {
+        0 => (gap, Duration::ZERO),
+        _ => (Duration::ZERO, gap),
+    };
+    thread::scope(|scope| {
+        let enter = scope.spawn(move || {
+            thread::sleep(key);
+            stroke(&[VK_RETURN])
+        });
+        thread::sleep(size);
+        session.window.stretch(AREAS[round % AREAS.len()])?;
+        enter.join().map_err(|_| "Enter was not sent")?
+    })?;
+    prompt_after(session, before, &format!("round {round}"))
+}
+
+/// Compares what the lines wrote and what Rustle stored of them, once it has ended.
+///
+/// # Arguments
+/// * `root` - The folder of the run.
+/// * `proof` - The file the lines wrote.
+/// * `played` - How many rounds were played to their end.
+///
+/// # Errors
+/// Returns what is wrong when a line did not run once, or its block is not whole.
+fn whole(root: &Path, proof: &Path, played: usize) -> XResult<()> {
+    let ran = fs::read_to_string(proof).map_err(io_context("read the rounds"))?;
+    let limit = if played < ROUNDS { played } else { usize::MAX };
+    let numbers: Vec<String> = (0..played).map(|round| round.to_string()).collect();
+    if !ran.lines().take(limit).eq(numbers.iter()) {
+        return Err(format!("{played} lines were sent and these ran: {ran}"));
+    }
+    let stored = blocks(root)?.blocks;
+    let shown = stored[1..].iter().take(limit).map(|block| {
         let lines: Vec<&str> = block.lines.iter().map(|line| line.text()).collect();
         lines.join("\n")
     });
+    let shown: Vec<String> = shown.collect();
     let wrong: Vec<String> = shown
+        .iter()
         .zip(&numbers)
-        .filter(|(shown, number)| shown != *number)
+        .filter(|(shown, number)| shown != number)
         .map(|(shown, number)| format!("round {number} shows {shown:?}"))
         .collect();
-    if stored.len() != ROUNDS + 1 || !wrong.is_empty() {
-        return Err(format!("{} blocks: {wrong:?}", stored.len()));
+    if shown.len() == played && wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{} blocks: {wrong:?}", shown.len()))
     }
-    println!("resize-lines: {shell}: {ROUNDS} lines beside a change of size in {took} s, 0 lost");
-    Ok(())
 }
