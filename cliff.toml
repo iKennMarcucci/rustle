@@ -17,10 +17,8 @@ commit_parsers = [
   { message = "^feat", group = "Features" },
   { message = "^fix", group = "Bug fixes" },
   { message = "^perf", group = "Performance" },
-  { message = "^refactor", group = "Refactoring" },
   { message = "^docs", group = "Documentation" },
-  { message = "^build|^ci", group = "Build and CI" },
-  { message = "^chore|^style|^test", skip = true },
+  { message = "^build|^chore|^ci|^refactor|^style|^test", skip = true },
 ]
 filter_commits = false
 tag_pattern = "v[0-9].*"

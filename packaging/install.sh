@@ -27,7 +27,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[ "$(uname -s)" = "Darwin" ] || fail "Rustle runs only on macOS."
+[ "$(uname -s)" = "Darwin" ] || fail "This command installs Rustle on macOS. Windows 11 has a command of its own: https://github.com/$repo#readme"
 [ "$(sysctl -in hw.optional.arm64)" = "1" ] || fail "Rustle needs a Mac with Apple silicon."
 major="$(sw_vers -productVersion | cut -d. -f1)"
 [ "$major" -ge 14 ] || fail "Rustle needs macOS 14 Sonoma or later."

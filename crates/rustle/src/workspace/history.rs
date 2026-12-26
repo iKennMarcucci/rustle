@@ -31,6 +31,7 @@ use crate::purge;
 use crate::recorder::{Recorder, now_ms};
 use crate::settings::SettingsCenter;
 use crate::shells::{Shells, missing_entries, shell_catalog};
+use crate::update::UpdateCenter;
 
 const RENAME_CONTEXT: &str = "SessionRename";
 const RELOAD_DELAY: Duration = Duration::from_millis(500);
@@ -716,13 +717,14 @@ impl Workspace {
         self.active = None;
         self.history = History::new(self.history.modal_focus.clone());
         let stopped = cx.try_global::<Recorder>().map(Recorder::stop);
+        let settle = cx.global_mut::<UpdateCenter>().halt();
         cx.spawn(async move |this, cx| {
             if let Some(stopped) = stopped {
                 stopped.await.ok();
             }
             let report = cx
                 .background_executor()
-                .spawn(async move { purge::purge_home() })
+                .spawn(async move { purge::purge_home(settle) })
                 .await;
             this.update(cx, |this, cx| {
                 if !report.failed() {
@@ -730,6 +732,7 @@ impl Workspace {
                     return;
                 }
                 this.ending = false;
+                cx.global_mut::<UpdateCenter>().start_over();
                 let message = purge::describe(PLATFORM, cx.language(), &report).join("\n");
                 this.toasts
                     .update(cx, |toasts, cx| toasts.push(ToastKind::Error, message, cx));

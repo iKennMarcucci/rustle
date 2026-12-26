@@ -512,7 +512,7 @@ pub fn missing_font(language: Language, family: &str) -> String {
             terminal_font::FAMILY
         ),
         Language::Es => format!(
-            "La fuente «{family}» no está instalada; el terminal usa {}",
+            "La fuente «{family}» no está instalada; la terminal usa {}",
             terminal_font::FAMILY
         ),
     }
@@ -623,6 +623,7 @@ mod tests {
         assert!(english.contains("Fira Code") && english.contains(terminal_font::FAMILY));
         let spanish = missing_font(Language::Es, "Fira Code");
         assert!(spanish.contains("«Fira Code»") && spanish.contains(terminal_font::FAMILY));
+        assert!(spanish.contains("la terminal"));
     }
 
     #[test]

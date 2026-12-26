@@ -73,6 +73,20 @@ enum FormField {
     Description,
 }
 
+impl FormField {
+    /// Gives the label above the field, which is also its name for screen readers, and the example inside it.
+    ///
+    /// # Returns
+    /// The label and the example.
+    fn texts(self) -> (Text, Text) {
+        match self {
+            FormField::Name => (Text::Name, Text::AliasNamePlaceholder),
+            FormField::Command => (Text::Command, Text::AliasCommandPlaceholder),
+            FormField::Description => (Text::Description, Text::DescriptionPlaceholder),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FormNotes {
     name: Option<Note>,
@@ -626,23 +640,24 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let initial = previous.clone().unwrap_or_else(|| Alias::new("", "", None));
-        let make = |placeholder: Text, value: &str, mono: bool, cx: &mut Context<Self>| {
-            let placeholder = cx.tr(placeholder);
+        let make = |field: FormField, value: &str, cx: &mut Context<Self>| {
+            let (label, example) = field.texts();
+            let (label, example) = (cx.tr(label), cx.tr(example));
             cx.new(|cx| {
-                let input = TextInput::new(placeholder, cx);
-                let mut input = if mono { input.mono() } else { input };
+                let input = TextInput::new(example, cx);
+                let mut input = match field {
+                    FormField::Name | FormField::Command => input.mono(),
+                    FormField::Description => input,
+                };
                 input.set_text(value, cx);
+                input.set_name(label, cx);
                 input
             })
         };
-        let name = make(Text::AliasNamePlaceholder, &initial.name, true, cx);
-        let command = make(Text::AliasCommandPlaceholder, &initial.value, true, cx);
-        let description = make(
-            Text::DescriptionPlaceholder,
-            initial.description.as_deref().unwrap_or_default(),
-            false,
-            cx,
-        );
+        let name = make(FormField::Name, &initial.name, cx);
+        let command = make(FormField::Command, &initial.value, cx);
+        let note = initial.description.as_deref().unwrap_or_default();
+        let description = make(FormField::Description, note, cx);
         let subscriptions = [
             (&name, FormField::Name),
             (&command, FormField::Command),
@@ -1667,6 +1682,7 @@ impl Workspace {
             note.as_ref()
                 .map(|note| note_message(language, note, &name))
         };
+        let label = |field: FormField| cx.tr(field.texts().0);
         let editing = form.previous.clone();
         let title = if editing.is_some() {
             Text::EditAlias
@@ -1730,15 +1746,15 @@ impl Workspace {
                     .px(px(spacing::S12))
                     .pb(px(spacing::S12))
                     .child(
-                        Field::new(cx.tr(Text::Name), form.name.clone())
+                        Field::new(label(FormField::Name), form.name.clone())
                             .message(message(&notes.name)),
                     )
                     .child(
-                        Field::new(cx.tr(Text::Command), form.command.clone())
+                        Field::new(label(FormField::Command), form.command.clone())
                             .message(message(&notes.command)),
                     )
                     .child(
-                        Field::new(cx.tr(Text::Description), form.description.clone())
+                        Field::new(label(FormField::Description), form.description.clone())
                             .message(message(&notes.description)),
                     )
                     .when(cx.platform() == Platform::Windows, |el| {
@@ -1840,6 +1856,26 @@ mod tests {
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn every_field_is_named_by_its_label_and_never_by_its_example() {
+        let fields = [
+            (FormField::Name, "Nombre"),
+            (FormField::Command, "Comando"),
+            (FormField::Description, "Descripción (opcional)"),
+        ];
+        for (field, name) in fields {
+            let (label, example) = field.texts();
+            for platform in Platform::ALL {
+                assert_eq!(text(platform, Language::Es, label), name);
+                for language in Language::ALL {
+                    let [label, example] =
+                        [label, example].map(|key| text(platform, language, key));
+                    assert_ne!(label, example);
+                }
+            }
+        }
     }
 
     #[test]

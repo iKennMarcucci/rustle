@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rustle_core::dirs::{AppDirs, DATA_ROOT_VARIABLE};
 use rustle_shell::ShellProfile;
@@ -26,9 +27,9 @@ mod system {
     use rustle_macos::{BundleInstaller, Relaunch};
     use rustle_pty::PtyHandle;
     use rustle_remote::Members;
-    use rustle_shell::ShellProfile;
+    use rustle_shell::{ShellKind, ShellProfile};
     use rustle_term::ScreenOwner;
-    use rustle_update::Version;
+    use rustle_update::{Version, bundle_of};
 
     use super::MissingShell;
     use super::login_env::{EnvSource, PRINT_ENV_FLAG, print_env};
@@ -131,7 +132,23 @@ mod system {
     /// # Returns
     /// The user's login shell.
     pub fn shells() -> Vec<ShellProfile> {
-        vec![ShellProfile::login(rustle_pty::user_shell())]
+        vec![login_profile(rustle_pty::user_shell())]
+    }
+
+    /// Describes the login shell, a plain terminal unless it is zsh or bash.
+    ///
+    /// # Arguments
+    /// * `program` - The shell's program.
+    ///
+    /// # Returns
+    /// The shell, of kind `Other` even for one that has an integration on Windows.
+    fn login_profile(program: PathBuf) -> ShellProfile {
+        let shell = ShellProfile::login(program);
+        let kind = match shell.kind {
+            ShellKind::Zsh | ShellKind::Bash => shell.kind,
+            _ => ShellKind::Other,
+        };
+        ShellProfile { kind, ..shell }
     }
 
     /// Finds the folders with the startup files of the shells of Windows.
@@ -183,6 +200,31 @@ mod system {
         } else {
             Relaunch::Open
         })
+    }
+
+    /// Finds what an update replaces.
+    ///
+    /// # Returns
+    /// The bundle this copy runs from, or `None` for a program outside of one.
+    pub fn installed() -> Option<PathBuf> {
+        bundle_of(&std::env::current_exe().ok()?)
+    }
+
+    /// Does nothing: on macOS an update goes in whole, in one step.
+    ///
+    /// # Arguments
+    /// * `_running` - The version that is running.
+    /// * `_staging` - Where updates wait.
+    /// * `_installed` - The installed bundle.
+    ///
+    /// # Errors
+    /// Never.
+    pub fn end_unfinished_update(
+        _running: &Version,
+        _staging: &Path,
+        _installed: &Path,
+    ) -> io::Result<()> {
+        Ok(())
     }
 
     /// Lets the app start: on macOS no copy waits for another one to end.
@@ -336,6 +378,39 @@ mod system {
             asked.then(print_env)
         })
     }
+
+    #[cfg(test)]
+    mod tests {
+        use rustle_pty::login_argv0;
+
+        use super::*;
+
+        #[test]
+        fn a_login_shell_that_is_neither_zsh_nor_bash_starts_as_a_plain_terminal() {
+            for name in ["fish", "nu", "pwsh", "powershell", "cmd", "sh"] {
+                let program = PathBuf::from("/opt/homebrew/bin").join(name);
+                let shell = login_profile(program.clone());
+                assert_eq!(shell.kind, ShellKind::Other, "{name}");
+                assert!(!shell.kind.integrated());
+                assert_eq!((shell.id.as_str(), shell.name.as_str()), (name, name));
+                assert_eq!(login_argv0(&shell.program), format!("-{name}"));
+                assert_eq!((shell.program, shell.args), (program, Vec::new()));
+            }
+        }
+
+        #[test]
+        fn zsh_and_bash_keep_their_integration_as_login_shells() {
+            for (program, kind) in [
+                ("/bin/zsh", ShellKind::Zsh),
+                ("/bin/bash", ShellKind::Bash),
+                ("/opt/homebrew/bin/bash", ShellKind::Bash),
+            ] {
+                let shell = login_profile(PathBuf::from(program));
+                assert_eq!(shell.kind, kind, "{program}");
+                assert_eq!(shell, ShellProfile::login(PathBuf::from(program)));
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -438,6 +513,31 @@ mod system {
     /// The installer.
     pub fn installer(running: &Version, _background: bool) -> Install {
         Install::new(running.clone(), own_environment)
+    }
+
+    /// Finds what an update replaces.
+    ///
+    /// # Returns
+    /// The program folder, or `None` for a program without the files that go with it.
+    pub fn installed() -> Option<PathBuf> {
+        Probe::current("").installed()
+    }
+
+    /// Puts back what an update that was cut short had replaced.
+    ///
+    /// # Arguments
+    /// * `running` - The version that is running.
+    /// * `staging` - Where updates wait.
+    /// * `installed` - The program folder.
+    ///
+    /// # Errors
+    /// Returns the I/O error while an old file cannot go back, which then has to stay where updates wait.
+    pub fn end_unfinished_update(
+        running: &Version,
+        staging: &Path,
+        installed: &Path,
+    ) -> io::Result<()> {
+        installer(running, false).make_whole(staging, installed)
     }
 
     /// Starts the version an update installed while this copy waited for the older one to end.
@@ -616,13 +716,24 @@ pub struct MissingShell {
 /// The folders.
 pub fn app_dirs() -> AppDirs {
     let dirs = system_dirs();
-    match std::env::var_os(DATA_ROOT_VARIABLE).filter(|root| !root.is_empty()) {
-        Some(root) => {
-            let root = PathBuf::from(root);
-            dirs.moved_to(&std::path::absolute(&root).unwrap_or(root))
-        }
+    match data_root() {
+        Some(root) => dirs.moved_to(root),
         None => dirs,
     }
+}
+
+/// Reads `RUSTLE_DATA_ROOT` once, so that a relative one stays in the folder Rustle was started from.
+///
+/// # Returns
+/// Its full path, `None` when it is not set.
+fn data_root() -> Option<&'static Path> {
+    static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = std::env::var_os(DATA_ROOT_VARIABLE).filter(|root| !root.is_empty())?;
+        let root = PathBuf::from(root);
+        Some(std::path::absolute(&root).unwrap_or(root))
+    })
+    .as_deref()
 }
 
 /// Returns the folders with the startup files of the shells of Windows, both inside the data root of an isolated run.

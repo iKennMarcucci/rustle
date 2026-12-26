@@ -6,6 +6,7 @@ mod deps;
 mod fig;
 #[cfg(unix)]
 mod image;
+mod licenses;
 mod measure;
 #[cfg(windows)]
 mod package;
@@ -26,9 +27,9 @@ mod version;
 use std::process::ExitCode;
 
 #[cfg(unix)]
-const USAGE: &str = "usage: cargo xtask <bundle | dmg [--prebuilt] | size-report [--gate] | check-deps | check-signature | fig-import <package dir>>";
+const USAGE: &str = "usage: cargo xtask <bundle | dmg [--prebuilt] | size-report [--gate] | check-deps | check-signature | licenses [macos | windows] | fig-import <package dir>>";
 #[cfg(windows)]
-const USAGE: &str = "usage: cargo xtask <check-deps | fetch-conpty [program folder...] | package-windows [--test-copy] | release-windows [--test-copy] | verify-windows <folder> [--certificate <file.der>] | pc <suite> | fig-import <package dir>>";
+const USAGE: &str = "usage: cargo xtask <check-deps | licenses [macos | windows] | fetch-conpty [program folder...] | package-windows [--test-copy] | release-windows [--test-copy] | verify-windows <folder> [--certificate <file.der>] | pc <suite> | fig-import <package dir>>";
 
 /// Dispatches the xtask subcommand given on the command line.
 ///
@@ -44,6 +45,7 @@ fn main() -> ExitCode {
         #[cfg(unix)]
         Some("size-report") => size::report(args.iter().any(|arg| arg == "--gate")),
         Some("check-deps") => deps::check(),
+        Some("licenses") => licenses::print(&args[1..]),
         #[cfg(windows)]
         Some("fetch-conpty") => conpty::fetch(&args[1..]),
         #[cfg(windows)]

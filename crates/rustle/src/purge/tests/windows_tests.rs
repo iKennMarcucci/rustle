@@ -40,7 +40,7 @@ fn a_run_with_secrets_of_its_own_takes_them_along_and_no_others() {
         let secret = Secret::new(b"value".to_vec()).unwrap();
         vault.set(id, &secret, "label").unwrap();
     }
-    let outcome = purge_run(&dirs, &own);
+    let outcome = purge_run(&dirs, || {}, &own);
     let kept = ids.iter().filter(|id| other.exists(id).unwrap()).count();
     for id in &ids {
         other.delete(id).unwrap();

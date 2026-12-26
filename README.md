@@ -43,10 +43,11 @@ Rustle no está notarizado por Apple, así que macOS bloquea la app cuando la de
 curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/install.sh | bash
 ```
 
-Para instalar una versión concreta, incluidas las pre-releases:
+Para instalar una versión concreta, incluidas las pre-releases, escribe su número con la `v` delante:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/install.sh | RUSTLE_VERSION=v0.5.0-rc.1 bash
+version=v0.5.0-rc.1
+curl -fsSL "https://raw.githubusercontent.com/iKennMarcucci/rustle/$version/packaging/install.sh" | RUSTLE_VERSION="$version" bash
 ```
 
 Ejecuta el mismo comando para actualizar. El instalador comprueba el checksum y que la imagen y la app estén firmadas con el certificado de Rustle; las versiones anteriores a la 0.5.0 no llevan ese certificado y no se pueden instalar con él.
@@ -68,17 +69,19 @@ xattr -dr com.apple.quarantine /Applications/Rustle.app
 
 ## Instalación en Windows 11
 
+> **Todavía no hay una versión estable para Windows.** El primer comando de esta sección funcionará cuando salga la 0.6.0; el segundo, cuando se publique la versión que escribas en él.
+
 Abre PowerShell y ejecuta este comando. Descarga la última versión estable de [GitHub Releases](https://github.com/iKennMarcucci/rustle/releases), comprueba su checksum y que esté firmada con el certificado de Rustle, y la instala solo para tu usuario, sin permisos de administrador:
 
 ```powershell
 irm https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/windows/install.ps1 | iex
 ```
 
-Para instalar una versión concreta, incluidas las pre-releases:
+Para instalar una versión concreta, incluidas las pre-releases, escribe su número con la `v` delante:
 
 ```powershell
 $env:RUSTLE_VERSION = 'v0.6.0-rc.1'
-irm https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/windows/install.ps1 | iex
+irm "https://raw.githubusercontent.com/iKennMarcucci/rustle/$env:RUSTLE_VERSION/packaging/windows/install.ps1" | iex
 ```
 
 Para actualizar, cierra Rustle y ejecuta el mismo comando en otra terminal, como Windows PowerShell. Se conservan tus ajustes, tu historial y las opciones que elegiste.

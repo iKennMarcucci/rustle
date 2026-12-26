@@ -1,12 +1,18 @@
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use crate::memory::UpdateMemory;
 use crate::ports::{FeedReply, MemoryRepo, ReleaseFeed};
 use crate::problem::Problem;
 
+const PAUSE: Duration = Duration::from_millis(5);
+
 pub struct FakeFeed {
     reply: Mutex<Result<FeedReply, Problem>>,
     asked: Mutex<Vec<Option<String>>>,
+    silent: bool,
 }
 
 impl FakeFeed {
@@ -21,6 +27,18 @@ impl FakeFeed {
         Self {
             reply: Mutex::new(reply),
             asked: Mutex::new(Vec::new()),
+            silent: false,
+        }
+    }
+
+    /// Makes a feed that never answers, so that reading it only ends when it is stopped.
+    ///
+    /// # Returns
+    /// The feed.
+    pub fn silent() -> Self {
+        Self {
+            silent: true,
+            ..Self::new(Err(Problem::Offline))
         }
     }
 
@@ -47,9 +65,15 @@ impl FakeFeed {
 }
 
 impl ReleaseFeed for FakeFeed {
-    fn fetch(&self, etag: Option<&str>) -> Result<FeedReply, Problem> {
+    fn fetch(&self, etag: Option<&str>, cancel: &AtomicBool) -> Result<FeedReply, Problem> {
         if let Ok(mut asked) = self.asked.lock() {
             asked.push(etag.map(str::to_string));
+        }
+        while self.silent && !cancel.load(Ordering::Relaxed) {
+            thread::sleep(PAUSE);
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Problem::FeedUnreadable);
         }
         self.reply
             .lock()

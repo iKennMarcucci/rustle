@@ -1,3 +1,5 @@
+use std::sync::atomic::AtomicBool;
+
 use crate::channel::Channel;
 use crate::feed::{Origin, Release, parse, select};
 use crate::memory::{UpdateMemory, usable_etag};
@@ -20,6 +22,7 @@ pub struct Checked {
 /// * `running` - The version that is running.
 /// * `channel` - The channel followed.
 /// * `manual` - Whether the user asked for this check.
+/// * `cancel` - Set to true to stop.
 ///
 /// # Returns
 /// The release to offer, if any, and the tag to remember.
@@ -33,8 +36,9 @@ pub fn check(
     running: &Version,
     channel: Channel,
     manual: bool,
+    cancel: &AtomicBool,
 ) -> Result<Checked, Problem> {
-    let reply = feed.fetch(memory.etag.as_deref())?;
+    let reply = feed.fetch(memory.etag.as_deref(), cancel)?;
     let releases = parse(&reply.body, origin)?;
     Ok(Checked {
         release: select(&releases, running, channel, memory.skipped.as_ref(), manual),
@@ -63,10 +67,14 @@ pub fn gate(found: &Version, expected: &Version, running: &Version) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+    use std::thread;
+
     use super::*;
     use crate::fakes::FakeFeed;
     use crate::ports::FeedReply;
 
+    static GO_ON: AtomicBool = AtomicBool::new(false);
     const BODY: &str = "[{\"tag_name\":\"v0.5.1\",\"draft\":false,\"assets\":[{\"name\":\"Rustle-0.5.1-arm64.dmg\",\"size\":10}]}]";
 
     fn version(text: &str) -> Version {
@@ -90,6 +98,7 @@ mod tests {
             &version("0.5.0"),
             Channel::Stable,
             false,
+            &GO_ON,
         )
         .unwrap();
         assert_eq!(feed.asked(), vec![Some("\"before\"".to_string())]);
@@ -118,6 +127,7 @@ mod tests {
                 &version("0.5.0"),
                 Channel::Stable,
                 manual,
+                &GO_ON,
             )
             .unwrap()
         };
@@ -133,24 +143,39 @@ mod tests {
 
     #[test]
     fn feed_problems_pass_through_and_a_bad_body_is_unreadable() {
-        let origin = Origin::github();
         let memory = UpdateMemory::default();
-        let running = version("0.5.0");
+        let run = |feed: FakeFeed| {
+            check(
+                &feed,
+                &Origin::github(),
+                &memory,
+                &version("0.5.0"),
+                Channel::Stable,
+                true,
+                &GO_ON,
+            )
+        };
         for problem in [Problem::Offline, Problem::RateLimited] {
-            let feed = FakeFeed::new(Err(problem));
-            assert_eq!(
-                check(&feed, &origin, &memory, &running, Channel::Stable, true),
-                Err(problem)
-            );
+            assert_eq!(run(FakeFeed::new(Err(problem))), Err(problem));
         }
-        let feed = FakeFeed::new(Ok(FeedReply {
-            body: "{\"message\":\"Not Found\"}".into(),
-            etag: None,
-        }));
-        assert_eq!(
-            check(&feed, &origin, &memory, &running, Channel::Stable, true),
-            Err(Problem::FeedUnreadable)
-        );
+        let body = "{\"message\":\"Not Found\"}".into();
+        let feed = FakeFeed::new(Ok(FeedReply { body, etag: None }));
+        assert_eq!(run(feed), Err(Problem::FeedUnreadable));
+    }
+
+    #[test]
+    fn a_check_that_nobody_answers_ends_once_it_is_stopped() {
+        let feed = FakeFeed::silent();
+        let cancel = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let asked = scope.spawn(|| feed.fetch(None, &cancel));
+            while feed.asked().is_empty() {
+                thread::yield_now();
+            }
+            assert!(!asked.is_finished());
+            cancel.store(true, Ordering::Relaxed);
+            assert_eq!(asked.join().unwrap(), Err(Problem::FeedUnreadable));
+        });
     }
 
     #[test]

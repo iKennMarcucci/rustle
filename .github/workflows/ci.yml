@@ -387,6 +387,7 @@ jobs:
           suite held es
           suite late en
           suite halfway en
+          suite reset en
           suite read-only en
           suite read-only es
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi

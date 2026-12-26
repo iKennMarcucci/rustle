@@ -7,8 +7,8 @@ use serde_json::Value;
 use crate::util::{XResult, cargo, output, workspace_root};
 
 const TARGETS: [&str; 2] = [MACOS_TARGET, WINDOWS_TARGET];
-const MACOS_TARGET: &str = "aarch64-apple-darwin";
-const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
+pub const MACOS_TARGET: &str = "aarch64-apple-darwin";
+pub const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 const DOMAIN: &[(&str, &[&str])] = &[
     ("rustle-core", &[]),
     ("rustle-term", &["rustle-core"]),
