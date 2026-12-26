@@ -244,7 +244,7 @@ fn remove_secrets(
         })
 }
 
-/// Says that Rustle must be closed first.
+/// Says that nothing was deleted because Rustle is open.
 ///
 /// # Arguments
 /// * `language` - The display language.
