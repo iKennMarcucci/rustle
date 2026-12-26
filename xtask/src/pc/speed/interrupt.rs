@@ -261,9 +261,13 @@ fn stop_once(
         None
     };
     thread::sleep(early.unwrap_or(RUNS + LONGER_EACH * round as u32));
-    if watched.is_none() && !pane.has_blocks() && pane.rests(PRINTS) {
+    let quiet = || match pane.has_blocks() {
+        true => pane.prompts() > before,
+        false => pane.rests(PRINTS),
+    };
+    if early.is_none() && watched.is_none() && quiet() {
         pane.keep("not-running")?;
-        return Err(format!("`{}` does not print", flood.line));
+        return Err(format!("`{}` has ended by itself", flood.line));
     }
     let struck = strike(pane)?;
     let mut presses = 1;
