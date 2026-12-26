@@ -61,11 +61,17 @@ pub struct Rig {
     signal: Option<(Instant, u8)>,
 }
 
-pub fn shells() -> &'static [Start] {
-    match PLATFORM {
+pub fn shells() -> Vec<Start> {
+    let all: &[Start] = match PLATFORM {
         Platform::MacOs => &[Start::Zsh, Start::Bash],
         Platform::Windows => &[Start::PowerShell, Start::WindowsPowerShell, Start::Bash],
+    };
+    let (there, missing): (Vec<Start>, Vec<Start>) =
+        (all.iter()).partition(|start| start.is_needed() || start.program().is_file());
+    if !missing.is_empty() {
+        println!("left out, not installed: {missing:?}");
     }
+    there
 }
 
 fn takes_files(kind: ShellKind) -> bool {
@@ -73,6 +79,10 @@ fn takes_files(kind: ShellKind) -> bool {
 }
 
 impl Start {
+    fn is_needed(self) -> bool {
+        self != Self::PowerShell || std::env::var_os("CI").is_some()
+    }
+
     pub fn kind(self) -> ShellKind {
         match self {
             Self::Zsh => ShellKind::Zsh,

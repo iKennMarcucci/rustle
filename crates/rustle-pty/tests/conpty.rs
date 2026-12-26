@@ -663,14 +663,24 @@ fn git_bash() -> PathBuf {
     git::folder().join(r"bin\bash.exe")
 }
 
+fn git_bash_spec(args: &[&str]) -> SpawnSpec {
+    let own = |name: &str, value: String| (name.to_string(), value);
+    SpawnSpec {
+        env: vec![
+            own("HOME", std::env::temp_dir().to_string_lossy().into_owned()),
+            own("HISTFILE", "/dev/null".to_string()),
+        ],
+        ..spec(&git_bash(), args)
+    }
+}
+
 fn programs(rest: &str) -> PathBuf {
     let path = PathBuf::from(std::env::var("ProgramFiles").unwrap()).join(rest);
     assert!(path.is_file(), "{} is needed", path.display());
     path
 }
 
-fn plain_shell(program: PathBuf, args: &[&str], line: &str, code: i32, leave: &str) {
-    let mut wanted = spec(&program, args);
+fn plain_shell(mut wanted: SpawnSpec, line: &str, code: i32, leave: &str) {
     wanted.cwd = PathBuf::from(std::env::var("USERPROFILE").unwrap());
     let session = start(wanted);
     assert!(session.handle.write(format!("{line}\r").into_bytes()));
@@ -684,8 +694,7 @@ fn plain_shell(program: PathBuf, args: &[&str], line: &str, code: i32, leave: &s
 #[test]
 fn command_prompt_speaks_utf8_both_ways() {
     plain_shell(
-        system32("cmd.exe"),
-        &["/d"],
+        spec(&system32("cmd.exe"), &["/d"]),
         "set A=áéñ¿€& call echo =%A%🚀%A%=",
         5,
         "exit 5",
@@ -695,8 +704,10 @@ fn command_prompt_speaks_utf8_both_ways() {
 #[test]
 fn windows_powershell_speaks_utf8_both_ways() {
     plain_shell(
-        system32(r"WindowsPowerShell\v1.0\powershell.exe"),
-        &["-NoLogo", "-NoProfile"],
+        spec(
+            &system32(r"WindowsPowerShell\v1.0\powershell.exe"),
+            &["-NoLogo", "-NoProfile"],
+        ),
         "$a = 'áéñ¿€'; '=' + $a + '🚀' + $a + '='",
         5,
         "exit 5",
@@ -729,8 +740,10 @@ fn clearing_moves_the_cursors_row_to_the_top_on_both_screens() {
 #[test]
 fn powershell_7_speaks_utf8_both_ways() {
     plain_shell(
-        programs(r"PowerShell\7\pwsh.exe"),
-        &["-NoLogo", "-NoProfile"],
+        spec(
+            &programs(r"PowerShell\7\pwsh.exe"),
+            &["-NoLogo", "-NoProfile"],
+        ),
         "$a = 'áéñ¿€'; '=' + $a + '🚀' + $a + '='",
         5,
         "exit 5",
@@ -740,8 +753,7 @@ fn powershell_7_speaks_utf8_both_ways() {
 #[test]
 fn git_bash_speaks_utf8_both_ways() {
     plain_shell(
-        git_bash(),
-        &["--login", "-i"],
+        git_bash_spec(&["--login", "-i"]),
         "a='áéñ¿€'; echo \"=${a}🚀${a}=\"",
         5,
         "exit 5",
@@ -750,7 +762,7 @@ fn git_bash_speaks_utf8_both_ways() {
 
 #[test]
 fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
-    let bash = spec(&git_bash(), &["--norc", "-i"]);
+    let bash = git_bash_spec(&["--norc", "-i"]);
     let session = start_answering(bash, SLOW_ANSWER);
     session.wait_screen("$");
     for change in 1..=CHANGES * u16::try_from(rounds()).unwrap() {
@@ -772,7 +784,7 @@ fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
 
 #[test]
 fn a_native_program_in_front_of_git_bash_gets_a_paste_and_ctrl_c_after_a_change_of_size() {
-    let bash = spec(&git_bash(), &["--norc", "-i"]);
+    let bash = git_bash_spec(&["--norc", "-i"]);
     let session = start_answering(bash, SLOW_ANSWER);
     session.wait_screen("$");
     let pasted = "pasted text ".repeat(40);
@@ -800,7 +812,7 @@ fn a_native_program_in_front_of_git_bash_gets_a_paste_and_ctrl_c_after_a_change_
 
 #[test]
 fn git_bash_runs_every_line_when_a_change_of_size_waits_until_it_was_read() {
-    let bash = spec(&git_bash(), &["--norc", "-i"]);
+    let bash = git_bash_spec(&["--norc", "-i"]);
     let session = start_answering(bash, SLOW_ANSWER);
     session.wait_screen("$");
     for change in 1..=CHANGES {
@@ -817,7 +829,7 @@ fn git_bash_runs_every_line_when_a_change_of_size_waits_until_it_was_read() {
 
 #[test]
 fn a_line_typed_behind_ctrl_c_right_after_a_change_of_size_runs_whole() {
-    let bash = spec(&git_bash(), &["--norc", "-i"]);
+    let bash = git_bash_spec(&["--norc", "-i"]);
     let session = start_answering(bash, SLOW_ANSWER);
     session.wait_screen("$");
     for change in 1..=CHANGES {
@@ -876,7 +888,7 @@ fn a_size_that_waits_until_a_line_was_read_does_not_make_an_old_msys2_runtime_lo
 
 #[test]
 fn a_report_of_the_focus_does_not_make_a_change_of_size_wait() {
-    let bash = spec(&git_bash(), &["--norc", "-i"]);
+    let bash = git_bash_spec(&["--norc", "-i"]);
     let session = start(bash);
     session.wait_screen("$");
     wait_until(|| !session.handle.unread(), || session.screen());
