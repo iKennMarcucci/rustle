@@ -2384,7 +2384,9 @@ mod tests {
         fresh.clear_buffer();
         let mut first = Flood::start(fresh, 48_000);
         assert!(first.term.blocks().is_empty());
+        first.line = |n| url(n).repeat(3);
         first.print(40);
+        first.line = url;
         first.scroll(10);
         assert!(first.select(5, 3).is_some());
         let clear = mark(MarkerKind::Clear, "");
@@ -2392,8 +2394,10 @@ mod tests {
         first.print(100);
         assert_eq!(first.selected(), None);
         assert!(!first.view.has_selection());
-        first.shown();
+        let shown = compose(&mut first.view, &mut first.term, 90).snapshot.rows;
         assert!(first.view.following());
+        let fresh = compose(&mut BlockView::default(), &mut first.term, 90);
+        assert_eq!(shown, fresh.snapshot.rows);
         let mut idle = session();
         let mut view = BlockView::default();
         compose(&mut view, &mut idle, 40);
