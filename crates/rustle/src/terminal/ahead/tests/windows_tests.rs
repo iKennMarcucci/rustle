@@ -20,15 +20,15 @@ fn alt_and_backspace_delete_a_word_before_the_prompt() {
 #[test]
 fn an_interrupt_right_behind_a_line_stops_powershell() {
     const ROUNDS: u64 = 40;
+    const STOPS: Duration = Duration::from_secs(10);
     for start in [Start::PowerShell, Start::WindowsPowerShell] {
         let mut rig = open(start, "");
         for round in 0..ROUNDS {
             rig.enter_line("Start-Sleep 60");
             rig.settle(Duration::from_millis(round), |_| false);
             rig.press("\x03");
-            rig.until("the prompt after an interrupt", |rig| {
-                rig.terminal().editing()
-            });
+            let stopped = rig.settle(STOPS, |rig| rig.terminal().editing());
+            assert!(stopped, "{start:?} {round}: {:?}", rig.terminal().phase());
             let output = format!("after {round}");
             let next = ran(&format!("echo '{output}'"), &[&output]);
             rig.enter_line(&next.0);
