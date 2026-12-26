@@ -13,7 +13,7 @@ use rustle_jobs::{
     Job, JobStore, JobUid, Mode, NewRun, RunUid, Schedule, Step, StepRecord, StepResult, StepState,
     Trigger,
 };
-use rustle_store::{INDEX_FILE, SqliteStore, decode_frame, encode_frame, purge};
+use rustle_store::{INDEX_FILE, SqliteStore, decode_frame, encode_frame, purge, purge_except};
 
 const FRAME_FROM_0_5: [u8; 64] = [
     0x33, 0x00, 0x00, 0x00, 0x8e, 0xd2, 0x9a, 0x06, 0x01, 0xd0, 0x07, 0x00, 0x00, 0x62, 0x76, 0x78,
@@ -124,4 +124,30 @@ fn purge_removes_all_but_what_may_not_go() {
     assert_eq!(fs::read_dir(&state).unwrap().count(), 1);
     assert!(kept.join("file").exists());
     assert_eq!(purge(std::slice::from_ref(&state)).removed.len(), 1);
+}
+
+#[test]
+fn purge_except_names_a_folder_that_may_not_go_and_follows_no_link_to_the_file() {
+    let root = Root::new();
+    let state = root.0.join("state");
+    let lock = state.join("lock");
+    fs::create_dir_all(&state).unwrap();
+    for file in ["lock", "other"] {
+        fs::write(state.join(file), "x").unwrap();
+    }
+    for (closed, mode, left) in [(&state, 0o300, 2), (&root.0, 0o500, 1)] {
+        fs::set_permissions(closed, fs::Permissions::from_mode(mode)).unwrap();
+        let report = purge_except(std::slice::from_ref(&state), &lock);
+        fs::set_permissions(closed, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].0, state);
+        assert_eq!(fs::read_dir(&state).unwrap().count(), left);
+    }
+    fs::write(state.join("other"), "x").unwrap();
+    let link = root.0.join("link");
+    symlink(&state, &link).unwrap();
+    let report = purge_except(std::slice::from_ref(&link), &link.join("lock"));
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert!(fs::symlink_metadata(&link).is_err());
+    assert_eq!(fs::read_dir(&state).unwrap().count(), 2);
 }
