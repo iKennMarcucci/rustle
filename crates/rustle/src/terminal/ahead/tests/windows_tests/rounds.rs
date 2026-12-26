@@ -93,11 +93,10 @@ fn last_is_whole(rig: &mut Rig, line: &str, output: &str) -> Wrong {
     let whole = last
         .as_ref()
         .is_some_and(|(_, lines)| lines.iter().any(|shown| shown == output));
+    let (left, terminal) = (rig.command.buffer().text(), rig.terminal());
     (!came || !whole).then(|| {
-        format!(
-            "{last:?} instead of {line:?}, {}",
-            rig.command.buffer().text()
-        )
+        let (phase, shown) = (terminal.phase(), terminal.live_lines());
+        format!("{last:?} instead of {line:?}, in the editor {left:?}, {phase:?} {shown:?}")
     })
 }
 
