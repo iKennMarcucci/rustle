@@ -10,6 +10,7 @@ pub const MIN_REDACT_CHARS: usize = 2;
 pub const DARK_THEME: &str = "Rustle Dark";
 pub const LIGHT_THEME: &str = "Rustle Light";
 
+const LIMITS_TABLE: &str = "limits";
 const MODE_CHOICES: [&str; 3] = ["system", "dark", "light"];
 const LANGUAGE_CHOICES: [&str; 3] = ["system", "en", "es"];
 const CURSOR_CHOICES: [&str; 3] = ["block", "bar", "underline"];
@@ -145,6 +146,43 @@ pub struct JobLimits {
 pub struct LimitSettings {
     pub sessions: SessionLimits,
     pub jobs: JobLimits,
+}
+
+impl LimitSettings {
+    /// Gives the limits to apply while the chosen value of some is not known.
+    ///
+    /// # Arguments
+    /// * `unknown` - The limits whose value is not known.
+    ///
+    /// # Returns
+    /// The limits, unknown ones out of reach, or at their highest for the size of one session or run.
+    pub fn without(self, unknown: &[SettingKey]) -> Self {
+        let open = |key, value| {
+            if unknown.contains(&key) {
+                u32::MAX
+            } else {
+                value
+            }
+        };
+        let highest = |key: SettingKey, value| match key.range() {
+            Some((_, max)) if unknown.contains(&key) => max as u32,
+            _ => value,
+        };
+        let Self { sessions, jobs } = self;
+        Self {
+            sessions: SessionLimits {
+                days: open(SettingKey::SessionDays, sessions.days),
+                count: open(SettingKey::SessionCount, sessions.count),
+                session_mb: highest(SettingKey::SessionMegabytes, sessions.session_mb),
+                total_mb: open(SettingKey::TotalMegabytes, sessions.total_mb),
+            },
+            jobs: JobLimits {
+                runs_per_job: open(SettingKey::JobRuns, jobs.runs_per_job),
+                days: open(SettingKey::JobDays, jobs.days),
+                run_mb: highest(SettingKey::RunMegabytes, jobs.run_mb),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -305,9 +343,9 @@ impl SettingKey {
             SettingKey::SessionDays
             | SettingKey::SessionCount
             | SettingKey::SessionMegabytes
-            | SettingKey::TotalMegabytes => &["limits", "sessions"],
+            | SettingKey::TotalMegabytes => &[LIMITS_TABLE, "sessions"],
             SettingKey::JobRuns | SettingKey::JobDays | SettingKey::RunMegabytes => {
-                &["limits", "jobs"]
+                &[LIMITS_TABLE, "jobs"]
             }
             SettingKey::Redact => &["privacy"],
             SettingKey::UpdateCheck | SettingKey::UpdateChannel => &["updates"],
@@ -367,6 +405,14 @@ impl SettingKey {
     /// The key, or `None` when no setting lives there.
     pub fn from_path(path: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|key| key.path() == path)
+    }
+
+    /// Tells whether the key limits what is stored.
+    ///
+    /// # Returns
+    /// True for the keys under `limits`.
+    pub fn is_limit(self) -> bool {
+        self.table().first() == Some(&LIMITS_TABLE)
     }
 
     /// Names the kind of value the key holds.
@@ -988,6 +1034,40 @@ mod tests {
             }
         );
         assert!(settings.privacy.redact.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_limit_is_out_of_reach_and_leaves_the_others() {
+        let limits = Settings::default().limits;
+        assert_eq!(limits.without(&[]), limits);
+        let mut expected = limits;
+        expected.sessions.days = u32::MAX;
+        expected.jobs.run_mb = 100;
+        assert_eq!(
+            limits.without(&[SettingKey::SessionDays, SettingKey::RunMegabytes]),
+            expected
+        );
+        let all: Vec<SettingKey> = SettingKey::ALL
+            .into_iter()
+            .filter(|key| key.is_limit())
+            .collect();
+        assert_eq!(all.len(), 7);
+        assert_eq!(
+            limits.without(&all),
+            LimitSettings {
+                sessions: SessionLimits {
+                    days: u32::MAX,
+                    count: u32::MAX,
+                    session_mb: 100,
+                    total_mb: u32::MAX
+                },
+                jobs: JobLimits {
+                    runs_per_job: u32::MAX,
+                    days: u32::MAX,
+                    run_mb: 100
+                }
+            }
+        );
     }
 
     #[test]

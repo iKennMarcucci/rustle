@@ -297,6 +297,7 @@ fn main() {
         let appearance = appearance_of(cx.window_appearance());
         let center = SettingsCenter::load(&dirs);
         let settings = center.settings().clone();
+        let retention = limits::session_retention(&center.limits());
         let saved = center.window_state().clone();
         let themes = center.chosen_themes().map(|(theme, _)| theme);
         cx.set_global(center);
@@ -308,11 +309,8 @@ fn main() {
         actions::register(cx);
         keymap::rebind(cx);
         cx.on_keyboard_layout_change(keymap::rebind).detach();
-        let (recorder, opened) = Recorder::start(
-            dirs.state,
-            limits::redactor(&settings),
-            limits::session_retention(&settings),
-        );
+        let (recorder, opened) =
+            Recorder::start(dirs.state, limits::redactor(&settings), retention);
         cx.set_global(recorder);
         if let Ok(worker) = SecretWorker::start(Box::new(SecretVault::from_env())) {
             Keychain::install(cx, worker);

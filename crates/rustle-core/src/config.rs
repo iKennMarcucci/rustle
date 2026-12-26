@@ -4,7 +4,7 @@ use crate::keymap::{Keymap, KeymapProblem};
 use crate::metrics::size::{SIDEBAR_MAX, SIDEBAR_MIN};
 use crate::platform::Platform;
 use crate::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
-use crate::settings::{SettingChange, SettingProblem, Settings};
+use crate::settings::{SettingChange, SettingKey, SettingProblem, Settings};
 use crate::theme::{Appearance, ThemeBase, ThemeProblem, unique_slug};
 
 pub const MIN_VISIBLE_WIDTH: f32 = 200.0;
@@ -63,6 +63,43 @@ impl<T> Loaded<T> {
             writable: true,
         }
     }
+}
+
+impl Loaded<Settings> {
+    /// Names the limits whose chosen value the file does not tell.
+    ///
+    /// # Returns
+    /// All for an unusable file, else the refused ones and the unset ones an unknown key may mean.
+    pub fn unknown_limits(&self) -> Vec<SettingKey> {
+        let defaults = Settings::default();
+        let is_unknown = |key: SettingKey| {
+            let unset = self.value.get(key) == defaults.get(key);
+            self.problems.iter().any(|problem| match &problem.issue {
+                FileIssue::Setting(refused) => refused.key == key,
+                FileIssue::UnknownKey(path) => unset && is_beside(path, key),
+                _ => false,
+            })
+        };
+        SettingKey::ALL
+            .into_iter()
+            .filter(|key| key.is_limit() && (!self.writable || is_unknown(*key)))
+            .collect()
+    }
+}
+
+/// Tells whether a setting lives in the table an unknown path is in, or under it.
+///
+/// # Arguments
+/// * `path` - The unknown path.
+/// * `key` - The setting.
+///
+/// # Returns
+/// True for `limits.sessions.days` beside `limits.sessions.day`, `limits.session` or `limits`.
+fn is_beside(path: &str, key: SettingKey) -> bool {
+    let table = path.rsplit_once('.').map_or(path, |(table, _)| table);
+    key.path()
+        .strip_prefix(table)
+        .is_some_and(|rest| rest.starts_with('.'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -620,6 +657,68 @@ mod tests {
             .sidebar_width,
             None
         );
+    }
+
+    fn loaded(issues: Vec<FileIssue>, writable: bool) -> Loaded<Settings> {
+        let problem = |issue| FileProblem {
+            file: ConfigFile::Settings,
+            line: None,
+            issue,
+        };
+        Loaded {
+            value: Settings::default(),
+            problems: issues.into_iter().map(problem).collect(),
+            writable,
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_used_tells_no_limit() {
+        for issue in [
+            FileIssue::Unreadable("in use".into()),
+            FileIssue::Unparsable("expected `=`".into()),
+        ] {
+            let unknown = loaded(vec![issue], false).unknown_limits();
+            assert_eq!(unknown.len(), 7);
+            assert!(unknown.into_iter().all(SettingKey::is_limit));
+        }
+        assert!(loaded(Vec::new(), true).unknown_limits().is_empty());
+    }
+
+    #[test]
+    fn a_refused_limit_is_unknown_alone() {
+        let refused = |key| {
+            FileIssue::Setting(SettingProblem {
+                key,
+                issue: SettingIssue::EmptyText,
+            })
+        };
+        let issues = vec![refused(SettingKey::FontSize), refused(SettingKey::JobDays)];
+        assert_eq!(
+            loaded(issues, true).unknown_limits(),
+            vec![SettingKey::JobDays]
+        );
+    }
+
+    #[test]
+    fn an_unknown_key_may_mean_any_limit_beside_it_that_is_not_set() {
+        let unknown = |path: &str| {
+            let mut loaded = loaded(vec![FileIssue::UnknownKey(path.into())], true);
+            loaded.value.apply(SettingChange::SessionCount(50));
+            loaded.unknown_limits()
+        };
+        let sessions = [
+            SettingKey::SessionDays,
+            SettingKey::SessionMegabytes,
+            SettingKey::TotalMegabytes,
+        ];
+        assert_eq!(unknown("limits.sessions.day"), sessions);
+        for path in ["limits.session", "limits.sessions", "limits"] {
+            assert_eq!(unknown(path).len(), 6, "{path}");
+        }
+        for path in ["font.sizes", "limit", "days"] {
+            assert!(unknown(path).is_empty(), "{path}");
+        }
     }
 
     #[test]

@@ -35,15 +35,15 @@ impl Removal {
     }
 }
 
-/// Gives the session store limits the settings ask for.
+/// Turns the limits to apply into those of the session store.
 ///
 /// # Arguments
-/// * `settings` - The settings.
+/// * `limits` - The limits to apply.
 ///
 /// # Returns
-/// The limits.
-pub fn session_retention(settings: &Settings) -> Retention {
-    Retention::from_limits(&settings.limits.sessions)
+/// The store limits.
+pub fn session_retention(limits: &LimitSettings) -> Retention {
+    Retention::from_limits(&limits.sessions)
 }
 
 /// Gives the job run limits the settings ask for.
@@ -54,7 +54,7 @@ pub fn session_retention(settings: &Settings) -> Retention {
 /// # Returns
 /// The limits.
 pub fn run_retention(cx: &App) -> RunRetention {
-    RunRetention::from_limits(&SettingsCenter::get(cx).limits.jobs)
+    RunRetention::from_limits(&cx.global::<SettingsCenter>().limits().jobs)
 }
 
 /// Builds the redactor for what is stored: the built-in rules and the user's entries.
@@ -104,9 +104,9 @@ pub fn storage_change(changes: &[SettingChange]) -> StorageChange {
 /// * `cx` - Application context.
 /// * `touched` - What changed.
 pub fn apply(cx: &mut App, touched: StorageChange) {
-    let settings = SettingsCenter::get(cx);
-    let retention = session_retention(settings);
-    let hidden = redactor(settings);
+    let center = cx.global::<SettingsCenter>();
+    let retention = session_retention(&center.limits());
+    let hidden = redactor(center.settings());
     if (touched.sessions || touched.hidden)
         && let Some(recorder) = cx.try_global::<Recorder>()
     {
@@ -131,20 +131,24 @@ pub fn apply(cx: &mut App, touched: StorageChange) {
 /// * `change` - The new limit.
 ///
 /// # Returns
-/// The reply, or `None` when the change removes nothing stored (a raise, or a limit on new output only).
+/// The reply, or `None` when the change removes nothing stored (a raise, a limit on new output, an unusable file).
 pub fn preview(cx: &App, change: &SettingChange) -> Option<oneshot::Receiver<Option<Removal>>> {
-    let current = SettingsCenter::get(cx);
-    if !lowers(&current.limits, change) {
+    let center = cx.global::<SettingsCenter>();
+    let limits = center.limits();
+    if !center.is_usable() || !lowers(&limits, change) {
         return None;
     }
-    let mut tried = current.clone();
+    let mut tried = Settings {
+        limits,
+        ..center.settings().clone()
+    };
     tried.apply(change.clone());
     let recorder = cx.try_global::<Recorder>()?;
     let sessions = !matches!(
         change,
         SettingChange::JobRuns(_) | SettingChange::JobDays(_)
     );
-    let retention = session_retention(&tried);
+    let retention = session_retention(&tried.limits);
     let runs = RunRetention::from_limits(&tried.limits.jobs);
     Some(recorder.query(move |library| {
         let now = now_ms();
@@ -205,6 +209,8 @@ fn lowers(limits: &LimitSettings, change: &SettingChange) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use rustle_core::settings::SettingKey;
+
     use super::*;
 
     #[test]
@@ -223,6 +229,9 @@ mod tests {
             &limits,
             &SettingChange::Redact(vec!["sk_*".into()])
         ));
+        let unknown = limits.without(&[SettingKey::SessionDays]);
+        assert!(lowers(&unknown, &SettingChange::SessionDays(365)));
+        assert!(!lowers(&unknown, &SettingChange::SessionCount(200)));
     }
 
     #[test]
@@ -263,7 +272,7 @@ mod tests {
         settings.apply(SettingChange::TotalMegabytes(64));
         settings.apply(SettingChange::Redact(vec!["sk_live_*".into()]));
         assert_eq!(
-            session_retention(&settings).max_total_bytes,
+            session_retention(&settings.limits).max_total_bytes,
             64 * 1024 * 1024
         );
         assert_eq!(

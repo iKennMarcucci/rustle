@@ -251,7 +251,7 @@ impl Workspace {
     /// # Arguments
     /// * `cx` - The view's context.
     pub(super) fn follow_limits(&mut self, cx: &mut Context<Self>) {
-        let limits = SettingsCenter::get(cx).limits;
+        let limits = cx.global::<SettingsCenter>().limits();
         if self
             .history
             .limits
@@ -1259,7 +1259,7 @@ impl Workspace {
     /// The footer.
     fn render_storage(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let limit = session_retention(SettingsCenter::get(cx)).max_total_bytes;
+        let limit = session_retention(&SettingsCenter::get(cx).limits).max_total_bytes;
         let used = self.history.usage.total_bytes;
         let fraction = (used as f32 / limit as f32).clamp(0.0, 1.0);
         div()
