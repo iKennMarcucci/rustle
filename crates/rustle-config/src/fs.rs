@@ -22,7 +22,7 @@ pub trait ConfigFs: Send + Sync {
     /// The text, or `None` when there is no file.
     ///
     /// # Errors
-    /// Returns the I/O error, `InvalidData` for text that is not UTF-8.
+    /// Returns the I/O error, `InvalidData` for text that is not UTF-8, `NotFound` for a broken link.
     fn read(&self, path: &Path) -> io::Result<Option<String>>;
 
     /// Replaces a file in one step, creating its folder when missing.
@@ -83,7 +83,9 @@ impl ConfigFs for RealFs {
     fn read(&self, path: &Path) -> io::Result<Option<String>> {
         match fs::read_to_string(path) {
             Ok(text) => Ok(Some(text)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !is_link_broken(path) => {
+                Ok(None)
+            }
             Err(error) => Err(error),
         }
     }
@@ -166,6 +168,18 @@ impl ConfigFs for RealFs {
         };
         Some((metadata.len(), nanos))
     }
+}
+
+/// Tells whether a file is missing because a link on the way to it leads nowhere.
+///
+/// # Arguments
+/// * `path` - The missing file.
+///
+/// # Returns
+/// True when the file or one of its folders is a link to something that is not there.
+fn is_link_broken(path: &Path) -> bool {
+    path.ancestors()
+        .any(|part| part.is_symlink() && !part.exists())
 }
 
 /// Names a temporary file in the target's folder that no other write uses.
