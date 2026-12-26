@@ -76,7 +76,7 @@ pub fn run(args: &[&str]) -> XResult<()> {
         &Path::new(folder).join(part),
         language,
     )?;
-    let outcome = check(&copy);
+    let outcome = check(&copy).inspect_err(|_| copy.kit.keep_traces());
     let _ = fs::remove_dir_all(&copy.kit.root);
     outcome
 }
@@ -97,7 +97,7 @@ fn by_hand(
 ) -> XResult<()> {
     let pictures = Path::new(folder).join("by-hand");
     let kit = Kit::unzip(place, Path::new(files), &pictures, language)?;
-    let outcome = check(&kit);
+    let outcome = check(&kit).inspect_err(|_| kit.keep_traces());
     let _ = fs::remove_dir_all(&kit.folder);
     let _ = fs::remove_dir_all(&kit.root);
     outcome
@@ -145,6 +145,7 @@ fn update_with_sessions<'a>(kit: &'a Kit<'_>) -> XResult<Player<'a>> {
     );
     player.picture("6-updated")?;
     player.prove("powershell", "updated")?;
+    player.has_history()?;
     let reopened = player.reopen(2)?;
     if reopened != ["cmd", "powershell"] {
         return Err(format!("the sessions that came back are {reopened:?}"));

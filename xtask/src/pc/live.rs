@@ -651,17 +651,36 @@ impl<'a> Session<'a> {
 /// # Errors
 /// Returns an error naming those that stay.
 pub fn all_gone(processes: &[Process]) -> XResult<()> {
+    all_gone_unless(processes, || None)
+}
+
+/// Waits until some processes have ended or Rustle says why they do not.
+///
+/// # Arguments
+/// * `processes` - The processes.
+/// * `refusal` - Reads what Rustle says about it.
+///
+/// # Errors
+/// Returns an error with what it says, or naming those that stay.
+pub fn all_gone_unless(processes: &[Process], refusal: impl Fn() -> Option<String>) -> XResult<()> {
     let ended = wait_for("ending every program", GONE, || {
-        left(processes).ok()?.is_empty().then_some(())
+        if left(processes).ok()?.is_empty() {
+            return Some(None);
+        }
+        refusal().map(Some)
     });
-    ended.map_err(|error| {
-        let names: Vec<String> = left(processes)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|process| process.name)
-            .collect();
-        format!("{error}: {} stayed", names.join(", "))
-    })
+    match ended {
+        Ok(None) => Ok(()),
+        Ok(Some(refusal)) => Err(format!("Rustle stays and says \"{refusal}\"")),
+        Err(error) => {
+            let names: Vec<String> = left(processes)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|process| process.name)
+                .collect();
+            Err(format!("{error}: {} stayed", names.join(", ")))
+        }
+    }
 }
 
 /// Waits until a file says exactly what it has to.

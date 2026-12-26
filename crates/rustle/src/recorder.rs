@@ -1,8 +1,8 @@
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use futures::channel::oneshot;
 use gpui::Global;
@@ -13,6 +13,8 @@ use crate::logs;
 use crate::platform::random_bytes;
 
 const THREAD_NAME: &str = "rustle-store";
+const PATIENCE: Duration = Duration::from_secs(3);
+const PAUSE: Duration = Duration::from_millis(50);
 
 type Job = Box<dyn FnOnce(&mut Library<SqliteStore>) + Send>;
 
@@ -45,7 +47,7 @@ impl Recorder {
         let (jobs, inbox) = mpsc::channel::<Message>();
         let (ready, opened) = oneshot::channel();
         let worker = move || {
-            let store = match SqliteStore::open(&root) {
+            let store = match open_store(&root) {
                 Ok(store) => store,
                 Err(error) => {
                     logs::note(format_args!("the session store did not open: {error:?}"));
@@ -54,7 +56,11 @@ impl Recorder {
                 }
             };
             let mut library = Library::new(store, redactor, retention);
-            let _ = ready.send(library.startup(now_ms()).map(|_| ()));
+            let started = library.startup(now_ms()).map(|_| ());
+            if let Err(error) = &started {
+                logs::note(format_args!("the session store did not start: {error:?}"));
+            }
+            let _ = ready.send(started);
             while let Ok(message) = inbox.recv() {
                 match message {
                     Message::Job(job) => job(&mut library),
@@ -112,17 +118,35 @@ impl Recorder {
         let _ = self.jobs.send(Message::Stop(stopped));
         answer
     }
+}
 
-    /// Closes the store only once it is awaited, after whatever is queued until then.
-    ///
-    /// # Returns
-    /// A wait for the store's files to be closed, over at once when the store is unavailable.
-    pub fn closing(&self) -> impl Future<Output = ()> + use<> {
-        let recorder = Self {
-            jobs: self.jobs.clone(),
-        };
-        async move {
-            recorder.stop().await.ok();
+/// Opens the store, again for a while when a Rustle that is ending still has its files.
+///
+/// # Arguments
+/// * `root` - The state root.
+///
+/// # Errors
+/// Returns the last failure.
+fn open_store(root: &Path) -> Result<SqliteStore, StoreError> {
+    let begun = Instant::now();
+    let mut tries = 1;
+    loop {
+        match SqliteStore::open(root) {
+            Err(StoreError::Unavailable(reason)) if begun.elapsed() < PATIENCE => {
+                if tries == 1 {
+                    logs::note(format_args!("the session store is not free yet: {reason}"));
+                }
+                tries += 1;
+                thread::sleep(PAUSE);
+            }
+            Ok(store) if tries > 1 => {
+                let waited = begun.elapsed().as_millis();
+                logs::note(format_args!(
+                    "the session store opened at try {tries}, after {waited} ms"
+                ));
+                return Ok(store);
+            }
+            outcome => return outcome,
         }
     }
 }
@@ -151,10 +175,8 @@ mod tests {
     use super::*;
 
     use futures::executor::block_on;
-    use futures::future::join;
-    use rustle_session::{NewSession, PaneKey, PaneTree, SessionChange, SessionState};
+    use rustle_session::{NewSession, SessionChange, SessionState};
     use rustle_store::INDEX_FILE;
-    use rustle_term::{Block, BlockId, BlockInfo, BlockKind, FrozenLine};
 
     #[test]
     fn jobs_run_in_order_on_the_store_thread() {
@@ -222,58 +244,37 @@ mod tests {
     }
 
     #[test]
-    fn the_store_closes_after_what_later_quit_hooks_write_and_keeps_it() {
+    fn a_store_that_is_not_free_yet_opens_a_moment_later_with_what_was_queued() {
         let root =
-            std::env::temp_dir().join(format!("rustle-recorder-quit-{}", std::process::id()));
+            std::env::temp_dir().join(format!("rustle-recorder-held-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let start = || {
-            let (recorder, opened) =
-                Recorder::start(root.clone(), Redactor::default(), Retention::default());
-            assert_eq!(block_on(opened), Ok(Ok(())));
-            recorder
-        };
-        let recorder = start();
+        drop(SqliteStore::open(&root).unwrap());
+        let held = root.join(format!("{INDEX_FILE}-wal"));
+        let _ = std::fs::remove_file(&held);
+        std::fs::create_dir(&held).unwrap();
+        let refused = SqliteStore::open(&root).map(|_| ());
+        assert!(
+            matches!(refused, Err(StoreError::Unavailable(_))),
+            "{refused:?}"
+        );
+        let (recorder, opened) =
+            Recorder::start(root.clone(), Redactor::default(), Retention::default());
         let uid = new_uid().unwrap();
         recorder.write(move |library| {
             library.open(NewSession {
                 uid,
-                title: "server".to_string(),
-                layout: PaneTree::new().to_layout(),
+                title: "zsh".to_string(),
+                layout: "1".to_string(),
                 created_ms: now_ms(),
-                host: Some("host".to_string()),
+                host: None,
             })
         });
-        let log = root.join(format!("{INDEX_FILE}-wal"));
-        let waiting = || std::fs::metadata(&log).map_or(0, |log| log.len());
-        block_on(recorder.query(|_| ())).unwrap();
-        assert!(waiting() > 0);
-        let closing = recorder.closing();
-        recorder.write(move |library| {
-            let block = Block {
-                info: BlockInfo {
-                    id: BlockId(1),
-                    kind: BlockKind::Process,
-                    command: "ssh server".to_string(),
-                    cwd: String::new(),
-                    exit: Some(0),
-                    started: SystemTime::now(),
-                    duration: None,
-                },
-                lines: vec![FrozenLine::notice("still running at quit")],
-            };
-            library.record(&uid, PaneKey(1), block, None, now_ms())
-        });
-        let flushed = recorder.query(|_| ());
-        assert_eq!(block_on(join(closing, flushed)), ((), Ok(())));
-        assert_eq!(waiting(), 0);
-        block_on(recorder.closing());
-        let recorder = start();
-        let stored = block_on(recorder.query(move |library| library.load(&uid)));
-        let stored = stored.unwrap().unwrap().unwrap();
-        assert_eq!(stored.summary.commands, 1);
-        assert_eq!(stored.blocks[0].1.info.command, "ssh server");
-        assert_eq!(stored.blocks[0].1.lines[0].text(), "still running at quit");
-        block_on(recorder.closing());
+        thread::sleep(PATIENCE / 2);
+        std::fs::remove_dir(&held).unwrap();
+        assert_eq!(block_on(opened), Ok(Ok(())));
+        let list = block_on(recorder.query(|library| library.list()));
+        assert_eq!(list.unwrap().unwrap().len(), 1);
+        assert_eq!(block_on(recorder.stop()), Ok(()));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -287,7 +288,6 @@ mod tests {
         assert!(matches!(block_on(opened), Ok(Err(StoreError::Io(_)))));
         recorder.write(|library| library.delete_history().map(|_| ()));
         assert!(block_on(recorder.query(|_| ())).is_err());
-        block_on(recorder.closing());
         std::fs::remove_file(&file).unwrap();
     }
 }

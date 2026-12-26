@@ -34,6 +34,8 @@ pub mod sqlite {
         ) -> c_int;
         pub fn sqlite3_close_v2(database: *mut RawDatabase) -> c_int;
         pub fn sqlite3_errmsg(database: *mut RawDatabase) -> *const c_char;
+        pub fn sqlite3_extended_errcode(database: *mut RawDatabase) -> c_int;
+        pub fn sqlite3_system_errno(database: *mut RawDatabase) -> c_int;
         pub fn sqlite3_busy_timeout(database: *mut RawDatabase, milliseconds: c_int) -> c_int;
         pub fn sqlite3_changes(database: *mut RawDatabase) -> c_int;
         pub fn sqlite3_prepare_v2(

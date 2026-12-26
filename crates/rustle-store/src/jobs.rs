@@ -27,7 +27,7 @@ const STEP_COLUMNS: &str =
 
 impl From<SqlError> for JobStoreError {
     fn from(error: SqlError) -> Self {
-        JobStoreError::Database(error.0)
+        JobStoreError::Database(error.message)
     }
 }
 
@@ -41,7 +41,9 @@ impl From<SqlError> for JobStoreError {
 fn from_store(error: StoreError) -> JobStoreError {
     match error {
         StoreError::Io(message) => JobStoreError::Io(message),
-        StoreError::Database(message) => JobStoreError::Database(message),
+        StoreError::Unavailable(message) | StoreError::Database(message) => {
+            JobStoreError::Database(message)
+        }
         StoreError::Corrupt(message) => JobStoreError::Corrupt(message),
         StoreError::Residue(message) => JobStoreError::Residue(message),
         StoreError::UnknownSession => JobStoreError::UnknownJob,

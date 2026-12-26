@@ -188,7 +188,7 @@ pub struct SqliteStore {
 /// # Returns
 /// The store error.
 pub(crate) fn db(error: SqlError) -> StoreError {
-    StoreError::Database(error.0)
+    error.into()
 }
 
 /// Converts an I/O error.

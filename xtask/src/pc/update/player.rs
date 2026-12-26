@@ -17,7 +17,7 @@ use crate::conpty::system_tool;
 use crate::pc::desktop::{Control, Desktop, Shown, capture, click, point_at, wait_for};
 use crate::pc::hands::{ask_to_close, write};
 use crate::pc::keyboard::stroke;
-use crate::pc::live::{all_gone, readable, says};
+use crate::pc::live::{all_gone, all_gone_unless, readable, says};
 use crate::pc::png;
 use crate::pc::processes::{Process, family, running};
 use crate::pc::shells::greeting;
@@ -33,6 +33,8 @@ const FEED_VARIABLE: &str = "RUSTLE_UPDATE_FEED";
 const TEST_SHELL_VARIABLE: &str = "RUSTLE_TEST_SHELL";
 pub const POWERSHELL: &str = "Windows PowerShell";
 const ROW_INSET: i32 = 110;
+const HISTORY: &str = "the session store";
+const NO_HISTORY: &str = "the session store did not";
 
 pub struct Player<'a> {
     program: PathBuf,
@@ -252,6 +254,22 @@ impl<'a> Player<'a> {
         })?;
         println!("update: {step}: \"{wanted}\"");
         Ok(())
+    }
+
+    /// Checks that no copy of Rustle has written in the log that its history did not open, and prints what else it says of it.
+    ///
+    /// # Errors
+    /// Returns an error with what it wrote, after a picture.
+    pub fn has_history(&self) -> XResult<()> {
+        let log = self.log()?;
+        for line in log.lines().filter(|line| line.contains(HISTORY)) {
+            println!("update: the log says \"{line}\"");
+        }
+        let Some(line) = log.lines().find(|line| line.contains(NO_HISTORY)) else {
+            return Ok(());
+        };
+        let _ = self.picture("no-history");
+        Err(format!("the log says \"{line}\""))
     }
 
     /// Waits until the list holds a number of sessions of an earlier run, which have no button to close them.
@@ -481,13 +499,20 @@ impl<'a> Player<'a> {
     /// Deletes everything Rustle keeps, from its menu, and waits until nothing it started is left.
     ///
     /// # Errors
-    /// Returns an error when the menu or the question does not appear, or something stays.
+    /// Returns an error when the menu or the question does not appear, Rustle says that it could not or something stays.
     pub fn delete_everything(&mut self) -> XResult<()> {
         self.press(Text::AppMenu)?;
         self.press(Text::ResetAllData)?;
         let started = self.family()?;
         self.press(Text::ResetConfirm)?;
-        all_gone(&started)?;
+        let refusal = format::not_removed(self.language, "", "");
+        let refusal = refusal.trim_end_matches([' ', ':']);
+        all_gone_unless(&started, || {
+            let said = self.shown(self.window, |name| name.contains(refusal));
+            let message = said.ok()?.into_iter().next()?.name;
+            let _ = self.picture("not-deleted");
+            Some(message)
+        })?;
         self.over = true;
         Ok(())
     }

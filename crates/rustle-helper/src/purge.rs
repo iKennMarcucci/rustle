@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use rustle_core::dirs::{AppDirs, DATA_ROOT_VARIABLE};
+use rustle_core::dirs::{AppDirs, DATA_ROOT_VARIABLE, LOCK_FILE};
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
 use rustle_core::platform::Platform;
 use rustle_core::ports::{SecretStore, SystemPreferences};
 use rustle_core::secret::{SecretError, Service};
-use rustle_windows::{LOCK_FILE, Preferences, SecretVault, app_dirs, keep_out};
+use rustle_windows::{Preferences, SecretVault, app_dirs, keep_out};
 
 const ATTEMPTS: u32 = 10;
 const FIRST_PAUSE: Duration = Duration::from_millis(25);

@@ -326,11 +326,11 @@ fn main() {
             leaving.leave();
             logs::note("quit");
             JobCenter::note_quit(cx);
-            let closed = cx.global::<Recorder>().closing();
+            let flushed = cx.global::<Recorder>().query(|_| ());
             let saved = SettingsCenter::flush(cx);
             let settled = update::UpdateCenter::on_quit(cx);
             async move {
-                closed.await;
+                flushed.await.ok();
                 saved.await.ok();
                 if let Some(settled) = settled {
                     settled.await;

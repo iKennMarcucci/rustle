@@ -14,6 +14,7 @@ use rustle_session::{
 };
 use rustle_store::{
     FILE_HEADER, INDEX_FILE, ROTATE_AT, SqliteStore, crc32, decode_frame, encode_frame, purge,
+    purge_except,
 };
 use rustle_term::encode_block;
 
@@ -387,6 +388,31 @@ fn purge_removes_every_path_and_reports_sizes() {
     assert!(report.bytes_freed() > 9);
     assert!(!root.0.exists());
     assert!(!extra.exists());
+}
+
+#[test]
+fn purge_except_leaves_one_file_and_the_folders_that_lead_there() {
+    let root = Root::new();
+    let (folder, other) = (root.0.join("a"), root.0.join("b"));
+    let kept = folder.join("kept");
+    fs::create_dir_all(folder.join("c")).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    for file in [&kept, &folder.join("c").join("x"), &other.join("kept")] {
+        fs::write(file, "abc").unwrap();
+    }
+    let paths = [root.0.clone(), kept.clone()];
+    let report = purge_except(&paths, &kept);
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(report.removed.len(), 2);
+    assert!(kept.exists());
+    for (place, left) in [(&root.0, &folder), (&folder, &kept)] {
+        let entries: Vec<_> = fs::read_dir(place).unwrap().flatten().collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(&entries[0].path(), left);
+    }
+    let report = purge_except(&paths, &other.join("kept"));
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert!(!root.0.exists());
 }
 
 #[test]

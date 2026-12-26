@@ -1,13 +1,13 @@
 use std::path::Path;
 
 use rustle_alias::{RcRemoval, remove_rc_lines, remove_startup_lines, startup_targets};
-use rustle_core::dirs::AppDirs;
+use rustle_core::dirs::{AppDirs, LOCK_FILE};
 use rustle_core::format;
 use rustle_core::i18n::{Language, LanguagePreference, Text, text};
 use rustle_core::platform::Platform;
 use rustle_core::ports::{SecretStore, SystemPreferences};
 use rustle_core::secret::{SecretError, Service};
-use rustle_store::{FileAliasFs, PurgeReport, purge};
+use rustle_store::{FileAliasFs, PurgeReport, purge, purge_except};
 use rustle_update::staging_path;
 
 use crate::aliases::{refusal_text, user_zdotdir};
@@ -59,7 +59,7 @@ fn remove_update(installed: &Path) -> PurgeReport {
     }
 }
 
-/// Removes every place Rustle keeps files, its line in the startup files, its Keychain items and a waiting update.
+/// Removes all Rustle keeps, with the lock of an open Rustle last and only when nothing else is left.
 ///
 /// # Arguments
 /// * `dirs` - Rustle's folders; an isolated run's leave everything outside them alone.
@@ -80,12 +80,13 @@ pub fn purge_home_in(
     separate: bool,
 ) -> PurgeOutcome {
     let places = dirs.written().map(Path::to_path_buf);
+    let lock = dirs.state.join(LOCK_FILE);
     let mut lines = Vec::new();
     if dirs.is_default() {
         lines = remove_lines();
     }
     let remove = || {
-        let mut report = purge(&places);
+        let mut report = purge_except(&places, &lock);
         if dirs.is_default() {
             let update = remove_update();
             report.removed.extend(update.removed);
@@ -100,14 +101,17 @@ pub fn purge_home_in(
         Ok(0)
     };
     settle();
-    let left = remove();
-    files.removed.extend(left.removed);
-    files.failed = left.failed;
-    PurgeOutcome {
+    files.follow(remove());
+    let mut outcome = PurgeOutcome {
         lines,
         files,
         keychain,
+    };
+    if !outcome.failed() {
+        let state = std::slice::from_ref(&dirs.state);
+        outcome.files.follow(purge(state));
     }
+    outcome
 }
 
 /// Removes every Keychain item of Rustle's services.
@@ -507,6 +511,51 @@ mod tests {
         });
         assert!(!outcome.failed(), "{:?}", outcome.files);
         assert!(dirs.written().iter().all(|place| !place.exists()));
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_lock_of_an_open_rustle_goes_last_and_only_when_nothing_else_is_left() {
+        let home = fresh_home("purge-lock");
+        let dirs = AppDirs::macos(&home);
+        let (lock, index) = (
+            dirs.state.join(LOCK_FILE),
+            dirs.state.join("sessions").join("index.sqlite"),
+        );
+        let purge = |lines: &[RcRemoval], update: &PurgeReport, refusal| {
+            fs::create_dir_all(dirs.state.join("sessions")).unwrap();
+            fs::write(&lock, "").unwrap();
+            fs::write(&index, vec![7u8; 2048]).unwrap();
+            let secrets = MemorySecrets::new();
+            secrets.fail_with(refusal);
+            purge_home_in(
+                &dirs,
+                || lines.to_vec(),
+                || assert!(lock.exists() && !index.exists()),
+                || update.clone(),
+                &secrets,
+                false,
+            )
+        };
+        let nothing = PurgeReport::default();
+        let held = PurgeReport {
+            removed: Vec::new(),
+            failed: vec![(home.join("held"), "in use".to_string())],
+        };
+        let refused = RcRemoval::Refused(home.join(".zshrc"), Refusal::Unanswered);
+        for outcome in [
+            purge(&[], &held, None),
+            purge(&[], &nothing, Some(SecretError::Denied)),
+            purge(&[refused], &nothing, None),
+        ] {
+            assert!(outcome.failed());
+            assert_eq!(outcome.files.removed, [(dirs.state.clone(), 2048)]);
+            assert_eq!(fs::read_dir(&dirs.state).unwrap().count(), 1);
+        }
+        let outcome = purge(&[], &nothing, None);
+        assert!(!outcome.failed(), "{:?}", outcome.files);
+        assert_eq!(outcome.files.removed, [(dirs.state.clone(), 2048)]);
+        assert!(!dirs.state.exists());
         fs::remove_dir_all(&home).unwrap();
     }
 

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rustle_core::i18n::{Language, Text};
-use rustle_windows::{sha256, signature_of};
+use rustle_store::tree_size;
+use rustle_windows::{app_dirs, sha256, signature_of};
 
 use super::player::Player;
 use super::server::{Offer, Server};
@@ -72,6 +73,27 @@ pub fn listing(folder: &Path) -> XResult<Listing> {
         }
     }
     Ok(found)
+}
+
+/// Finds the files under a folder, without reading them.
+///
+/// # Arguments
+/// * `folder` - The folder; one that is missing holds nothing.
+///
+/// # Returns
+/// Their paths.
+fn files_below(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .map(|entry| entry.path())
+        .flat_map(|path| {
+            if path.is_dir() {
+                files_below(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
 }
 
 /// Names the folder where a part keeps what it makes.
@@ -219,6 +241,22 @@ impl<'a> Kit<'a> {
         let kit = Self::new(folder, files, pictures, language)?;
         unpack(&files.join(OLDER), &kit.folder)?;
         Ok(kit)
+    }
+
+    /// Prints Rustle's log and the files it keeps with their sizes, for a part that failed.
+    pub fn keep_traces(&self) {
+        let dirs = app_dirs().moved_to(&self.root.join(DATA));
+        println!("update: files left:");
+        for place in dirs.written() {
+            for file in files_below(place) {
+                println!("  {} B {}", tree_size(&file), file.display());
+            }
+        }
+        for name in ["rustle.old.log", "rustle.log"] {
+            if let Ok(log) = fs::read_to_string(dirs.logs.join(name)) {
+                println!("update: {name}:\n{log}");
+            }
+        }
     }
 
     /// Lists the program folder.
