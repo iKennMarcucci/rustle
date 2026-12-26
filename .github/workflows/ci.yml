@@ -136,6 +136,8 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path dist/rustle-windows/rustle.exe))
           if (-not $icon) { throw 'the program has no icon' }
+      - name: Build the suite that measures speed, which no debug build may do
+        run: cargo build --release --locked -p xtask
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
@@ -144,6 +146,7 @@ jobs:
             dist/rustle-windows-*.zip
             dist/rustle-windows-*.sha256
             target/debug/xtask.exe
+            target/release/xtask.exe
           retention-days: 14
       - name: Use the unpacked zip with the keyboard and the mouse
         if: ${{ !cancelled() }}
@@ -201,6 +204,8 @@ jobs:
           suite start "$program"
           suite memory "$program"
           suite idle "$program"
+          suite steady "$program" target/live/pictures
+          echo "== speed"; target/release/xtask.exe pc speed "$program" target/live/pictures short || failed="$failed speed"
           suite ssh "$program" target/live/pictures en
           suite ssh "$program" target/live/pictures es
           suite guard compare target/live/places.txt
@@ -208,6 +213,7 @@ jobs:
           suite as-user "$program" target/live/pictures/as-user
           suite blocked "$program" target/live/pictures
           suite cmd-macros "$program" target/live/pictures
+          suite contrast "$program" target/live/pictures
           suite names-long "$program" target/live/pictures
           suite broken "$program" target/live/pictures/broken
           if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi

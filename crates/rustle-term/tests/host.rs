@@ -298,6 +298,24 @@ fn an_answer_stays_behind_its_question_when_the_window_gets_narrower() {
 }
 
 #[test]
+fn a_window_that_got_narrower_than_the_text_at_the_prompt_ends_nothing() {
+    for columns in [80, 60, 20] {
+        let mut term = started(120, 30);
+        term.feed(b"[build] watching 1284 files in src, tests and assets (press q to stop)");
+        assert!(term.submit("(vim index.html)"));
+        term.feed(b"\r\n\x1b[?1049h\x1b[Hvim");
+        term.resize(grid(columns, 30));
+        term.feed(b"\x1b[?1049lsaved\r\n");
+        let late = mark(MarkerKind::LateStart, "(vim index.html)");
+        term.feed(format!("{late}{CLEAR}{}{}", end("0"), prompt()).as_bytes());
+        let block = term.blocks().last().unwrap();
+        assert_eq!(block.info.command, "(vim index.html)");
+        assert_eq!(texts(block).last(), Some(&"saved"), "{columns} columns");
+        assert!(term.editing());
+    }
+}
+
+#[test]
 fn a_place_that_the_host_repeats_for_an_older_size_moves_nothing_in_a_block() {
     let long = "a line that needs more rows in a narrow window";
     for sizes in [

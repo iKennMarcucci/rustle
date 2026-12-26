@@ -28,9 +28,39 @@ pub struct Process {
 
 struct Open(HANDLE);
 
+pub struct Watched(Open);
+
 impl Drop for Open {
     fn drop(&mut self) {
         let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+impl Watched {
+    /// Keeps hold of a process, to know later when it ended.
+    ///
+    /// # Arguments
+    /// * `id` - The process.
+    ///
+    /// # Returns
+    /// The process.
+    ///
+    /// # Errors
+    /// Returns an error when it is gone.
+    pub fn of(id: u32) -> XResult<Self> {
+        open(id).map(Self)
+    }
+
+    /// Reads when the process ended.
+    ///
+    /// # Returns
+    /// The moment, or `None` while it runs.
+    pub fn ended(&self) -> Option<SystemTime> {
+        let mut times = [FILETIME::default(); 4];
+        let [created, ended, kernel, user] = &mut times;
+        unsafe { GetProcessTimes(self.0.0, created, ended, kernel, user) }.ok()?;
+        let ended = ticks(*ended);
+        (ended > 0).then(|| moment(ended))
     }
 }
 
@@ -200,8 +230,31 @@ fn times(id: u32) -> XResult<[u64; 3]> {
     let [created, ended, kernel, user] = &mut times;
     unsafe { GetProcessTimes(process.0, created, ended, kernel, user) }
         .map_err(|error| format!("could not read the time of process {id}: {error}"))?;
-    Ok([*created, *kernel, *user]
-        .map(|time| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)))
+    Ok([*created, *kernel, *user].map(ticks))
+}
+
+/// Joins the halves of a time of Windows.
+///
+/// # Arguments
+/// * `time` - The time.
+///
+/// # Returns
+/// Units of 100 ns.
+fn ticks(time: FILETIME) -> u64 {
+    u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)
+}
+
+/// Converts a moment of Windows.
+///
+/// # Arguments
+/// * `ticks` - Units of 100 ns since 1601.
+///
+/// # Returns
+/// The moment.
+fn moment(ticks: u64) -> SystemTime {
+    const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+    let since_epoch = ticks.saturating_sub(UNIX_EPOCH_TICKS) * 100;
+    SystemTime::UNIX_EPOCH + Duration::from_nanos(since_epoch)
 }
 
 /// Reads how much memory belongs to a process alone.
@@ -235,10 +288,8 @@ pub fn private_memory(id: u32) -> XResult<[usize; 2]> {
 /// # Errors
 /// Returns an error when it is gone.
 pub fn created(id: u32) -> XResult<SystemTime> {
-    const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
     let [created, ..] = times(id)?;
-    let since_epoch = created.saturating_sub(UNIX_EPOCH_TICKS) * 100;
-    Ok(SystemTime::UNIX_EPOCH + Duration::from_nanos(since_epoch))
+    Ok(moment(created))
 }
 
 /// Reads the processor cycles a process has used, which are finer than its processor time.

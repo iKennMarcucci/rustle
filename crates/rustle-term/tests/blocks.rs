@@ -3,7 +3,9 @@
 mod support;
 
 use rustle_core::shell::{MarkerKind, encode_marker};
-use rustle_term::{Block, BlockKind, FrozenLine, Phase, Terminal, decode_block, encode_block};
+use rustle_term::{
+    Block, BlockKind, FrozenLine, Phase, Shed, Terminal, decode_block, encode_block,
+};
 use support::{grid, palette, terminal};
 
 const NONCE: &str = "00112233445566778899aabbccddeeff";
@@ -373,6 +375,123 @@ fn spilled_history_keeps_every_line_in_order() {
     let lines = texts(&term.blocks()[0]);
     let expected: Vec<String> = (1..=1000).map(|n| n.to_string()).collect();
     assert_eq!(lines, expected);
+}
+
+#[test]
+fn blanks_at_the_end_of_a_line_stay_only_when_they_show_something() {
+    let mut term = started(12, 6);
+    let output = [
+        "plain   ",
+        "\x1b[44mblue\x1b[m \x1b[44m \x1b[m ",
+        "\x1b[4munder  \x1b[m  ",
+        "\x1b[31mred   \x1b[m",
+        "\x1b]8;;https://a.example\x07link\x1b]8;;\x07  ",
+    ];
+    term.feed(&command("blanks", &(output.join("\r\n") + "\r\n"), "0"));
+    let block = &term.blocks()[0];
+    assert_eq!(texts(block), ["plain", "blue  ", "under  ", "red", "link"]);
+    assert_eq!(block.lines[4].hyperlinks(), ["https://a.example"]);
+    let stored = decode_block(&encode_block(block)).unwrap();
+    assert_eq!(stored.lines, block.lines);
+}
+
+#[test]
+fn a_flood_keeps_its_newest_lines_and_older_blocks_go_first() {
+    const LIMIT: usize = 100_000;
+    let mut term = started(40, 6);
+    term.set_spill_limits(20, 10);
+    term.set_output_limit(LIMIT);
+    let numbers = |to: usize| -> Vec<String> { (1..=to).map(|n| n.to_string()).collect() };
+    let held = |term: &Terminal| -> usize {
+        let running = term.running_block().map_or(&[][..], |(_, lines)| lines);
+        let lines = term.blocks().iter().flat_map(|block| &block.lines);
+        lines.chain(running).map(FrozenLine::weight).sum()
+    };
+    let names = |term: &Terminal| -> Vec<String> {
+        let blocks = term.blocks().iter();
+        blocks.map(|block| block.info.command.clone()).collect()
+    };
+    term.feed(&command("first", "a\r\n", "0"));
+    term.feed(&command(
+        "second",
+        &(numbers(300).join("\r\n") + "\r\n"),
+        "0",
+    ));
+    assert_eq!(names(&term), ["first", "second"]);
+    term.feed(&launch("flood", ""));
+    let mut fed = 0;
+    while fed < 5_000 {
+        let next: String = (fed + 1..=fed + 7).map(|n| format!("{n}\r\n")).collect();
+        term.feed(next.as_bytes());
+        fed += 7;
+        assert!(held(&term) <= LIMIT);
+        let (info, lines) = term.running_block().unwrap();
+        let first = term.shed_by(info.id).lines;
+        let expected = numbers(first + lines.len()).split_off(first);
+        assert!(lines.iter().map(FrozenLine::text).eq(expected));
+    }
+    assert!(term.blocks().is_empty());
+    term.feed(&mark(MarkerKind::CommandEnd, "0"));
+    let block = &term.blocks()[0];
+    let lines = block.lines.len();
+    assert_eq!(term.shed_by(block.info.id).lines, fed - lines);
+    assert_eq!(texts(block), numbers(fed).split_off(fed - lines));
+    term.feed(&command("small", "x\r\n", "0"));
+    assert_eq!(names(&term), ["flood", "small"]);
+    term.feed(&command("more", &(numbers(200).join("\r\n") + "\r\n"), "0"));
+    assert_eq!(names(&term), ["flood", "small", "more"]);
+    let [flood, small, _] = term.blocks() else {
+        panic!("three blocks");
+    };
+    assert!(flood.lines.len() < lines);
+    assert_eq!(term.shed_by(flood.info.id).lines, fed - flood.lines.len());
+    assert_eq!(term.shed_by(small.info.id), Shed::default());
+    assert_eq!(
+        term.blocks()[0].lines.last().unwrap().text(),
+        fed.to_string()
+    );
+}
+
+#[test]
+fn what_a_flood_lets_go_is_counted_in_lines_and_in_the_rows_they_took() {
+    let mut term = started(10, 4);
+    term.set_spill_limits(20, 10);
+    term.set_output_limit(30_000);
+    term.feed(&launch("flood", ""));
+    let lines = [
+        "short",
+        "twelve chars",
+        "漢字漢字漢字漢字漢字漢",
+        "a漢字漢字漢字",
+    ];
+    let rows = [1, 2, 3, 2];
+    for line in lines.iter().cycle().take(1_000) {
+        term.feed(format!("{line}\r\n").as_bytes());
+    }
+    let (info, _) = term.running_block().unwrap();
+    let shed = term.shed_by(info.id);
+    assert!(shed.lines > 500);
+    let expected: usize = rows.iter().cycle().take(shed.lines).sum();
+    assert_eq!(shed.rows, expected);
+}
+
+#[test]
+fn the_targets_of_links_count_as_memory_too() {
+    let mut term = started(40, 6);
+    let line = |target: &str| format!("\x1b]8;;{target}\x07link\x1b]8;;\x07\r\n");
+    let far = format!("file:///{}", "p".repeat(1_000));
+    let output = line("file:///p") + &line(&far);
+    term.feed(&command("rg", &output, "0"));
+    let [near, long] = &term.blocks()[0].lines[..] else {
+        panic!("two lines");
+    };
+    assert_eq!(long.weight() - near.weight(), far.len() - "file:///p".len());
+    term.set_output_limit(200_000);
+    term.feed(&command("rg", &line(&far).repeat(1_000), "0"));
+    let lines = &term.blocks()[0].lines;
+    let targets = lines.iter().flat_map(FrozenLine::hyperlinks);
+    let held: usize = targets.map(str::len).sum();
+    assert!((100_000..200_000).contains(&held), "{held}");
 }
 
 #[test]

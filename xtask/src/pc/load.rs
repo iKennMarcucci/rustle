@@ -4,7 +4,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -57,16 +57,19 @@ pub fn run(notes: &Path, seconds: &str, manner: &str) -> XResult<()> {
     let (notes, lines) = mpsc::channel::<String>();
     let writing =
         thread::spawn(move || (lines.iter()).try_for_each(|line| file.write_all(line.as_bytes())));
-    note(&notes, READY);
+    let note = move |event: &str| {
+        notes.send(stamped(event)).ok();
+    };
+    note(READY);
     let answers = output.try_clone().map_err(io_context("open the console"))?;
     let loud = manner == LOUD;
     let printing = loud.then(|| thread::spawn(move || pour(output, end)));
-    let listened = listen(keyboard, &notes, loud.then_some(answers), end);
+    let listened = listen(keyboard, &note, loud.then_some(answers), end);
     let printed = printing.map_or(0, |printing| printing.join().unwrap_or_default());
     set_mode(keyboard, before)?;
     listened?;
-    note(&notes, &format!("{DONE}{printed}"));
-    drop(notes);
+    note(&format!("{DONE}{printed}"));
+    drop(note);
     writing
         .join()
         .map_err(|_| "writing the notes failed")?
@@ -83,7 +86,7 @@ pub fn run(notes: &Path, seconds: &str, manner: &str) -> XResult<()> {
 ///
 /// # Errors
 /// Returns an error outside a console.
-fn console(name: &str) -> XResult<File> {
+pub fn console(name: &str) -> XResult<File> {
     OpenOptions::new()
         .read(true)
         .write(true)
@@ -99,36 +102,37 @@ fn console(name: &str) -> XResult<File> {
 ///
 /// # Errors
 /// Returns the Windows error.
-fn set_mode(side: HANDLE, mode: CONSOLE_MODE) -> XResult<()> {
+pub fn set_mode(side: HANDLE, mode: CONSOLE_MODE) -> XResult<()> {
     unsafe { SetConsoleMode(side, mode) }.map_err(failed("change the console's mode"))
 }
 
-/// Hands over what just happened to the thread that writes it down, so that no key waits for the disk.
+/// Writes what just happened as the notes have it.
 ///
 /// # Arguments
-/// * `notes` - The way to that thread.
 /// * `event` - What happened.
-fn note(notes: &Sender<String>, event: &str) {
+///
+/// # Returns
+/// The line, with the milliseconds since 1970.
+pub fn stamped(event: &str) -> String {
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
-    let line = format!("{:.3} {event}\n", now.as_secs_f64() * 1000.0);
-    notes.send(line).ok();
+    format!("{:.3} {event}\n", now.as_secs_f64() * 1000.0)
 }
 
 /// Notes every key and every size until the time is over.
 ///
 /// # Arguments
 /// * `keyboard` - The console's input.
-/// * `notes` - The way to the thread that writes them.
+/// * `note` - Takes each note without keeping the next key waiting.
 /// * `answers` - The console's output, when the title has to count the keys.
 /// * `end` - When to stop.
 ///
 /// # Errors
 /// Returns an error when the console fails.
-fn listen(
+pub fn listen(
     keyboard: HANDLE,
-    notes: &Sender<String>,
+    note: &dyn Fn(&str),
     mut answers: Option<File>,
     end: Instant,
 ) -> XResult<()> {
@@ -147,7 +151,7 @@ fn listen(
                     let key = unsafe { record.Event.KeyEvent };
                     if key.bKeyDown.as_bool() {
                         for _ in 0..key.wRepeatCount {
-                            note(notes, KEY);
+                            note(KEY);
                             keys += 1;
                             if let Some(screen) = &mut answers {
                                 let title = format!("\x1b]2;key {keys}\x07");
@@ -160,7 +164,7 @@ fn listen(
                 }
                 WINDOW_BUFFER_SIZE_EVENT => {
                     let size = unsafe { record.Event.WindowBufferSizeEvent }.dwSize;
-                    note(notes, &format!("{SIZE}{}x{}", size.X, size.Y));
+                    note(&format!("{SIZE}{}x{}", size.X, size.Y));
                 }
                 _ => {}
             }

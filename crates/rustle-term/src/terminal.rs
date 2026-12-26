@@ -8,6 +8,7 @@ use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side as GridSide};
 use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{
     CursorShape as AnsiCursorShape, CursorStyle, Handler, NamedColor, Processor, StdSyncHandler,
@@ -16,7 +17,9 @@ use rustle_core::color::Rgba;
 use rustle_core::platform::Platform;
 use rustle_core::shell::{MarkerKind, ShellMarker, UNREAD_END};
 
-use crate::blocks::{Block, BlockEngine, BlockId, BlockInfo, Limits, Phase, UNBOUNDED_HISTORY};
+use crate::blocks::{
+    Block, BlockEngine, BlockId, BlockInfo, Limits, Phase, Shed, UNBOUNDED_HISTORY,
+};
 use crate::frozen::{self, FrozenLine};
 use crate::input::{self, Key, KeyModes, Modifiers, MouseModes};
 use crate::links::{LinkFinder, LinkKind};
@@ -27,6 +30,7 @@ use crate::reflow::Reflow;
 use crate::snapshot::{
     self, CursorShape, CursorSnapshot, LinkMarks, Row, Snapshot, line_to_viewport, viewport_to_line,
 };
+use crate::swift::Swift;
 use crate::utf8::{self, Utf8Carry};
 
 const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
@@ -137,6 +141,7 @@ pub struct Terminal {
     owner: ScreenOwner,
     term: Term<Listener>,
     parser: Processor<StdSyncHandler>,
+    swift: Swift,
     events: Receiver<Event>,
     carry: Utf8Carry,
     scanner: Option<MarkerScanner>,
@@ -175,6 +180,7 @@ impl Terminal {
             owner: ScreenOwner::default(),
             term: Term::new(config, &size, Listener(sender)),
             parser: Processor::new(),
+            swift: Swift::default(),
             events,
             carry: Utf8Carry::default(),
             scanner: None,
@@ -263,6 +269,7 @@ impl Terminal {
         let Self {
             carry,
             parser,
+            swift,
             term,
             scanner,
             markers,
@@ -288,7 +295,7 @@ impl Terminal {
         carry.split(bytes, |chunk| match engine {
             Some(engine) => bounded(chunk, engine.limits().chunk, |part| {
                 scan(scanner, part, |piece| {
-                    parser.advance(term, piece.bytes);
+                    swift.advance(parser, term, piece.bytes);
                     engine.heard(piece.text, term);
                     match piece.stop {
                         Some(Stop::Marker(marker)) => {
@@ -310,7 +317,7 @@ impl Terminal {
                 engine.spill(term);
             }),
             None => scan(scanner, chunk, |piece| {
-                parser.advance(term, piece.bytes);
+                swift.advance(parser, term, piece.bytes);
                 if let Some(Stop::Marker(marker)) = piece.stop {
                     keep(marker);
                 }
@@ -471,6 +478,20 @@ impl Terminal {
         }
     }
 
+    /// Changes how much output the blocks may hold before the oldest lines go.
+    ///
+    /// # Arguments
+    /// * `bytes` - The memory of the lines in all blocks.
+    pub fn set_output_limit(&mut self, bytes: usize) {
+        if let Some(engine) = self.engine.as_mut() {
+            let limits = engine.limits();
+            engine.set_limits(Limits {
+                held: bytes,
+                ..limits
+            });
+        }
+    }
+
     /// Says how much history the grid may hold, which has no end once an engine moves it into blocks.
     ///
     /// # Returns
@@ -584,6 +605,27 @@ impl Terminal {
     /// Its header and the lines already moved out of the grid, or `None`.
     pub fn running_block(&self) -> Option<(&BlockInfo, &[FrozenLine])> {
         self.engine.as_ref().and_then(BlockEngine::running)
+    }
+
+    /// Counts what a block has let go of from its start since it began, because there was too much output.
+    ///
+    /// # Arguments
+    /// * `id` - The block, finished or running.
+    ///
+    /// # Returns
+    /// The lines and the rows they took, none for every block but the oldest.
+    pub fn shed_by(&self, id: BlockId) -> Shed {
+        self.engine
+            .as_ref()
+            .map_or_else(Shed::default, |engine| engine.shed_by(id))
+    }
+
+    /// Counts how often the blocks were cleared, by the user or by the shell.
+    ///
+    /// # Returns
+    /// The count.
+    pub fn clears(&self) -> u64 {
+        self.engine.as_ref().map_or(0, BlockEngine::clears)
     }
 
     /// Returns the working directory the shell last reported.
@@ -791,22 +833,27 @@ impl Terminal {
     /// * `cells` - The columns to copy.
     ///
     /// # Returns
-    /// The text without trailing blanks, and whether the row continues on the next one.
+    /// The text, without trailing blanks where the line ends, and whether the row continues on the next one.
     pub fn live_text(&self, index: usize, cells: Range<u16>) -> (String, bool) {
         if index >= self.live_count() {
             return (String::new(), false);
         }
         let line = self.live_line(index);
         let wraps = frozen::wraps(&self.term, line);
-        let end = usize::from(cells.end).min(self.term.columns());
+        let last = &self.term.grid()[line][Column(self.term.columns() - 1)];
+        let spacer = last.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER);
+        let end = usize::from(cells.end).min(self.term.columns() - usize::from(spacer));
         if usize::from(cells.start) >= end {
             return (String::new(), wraps);
         }
-        let text = self.term.bounds_to_string(
+        let mut text = self.term.bounds_to_string(
             Point::new(line, Column(usize::from(cells.start))),
             Point::new(line, Column(end - 1)),
         );
-        (text.trim_end().to_string(), wraps)
+        if !wraps {
+            text.truncate(text.trim_end().len());
+        }
+        (text, wraps)
     }
 
     /// Builds paintable rows for wrapped rows of a frozen line.

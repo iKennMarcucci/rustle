@@ -2,6 +2,7 @@ mod aliases;
 mod awake;
 mod blocks;
 mod cmd;
+mod contrast;
 mod desktop;
 mod figures;
 mod frames;
@@ -31,6 +32,7 @@ mod runner;
 mod sessions;
 mod shells;
 mod sight;
+mod speed;
 mod ssh;
 mod typing;
 mod update;
@@ -55,6 +57,9 @@ const USAGE: &str = "usage: xtask pc <suite>, where the suite is one of
   memory <rustle.exe>              measures the memory of a quiet session
   frames <folder> <rustle.exe>...  compares copies of Rustle: rest, held key, resize and waking up
   held <folder> <rustle.exe>...    watches the screen itself while a key is held with output
+  steady <rustle.exe> <folder>     holds a key beside output and changes the window's size, once each
+  speed <rustle.exe> <folder> <short|flood|interrupt|prompts|ends>  measures output, Ctrl+C, first prompts and ends of blocks against their targets, beside Windows Terminal
+  inside <part>...                 runs inside a pane for the suite speed
   awake <rustle.exe> <folder>      hides, covers and leaves the window and checks that it draws again
   load <file> <seconds> <manner>   runs inside a pane for the suite frames, loud or quiet
   shells <rustle.exe> <folder>     types a command in every shell and closes them
@@ -85,6 +90,7 @@ these change the PC or delete everything of a copy, so they only run on a CI run
   blocked <rustle.exe> <folder>    uses aliases while a policy stops the profile of Windows PowerShell
   cmd-macros <rustle.exe> <folder> uses doskey macros that an AutoRun of the user defines
   names-long <rustle.exe> <folder> types in a folder of 100,000 files and the name of a dead server
+  contrast <rustle.exe> <folder> [here]  uses the window while Windows is in high contrast; with the word here also on a PC that somebody uses
   broken <rustle.exe> <folder>     takes Git Bash away and puts a dead server on the search path
   ssh <rustle.exe> <folder> <language>  adds hosts and logs in with a password, a passphrase and a jump host";
 
@@ -101,7 +107,10 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["frames" | "held", _, programs @ ..] => {
             PATIENCE * (frames::ROUNDS * programs.len()) as u32
         }
+        ["contrast", _, _, contrast::SEEN] => PATIENCE * 2,
+        ["contrast", ..] => PATIENCE * 3,
         ["names-long" | "resize-lines", ..] => PATIENCE * 2,
+        ["speed", ..] => PATIENCE * 4,
         _ => PATIENCE,
     };
     thread::spawn(move || give_up(patience));
@@ -118,7 +127,18 @@ pub fn run(args: &[String]) -> XResult<()> {
         ["held", folder, programs @ ..] if !programs.is_empty() => {
             frames::check_held(Path::new(folder), programs)
         }
+        ["steady", program, folder] => frames::check_once(Path::new(program), Path::new(folder)),
         ["awake", program, folder] => awake::check(Path::new(program), Path::new(folder)),
+        ["contrast", program, folder, contrast::SEEN] => {
+            contrast::seen(Path::new(program), Path::new(folder))
+        }
+        ["contrast", program, folder, word @ ..] => {
+            contrast::check(Path::new(program), Path::new(folder), word.first().copied())
+        }
+        ["speed", program, folder, part] => {
+            speed::check(Path::new(program), Path::new(folder), part)
+        }
+        ["inside", part @ ..] => speed::inside(part),
         ["load", notes, seconds, manner] => load::run(Path::new(notes), seconds, manner),
         ["shells", program, folder] => {
             shells::check(Path::new(program), Path::new(folder), Profile::None)

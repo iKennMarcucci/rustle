@@ -2,12 +2,15 @@ use std::fmt::Write;
 use std::iter;
 use std::time::Duration;
 
+use super::runner::on_a_runner;
+
 pub const REPEAT: Duration = Duration::from_millis(33);
 const LATE: f64 = 0.95;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Verdict {
     Met,
+    Allowed,
     Missed,
     Unmeasured,
     Absent,
@@ -27,6 +30,30 @@ pub struct Pause {
     pub to: f64,
 }
 
+#[derive(Clone, Copy)]
+pub struct Limit {
+    pub target: f64,
+    pub runner: f64,
+}
+
+impl Limit {
+    /// Judges a figure by the target, and one that only misses it on a runner by the wider limit.
+    ///
+    /// # Arguments
+    /// * `name` - What it measures, with the target.
+    /// * `value` - The value to judge.
+    /// * `found` - What was found.
+    ///
+    /// # Returns
+    /// The figure.
+    pub fn judge(self, name: &str, value: f64, found: String) -> Figure {
+        if value > self.target && value <= self.runner && on_a_runner() {
+            return Figure::allowed(name, format!("{found}, up to {} on a runner", self.runner));
+        }
+        Figure::judged(name, found, value <= self.target)
+    }
+}
+
 impl Figure {
     /// Judges a figure that has a target.
     ///
@@ -40,6 +67,18 @@ impl Figure {
     pub fn judged(name: &str, found: String, met: bool) -> Self {
         let verdict = if met { Verdict::Met } else { Verdict::Missed };
         Self::new(name, found, verdict)
+    }
+
+    /// Reports a figure that misses its target only as far as a machine without a graphics card needs.
+    ///
+    /// # Arguments
+    /// * `name` - What it measures, with the target.
+    /// * `found` - What was found.
+    ///
+    /// # Returns
+    /// The figure, which does not count as a failure.
+    pub fn allowed(name: &str, found: String) -> Self {
+        Self::new(name, found, Verdict::Allowed)
     }
 
     /// Reports a figure without a target of its own.
@@ -103,6 +142,7 @@ impl Figure {
         let found = &self.found;
         match self.verdict {
             Verdict::Met => format!("{found} [met]"),
+            Verdict::Allowed => format!("{found} [not met, allowed on this machine]"),
             Verdict::Missed => format!("{found} [not met]"),
             Verdict::Unmeasured | Verdict::Absent => format!("[not measured] {found}"),
             Verdict::Untargeted => found.clone(),
@@ -402,5 +442,22 @@ mod tests {
                 "| frames | 3 | 3 |",
             )
         );
+    }
+
+    #[test]
+    fn a_figure_over_its_target_passes_on_a_runner_alone_and_only_up_to_the_limit() {
+        let limit = Limit {
+            target: 1.3,
+            runner: 2.0,
+        };
+        let verdict = |value: f64| limit.judge("name", value, String::new()).verdict;
+        let between = if on_a_runner() {
+            Verdict::Allowed
+        } else {
+            Verdict::Missed
+        };
+        assert_eq!(verdict(1.3), Verdict::Met);
+        assert_eq!(verdict(1.9), between);
+        assert_eq!(verdict(2.1), Verdict::Missed);
     }
 }

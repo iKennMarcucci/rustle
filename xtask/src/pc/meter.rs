@@ -1,6 +1,8 @@
 #![allow(unsafe_code)]
 
 use std::arch::x86_64::_rdtsc;
+use std::fs;
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -70,6 +72,45 @@ impl Clock {
     pub fn at(&self, since_1970: f64) -> f64 {
         let start = self.0.duration_since(SystemTime::UNIX_EPOCH);
         since_1970 - start.unwrap_or_default().as_secs_f64() * 1000.0
+    }
+}
+
+impl Clock {
+    /// Takes a clock that starts with 1970, for programs beside Rustle.
+    ///
+    /// # Returns
+    /// The clock.
+    pub fn since_1970() -> Self {
+        Self(SystemTime::UNIX_EPOCH)
+    }
+
+    /// Reads a moment of the system on this clock.
+    ///
+    /// # Arguments
+    /// * `moment` - The moment.
+    ///
+    /// # Returns
+    /// The milliseconds since the process was created, negative before that.
+    pub fn of_moment(&self, moment: SystemTime) -> f64 {
+        let since = moment.duration_since(SystemTime::UNIX_EPOCH);
+        self.at(since.unwrap_or_default().as_secs_f64() * 1000.0)
+    }
+
+    /// Reads what a program in a pane noted.
+    ///
+    /// # Arguments
+    /// * `file` - Its notes, each with its milliseconds since 1970.
+    ///
+    /// # Returns
+    /// Each note with its moment on this clock; none while there is no file.
+    pub fn notes(&self, file: &Path) -> Vec<(f64, String)> {
+        let text = fs::read_to_string(file).unwrap_or_default();
+        text.lines()
+            .filter_map(|line| {
+                let (time, note) = line.split_once(' ')?;
+                Some((self.at(time.parse().ok()?), note.to_string()))
+            })
+            .collect()
     }
 }
 
@@ -160,6 +201,26 @@ pub fn tap(window: Shown, key: VIRTUAL_KEY, clock: &Clock) -> XResult<f64> {
     press(window, key, KEYBD_EVENT_FLAGS(0))?;
     press(window, key, KEYEVENTF_KEYUP)?;
     Ok(at)
+}
+
+/// Presses a key while another one is held, and lets go of both.
+///
+/// # Arguments
+/// * `window` - The window that has the keyboard.
+/// * `held` - The key that is held, such as Control.
+/// * `key` - The key.
+/// * `clock` - Rustle's clock.
+///
+/// # Returns
+/// When the second key was pressed.
+///
+/// # Errors
+/// Returns an error when the window is not in front or Windows does not take the keys, with both released.
+pub fn chord(window: Shown, held: VIRTUAL_KEY, key: VIRTUAL_KEY, clock: &Clock) -> XResult<f64> {
+    press(window, held, KEYBD_EVENT_FLAGS(0))?;
+    let struck = tap(window, key, clock);
+    press(window, held, KEYEVENTF_KEYUP)?;
+    struck
 }
 
 /// Holds a key down, which repeats as a keyboard repeats it.

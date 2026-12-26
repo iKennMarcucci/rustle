@@ -80,7 +80,22 @@ impl App {
     /// # Errors
     /// Returns an error when the folders or the program fail.
     pub fn start(program: &Path, shell: &str, profile: Profile) -> XResult<Self> {
-        let root = folders(shell)?;
+        Self::start_on(program, folders(shell)?, profile)
+    }
+
+    /// Starts Rustle on folders that already have its settings.
+    ///
+    /// # Arguments
+    /// * `program` - The program.
+    /// * `root` - Its folders.
+    /// * `profile` - Whether shells read and write the user's own files.
+    ///
+    /// # Returns
+    /// The running program, stopped and cleaned up when dropped.
+    ///
+    /// # Errors
+    /// Returns an error when the program does not start.
+    pub fn start_on(program: &Path, root: PathBuf, profile: Profile) -> XResult<Self> {
         let child = launch(program, &root, profile)?;
         Ok(Self {
             child,
@@ -240,13 +255,27 @@ pub fn label(key: Text) -> &'static str {
 /// # Errors
 /// Returns an error when a folder or the settings cannot be written.
 pub fn folders(shell: &str) -> XResult<PathBuf> {
+    settings_with(&format!("[shell]\ndefault = \"{shell}\"\n"))
+}
+
+/// Makes the folders of a copy of Rustle in English, with other settings beside the language.
+///
+/// # Arguments
+/// * `others` - The other settings, as their file has them.
+///
+/// # Returns
+/// The folder that holds them.
+///
+/// # Errors
+/// Returns an error when a folder or the settings cannot be written.
+pub fn settings_with(others: &str) -> XResult<PathBuf> {
     let root = std::env::temp_dir().join(format!("rustle-suite-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let settings = root.join(CONFIG_DIR);
     fs::create_dir_all(&settings).map_err(io_context("create the settings folder"))?;
     fs::write(
         settings.join("config.toml"),
-        format!("[general]\nlanguage = \"en\"\n\n[shell]\ndefault = \"{shell}\"\n"),
+        format!("[general]\nlanguage = \"en\"\n\n{others}"),
     )
     .map_err(io_context("write the settings"))?;
     Ok(root)

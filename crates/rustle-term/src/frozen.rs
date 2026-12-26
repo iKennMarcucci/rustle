@@ -21,6 +21,7 @@ const DECORATIONS: Flags = Flags::INVERSE
     .union(Flags::ALL_UNDERLINES)
     .union(Flags::STRIKEOUT);
 const JOINED_BYTES: usize = 64 * 1024;
+const PIECE_BYTES: usize = 16;
 const SPACERS: Flags = Flags::WIDE_CHAR_SPACER.union(Flags::LEADING_WIDE_CHAR_SPACER);
 
 pub(crate) const PLAIN: Style = Style {
@@ -243,13 +244,16 @@ impl FrozenLine {
     /// At least one row; double-width characters never straddle two rows.
     pub fn visual_rows(&self, columns: u16) -> usize {
         let columns = columns.max(2);
-        if !self.wide {
-            let rows = self.cells.div_ceil(u32::from(columns)).max(1);
-            return usize::try_from(rows).unwrap_or(usize::MAX);
+        let fewest = self.cells.div_ceil(u32::from(columns)).max(1);
+        let most = match self.wide && fewest > 1 {
+            true => self.cells.div_ceil(u32::from(columns - 1)),
+            false => fewest,
+        };
+        if fewest == most {
+            usize::try_from(fewest).unwrap_or(usize::MAX)
+        } else {
+            wrap::rows(&self.text, columns)
         }
-        wrap::place(self, columns)
-            .last()
-            .map_or(1, |(row, _, _)| row + 1)
     }
 
     /// Returns the text of some cells of one wrapped row.
@@ -344,14 +348,19 @@ impl FrozenLine {
         self
     }
 
-    /// Estimates the heap bytes held by the line.
+    /// Estimates the memory the line takes in a list, with what the system adds to each piece of it.
     ///
     /// # Returns
-    /// Text, run and link capacity in bytes.
-    pub fn heap_bytes(&self) -> usize {
-        self.text.capacity()
-            + self.runs.capacity() * std::mem::size_of::<StyleRun>()
-            + self.links.capacity() * std::mem::size_of::<LinkRun>()
+    /// The bytes.
+    pub fn weight(&self) -> usize {
+        let pieces = [
+            self.text.capacity(),
+            self.runs.capacity() * size_of::<StyleRun>(),
+            self.links.capacity() * size_of::<LinkRun>(),
+        ];
+        let targets = self.links.iter().map(|link| link.uri.len());
+        let pieces = pieces.into_iter().chain(targets).filter(|bytes| *bytes > 0);
+        size_of::<Self>() + pieces.map(|bytes| bytes + PIECE_BYTES).sum::<usize>()
     }
 }
 
@@ -359,25 +368,25 @@ impl FrozenLine {
 struct LineBuilder {
     line: FrozenLine,
     chars: u32,
+    cells: u32,
     kept_bytes: usize,
     kept_chars: u32,
     link: Option<(u32, Arc<str>)>,
 }
 
 impl LineBuilder {
-    /// Appends one cell.
+    /// Appends cells that look the same, of which one with marks or a link stands alone.
     ///
     /// # Arguments
-    /// * `cell` - A non-spacer grid cell.
-    fn push(&mut self, cell: &Cell) {
-        let style = Style::of(cell);
+    /// * `cells` - The cells, at least one and no spacers.
+    fn push(&mut self, cells: &[Cell]) {
+        let first = &cells[0];
+        let style = Style::of(first);
         let start = self.chars;
-        self.line.text.push(cell.c);
-        let mut count = 1;
-        if let Some(marks) = cell.zerowidth() {
-            self.line.text.extend(marks);
-            count += u32::try_from(marks.len()).unwrap_or(0);
-        }
+        self.line.text.extend(cells.iter().map(|cell| cell.c));
+        let marks = first.zerowidth().unwrap_or_default();
+        self.line.text.extend(marks);
+        let count = u32::try_from(cells.len() + marks.len()).unwrap_or(u32::MAX);
         self.chars += count;
         match self.line.runs.last_mut() {
             Some(run) if run.style == style => run.chars += count,
@@ -386,11 +395,25 @@ impl LineBuilder {
                 style,
             }),
         }
-        self.push_link(cell, start);
-        let blank = matches!(cell.c, ' ' | '\t') && style.blank() && count == 1;
-        if !blank {
-            self.kept_bytes = self.line.text.len();
-            self.kept_chars = self.chars;
+        if first.extra.is_some() || self.link.is_some() {
+            self.push_link(first, start);
+        }
+        let wide = first.flags.contains(Flags::WIDE_CHAR);
+        self.line.wide |= wide;
+        self.cells += u32::try_from(cells.len()).unwrap_or(u32::MAX) << u32::from(wide);
+        let blanks = if style.blank() && marks.is_empty() {
+            let blanks = cells.iter().rev();
+            blanks
+                .take_while(|cell| matches!(cell.c, ' ' | '\t'))
+                .count()
+        } else {
+            0
+        };
+        if blanks < cells.len() {
+            let blank = u32::try_from(blanks).unwrap_or(u32::MAX);
+            self.kept_bytes = self.line.text.len() - blanks;
+            self.kept_chars = self.chars - blank;
+            self.line.cells = self.cells - blank;
         }
     }
 
@@ -422,34 +445,42 @@ impl LineBuilder {
         }
     }
 
-    /// Finishes the logical line, dropping trailing blanks.
+    /// Finishes the logical line, dropping trailing blanks, and starts the next one.
     ///
     /// # Arguments
     /// * `broken` - Whether the line continues in the next one.
     ///
     /// # Returns
-    /// The frozen line.
-    fn finish(mut self, broken: bool) -> FrozenLine {
+    /// The frozen line, which takes no more memory than it needs.
+    fn finish(&mut self, broken: bool) -> FrozenLine {
         let end = self.chars;
         if broken {
             self.kept_bytes = self.line.text.len();
             self.kept_chars = end;
+            self.line.cells = self.cells;
         }
         self.close_link(end);
-        let mut line = self.line;
-        line.text.truncate(self.kept_bytes);
         let mut remaining = self.kept_chars;
-        line.runs.retain_mut(|run| {
+        self.line.runs.retain_mut(|run| {
             let chars = run.chars.min(remaining);
             remaining -= chars;
             run.chars = chars;
             chars > 0
         });
-        line.links.retain(|link| link.start < self.kept_chars);
-        line.broken = broken;
-        line.text.shrink_to_fit();
-        line.runs.shrink_to_fit();
-        line.measured()
+        self.line.links.retain(|link| link.start < self.kept_chars);
+        let line = FrozenLine {
+            text: self.line.text[..self.kept_bytes].to_string(),
+            runs: self.line.runs.to_vec(),
+            links: std::mem::take(&mut self.line.links),
+            broken,
+            cells: self.line.cells,
+            wide: self.line.wide,
+        };
+        self.line.text.clear();
+        self.line.runs.clear();
+        (self.line.cells, self.line.wide) = (0, false);
+        (self.chars, self.cells, self.kept_bytes, self.kept_chars) = (0, 0, 0, 0);
+        line
     }
 }
 
@@ -458,7 +489,7 @@ impl LineBuilder {
 /// # Arguments
 /// * `term` - The terminal.
 /// * `top` - First grid line, negative for history.
-/// * `start` - First column of that line.
+/// * `start` - First column of that line, past its end after the window got narrower.
 /// * `bottom` - Last grid line, inclusive.
 ///
 /// # Returns
@@ -471,22 +502,52 @@ pub(crate) fn freeze<T>(term: &Term<T>, top: Line, start: usize, bottom: Line) -
     let mut open = false;
     for line in top.0..=bottom.0 {
         let row = &grid[Line(line)];
-        let first = if line == top.0 { start } else { 0 };
-        for column in first..columns {
-            let cell = &row[Column(column)];
-            if !cell.flags.intersects(SPACERS) {
-                builder.push(cell);
+        let first = if line == top.0 { start.min(columns) } else { 0 };
+        open = row[Column(columns - 1)].flags.contains(Flags::WRAPLINE);
+        let used = (first..columns)
+            .rev()
+            .find(|column| !untouched(&row[Column(*column)]))
+            .map_or(first, |last| last + 1);
+        for cells in row[Column(first)..Column(used)].chunk_by(looks_like) {
+            if !cells[0].flags.intersects(SPACERS) {
+                builder.push(cells);
             }
         }
-        open = row[Column(columns - 1)].flags.contains(Flags::WRAPLINE);
         if !open {
-            lines.push(std::mem::take(&mut builder).finish(false));
+            lines.push(builder.finish(false));
         }
     }
     if open {
         lines.push(builder.finish(true));
     }
     lines
+}
+
+/// Tells whether two cells differ in their characters at most.
+///
+/// # Arguments
+/// * `one` - A cell.
+/// * `other` - The cell after it.
+///
+/// # Returns
+/// False also for cells with marks, links or a colour for their underline.
+fn looks_like(one: &Cell, other: &Cell) -> bool {
+    one.fg == other.fg
+        && one.bg == other.bg
+        && one.flags == other.flags
+        && one.extra.is_none()
+        && other.extra.is_none()
+}
+
+/// Tells whether nothing was written to a cell, so that it adds nothing to the end of a line.
+///
+/// # Arguments
+/// * `cell` - The cell.
+///
+/// # Returns
+/// True for a blank without colours, attributes or links.
+fn untouched(cell: &Cell) -> bool {
+    cell.c == ' ' && cell.flags.is_empty() && cell.extra.is_none() && cell.bg == PLAIN.bg
 }
 
 /// Joins lines that were cut when the window grew, except those too long to be laid out as one.

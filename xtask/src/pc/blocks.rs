@@ -579,7 +579,7 @@ fn clear(session: &Session<'_>, steps: &mut Vec<Step>, words: &Words) -> XResult
 ///
 /// # Errors
 /// Returns an error when it does not come.
-fn names_file(session: &Session<'_>, shell: &str) -> XResult<PathBuf> {
+pub(super) fn names_file(session: &Session<'_>, shell: &str) -> XResult<PathBuf> {
     let folder = app_dirs()
         .moved_to(session.app.root())
         .state
@@ -685,6 +685,7 @@ pub(super) fn name_slowest(slowest: &[(f64, SystemTime)], blocks: &[Block]) {
 
 pub(super) struct Stored {
     pub(super) title: String,
+    pub(super) bytes: u64,
     pub(super) blocks: Vec<Block>,
 }
 
@@ -739,6 +740,7 @@ pub(super) fn sessions(root: &Path) -> XResult<Vec<Stored>> {
             .collect();
         Ok(Stored {
             title: session.display_title().to_string(),
+            bytes: session.bytes,
             blocks,
         })
     });

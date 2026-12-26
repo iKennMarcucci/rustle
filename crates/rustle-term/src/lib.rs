@@ -12,11 +12,12 @@ mod palette;
 mod reflow;
 mod shared;
 mod snapshot;
+mod swift;
 mod terminal;
 mod utf8;
 mod wrap;
 
-pub use blocks::{Block, BlockId, BlockInfo, BlockKind, CmdEffects, Phase};
+pub use blocks::{Block, BlockId, BlockInfo, BlockKind, CmdEffects, Phase, Shed};
 pub use codec::{CodecError, decode_block, encode_block};
 pub use file_link::{LinkTarget, is_local, link_target, starts_program};
 pub use frozen::{FrozenLine, FrozenLink};

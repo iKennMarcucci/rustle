@@ -2578,9 +2578,8 @@ impl TerminalPane {
     ///
     /// # Returns
     /// The block's id, if the row shows a finished block.
-    fn clicked_block(&self, row: u16) -> Option<BlockId> {
-        let source = self.view.source_at(row)?;
-        BlockView::block_of(&self.terminal.lock(), source)
+    fn clicked_block(&mut self, row: u16) -> Option<BlockId> {
+        self.view.block_at(&self.terminal.lock(), row)
     }
 
     /// Starts or extends a selection from a left click.
@@ -2869,7 +2868,7 @@ impl TerminalPane {
     ///
     /// # Returns
     /// The screen cell, or `None` over block rows that are not on the live screen.
-    fn report_cell(&self, cell: ViewportPoint, blocks: bool) -> Option<ViewportPoint> {
+    fn report_cell(&mut self, cell: ViewportPoint, blocks: bool) -> Option<ViewportPoint> {
         if !blocks {
             return Some(cell);
         }

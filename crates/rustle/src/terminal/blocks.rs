@@ -9,8 +9,8 @@ use rustle_core::i18n::Language;
 use rustle_core::path_style;
 use rustle_core::theme::Theme;
 use rustle_term::{
-    Block, BlockId, BlockInfo, BlockKind, CursorSnapshot, FrozenLine, FrozenLink, LiveLink, Phase,
-    Row, SelectionSpan, Snapshot, Terminal, TextRun, UnderlineStyle,
+    BlockId, BlockInfo, BlockKind, CursorSnapshot, FrozenLine, FrozenLink, LiveLink, Phase, Row,
+    SelectionSpan, Shed, Snapshot, Terminal, TextRun, UnderlineStyle,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -103,26 +103,68 @@ pub struct Interaction<'a> {
     pub editor: Option<&'a EditorRows>,
 }
 
-struct Measure {
-    header: usize,
-    prefix: Vec<usize>,
+struct LineRows {
+    shed: Shed,
+    starts: Vec<usize>,
 }
 
-impl Measure {
-    /// Counts the rows of a block's output.
+impl LineRows {
+    /// Starts to follow the lines of a block, none of which is measured yet.
+    ///
+    /// # Arguments
+    /// * `shed` - What the block has let go of so far.
+    ///
+    /// # Returns
+    /// The rows of no line.
+    fn after(shed: Shed) -> Self {
+        Self {
+            shed,
+            starts: vec![0],
+        }
+    }
+
+    /// Forgets the lines that went since the last look and measures those that came.
+    ///
+    /// # Arguments
+    /// * `shed` - What the block has let go of so far.
+    /// * `lines` - The lines it has now.
+    /// * `columns` - The pane width in cells.
+    fn follow(&mut self, shed: Shed, lines: &[FrozenLine], columns: u16) {
+        let measured = self.starts.len() - 1;
+        let gone = shed.lines.saturating_sub(self.shed.lines).min(measured);
+        self.shed = shed;
+        if gone > 0 {
+            self.starts.drain(..gone);
+            let first = self.starts[0];
+            self.starts.iter_mut().for_each(|start| *start -= first);
+        }
+        let mut end = self.rows();
+        let new = lines.iter().skip(measured - gone);
+        self.starts.extend(new.map(|line| {
+            end += line.visual_rows(columns);
+            end
+        }));
+    }
+
+    /// Counts the rows that went since the last look.
+    ///
+    /// # Arguments
+    /// * `shed` - What the block has let go of so far.
+    ///
+    /// # Returns
+    /// The rows as measured here or, with lines that came and went unseen, as the terminal counted them.
+    fn gone(&self, shed: Shed) -> usize {
+        let lines = shed.lines.saturating_sub(self.shed.lines);
+        let unseen = || shed.rows.saturating_sub(self.shed.rows);
+        self.starts.get(lines).copied().unwrap_or_else(unseen)
+    }
+
+    /// Counts the rows of all lines.
     ///
     /// # Returns
     /// Wrapped rows of every line.
-    fn output(&self) -> usize {
-        self.prefix.last().copied().unwrap_or(0)
-    }
-
-    /// Counts the header and output rows of a block.
-    ///
-    /// # Returns
-    /// Header and output rows, without the gap after them.
     fn rows(&self) -> usize {
-        self.header + self.output()
+        self.starts.last().copied().unwrap_or(0)
     }
 
     /// Finds the line holding an output row.
@@ -133,15 +175,24 @@ impl Measure {
     /// # Returns
     /// The line index and the wrapped row inside it.
     fn locate(&self, row: usize) -> (usize, usize) {
-        let line = self.prefix.partition_point(|start| *start <= row) - 1;
-        (line, row - self.prefix[line])
+        let line = self.starts.partition_point(|start| *start <= row) - 1;
+        (line, row - self.starts[line])
     }
 }
 
-#[derive(Default)]
-struct SpillMeasure {
-    id: Option<BlockId>,
-    prefix: Vec<usize>,
+struct Measure {
+    header: usize,
+    output: LineRows,
+}
+
+impl Measure {
+    /// Counts the header and output rows of a block.
+    ///
+    /// # Returns
+    /// Header and output rows, without the gap after them.
+    fn rows(&self) -> usize {
+        self.header + self.output.rows()
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -175,6 +226,7 @@ struct BranchEntry {
 struct ViewMap {
     top: usize,
     total: usize,
+    pinned: usize,
     sources: Vec<Source>,
     editor_origin: Option<i64>,
 }
@@ -184,10 +236,13 @@ pub struct BlockView {
     columns: u16,
     compact: bool,
     revision: Option<u64>,
+    clears: u64,
+    first: usize,
     measures: HashMap<BlockId, Measure>,
     starts: Vec<usize>,
-    spill: SpillMeasure,
+    spill: Option<(BlockId, LineRows)>,
     live: LiveLayout,
+    editor: Option<usize>,
     scroll: usize,
     last_total: usize,
     selection: Option<(Position, Position)>,
@@ -196,6 +251,22 @@ pub struct BlockView {
     map: ViewMap,
     branches: HashMap<String, BranchEntry>,
     requests: Vec<String>,
+}
+
+/// Turns what the top row shows into a row of the header pinned over it.
+///
+/// # Arguments
+/// * `source` - What the row under the header shows.
+/// * `row` - The header's row.
+///
+/// # Returns
+/// The header row of the same block.
+fn pinned(source: Source, row: usize) -> Source {
+    let slot = match source {
+        Source::Line { slot, .. } | Source::Header { slot, .. } => slot,
+        _ => Slot::Running,
+    };
+    Source::Header { slot, row }
 }
 
 impl BlockView {
@@ -236,7 +307,8 @@ impl BlockView {
     /// * `rows` - Rows to move.
     /// * `viewport` - Visible rows.
     pub fn scroll_by(&mut self, rows: i64, viewport: u16) {
-        let limit = self.map.total.saturating_sub(usize::from(viewport));
+        let shown = self.first + usize::from(viewport);
+        let limit = self.map.total.saturating_sub(shown);
         let target = i64::try_from(self.scroll).unwrap_or(i64::MAX) + rows;
         self.scroll = usize::try_from(target.max(0)).unwrap_or(0).min(limit);
     }
@@ -266,6 +338,23 @@ impl BlockView {
     /// Its source in the last composed frame.
     pub fn source_at(&self, row: u16) -> Option<Source> {
         self.map.sources.get(usize::from(row)).copied()
+    }
+
+    /// Tells what became of the text on a visible row, which output may have moved since the last frame.
+    ///
+    /// # Arguments
+    /// * `terminal` - The terminal.
+    /// * `row` - Viewport row of the last frame.
+    ///
+    /// # Returns
+    /// Where the text is now, or `None` when it is gone.
+    fn source_now(&mut self, terminal: &Terminal, row: u16) -> Option<Source> {
+        self.catch_up(terminal);
+        let row = usize::from(row);
+        if row < self.map.pinned {
+            return Some(pinned(self.locate(terminal, self.map.top)?, row));
+        }
+        self.locate(terminal, self.map.top + row)
     }
 
     /// Finds the command editor row drawn on a viewport row.
@@ -299,8 +388,8 @@ impl BlockView {
     ///
     /// # Returns
     /// The link on a frozen line or in the live grid.
-    pub fn link_at(&self, terminal: &mut Terminal, row: u16, column: u16) -> Option<BlockLink> {
-        match self.source_at(row)? {
+    pub fn link_at(&mut self, terminal: &mut Terminal, row: u16, column: u16) -> Option<BlockLink> {
+        match self.source_now(terminal, row)? {
             Source::Line { slot, line, sub } => {
                 let frozen = self.line(terminal, slot, line)?;
                 let index = frozen.index_at(self.columns, sub, column)?;
@@ -320,8 +409,8 @@ impl BlockView {
     ///
     /// # Returns
     /// The screen row, or `None` when the row is not on the live screen.
-    pub fn screen_row(&self, terminal: &Terminal, row: u16) -> Option<u16> {
-        let Source::Live { index } = self.source_at(row)? else {
+    pub fn screen_row(&mut self, terminal: &Terminal, row: u16) -> Option<u16> {
+        let Source::Live { index } = self.source_now(terminal, row)? else {
             return None;
         };
         terminal.screen_row(index)
@@ -334,7 +423,7 @@ impl BlockView {
     /// * `column` - Column.
     ///
     /// # Returns
-    /// The absolute position.
+    /// The absolute position, which stays that of the same text while the oldest rows go.
     pub fn position(&self, row: u16, column: u16) -> Position {
         Position {
             row: self.map.top + usize::from(row),
@@ -349,6 +438,7 @@ impl BlockView {
     /// * `at` - The anchor.
     /// * `clicks` - The click count.
     pub fn start_selection(&mut self, terminal: &Terminal, at: Position, clicks: usize) {
+        self.catch_up(terminal);
         self.pressed = self.selected.take();
         let last = self.columns.saturating_sub(1);
         self.selection = Some(match clicks {
@@ -462,6 +552,16 @@ impl BlockView {
         self.selected
     }
 
+    /// Brings the layout of the last frame up to date with output that came since.
+    ///
+    /// # Arguments
+    /// * `terminal` - The terminal.
+    fn catch_up(&mut self, terminal: &Terminal) {
+        if self.columns > 0 {
+            self.sync(terminal, self.columns, self.editor);
+        }
+    }
+
     /// Brings the cached layout up to date with the terminal and the width.
     ///
     /// # Arguments
@@ -473,19 +573,20 @@ impl BlockView {
         if columns != self.columns {
             self.columns = columns;
             self.measures.clear();
-            self.spill = SpillMeasure::default();
+            self.spill = None;
             self.revision = None;
         }
+        self.editor = editor;
         let revision = terminal.blocks_revision();
         if self.revision != Some(revision) {
-            let removed = self.revision.is_some_and(|_| {
-                terminal
-                    .blocks()
-                    .first()
-                    .is_none_or(|block| !self.measures.contains_key(&block.info.id))
-            });
+            if self.revision.is_some() {
+                self.forget_rows(terminal);
+            }
+            if self.clears != terminal.clears() {
+                self.spill = None;
+            }
             self.revision = Some(revision);
-            self.spill = SpillMeasure::default();
+            self.clears = terminal.clears();
             for entry in self.branches.values_mut() {
                 entry.stale = true;
             }
@@ -493,19 +594,21 @@ impl BlockView {
             self.measures
                 .retain(|id, _| blocks.iter().any(|block| block.info.id == *id));
             self.starts.clear();
-            let mut start = 0;
+            let mut start = self.first;
             for block in blocks {
                 self.starts.push(start);
+                let shed = terminal.shed_by(block.info.id);
                 let measure = self
                     .measures
                     .entry(block.info.id)
-                    .or_insert_with(|| measure(block, columns));
+                    .or_insert_with(|| Measure {
+                        header: header_rows(&block.info, columns),
+                        output: LineRows::after(shed),
+                    });
+                measure.output.follow(shed, &block.lines, columns);
                 start += measure.rows() + gap;
             }
             self.starts.push(start);
-            if removed {
-                self.selection = None;
-            }
             if self
                 .selected
                 .is_some_and(|id| !blocks.iter().any(|block| block.info.id == id))
@@ -514,6 +617,60 @@ impl BlockView {
             }
         }
         self.live = self.live_layout(terminal, columns, editor);
+    }
+
+    /// Moves the start of the list past what is gone since the last look, so that what is left keeps its rows.
+    ///
+    /// # Arguments
+    /// * `terminal` - The terminal.
+    fn forget_rows(&mut self, terminal: &Terminal) {
+        if self.clears != terminal.clears() {
+            self.first = self.end();
+            self.selection = None;
+            self.scroll = 0;
+            return;
+        }
+        let known = !self.measures.is_empty() || self.spill.is_some();
+        let left = self.oldest_left(terminal);
+        self.first = match left {
+            Some((start, _)) => start,
+            None if known => self.end(),
+            None => self.first,
+        };
+        self.selection = self
+            .selection
+            .filter(|(anchor, head)| left.is_some_and(|(_, text)| anchor.max(head).row >= text));
+    }
+
+    /// Finds the oldest block of the last look that is still there.
+    ///
+    /// # Arguments
+    /// * `terminal` - The terminal.
+    ///
+    /// # Returns
+    /// The row where it starts now and the first one whose text is left, or `None` when no row of the last look is.
+    fn oldest_left(&self, terminal: &Terminal) -> Option<(usize, usize)> {
+        let oldest = terminal.blocks().first().map(|block| &block.info);
+        let running = terminal.running_block().map(|(info, _)| info);
+        let id = oldest.or(running)?.id;
+        let older = self.measures.keys().filter(|other| **other < id).count();
+        let start = *self.starts.get(older)?;
+        let (header, output) = match (self.measures.get(&id), &self.spill) {
+            (Some(measure), _) => (measure.header, &measure.output),
+            (None, Some((spilled, output))) if *spilled == id => (self.live.header, output),
+            _ => return None,
+        };
+        let gone = output.gone(terminal.shed_by(id));
+        let start = start + gone;
+        Some((start, if gone > 0 { start + header } else { start }))
+    }
+
+    /// Returns the row after the last one.
+    ///
+    /// # Returns
+    /// The row as of the last look at the terminal.
+    fn end(&self) -> usize {
+        self.starts.last().copied().unwrap_or(self.first) + self.live.total()
     }
 
     /// Measures the region below the finished blocks.
@@ -535,20 +692,15 @@ impl BlockView {
         let live = extent.history + extent.used;
         match terminal.running_block() {
             Some((info, spilled)) => {
-                if self.spill.id != Some(info.id) {
-                    self.spill = SpillMeasure {
-                        id: Some(info.id),
-                        prefix: vec![0],
-                    };
-                }
-                let measured = self.spill.prefix.len() - 1;
-                for line in spilled.iter().skip(measured) {
-                    let last = self.spill.prefix.last().copied().unwrap_or(0);
-                    self.spill.prefix.push(last + line.visual_rows(columns));
-                }
+                let shed = terminal.shed_by(info.id);
+                let known = self.spill.take().filter(|(id, _)| *id == info.id);
+                let (_, mut output) = known.unwrap_or((info.id, LineRows::after(shed)));
+                output.follow(shed, spilled, columns);
+                let spill = output.rows();
+                self.spill = Some((info.id, output));
                 LiveLayout {
                     header: header_rows(info, columns),
-                    spill: self.spill.prefix.last().copied().unwrap_or(0),
+                    spill,
                     live,
                     ..LiveLayout::default()
                 }
@@ -576,12 +728,15 @@ impl BlockView {
     ///
     /// # Arguments
     /// * `terminal` - The terminal.
-    /// * `row` - Row counted from the top of the list.
+    /// * `row` - Row counted from the first one the list ever had.
     ///
     /// # Returns
-    /// Its source, or `None` past the end.
+    /// Its source, or `None` past the end and for rows that are gone.
     fn locate(&self, terminal: &Terminal, row: usize) -> Option<Source> {
-        let frozen = self.starts.last().copied().unwrap_or(0);
+        if row < self.first {
+            return None;
+        }
+        let frozen = self.starts.last().copied().unwrap_or(self.first);
         if row < frozen {
             let index = self.starts.partition_point(|start| *start <= row) - 1;
             let block = terminal.blocks().get(index)?;
@@ -592,8 +747,8 @@ impl BlockView {
                 return Some(Source::Header { slot, row: local });
             }
             let local = local - measure.header;
-            if local < measure.output() {
-                let (line, sub) = measure.locate(local);
+            if local < measure.output.rows() {
+                let (line, sub) = measure.output.locate(local);
                 return Some(Source::Line { slot, line, sub });
             }
             return Some(Source::Gap);
@@ -608,12 +763,10 @@ impl BlockView {
         }
         local -= live.header;
         if local < live.spill {
-            let line = self.spill.prefix.partition_point(|start| *start <= local) - 1;
-            return Some(Source::Line {
-                slot: Slot::Running,
-                line,
-                sub: local - self.spill.prefix[line],
-            });
+            let (_, output) = self.spill.as_ref()?;
+            let (line, sub) = output.locate(local);
+            let slot = Slot::Running;
+            return Some(Source::Line { slot, line, sub });
         }
         local -= live.spill;
         if live.live_first {
@@ -661,15 +814,15 @@ impl BlockView {
             columns,
             interaction.editor.map(|editor| editor.rows.len()),
         );
-        let frozen = self.starts.last().copied().unwrap_or(0);
-        let total = frozen + self.live.total();
+        let total = self.end();
         let rows = usize::from(viewport);
         if self.scroll > 0 && total > self.last_total {
-            self.scroll += total - self.last_total;
+            self.scroll = self.scroll.saturating_add(total - self.last_total);
         }
-        self.scroll = self.scroll.min(total.saturating_sub(rows));
+        let above = (total - self.first).saturating_sub(rows);
+        self.scroll = self.scroll.min(above);
         self.last_total = total;
-        let top = total.saturating_sub(self.scroll + rows);
+        let top = self.first + above - self.scroll;
         let mut painter = Painter {
             view: self,
             terminal,
@@ -692,20 +845,16 @@ impl BlockView {
             ..
         } = painter;
         let mut chrome = self.chrome(terminal, top, rows.len());
+        let mut pinned_rows = 0;
         if let Some(sticky) = self.sticky(terminal, top, &sources, theme, labels) {
             let count = sticky.len();
             for (index, row) in sticky.into_iter().enumerate() {
                 rows[index] = row;
             }
             for (index, source) in sources.iter_mut().take(count).enumerate() {
-                *source = Source::Header {
-                    slot: match source {
-                        Source::Line { slot, .. } | Source::Header { slot, .. } => *slot,
-                        _ => Slot::Running,
-                    },
-                    row: index,
-                };
+                *source = pinned(*source, index);
             }
+            pinned_rows = count;
             chrome.push(Chrome {
                 row: 0,
                 rows: i64::try_from(count).unwrap_or(0),
@@ -730,6 +879,7 @@ impl BlockView {
         self.map = ViewMap {
             top,
             total,
+            pinned: pinned_rows,
             sources,
             editor_origin,
         };
@@ -743,7 +893,7 @@ impl BlockView {
                 cursor,
                 selection,
                 display_offset: self.scroll,
-                history_size: total.saturating_sub(usize::from(viewport)),
+                history_size: above,
                 alt_screen: false,
             },
             chrome,
@@ -795,7 +945,7 @@ impl BlockView {
                 });
             }
         }
-        let frozen = self.starts.last().copied().unwrap_or(0);
+        let frozen = self.starts.last().copied().unwrap_or(self.first);
         if self.live.header > 0 && frozen < bottom {
             chrome.extend(self.separator(viewport_row(frozen)));
         }
@@ -926,11 +1076,12 @@ impl BlockView {
     ///
     /// # Returns
     /// The text, or `None` without a selection.
-    pub fn selected_text(&self, terminal: &Terminal) -> Option<String> {
+    pub fn selected_text(&mut self, terminal: &Terminal) -> Option<String> {
+        self.catch_up(terminal);
         let (start, end) = self.ordered_selection()?;
         let mut text = String::new();
         let mut joined = true;
-        for row in start.row..=end.row.min(self.map.total.saturating_sub(1)) {
+        for row in start.row..=end.row.min(self.end().saturating_sub(1)) {
             let first = if row == start.row { start.column } else { 0 };
             let last = if row == end.row {
                 end.column + 1
@@ -977,16 +1128,16 @@ impl BlockView {
         Some((block.info.command.clone(), output))
     }
 
-    /// Finds the block a row belongs to.
+    /// Finds the block a visible row belongs to.
     ///
     /// # Arguments
     /// * `terminal` - The terminal.
-    /// * `source` - What the row shows.
+    /// * `row` - Viewport row.
     ///
     /// # Returns
     /// The finished block's id.
-    pub fn block_of(terminal: &Terminal, source: Source) -> Option<BlockId> {
-        match source {
+    pub fn block_at(&mut self, terminal: &Terminal, row: u16) -> Option<BlockId> {
+        match self.source_now(terminal, row)? {
             Source::Header {
                 slot: Slot::Frozen(index),
                 ..
@@ -1342,28 +1493,6 @@ impl Painter<'_, '_> {
         }
         self.push(row, Source::Chip);
         1
-    }
-}
-
-/// Measures a finished block at a width.
-///
-/// # Arguments
-/// * `block` - The block.
-/// * `columns` - The pane width in cells.
-///
-/// # Returns
-/// Header rows and the start row of each line.
-fn measure(block: &Block, columns: u16) -> Measure {
-    let mut prefix = Vec::with_capacity(block.lines.len() + 1);
-    let mut rows = 0;
-    prefix.push(0);
-    for line in &block.lines {
-        rows += line.visual_rows(columns);
-        prefix.push(rows);
-    }
-    Measure {
-        header: header_rows(&block.info, columns),
-        prefix,
     }
 }
 
@@ -1963,6 +2092,322 @@ mod tests {
         assert_eq!(view.editor_origin(), None);
     }
 
+    fn url(n: usize) -> String {
+        format!("http://a.io/{n}{}", "x".repeat(n % 4))
+    }
+
+    struct Flood {
+        term: Terminal,
+        view: BlockView,
+        line: fn(usize) -> String,
+        printed: usize,
+    }
+
+    impl Flood {
+        fn start(term: Terminal, output_limit: usize) -> Self {
+            let mut flood = Self {
+                term,
+                view: BlockView::default(),
+                line: url,
+                printed: 0,
+            };
+            flood.term.set_spill_limits(20, 10);
+            flood.term.set_output_limit(output_limit);
+            flood.term.feed(b"seq\r\n");
+            flood.term.feed(&mark(MarkerKind::CommandStart, "seq"));
+            flood
+        }
+
+        fn print(&mut self, count: usize) {
+            for n in self.printed..self.printed + count {
+                self.term.feed(((self.line)(n) + "\r\n").as_bytes());
+            }
+            self.printed += count;
+        }
+
+        fn shed(&self) -> usize {
+            let running = self.term.running_block().map(|(info, _)| info.id);
+            let finished = self.term.blocks().first().map(|block| block.info.id);
+            finished
+                .or(running)
+                .map_or(0, |oldest| self.term.shed_by(oldest).lines)
+        }
+
+        fn print_until_lines_go(&mut self) {
+            let shed = self.shed();
+            while self.shed() == shed {
+                self.print(1);
+            }
+        }
+
+        fn stored(&self, index: usize) -> String {
+            let (_, lines) = self.term.running_block().unwrap();
+            lines[index].text().to_string()
+        }
+
+        fn end(&mut self) {
+            self.term.feed(&mark(MarkerKind::CommandEnd, "0"));
+            self.term.feed(&prompt());
+        }
+
+        fn shown(&mut self) -> [String; 4] {
+            let rows = compose(&mut self.view, &mut self.term, 8).snapshot.rows;
+            [4, 5, 6, 7].map(|row| text(&rows[row]))
+        }
+
+        fn scroll(&mut self, rows: i64) -> [String; 4] {
+            self.shown();
+            self.view.scroll_by(rows, 8);
+            self.shown()
+        }
+
+        fn select(&mut self, row: u16, clicks: usize) -> Option<String> {
+            let at = self.view.position(row, 0);
+            self.view.start_selection(&self.term, at, clicks);
+            self.selected()
+        }
+
+        fn selected(&mut self) -> Option<String> {
+            self.view.selected_text(&self.term)
+        }
+
+        fn link(&mut self, row: u16) -> Option<String> {
+            let link = self.view.link_at(&mut self.term, row, 0)?;
+            Some(link.target().to_string())
+        }
+    }
+
+    #[test]
+    fn what_is_shown_stays_while_the_oldest_lines_of_a_flood_go() {
+        let mut flood = Flood::start(session(), 48_000);
+        flood.print(300);
+        let before = flood.scroll(20);
+        assert!(before[0].starts_with("http://a.io/"), "{before:?}");
+        assert_eq!(flood.term.blocks().len(), 2);
+        let selected = flood.select(5, 3);
+        assert_eq!(selected.as_ref(), Some(&before[1]));
+        while flood.shed() == 0 {
+            flood.print(10);
+            assert_eq!(flood.shown(), before);
+            assert_eq!(flood.selected(), selected);
+        }
+        assert!(flood.term.blocks().is_empty());
+        let shed = flood.shed();
+        while flood.shed() == shed {
+            flood.print(10);
+            assert_eq!(flood.shown(), before);
+            assert_eq!(flood.selected(), selected);
+        }
+        flood.print(2_000);
+        assert_eq!(flood.shown()[0], flood.stored(2));
+        assert!(!flood.view.has_selection());
+        flood.view.scroll_by(i64::from(u32::MAX), 8);
+        flood.view.scroll_by(-1, 8);
+        assert_eq!(flood.shown()[0], flood.stored(3));
+        let last = url(flood.printed - 1);
+        flood.end();
+        flood.view.scroll_to_bottom();
+        assert_eq!(flood.shown()[0], last);
+        let before = flood.scroll(40);
+        let lines = flood.term.blocks()[0].lines.len();
+        for _ in 0..12 {
+            flood.term.feed(&command("more", &"x\r\n".repeat(10), "0"));
+            assert_eq!(flood.shown(), before);
+        }
+        assert!(flood.term.blocks()[0].lines.len() < lines);
+    }
+
+    #[test]
+    fn what_the_mouse_and_a_copy_take_is_what_the_last_frame_showed() {
+        let mut flood = Flood::start(session(), 48_000);
+        flood.print(300);
+        let before = flood.scroll(20);
+        let [first, second, third, _] = before.clone().map(Some);
+        assert_eq!(flood.select(5, 3), second);
+        flood.print_until_lines_go();
+        assert_eq!(flood.selected(), second);
+        flood.print_until_lines_go();
+        assert_eq!(flood.select(6, 2), third);
+        flood.print_until_lines_go();
+        assert_eq!(flood.link(4), first);
+        assert_eq!(flood.link(0), None);
+        flood.end();
+        let id = flood.term.blocks()[0].info.id;
+        assert_eq!(flood.view.block_at(&flood.term, 0), Some(id));
+        assert_eq!(flood.view.block_at(&flood.term, 6), Some(id));
+        assert_eq!((flood.link(4), flood.selected()), (first, third));
+        assert_eq!(flood.shown(), before);
+    }
+
+    #[test]
+    fn a_flood_that_ended_since_the_last_frame_stays_where_it_was() {
+        for sheds in 1..=2 {
+            let mut flood = Flood::start(session(), 48_000);
+            flood.print(300);
+            let before = flood.scroll(20);
+            let selected = flood.select(5, 3);
+            for _ in 0..sheds {
+                flood.print_until_lines_go();
+            }
+            flood.end();
+            assert_eq!(flood.shown(), before);
+            assert_eq!(flood.selected(), selected);
+            let shed = flood.shed();
+            while flood.shed() == shed {
+                flood.term.feed(&command("more", "x\r\n", "0"));
+            }
+            assert_eq!(flood.shown(), before);
+            assert_eq!(flood.selected(), selected);
+        }
+    }
+
+    #[test]
+    fn a_list_whose_text_all_went_unseen_shows_the_oldest_that_is_left() {
+        for ends in [false, true] {
+            let mut flood = Flood::start(session(), 48_000);
+            flood.print(300);
+            flood.scroll(20);
+            assert!(flood.select(5, 3).is_some());
+            flood.print(2_000);
+            let oldest = flood.stored(2);
+            if ends {
+                flood.end();
+            }
+            assert_eq!(flood.shown()[0], oldest);
+            assert_eq!(flood.selected(), None);
+            assert!(!flood.view.has_selection());
+        }
+    }
+
+    #[test]
+    fn a_list_nobody_looks_at_keeps_its_place_until_its_text_is_gone() {
+        let mut unmeasured = 0;
+        for start in 200..280 {
+            for sheds in 1.. {
+                let mut flood = Flood::start(session(), 48_000);
+                flood.term.set_spill_limits(80, 40);
+                flood.line = |n| format!("{n:06}漢字漢字漢字漢").repeat(1 + n % 3);
+                flood.print(start);
+                let before = flood.scroll(8);
+                let rows = compose(&mut flood.view, &mut flood.term, 8).snapshot.rows;
+                let first: usize = text(&rows[2])[..6].parse().unwrap();
+                let selected = flood.select(5, 3);
+                let (_, seen) = flood.view.spill.as_ref().unwrap();
+                let measured = seen.shed.lines + seen.starts.len() - 1;
+                for _ in 0..sheds {
+                    flood.print_until_lines_go();
+                }
+                if first < flood.shed() {
+                    break;
+                }
+                unmeasured += usize::from(flood.shed() > measured);
+                if start % 2 == 0 {
+                    flood.end();
+                }
+                assert_eq!(flood.shown(), before, "{start} {sheds}");
+                assert_eq!(flood.selected(), selected, "{start} {sheds}");
+            }
+        }
+        assert!(unmeasured > 10, "{unmeasured}");
+    }
+
+    #[test]
+    fn lines_that_stay_are_not_measured_again_when_older_ones_go() {
+        let mut flood = Flood::start(session(), 48_000);
+        flood.print(300);
+        flood.shown();
+        let mark_rows = |output: &mut LineRows| *output.starts.last_mut().unwrap() += 1_000;
+        let (_, output) = flood.view.spill.as_mut().unwrap();
+        mark_rows(output);
+        let rows = output.rows();
+        let marked = output.shed.lines + output.starts.len() - 1;
+        flood.print_until_lines_go();
+        flood.shown();
+        let (_, output) = flood.view.spill.as_ref().unwrap();
+        let shed = output.shed;
+        assert!(shed.lines > 0 && shed.lines < marked);
+        assert_eq!(output.starts[marked - shed.lines], rows - shed.rows);
+        flood.end();
+        flood.shown();
+        let id = flood.term.blocks()[0].info.id;
+        let lines = flood.term.blocks()[0].lines.len();
+        mark_rows(&mut flood.view.measures.get_mut(&id).unwrap().output);
+        let shed = flood.shed();
+        while flood.shed() == shed {
+            flood.term.feed(&command("more", "x\r\n", "0"));
+            flood.shown();
+        }
+        let left = lines - (flood.shed() - shed);
+        assert_eq!(flood.view.measures[&id].output.rows(), left + 1_000);
+    }
+
+    #[test]
+    fn a_selection_loses_only_the_text_that_is_gone() {
+        let mut flood = Flood::start(session(), 48_000);
+        flood.print(300);
+        flood.shown();
+        flood.view.select_all();
+        flood.print_until_lines_go();
+        let shed = flood.shed();
+        let selected = flood.selected().unwrap();
+        let expected: Vec<String> = (shed..=300).map(url).collect();
+        assert_eq!(selected.lines().collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn the_last_line_that_goes_takes_its_selection_along_and_the_next_one_keeps_it() {
+        let mut flood = Flood::start(session(), 48_000);
+        flood.print(300);
+        flood.print_until_lines_go();
+        let gone = flood.shed();
+        for (line, stays) in [(gone - 1, false), (gone, true)] {
+            let mut flood = Flood::start(session(), 48_000);
+            flood.print(300);
+            flood.shown();
+            let output = flood.view.starts.last().unwrap() + flood.view.live.header;
+            let at = Position {
+                row: output + line,
+                column: 0,
+            };
+            flood.view.start_selection(&flood.term, at, 3);
+            let text = Some(url(line));
+            assert_eq!(flood.selected(), text);
+            flood.print_until_lines_go();
+            assert_eq!(flood.selected(), text.filter(|_| stays));
+            assert_eq!(flood.view.has_selection(), stays);
+        }
+    }
+
+    #[test]
+    fn a_clear_drops_the_selection_and_follows_the_output_again() {
+        let mut fresh = session();
+        fresh.clear_buffer();
+        let mut first = Flood::start(fresh, 48_000);
+        assert!(first.term.blocks().is_empty());
+        first.line = |n| url(n).repeat(3);
+        first.print(40);
+        first.line = url;
+        first.scroll(10);
+        assert!(first.select(5, 3).is_some());
+        let clear = mark(MarkerKind::Clear, "");
+        first.term.feed(&clear);
+        first.print(100);
+        assert_eq!(first.selected(), None);
+        assert!(!first.view.has_selection());
+        let shown = compose(&mut first.view, &mut first.term, 90).snapshot.rows;
+        assert!(first.view.following());
+        let fresh = compose(&mut BlockView::default(), &mut first.term, 90);
+        assert_eq!(shown, fresh.snapshot.rows);
+        let mut idle = session();
+        let mut view = BlockView::default();
+        compose(&mut view, &mut idle, 40);
+        view.start_selection(&idle, view.position(11, 0), 3);
+        assert!(view.selected_text(&idle).is_some());
+        idle.feed(&clear);
+        assert_eq!(view.selected_text(&idle), None);
+        assert!(!view.has_selection());
+    }
+
     #[test]
     fn scrolling_pins_the_header_of_the_block_under_the_top() {
         let mut term = session();
@@ -2002,7 +2447,7 @@ mod tests {
         view.finish_selection(None);
         assert!(view.has_selection());
         let click = view.position(3, 0);
-        let clicked = BlockView::block_of(&term, view.source_at(3).unwrap());
+        let clicked = view.block_at(&term, 3);
         view.start_selection(&term, click, 1);
         view.finish_selection(clicked);
         assert!(!view.has_selection());
