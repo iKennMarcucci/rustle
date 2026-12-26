@@ -16,6 +16,7 @@ use rustle_term::{Block, GridSize, Palette, SharedTerminal, Terminal};
 
 use super::step::step_command;
 use crate::platform::SCREEN_OWNER;
+use crate::terminal::{LONGEST_RESIZE_WAIT, RESIZE_INTERVAL};
 
 const HISTORY_LINES: usize = 10_000;
 const ZSH_SCRIPT: &str = "__c=$RUSTLE_JOB_COMMAND; __a=$RUSTLE_JOB_ALIASES; unset RUSTLE_JOB_COMMAND RUSTLE_JOB_ALIASES; [ -f \"$__a\" ] && . \"$__a\" 2>/dev/null; eval \"$__c\"";
@@ -125,6 +126,8 @@ struct Runner {
     grace: Option<Instant>,
     retry: Option<Instant>,
     drain: Option<Instant>,
+    size_asked: Option<Instant>,
+    size_at: Option<Instant>,
     noticed: bool,
     last_state: Option<State>,
     finished: bool,
@@ -274,6 +277,8 @@ impl RunHandle {
                     grace: None,
                     retry: None,
                     drain: None,
+                    size_asked: None,
+                    size_at: None,
                     noticed: false,
                     last_state: None,
                     finished: false,
@@ -343,7 +348,7 @@ impl Runner {
     /// * `receiver` - Inputs from the PTY threads and the handle.
     fn serve(&mut self, receiver: &Receiver<Input>) {
         while !self.finished {
-            let deadline = [self.drain, self.grace, self.retry]
+            let deadline = [self.drain, self.grace, self.retry, self.size_at]
                 .into_iter()
                 .flatten()
                 .min();
@@ -419,19 +424,36 @@ impl Runner {
             }
             Input::Resize(size) => {
                 self.spec.size = size;
-                self.terminal.lock().resize(size);
-                if let Some(pty) = &self.pty {
-                    pty.resize(pty_size(size)).ok();
-                }
-                (self.observer)(RunNotice::Output);
+                self.resize();
             }
             Input::Output { .. } | Input::Closed { .. } | Input::Exited { .. } => {}
         }
     }
 
+    /// Gives the step the last size asked for, or looks again soon while Git Bash could lose what it has not read.
+    fn resize(&mut self) {
+        let now = Instant::now();
+        let asked = *self.size_asked.get_or_insert(now);
+        let unread = self.pty.as_ref().is_some_and(PtyHandle::unread);
+        if unread && now < asked + LONGEST_RESIZE_WAIT {
+            self.size_at = Some(now + RESIZE_INTERVAL);
+            return;
+        }
+        (self.size_asked, self.size_at) = (None, None);
+        let size = self.spec.size;
+        self.terminal.lock().resize(size);
+        if let Some(pty) = &self.pty {
+            pty.resize(pty_size(size)).ok();
+        }
+        (self.observer)(RunNotice::Output);
+    }
+
     /// Handles the timers whose deadline passed.
     fn expire(&mut self) {
         let now = Instant::now();
+        if self.size_at.is_some_and(|at| at <= now) {
+            self.resize();
+        }
         if self.drain.is_some_and(|deadline| deadline <= now) {
             self.drain = self
                 .waits_for_tree()

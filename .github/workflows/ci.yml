@@ -38,7 +38,7 @@ jobs:
   windows:
     name: Windows fmt, clippy, test, dependency rules
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 50
     defaults:
       run:
         shell: bash
@@ -55,6 +55,20 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo test --locked -p gpui_platform_windows
       - run: cargo xtask check-deps
+      - name: Repeat the rare faults of Git Bash on the runtime that has them, from Git for Windows 2.55.0(5)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          cd "$RUNNER_TEMP"
+          name=PortableGit-2.55.0.5-64-bit.7z.exe
+          curl -fsSL --retry 3 -o "$name" "https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.5/$name"
+          echo "5aa8a20f6e9abb2c755f0e73c91c687701a46b309ad84a0ca6509380fa4ae290 *$name" | sha256sum -c -
+          7z x -y -o'C:\old-git' "$name" > /dev/null
+          cd "$GITHUB_WORKSPACE"
+          test "$(/c/old-git/bin/bash.exe -c 'uname -r' | cut -d. -f1-3)" = 3.6.10-710e5275
+          export TESTED_GIT='C:\old-git' TESTED_ROUNDS=200
+          cargo test --locked -p rustle --bin rustle -- --test-threads=1 rounds:: an_answer_is_not_lost without_blocks_a_line
+          cargo test --locked -p rustle-pty --test git_bash --test conpty -- no_line_is_lost git_bash_runs_every_line a_line_typed_behind_ctrl_c
       - name: Use the real windows with the mouse and take pictures
         if: ${{ !cancelled() }}
         timeout-minutes: 10

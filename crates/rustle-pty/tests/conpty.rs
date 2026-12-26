@@ -7,6 +7,8 @@ mod probe;
 
 #[path = "support/console_host.rs"]
 mod console_host;
+#[path = "support/git.rs"]
+mod git;
 #[path = "support/random.rs"]
 #[allow(dead_code)]
 mod random;
@@ -657,6 +659,10 @@ fn system32(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn git_bash() -> PathBuf {
+    git::folder().join(r"bin\bash.exe")
+}
+
 fn programs(rest: &str) -> PathBuf {
     let path = PathBuf::from(std::env::var("ProgramFiles").unwrap()).join(rest);
     assert!(path.is_file(), "{} is needed", path.display());
@@ -734,7 +740,7 @@ fn powershell_7_speaks_utf8_both_ways() {
 #[test]
 fn git_bash_speaks_utf8_both_ways() {
     plain_shell(
-        programs(r"Git\bin\bash.exe"),
+        git_bash(),
         &["--login", "-i"],
         "a='áéñ¿€'; echo \"=${a}🚀${a}=\"",
         5,
@@ -744,7 +750,7 @@ fn git_bash_speaks_utf8_both_ways() {
 
 #[test]
 fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
-    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
+    let bash = spec(&git_bash(), &["--norc", "-i"]);
     let session = start_answering(bash, SLOW_ANSWER);
     session.wait_screen("$");
     for change in 1..=CHANGES * u16::try_from(rounds()).unwrap() {
@@ -766,7 +772,7 @@ fn git_bash_runs_every_line_typed_right_after_a_change_of_size() {
 
 #[test]
 fn a_native_program_in_front_of_git_bash_gets_a_paste_and_ctrl_c_after_a_change_of_size() {
-    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
+    let bash = spec(&git_bash(), &["--norc", "-i"]);
     let session = start_answering(bash, SLOW_ANSWER);
     session.wait_screen("$");
     let pasted = "pasted text ".repeat(40);
@@ -794,7 +800,7 @@ fn a_native_program_in_front_of_git_bash_gets_a_paste_and_ctrl_c_after_a_change_
 
 #[test]
 fn git_bash_runs_every_line_when_a_change_of_size_waits_until_it_was_read() {
-    let bash = spec(&programs(r"Git\bin\bash.exe"), &["--norc", "-i"]);
+    let bash = spec(&git_bash(), &["--norc", "-i"]);
     let session = start_answering(bash, SLOW_ANSWER);
     session.wait_screen("$");
     for change in 1..=CHANGES {
@@ -803,6 +809,25 @@ fn git_bash_runs_every_line_when_a_change_of_size_waits_until_it_was_read() {
         assert!(session.handle.unread());
         wait_until(|| !session.handle.unread(), || session.screen());
         session.resize(100 + 20 * (change % 2), 30);
+        session.wait_screen(&format!("={}=", 1000 + change));
+    }
+    session.handle.write(b"exit 5\r".to_vec());
+    assert_eq!(session.exit_code(), 5);
+}
+
+#[test]
+fn a_line_typed_behind_ctrl_c_right_after_a_change_of_size_runs_whole() {
+    let bash = spec(&git_bash(), &["--norc", "-i"]);
+    let session = start_answering(bash, SLOW_ANSWER);
+    session.wait_screen("$");
+    for change in 1..=CHANGES {
+        let line = format!("perl -e '$|=1; print 1000 + {change}, qq(=up\\n); sleep 600'\r");
+        session.handle.write(line.into_bytes());
+        session.wait_screen(&format!("{}=up", 1000 + change));
+        session.resize(100 + 20 * (change % 2), 30);
+        session.handle.write(b"\x03".to_vec());
+        let line = format!("echo =$((1000 + {change}))=\r");
+        session.handle.write(line.into_bytes());
         session.wait_screen(&format!("={}=", 1000 + change));
     }
     session.handle.write(b"exit 5\r".to_vec());
@@ -847,6 +872,26 @@ fn a_size_that_waits_until_a_line_was_read_does_not_make_an_old_msys2_runtime_lo
         assert!(old_msys_gets_a_line(&folder, true), "line {attempt}");
     }
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_report_of_the_focus_does_not_make_a_change_of_size_wait() {
+    let bash = spec(&git_bash(), &["--norc", "-i"]);
+    let session = start(bash);
+    session.wait_screen("$");
+    wait_until(|| !session.handle.unread(), || session.screen());
+    for report in [b"\x1b[I", b"\x1b[O"] {
+        assert!(session.handle.write(report.to_vec()));
+        for _ in 0..20 {
+            assert!(!session.handle.unread(), "{report:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    session.handle.write(b"echo =$((40 + 2))=\r".to_vec());
+    assert!(session.handle.unread());
+    session.wait_screen("=42=");
+    session.handle.write(b"exit 5\r".to_vec());
+    assert_eq!(session.exit_code(), 5);
 }
 
 #[test]
@@ -975,7 +1020,7 @@ fn hidden_programs_never_start_linux_by_name() {
         assert!(output.is_none(), "{name}");
         assert!(elapsed < Duration::from_secs(1), "{name}: {elapsed:?}");
     }
-    let bash = programs(r"Git\bin\bash.exe");
+    let bash = git_bash();
     let (output, _) = captured(&[bash.to_str().unwrap(), "-c", "echo hi"], TIMEOUT, 4096);
     assert_eq!(output.unwrap(), b"hi\n");
 }

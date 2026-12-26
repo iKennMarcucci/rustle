@@ -173,7 +173,7 @@ impl Console {
     pub(crate) fn clear(&self) {}
 
     /// Does nothing, because a new size leaves the input queue alone here.
-    pub(crate) fn typed(&self) {}
+    pub(crate) fn typed(&self, _: &[u8]) {}
 
     /// Does nothing, because a new size leaves the input queue alone here.
     pub(crate) fn all_read(&self) {}
@@ -183,6 +183,14 @@ impl Console {
     /// # Returns
     /// Always false.
     pub(crate) fn unread(&self) -> bool {
+        false
+    }
+
+    /// Says no, because the kernel empties the input queue at the signal key itself, before the next key comes.
+    ///
+    /// # Returns
+    /// Always false.
+    pub(crate) fn flushes_at_signals(&self) -> bool {
         false
     }
 

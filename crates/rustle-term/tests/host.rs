@@ -35,6 +35,14 @@ fn begin(text: &str) -> String {
     format!("{}{CLEAR}", mark(MarkerKind::CommandStart, text))
 }
 
+fn taken() -> String {
+    format!("{}{CLEAR}", mark(MarkerKind::LineTaken, ""))
+}
+
+fn late(text: &str) -> String {
+    format!("{}{CLEAR}", mark(MarkerKind::LateStart, text))
+}
+
 fn end(code: &str) -> String {
     format!("{}{RESET}{CLEAR}", mark(MarkerKind::CommandEnd, code))
 }
@@ -494,8 +502,8 @@ fn a_prompt_that_comes_back_without_a_command_drops_the_echo() {
 fn a_command_reported_late_loses_its_echo() {
     let mut term = started(40, 6);
     term.submit("(echo a)");
-    let late = format!("{}{CLEAR}", mark(MarkerKind::LateStart, "(echo a)"));
-    term.feed(format!("(echo a)\r\na\r\n{late}{}{}", end("0"), prompt()).as_bytes());
+    let told = late("(echo a)");
+    term.feed(format!("(echo a)\r\na\r\n{told}{}{}", end("0"), prompt()).as_bytes());
     assert_eq!(texts(&term.blocks()[0]), ["a"]);
     assert_eq!(term.blocks()[0].info.command, "(echo a)");
 }
@@ -505,11 +513,14 @@ fn an_echo_that_left_the_screen_before_its_command_started_is_in_no_block() {
     let text = "echo a command whose echo takes more rows than a narrow window has";
     let begun = format!("{}out\r\n{}", begin(text), end("0"));
     let late = format!("out\r\n{}{}", mark(MarkerKind::LateStart, text), end("0"));
+    let read = format!("{}{begun}", taken());
     for (owner, ran, blocks) in [
         (ScreenOwner::Host, &begun, 1),
         (ScreenOwner::Host, &late, 1),
+        (ScreenOwner::Host, &read, 1),
         (ScreenOwner::Host, &String::new(), 0),
         (ScreenOwner::Rustle, &begun, 1),
+        (ScreenOwner::Rustle, &read, 1),
         (ScreenOwner::Rustle, &String::new(), 0),
     ] {
         for sizes in [[(12, 4), (80, 4)], [(12, 4), (12, 9)], [(40, 2), (80, 4)]] {
@@ -615,19 +626,26 @@ fn text_printed_between_a_submission_and_its_start_is_stored() {
         ("50 %\r", "\nlast\r\n", vec![vec!["50 %"], vec!["last"]]),
         ("", "JOB FAILED\r\nnext\r\n", vec![vec!["JOB FAILED"]]),
     ] {
-        for starts in [true, false] {
+        for starts in [
+            String::new(),
+            format!("{}out\r\n{}", begin("next"), end("0")),
+            format!("{}{}out\r\n{}", taken(), begin("next"), end("0")),
+            format!("{}out\r\n{}{}", taken(), late("next"), end("0")),
+            format!("{}out\r\n{}", taken(), end("0")),
+        ] {
             let mut term = started(40, 6);
             term.feed(before.as_bytes());
             term.submit("next");
             term.feed(between.as_bytes());
             let mut wanted = kept.clone();
-            if starts {
-                term.feed(format!("{}out\r\n{}", begin("next"), end("0")).as_bytes());
+            if !starts.is_empty() {
+                term.feed(starts.as_bytes());
                 wanted.push(vec!["out"]);
             }
             term.feed(prompt().as_bytes());
             let stored: Vec<_> = term.blocks().iter().map(texts).collect();
-            assert_eq!(stored, wanted, "{before:?} {between:?} {starts}");
+            assert_eq!(stored, wanted, "{before:?} {between:?} {starts:?}");
+            assert!(term.blocks().is_sorted_by_key(|block| block.info.id));
             assert!(term.editing());
         }
     }
@@ -809,5 +827,84 @@ fn random_sizes_lose_repeat_and_mix_no_text_of_a_block() {
         let blocks = term.blocks();
         assert_eq!(blocks.len(), command + 1);
         assert_eq!(texts(&blocks[command]), lines, "{command}");
+    }
+}
+
+#[test]
+fn a_line_that_was_read_has_its_block_before_the_shell_tells_its_start() {
+    let taken = taken();
+    let cases = [
+        (
+            "(sub)",
+            "",
+            "Go on? yes\r\n",
+            late("(sub)"),
+            "",
+            "Go on? yes",
+        ),
+        ("echo a", "", "", begin("echo a"), "a\r\n", "a"),
+        (
+            "(sub); echo b",
+            "",
+            "a\r\n",
+            begin("echo b"),
+            "b\r\n",
+            "a b",
+        ),
+        ("!!", "echo a\r\n", "", begin("echo a"), "a\r\n", "a"),
+        ("!!", "(sub)\r\n", "a\r\n", late("(sub)"), "", "a"),
+    ];
+    for (text, made, before, told, after, output) in cases {
+        let mut term = started(40, 6);
+        assert!(term.submit(text));
+        term.feed(format!("{text}\r\n{made}{taken}{before}").as_bytes());
+        let (info, _) = term.running_block().unwrap();
+        assert_eq!(
+            (info.command.as_str(), info.cwd.as_str()),
+            (text, "C:\\work")
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        term.feed(format!("{told}{after}{}{}", end("0"), prompt()).as_bytes());
+        let [block] = term.blocks() else {
+            panic!("{text}: {:#?}", term.blocks());
+        };
+        assert_eq!(
+            (block.info.command.as_str(), texts(block).join(" ").as_str()),
+            (text, output)
+        );
+        assert!(block.info.duration.unwrap() >= Duration::from_millis(20));
+        assert!(term.editing());
+    }
+}
+
+#[test]
+fn a_block_that_began_early_keeps_its_first_lines_when_they_leave_the_screen() {
+    let count = |rows: usize| -> Vec<String> { (1..=rows).map(|row| row.to_string()).collect() };
+    for (text, told, rows, screen) in [
+        ("(seq 1 60; sleep 1)", late("(seq 1 60; sleep 1)"), 60, ""),
+        ("(seq 1 60); echo done", begin("echo done"), 60, ""),
+        ("(seq 1 5000)", late("(seq 1 5000)"), 5_000, ""),
+        (
+            "(seq 1 60; vim x)",
+            late("(seq 1 60; vim x)"),
+            60,
+            "\x1b[?1049h~\x1b[?1049l",
+        ),
+    ] {
+        for size in [None, Some(grid(30, 6))] {
+            let mut term = started(40, 6);
+            assert!(term.submit(text));
+            term.feed(format!("{text}\r\n{}", taken()).as_bytes());
+            let lines = count(rows);
+            term.feed(format!("{}\r\n{screen}", lines.join("\r\n")).as_bytes());
+            if let Some(size) = size {
+                term.resize(size);
+            }
+            term.feed(format!("{told}{}{}", end("0"), prompt()).as_bytes());
+            let [block] = term.blocks() else {
+                panic!("{text}: {:#?}", term.blocks());
+            };
+            assert_eq!(texts(block), lines, "{text} {size:?}");
+        }
     }
 }

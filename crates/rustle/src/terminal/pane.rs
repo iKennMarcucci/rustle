@@ -81,8 +81,8 @@ use super::{
 
 const HISTORY_LINES: usize = 10_000;
 const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(3_333);
-const RESIZE_INTERVAL: Duration = Duration::from_millis(33);
-const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
+pub const RESIZE_INTERVAL: Duration = Duration::from_millis(33);
+pub const LONGEST_RESIZE_WAIT: Duration = Duration::from_secs(3);
 const STATS_REFRESH: Duration = Duration::from_secs(1);
 const CURSOR_BLINK: Duration = Duration::from_millis(530);
 const MAX_WHEEL_REPORTS: i32 = 12;
@@ -114,7 +114,6 @@ const INTEGRATION_VARIABLES: [&str; 5] = [
 ];
 pub(crate) const LOCALE_VARIABLES: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 const EOF: u8 = 0x04;
-const GIT_BASH: &str = "git-bash";
 pub const INTERRUPT: u8 = 0x03;
 const SEARCH_ROWS: usize = 8;
 const SEARCH_MAX_WIDTH: f32 = 720.0;
@@ -169,14 +168,14 @@ struct MouseState {
     wheel_lines: f32,
 }
 
-enum Channel {
+pub enum Channel {
     Pty(PtyHandle),
     Run(RunHandle),
     Remote(ConnectionHandle),
 }
 
 #[derive(Default)]
-struct ResizeState {
+pub struct ResizeState {
     applied: Option<GridSize>,
     applied_at: Option<Instant>,
     pending: Option<GridSize>,
@@ -362,7 +361,7 @@ fn shell_terminal(size: GridSize, theme: &Theme) -> SharedTerminal {
 ///
 /// # Returns
 /// The same dimensions for `TIOCSWINSZ`.
-fn pty_size(size: GridSize) -> PtySize {
+pub fn pty_size(size: GridSize) -> PtySize {
     PtySize {
         cols: size.columns,
         rows: size.rows,
@@ -409,20 +408,52 @@ impl Channel {
 }
 
 impl ResizeState {
+    /// Notes the size the layout asks for.
+    ///
+    /// # Arguments
+    /// * `size` - The wanted grid size.
+    ///
+    /// # Returns
+    /// When another size was asked for first, or `None` when it is the present one or is looked at again later.
+    fn ask(&mut self, size: GridSize) -> Option<Instant> {
+        if self.applied == Some(size) {
+            self.pending = None;
+            self.asked_at = None;
+            return None;
+        }
+        if self.pending.replace(size) != Some(size) {
+            trace::frame(format_args!("size {}x{}", size.columns, size.rows));
+        }
+        let asked = *self.asked_at.get_or_insert_with(Instant::now);
+        (!self.frozen && self.timer.is_none()).then_some(asked)
+    }
+
+    /// Finds how long a size waits so that it does not come too soon after the last one.
+    ///
+    /// # Returns
+    /// What is left of the resize interval.
+    fn pause(&self) -> Duration {
+        self.applied_at.map_or(Duration::ZERO, |applied| {
+            RESIZE_INTERVAL.saturating_sub(applied.elapsed())
+        })
+    }
+
     /// Resizes the grid and the program's terminal, and records it in the frame trace.
     ///
     /// # Arguments
     /// * `size` - The new grid size.
-    /// * `terminal` - The grid.
+    /// * `terminal` - The locked grid.
     /// * `channel` - The program, once it runs.
-    fn apply(&mut self, size: GridSize, terminal: &SharedTerminal, channel: Option<&Channel>) {
-        terminal.lock().resize(size);
+    pub fn apply(&mut self, size: GridSize, terminal: &mut Terminal, channel: Option<&Channel>) {
+        terminal.resize(size);
         if let Some(channel) = channel {
             channel.resize(size);
         }
         trace::frame(format_args!("resize {}x{}", size.columns, size.rows));
         self.applied = Some(size);
         self.applied_at = Some(Instant::now());
+        self.pending = None;
+        self.asked_at = None;
     }
 }
 
@@ -1008,7 +1039,7 @@ impl TerminalPane {
         self.layout = Some(layout);
         let size = layout.grid_size();
         if self.status == PaneStatus::Starting && self.channel.is_none() {
-            self.resize.apply(size, &self.terminal, None);
+            self.resize.apply(size, &mut self.terminal.lock(), None);
             self.spawn(size, cx);
             return;
         }
@@ -1025,76 +1056,6 @@ impl TerminalPane {
         if !frozen && let Some(size) = self.resize.pending {
             self.request_resize(size, cx);
             cx.notify();
-        }
-    }
-
-    /// Applies a grid size now, or after the resize interval when resizes come quickly.
-    ///
-    /// # Arguments
-    /// * `size` - The wanted grid size.
-    /// * `cx` - The pane's context.
-    fn request_resize(&mut self, size: GridSize, cx: &mut Context<Self>) {
-        if self.resize.applied == Some(size) {
-            self.resize.pending = None;
-            self.resize.asked_at = None;
-            return;
-        }
-        self.resize.pending = Some(size);
-        self.resize.asked_at.get_or_insert_with(Instant::now);
-        if self.resize.frozen || self.resize.timer.is_some() {
-            return;
-        }
-        let elapsed = self
-            .resize
-            .applied_at
-            .map_or(RESIZE_INTERVAL, |applied| applied.elapsed());
-        let wait = if self.loses_input() {
-            RESIZE_INTERVAL
-        } else {
-            RESIZE_INTERVAL.saturating_sub(elapsed)
-        };
-        if wait.is_zero() {
-            self.apply_pending_resize();
-            return;
-        }
-        self.resize.timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            this.update(cx, |this, cx| {
-                this.resize.timer = None;
-                if !this.resize.frozen
-                    && let Some(size) = this.resize.pending
-                {
-                    this.request_resize(size, cx);
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
-    }
-
-    /// Tells whether the shell could lose what it has not read yet if it got the pending size now.
-    ///
-    /// # Returns
-    /// True while a submission is on its way to Git Bash or, for three seconds at most, while other input is.
-    fn loses_input(&self) -> bool {
-        let Some(Channel::Pty(pty)) = &self.channel else {
-            return false;
-        };
-        let asked = self.resize.asked_at;
-        let recent = asked.is_some_and(|asked| asked.elapsed() < LONGEST_RESIZE_WAIT);
-        let submits = self.command.on_its_way();
-        submits && is_git_bash(self.command.kind()) || recent && (submits || pty.unread())
-    }
-
-    /// Resizes the terminal grid and the PTY to the pending size, which waits while cmd's prompt is not settled.
-    fn apply_pending_resize(&mut self) {
-        if self.terminal.lock().holds_keys() {
-            return;
-        }
-        if let Some(size) = self.resize.pending.take() {
-            self.resize.asked_at = None;
-            self.resize
-                .apply(size, &self.terminal, self.channel.as_ref());
         }
     }
 
@@ -1132,8 +1093,7 @@ impl TerminalPane {
         if blocks {
             self.integrate(&mut spec, cx);
         }
-        let plain = self.command.kind() == ShellKind::Other;
-        self.early.shell_starts(plain && self.shell.id == GIT_BASH);
+        self.early.shell_starts(is_git_bash(self.shell.kind));
         let (sender, mut receiver) = wake::channel();
         let mut feed = OutputFeed::new(self.terminal.clone());
         let output_sender = sender.clone();
@@ -1141,7 +1101,11 @@ impl TerminalPane {
         let closed_sender = sender.clone();
         let callbacks = PtyCallbacks {
             output: Box::new(move |bytes, writer| {
-                writer.write(feed.feed(bytes));
+                let replies = feed.feed(bytes);
+                if !replies.is_empty() {
+                    trace::frame(format_args!("answer {}", replies.len()));
+                    writer.write(replies);
+                }
                 output_sender.output();
             }),
             closed: Box::new(move || {
@@ -1316,14 +1280,16 @@ impl TerminalPane {
     /// The timer, started again with everything the shell shows.
     fn await_quiet(&self, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(QUIET).await;
-            this.update(cx, |this, _| {
-                let terminal = this.terminal.clone();
-                let terminal = terminal.lock();
-                this.early.went_quiet(&terminal);
-                this.send_early(&terminal);
-            })
-            .ok();
+            loop {
+                cx.background_executor().timer(QUIET).await;
+                let loading = this.update(cx, |this, _| {
+                    this.went_quiet();
+                    this.early.loading()
+                });
+                if !loading.unwrap_or_default() {
+                    break;
+                }
+            }
         })
     }
 
@@ -1647,30 +1613,6 @@ impl TerminalPane {
         }
         self.early.push(bytes);
         self.send_early(terminal);
-    }
-
-    /// Writes bytes to the shell, or keeps them until it has started.
-    ///
-    /// # Arguments
-    /// * `bytes` - The bytes.
-    fn transmit(&mut self, bytes: Vec<u8>) {
-        match &self.channel {
-            Some(channel) => channel.write(bytes),
-            None => self.early.push(bytes),
-        }
-    }
-
-    /// Writes what was typed before the shell could take it in order, unless it still cannot.
-    ///
-    /// # Arguments
-    /// * `terminal` - The locked terminal.
-    fn send_early(&mut self, terminal: &Terminal) {
-        if let Some(channel) = &self.channel {
-            let keys = self.early.take(terminal, self.command.starting());
-            if !keys.is_empty() {
-                channel.write(keys);
-            }
-        }
     }
 
     /// Sends bytes the program asked for, such as focus reports, without scrolling.
@@ -2011,11 +1953,7 @@ impl TerminalPane {
             }
             return Delivered::NotYet;
         }
-        let bytes = self.command.submission(bytes);
-        self.send_now(bytes, &mut terminal, cx);
-        if let Some(grace) = self.command.reading_grace() {
-            self.arm_grace(grace, cx);
-        }
+        self.send_submission(bytes, &mut terminal, cx);
         trace::frame("submit");
         Delivered::Sent
     }
@@ -3557,7 +3495,7 @@ mod tests {
                     columns,
                     ..INITIAL_GRID
                 };
-                resize.apply(size, &terminal, None);
+                resize.apply(size, &mut terminal.lock(), None);
                 assert_eq!(terminal.lock().size(), size);
                 assert_eq!(resize.applied, Some(size));
             }

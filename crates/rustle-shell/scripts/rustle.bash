@@ -30,13 +30,15 @@ if [ -n "$__rustle_nonce" ]; then
   __rustle_typed=
   __rustle_hook='__rustle_debug_trap "$_"'
   __rustle_hex_limit=512
+  __rustle_patience=5
   if [ "$__rustle_sync" = 1 ]; then
     __rustle_empty=$'\033[H\033[J\033[3J'
     __rustle_reset=$'\033[?1049l\033[?9l\033[?1000l\033[?1002l\033[?1003l\033[?1005l\033[?1006l\033[?1l\033[?66l\033[?25h\033[m\033[r'
     __rustle_hook="$__rustle_hook || ! :"
     __rustle_hex_limit=16384
+    __rustle_patience=15
     if [ "$__rustle_version" -ge 404 ]; then
-      __rustle_taken=$'\033]7777;'$__rustle_nonce$';A;\007'
+      __rustle_taken=$'\033]7777;'$__rustle_nonce$';A;\007'$__rustle_empty
     fi
     if [ -n "$__rustle_run_file" ] && { builtin : >| "$__rustle_run_file.out"; } 2>/dev/null; then
       __rustle_scratch=$__rustle_run_file.out
@@ -346,7 +348,7 @@ __rustle_ready" ;;
     REPLY=
     __rustle_print '\0337'
     __rustle_mark U line
-    while IFS= builtin read -r -s -d '~' -t 5 part; do
+    while IFS= builtin read -r -s -d '~' -t "$__rustle_patience" part; do
       case $part in
         *"$end")
           REPLY=$REPLY${part%"$end"}

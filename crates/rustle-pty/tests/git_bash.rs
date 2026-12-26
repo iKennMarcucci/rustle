@@ -7,6 +7,8 @@ mod bash;
 mod bash_session;
 #[path = "support/console_host.rs"]
 mod console_host;
+#[path = "support/git.rs"]
+mod git;
 #[path = "support/old_msys.rs"]
 #[allow(dead_code, unsafe_code)]
 mod old_msys;
@@ -33,11 +35,7 @@ const SIZES: [(u16, u16); 5] = [(100, 30), (90, 30), (120, 24), (100, 45), (80, 
 const LINES: [&str; 4] = ["first", "second", "third", "fourth"];
 
 fn program() -> PathBuf {
-    PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join(r"Git\bin\bash.exe")
-}
-
-fn git_root() -> PathBuf {
-    PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join("Git")
+    git::folder().join(r"bin\bash.exe")
 }
 
 fn slashes(path: &Path) -> String {
@@ -117,9 +115,9 @@ fn the_folder_is_told_the_way_windows_writes_it() {
         assert_eq!(cwd(), scratch);
     }
     for (go, place) in [
-        ("cd /", git_root()),
-        ("cd /usr/bin", git_root().join(r"usr\bin")),
-        ("cd /etc", git_root().join("etc")),
+        ("cd /", git::folder()),
+        ("cd /usr/bin", git::folder().join(r"usr\bin")),
+        ("cd /etc", git::folder().join("etc")),
         ("cd /c", folder(r"C:\")),
         ("cd /c/Windows", folder(r"C:\Windows")),
         ("cd 'C:\\Windows\\System32'", folder(r"C:\Windows\System32")),

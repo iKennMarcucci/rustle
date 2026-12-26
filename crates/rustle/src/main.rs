@@ -18,6 +18,9 @@ mod settings;
 mod settings_window;
 mod shells;
 mod terminal;
+#[cfg(test)]
+#[path = "../../rustle-pty/tests/support/git.rs"]
+mod test_git;
 mod trace;
 mod update;
 mod version;

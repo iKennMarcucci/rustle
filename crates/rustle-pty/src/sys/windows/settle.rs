@@ -12,6 +12,8 @@ pub const LONGEST: Duration = Duration::from_secs(3);
 const CLEAN_NUDGES: u32 = 2;
 const QUIET: Duration = Duration::from_millis(100);
 const NOBODY_ANSWERS: Duration = Duration::from_secs(1);
+const SIGNALS: [u8; 3] = [0x03, 0x1a, 0x1c];
+pub const FLUSH: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -165,6 +167,21 @@ impl Unread {
     }
 }
 
+/// Tells whether bytes are input that a program would miss, which reports to the console host are not.
+///
+/// # Arguments
+/// * `bytes` - One piece of input.
+///
+/// # Returns
+/// False for the focus, `ESC[I` and `ESC[O`, and for answers to cursor questions alone.
+pub fn needs_reading(bytes: &[u8]) -> bool {
+    let answers = bytes.strip_prefix(b"\x1b").is_some_and(|rest| {
+        let mut parts = rest.split(|byte| *byte == b'\x1b');
+        parts.all(is_cursor_place)
+    });
+    !answers && !matches!(bytes, b"" | b"\x1b[I" | b"\x1b[O")
+}
+
 /// Tells whether bytes hold the answer to a cursor question, such as `ESC[12;40R`.
 ///
 /// # Arguments
@@ -173,16 +190,37 @@ impl Unread {
 /// # Returns
 /// True for an answer, alone or among others.
 pub fn answers_cursor(bytes: &[u8]) -> bool {
-    bytes.split(|byte| *byte == b'\x1b').skip(1).any(|part| {
-        part.strip_prefix(b"[")
-            .and_then(|part| part.strip_suffix(b"R"))
-            .is_some_and(|place| {
-                place.contains(&b';')
-                    && place
-                        .iter()
-                        .all(|byte| byte.is_ascii_digit() || *byte == b';')
-            })
+    let mut parts = bytes.split(|byte| *byte == b'\x1b').skip(1);
+    parts.any(is_cursor_place)
+}
+
+/// Tells whether a sequence says where the cursor is.
+///
+/// # Arguments
+/// * `sequence` - The sequence without its Escape.
+///
+/// # Returns
+/// True for text such as `[12;40R`.
+fn is_cursor_place(sequence: &[u8]) -> bool {
+    let place = sequence
+        .strip_prefix(b"[")
+        .and_then(|rest| rest.strip_suffix(b"R"));
+    place.is_some_and(|place| {
+        let known = |byte: &u8| byte.is_ascii_digit() || *byte == b';';
+        place.contains(&b';') && place.iter().all(known)
     })
+}
+
+/// Finds the input that an MSYS2 program loses if it comes together with the signal key before it.
+///
+/// # Arguments
+/// * `input` - The input.
+///
+/// # Returns
+/// Where it begins, right behind the first key that interrupts, suspends or quits; `None` without one.
+pub fn behind_signal(input: &[u8]) -> Option<usize> {
+    let at = input.iter().position(|byte| SIGNALS.contains(byte))?;
+    Some(at + 1)
 }
 
 #[cfg(test)]
@@ -343,6 +381,38 @@ mod tests {
         unread.sent(at(5_000));
         unread.answered(at(5_010));
         assert!(!unread.any(at(5_110)));
+    }
+
+    #[test]
+    fn reports_of_the_focus_and_the_cursor_are_no_input_to_wait_for() {
+        for report in [
+            &b""[..],
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[12;40R",
+            b"\x1b[1;1R\x1b[2;1R",
+        ] {
+            assert!(!needs_reading(report), "{report:?}");
+        }
+        for input in [
+            &b"I"[..],
+            b"\x1b",
+            b"\x1b[A",
+            b"\x1bOA",
+            b"\x1b[Ils\r",
+            b"\x1b[1;1Rls\r",
+            b"\x1b[?1;2c\x1b[1;1R",
+        ] {
+            assert!(needs_reading(input), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn what_a_signal_key_takes_along_begins_right_behind_it() {
+        assert_eq!(behind_signal(b"ls\r"), None);
+        assert_eq!(behind_signal(b"\x03"), Some(1));
+        assert_eq!(behind_signal(b"ab\x1als\x03"), Some(3));
+        assert_eq!(behind_signal(b"\x1c\x03"), Some(1));
     }
 
     #[test]

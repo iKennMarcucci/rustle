@@ -152,9 +152,7 @@ impl PtyHandle {
     /// # Returns
     /// False when the writer thread has stopped.
     pub fn write(&self, bytes: Vec<u8>) -> bool {
-        if !bytes.is_empty() {
-            self.console.typed();
-        }
+        self.console.typed(&bytes);
         self.writer.write(bytes)
     }
 
@@ -169,6 +167,14 @@ impl PtyHandle {
     /// True until an MSYS2 program answered the last input and went quiet, never for others.
     pub fn unread(&self) -> bool {
         self.console.unread()
+    }
+
+    /// Tells whether a key that sends a signal takes the keys right behind it along, even if they come a moment later.
+    ///
+    /// # Returns
+    /// True for an MSYS2 program, whose runtime empties the console when it finds such a key.
+    pub fn flushes_at_signals(&self) -> bool {
+        self.console.flushes_at_signals()
     }
 
     /// Applies a new grid size and tells the program about it.
