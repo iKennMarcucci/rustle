@@ -39,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging
 Para instalar una versión concreta, incluidas las pre-releases:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/install.sh | RUSTLE_VERSION=v0.5.0-rc.1 bash
+curl -fsSL https://raw.githubusercontent.com/iKennMarcucci/rustle/main/packaging/install.sh | RUSTLE_VERSION=v0.5.0-rc.2 bash
 ```
 
 Ejecuta el mismo comando para actualizar. El instalador comprueba el checksum y que la imagen y la app estén firmadas con el certificado de Rustle; las versiones anteriores a la 0.5.0 no llevan ese certificado y no se pueden instalar con él.
