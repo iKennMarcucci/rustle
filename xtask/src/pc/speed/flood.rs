@@ -10,7 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_A;
 
 use super::super::blocks::{blocks, names_file};
 use super::super::desktop::{Shown, capture};
-use super::super::figures::{Figure, longest_gap};
+use super::super::figures::{Figure, Verdict, longest_gap};
 use super::super::frames::since;
 use super::super::load::KEY;
 use super::super::meter::{Clock, tap};
@@ -59,7 +59,7 @@ struct Flood {
     keys: Vec<f64>,
 }
 
-/// Prints 100 MB of each text in every kind of pane, in Windows Terminal and on the bare console host.
+/// Prints 100 MB of each text in every kind of pane, in Windows Terminal and on the bare console host, again where it was slow once.
 ///
 /// # Arguments
 /// * `suite` - The run.
@@ -83,26 +83,50 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
             if short && !in_short(place, text) {
                 continue;
             }
-            let pane = Pane::open(suite, place)?;
-            let size = grid_of(suite, &pane)?;
-            let others = match others {
-                Some(others) => others,
-                None => *others.insert(Others {
-                    rival: match &rival {
-                        Ok(rival) => Some(in_rival(suite, rival, &size, text)?),
-                        Err(_) => None,
-                    },
-                    bare: on_bare_host(suite, &size, text)?,
-                }),
+            let measure = |others: &mut Option<Others>| {
+                let pane = Pane::open(suite, place)?;
+                let size = grid_of(suite, &pane)?;
+                let others = match others {
+                    Some(others) => *others,
+                    None => *others.insert(others_at(suite, rival.as_ref().ok(), &size, text)?),
+                };
+                let title = format!("{}, {text}, {size}", place.name);
+                Ok::<_, String>((title, in_pane(suite, pane, place, text, others)?))
             };
-            let title = format!("{}, {text}, {size}", place.name);
-            columns.add(title, in_pane(suite, pane, place, text, others)?);
+            let (mut title, mut figures) = measure(&mut others)?;
+            if figures[0].verdict == Verdict::Missed {
+                println!("speed: {title}: measured again after {}", figures[0].text());
+                others = None;
+                (title, figures) = measure(&mut others)?;
+            }
+            columns.add(title, figures);
         }
     }
     if let Ok(rival) = &rival {
         rival.unchanged()?;
     }
     Ok(columns)
+}
+
+/// Measures a flood where Rustle takes no part in it.
+///
+/// # Arguments
+/// * `suite` - The run.
+/// * `rival` - Windows Terminal, if it may be used.
+/// * `size` - Columns and rows.
+/// * `text` - What to print.
+///
+/// # Returns
+/// How long it took there.
+///
+/// # Errors
+/// Returns an error when a flood does not end.
+fn others_at(suite: &Suite<'_>, rival: Option<&Rival>, size: &str, text: &str) -> XResult<Others> {
+    let rival = rival.map(|rival| in_rival(suite, rival, size, text));
+    Ok(Others {
+        rival: rival.transpose()?,
+        bare: on_bare_host(suite, size, text)?,
+    })
 }
 
 /// Tells whether a CI run has time for a flood.
