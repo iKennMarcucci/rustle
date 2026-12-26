@@ -656,7 +656,7 @@ mod tests {
             ),
             [
                 "El secreto guardado ya no está en el Llavero".to_string(),
-                "No fue aceptado — inténtalo de nuevo".to_string()
+                "No fue aceptada — inténtalo de nuevo".to_string()
             ]
         );
         assert_eq!(

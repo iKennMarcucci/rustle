@@ -244,7 +244,7 @@ fn remove_secrets(
         })
 }
 
-/// Says that Rustle must be closed first.
+/// Says that nothing was deleted because Rustle is open.
 ///
 /// # Arguments
 /// * `language` - The display language.
@@ -253,8 +253,8 @@ fn remove_secrets(
 /// The sentence.
 fn running_message(language: Language) -> &'static str {
     match language {
-        Language::En => "Rustle is open. Close it and run this again; nothing was removed.",
-        Language::Es => "Rustle está abierto. Ciérralo y repite; no se ha borrado nada.",
+        Language::En => "Rustle is open, so none of its data was deleted.",
+        Language::Es => "Rustle está abierto, así que no se ha borrado ninguno de sus datos.",
     }
 }
 

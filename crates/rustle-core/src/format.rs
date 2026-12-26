@@ -464,18 +464,18 @@ pub fn running_work(language: Language, runs: usize, connections: usize) -> Stri
     }
 }
 
-/// Says that a host session is still connected.
+/// Says that closing a host session ends its connection.
 ///
 /// # Arguments
 /// * `language` - The display language.
 /// * `name` - The host's name.
 ///
 /// # Returns
-/// Text such as `Web is still connected.`.
-pub fn still_connected(language: Language, name: &str) -> String {
+/// Text such as `This ends the SSH connection to Web.`.
+pub fn ends_connection(language: Language, name: &str) -> String {
     match language {
-        Language::En => format!("{name} is still connected."),
-        Language::Es => format!("{name} sigue conectado."),
+        Language::En => format!("This ends the SSH connection to {name}."),
+        Language::Es => format!("Esto termina la conexión SSH con {name}."),
     }
 }
 
@@ -768,7 +768,7 @@ pub fn delete_all_body(
     let copies = kept_copies(platform, language);
     match language {
         Language::En => format!(
-            "Rustle removes the commands and output of {} ({total}) from {here}. Open sessions stay. {copies}",
+            "Rustle removes the commands and output of {} ({total}) from {here}. Open sessions stay; closed ones go even if pinned. {copies} Your shell's own history of commands is not deleted.",
             if sessions == 1 {
                 "1 closed session".to_string()
             } else {
@@ -776,7 +776,7 @@ pub fn delete_all_body(
             }
         ),
         Language::Es => format!(
-            "Rustle borra de {here} los comandos y la salida de {} ({total}). Las sesiones abiertas se mantienen. {copies}",
+            "Rustle borra de {here} los comandos y la salida de {} ({total}). Las sesiones abiertas se mantienen; las cerradas se borran aunque estén fijadas. {copies} El historial de comandos propio de tu shell no se borra.",
             if sessions == 1 {
                 "1 sesión cerrada".to_string()
             } else {
@@ -1496,8 +1496,8 @@ mod tests {
             "Al día · comprobado hace 5 min"
         );
         assert_eq!(
-            update_problem(Language::En, true, "No internet connection"),
-            "Couldn't check for updates: No internet connection"
+            update_problem(Language::En, true, "The connection to GitHub failed"),
+            "Couldn't check for updates: The connection to GitHub failed"
         );
         assert_eq!(
             update_problem(Language::Es, false, "La descarga está dañada"),
