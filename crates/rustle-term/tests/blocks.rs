@@ -451,6 +451,25 @@ fn a_flood_keeps_its_newest_lines_and_older_blocks_go_first() {
 }
 
 #[test]
+fn the_targets_of_links_count_as_memory_too() {
+    let mut term = started(40, 6);
+    let line = |target: &str| format!("\x1b]8;;{target}\x07link\x1b]8;;\x07\r\n");
+    let far = format!("file:///{}", "p".repeat(1_000));
+    let output = line("file:///p") + &line(&far);
+    term.feed(&command("rg", &output, "0"));
+    let [near, long] = &term.blocks()[0].lines[..] else {
+        panic!("two lines");
+    };
+    assert_eq!(long.weight() - near.weight(), far.len() - "file:///p".len());
+    term.set_output_limit(200_000);
+    term.feed(&command("rg", &line(&far).repeat(1_000), "0"));
+    let lines = &term.blocks()[0].lines;
+    let targets = lines.iter().flat_map(FrozenLine::hyperlinks);
+    let held: usize = targets.map(str::len).sum();
+    assert!((100_000..200_000).contains(&held), "{held}");
+}
+
+#[test]
 fn a_logical_line_longer_than_history_is_cut_and_marked() {
     let mut term = started(10, 4);
     term.set_spill_limits(20, 10);

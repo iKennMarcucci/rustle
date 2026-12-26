@@ -355,7 +355,8 @@ impl FrozenLine {
             self.runs.capacity() * size_of::<StyleRun>(),
             self.links.capacity() * size_of::<LinkRun>(),
         ];
-        let pieces = pieces.into_iter().filter(|bytes| *bytes > 0);
+        let targets = self.links.iter().map(|link| link.uri.len());
+        let pieces = pieces.into_iter().chain(targets).filter(|bytes| *bytes > 0);
         size_of::<Self>() + pieces.map(|bytes| bytes + PIECE_BYTES).sum::<usize>()
     }
 }
