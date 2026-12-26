@@ -335,7 +335,7 @@ fn against_rival(text: &str, blocks: bool) -> Limit {
             ("plain", true) => 2.5,
             ("long", true) => 3.2,
             ("long", false) => 2.0,
-            ("wide", true) => 1.9,
+            ("wide" | "wrapped", true) => 1.9,
             _ => AGAINST_RIVAL,
         },
     }
