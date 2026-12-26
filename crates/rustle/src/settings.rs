@@ -1,4 +1,6 @@
 mod book;
+#[cfg(test)]
+mod keeping;
 mod keys;
 pub mod writer;
 
@@ -12,7 +14,9 @@ use rustle_core::config::{FileProblem, Stamp, StoreError, StoredTheme, WindowSta
 use rustle_core::config_text::{missing_font, problems_summary, store_error, theme_fallback};
 use rustle_core::keymap::Keymap;
 use rustle_core::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
-use rustle_core::settings::{AppearanceSettings, DARK_THEME, LIGHT_THEME, SettingChange, Settings};
+use rustle_core::settings::{
+    AppearanceSettings, DARK_THEME, LIGHT_THEME, LimitSettings, SettingChange, Settings,
+};
 use rustle_core::theme::{Appearance, ThemeBase, ThemeFallback, ThemeSet, same_name};
 use rustle_ui::overlay::ToastKind;
 use rustle_ui::state::{
@@ -409,6 +413,22 @@ impl SettingsCenter {
         self.book.settings()
     }
 
+    /// Gives the limits to apply to what is stored.
+    ///
+    /// # Returns
+    /// The limits in use; one whose chosen value `config.toml` does not tell is out of reach.
+    pub fn limits(&self) -> LimitSettings {
+        self.book.limits()
+    }
+
+    /// Tells whether `config.toml` could be used the last time it was read.
+    ///
+    /// # Returns
+    /// False when it could not be read or parsed, so no change can be written.
+    pub fn is_usable(&self) -> bool {
+        self.book.is_usable()
+    }
+
     /// Gives the window frame and sidebar width saved by the last run.
     ///
     /// # Returns
@@ -499,7 +519,7 @@ impl SettingsCenter {
         .detach();
     }
 
-    /// Ends a write: puts the saved value back and says why when it failed.
+    /// Ends a write: applies a limit known again, or puts the saved value back and says why it failed.
     ///
     /// # Arguments
     /// * `cx` - Application context.

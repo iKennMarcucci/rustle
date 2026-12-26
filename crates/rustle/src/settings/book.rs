@@ -1,6 +1,6 @@
 use rustle_core::config::{FileProblem, Loaded, Stamp, StoreError};
 use rustle_core::ports::SettingsRepo;
-use rustle_core::settings::{SettingChange, Settings};
+use rustle_core::settings::{LimitSettings, SettingChange, SettingKey, Settings};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Refresh {
@@ -13,6 +13,8 @@ pub struct SettingsBook {
     settings: Settings,
     saved: Settings,
     problems: Vec<FileProblem>,
+    unknown_limits: Vec<SettingKey>,
+    usable: bool,
     stamp: Stamp,
     pending: usize,
 }
@@ -43,6 +45,8 @@ impl SettingsBook {
     /// A book with nothing waiting to be written.
     pub fn new(loaded: Loaded<Settings>, stamp: Stamp) -> Self {
         Self {
+            unknown_limits: loaded.unknown_limits(),
+            usable: loaded.writable,
             settings: loaded.value.clone(),
             saved: loaded.value,
             problems: loaded.problems,
@@ -57,6 +61,22 @@ impl SettingsBook {
     /// The settings, changes not yet written included.
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// Gives the limits to apply to what is stored.
+    ///
+    /// # Returns
+    /// The limits in use; one whose chosen value the file does not tell is out of reach.
+    pub fn limits(&self) -> LimitSettings {
+        self.settings.limits.without(&self.unknown_limits)
+    }
+
+    /// Tells whether the file could be used the last time it was read.
+    ///
+    /// # Returns
+    /// False when it could not be read or parsed.
+    pub fn is_usable(&self) -> bool {
+        self.usable
     }
 
     /// Gives the problems of the last read.
@@ -90,19 +110,23 @@ impl SettingsBook {
     /// * `outcome` - The file's new stamp, or why it could not be written.
     ///
     /// # Returns
-    /// The saved value to use again when the write failed and no newer change replaced it.
+    /// The value to use again: the saved one after a failed write not replaced since, or a limit known again.
     pub fn finish(
         &mut self,
         change: &SettingChange,
         outcome: Result<Stamp, StoreError>,
     ) -> Option<SettingChange> {
         self.pending = self.pending.saturating_sub(1);
+        let key = change.key();
         if let Ok(stamp) = outcome {
             self.saved.apply(change.clone());
             self.stamp = stamp;
-            return None;
+            let known_again = self.usable && self.unknown_limits.contains(&key);
+            if known_again {
+                self.unknown_limits.retain(|unknown| *unknown != key);
+            }
+            return known_again.then(|| self.settings.get(key));
         }
-        let key = change.key();
         if self.settings.get(key) != *change {
             return None;
         }
@@ -125,9 +149,9 @@ impl SettingsBook {
     /// * `stamp` - The file's stamp now.
     ///
     /// # Returns
-    /// True when the file changed since it was last read or written and no write is under way.
+    /// True when the file changed since it was last used, or could not be, and no write is under way.
     pub fn is_stale(&self, stamp: &Stamp) -> bool {
-        !self.is_writing() && *stamp != self.stamp
+        !self.is_writing() && (*stamp != self.stamp || !self.usable)
     }
 
     /// Takes the settings read again after the file changed outside the app.
@@ -137,7 +161,7 @@ impl SettingsBook {
     /// * `stamp` - The file's stamp when it was read.
     ///
     /// # Returns
-    /// The new values to use without writing them, and the problems not reported before.
+    /// The values to use without writing them, with the limits now known or unknown, and the new problems.
     pub fn refresh(&mut self, loaded: Loaded<Settings>, stamp: Stamp) -> Refresh {
         let problems = loaded
             .problems
@@ -145,22 +169,23 @@ impl SettingsBook {
             .filter(|problem| !self.problems.contains(problem))
             .cloned()
             .collect();
+        let unknown = loaded.unknown_limits();
+        let mut changed = Vec::new();
+        if loaded.writable {
+            changed = self.settings.differences(&loaded.value);
+            self.settings = loaded.value.clone();
+            self.saved = loaded.value;
+        }
+        let turned = |key: &SettingKey| unknown.contains(key) != self.unknown_limits.contains(key);
+        let changes = SettingKey::ALL
+            .into_iter()
+            .filter(|key| changed.contains(key) || turned(key))
+            .map(|key| self.settings.get(key))
+            .collect();
+        self.unknown_limits = unknown;
+        self.usable = loaded.writable;
         self.problems = loaded.problems;
         self.stamp = stamp;
-        if !loaded.writable {
-            return Refresh {
-                changes: Vec::new(),
-                problems,
-            };
-        }
-        let changes = self
-            .settings
-            .differences(&loaded.value)
-            .into_iter()
-            .map(|key| loaded.value.get(key))
-            .collect();
-        self.settings = loaded.value.clone();
-        self.saved = loaded.value;
         Refresh { changes, problems }
     }
 }
@@ -313,13 +338,13 @@ mod tests {
         memory.break_files(vec![problem(3)]);
         memory.edit_outside(SettingChange::CursorBlink(true));
         let refresh = book.refresh(memory.load(), memory.stamp());
-        assert!(refresh.changes.is_empty());
+        assert!(refresh.changes.iter().all(|change| change.key().is_limit()));
         assert_eq!(refresh.problems, vec![problem(3)]);
         assert_eq!(book.settings().font.size, 18.0);
         assert_eq!(book.problems(), &[problem(3)]);
         memory.edit_outside(SettingChange::CursorBlink(false));
         let again = book.refresh(memory.load(), memory.stamp());
-        assert!(again.problems.is_empty());
+        assert_eq!(again, Refresh::default());
         let refused = SettingChange::FontSize(19.0);
         assert!(book.begin(&refused));
         let outcome = write_change(&memory, &refused);

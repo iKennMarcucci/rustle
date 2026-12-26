@@ -88,10 +88,13 @@ pub fn file_issue(language: Language, issue: &FileIssue) -> String {
 pub fn setting_problem(language: Language, problem: &SettingProblem) -> String {
     let key = problem.key.path();
     let reason = setting_issue(language, &problem.issue);
-    match language {
-        Language::En => format!("{key} {reason}; the default is used"),
-        Language::Es => format!("{key} {reason}; se usa el valor predeterminado"),
-    }
+    let outcome = match (problem.key.is_limit(), language) {
+        (true, Language::En) => "this limit isn't applied until it is fixed",
+        (true, Language::Es) => "este límite no se aplica hasta que se corrija",
+        (false, Language::En) => "the default is used",
+        (false, Language::Es) => "se usa el valor predeterminado",
+    };
+    format!("{key} {reason}; {outcome}")
 }
 
 /// Explains what a setting's value must be.
@@ -628,6 +631,24 @@ mod tests {
         assert!(
             file_problem(Language::Es, &problem)
                 .starts_with("config.toml, línea 4: font.size debe estar entre 8 y 32")
+        );
+        let limit = FileProblem {
+            issue: FileIssue::Setting(SettingProblem {
+                key: SettingKey::JobDays,
+                issue: SettingIssue::OutOfRange {
+                    min: 1.0,
+                    max: 365.0,
+                },
+            }),
+            ..problem
+        };
+        assert_eq!(
+            file_problem(Language::En, &limit),
+            "config.toml, line 4: limits.jobs.days must be between 1 and 365; this limit isn't applied until it is fixed"
+        );
+        assert!(
+            file_problem(Language::Es, &limit)
+                .ends_with("; este límite no se aplica hasta que se corrija")
         );
         let theme = FileProblem {
             file: ConfigFile::Theme("nord".into()),

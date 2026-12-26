@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 use crate::keymap::{Keymap, KeymapProblem};
 use crate::metrics::size::{SIDEBAR_MAX, SIDEBAR_MIN};
 use crate::ports::{KeymapRepo, SettingsRepo, ThemeRepo, WindowStateRepo};
-use crate::settings::{SettingChange, SettingProblem, Settings};
+use crate::settings::{SettingChange, SettingKey, SettingProblem, Settings};
 use crate::theme::{Appearance, ThemeBase, ThemeProblem, unique_slug};
 
 pub const MIN_VISIBLE_WIDTH: f32 = 200.0;
@@ -62,6 +62,40 @@ impl<T> Loaded<T> {
             writable: true,
         }
     }
+}
+
+impl Loaded<Settings> {
+    /// Names the limits whose chosen value the file does not tell.
+    ///
+    /// # Returns
+    /// All for an unusable file, else the refused ones, alone or with the whole table they belong in.
+    pub fn unknown_limits(&self) -> Vec<SettingKey> {
+        let is_refused = |key: SettingKey| {
+            self.problems.iter().any(|problem| match &problem.issue {
+                FileIssue::Setting(refused) => refused.key == key,
+                FileIssue::UnknownKey(path) => belongs_in(key, path),
+                _ => false,
+            })
+        };
+        SettingKey::ALL
+            .into_iter()
+            .filter(|key| key.is_limit() && (!self.writable || is_refused(*key)))
+            .collect()
+    }
+}
+
+/// Tells whether a setting belongs in the table at a path.
+///
+/// # Arguments
+/// * `key` - The setting.
+/// * `path` - The dotted path.
+///
+/// # Returns
+/// True for `limits.sessions.days` in `limits.sessions` or `limits`.
+fn belongs_in(key: SettingKey, path: &str) -> bool {
+    key.path()
+        .strip_prefix(path)
+        .is_some_and(|rest| rest.starts_with('.'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -602,6 +636,71 @@ mod tests {
             .sidebar_width,
             None
         );
+    }
+
+    fn loaded(issues: Vec<FileIssue>, writable: bool) -> Loaded<Settings> {
+        let problem = |issue| FileProblem {
+            file: ConfigFile::Settings,
+            line: None,
+            issue,
+        };
+        Loaded {
+            value: Settings::default(),
+            problems: issues.into_iter().map(problem).collect(),
+            writable,
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_used_tells_no_limit() {
+        for issue in [
+            FileIssue::Unreadable("in use".into()),
+            FileIssue::Unparsable("expected `=`".into()),
+        ] {
+            let unknown = loaded(vec![issue], false).unknown_limits();
+            assert_eq!(unknown.len(), 7);
+            assert!(unknown.into_iter().all(SettingKey::is_limit));
+        }
+        assert!(loaded(Vec::new(), true).unknown_limits().is_empty());
+    }
+
+    #[test]
+    fn a_refused_limit_is_unknown_alone() {
+        let refused = |key| {
+            FileIssue::Setting(SettingProblem {
+                key,
+                issue: SettingIssue::EmptyText,
+            })
+        };
+        let issues = vec![refused(SettingKey::FontSize), refused(SettingKey::JobDays)];
+        assert_eq!(
+            loaded(issues, true).unknown_limits(),
+            vec![SettingKey::JobDays]
+        );
+    }
+
+    #[test]
+    fn a_refused_table_hides_its_limits_and_an_unknown_key_none() {
+        let unknown =
+            |path: &str| loaded(vec![FileIssue::UnknownKey(path.into())], true).unknown_limits();
+        assert_eq!(unknown("limits").len(), 7);
+        assert_eq!(
+            unknown("limits.jobs"),
+            vec![
+                SettingKey::JobRuns,
+                SettingKey::JobDays,
+                SettingKey::RunMegabytes
+            ]
+        );
+        for path in [
+            "limits.sessions.day",
+            "limits.session",
+            "limits.job",
+            "limit",
+            "font",
+        ] {
+            assert!(unknown(path).is_empty(), "{path}");
+        }
     }
 
     #[test]

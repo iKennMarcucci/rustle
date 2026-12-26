@@ -139,7 +139,7 @@ impl SettingsView {
                 fields.push((key, field));
             }
             self.limit_fields = Some(LimitFields {
-                limits: settings.limits,
+                limits: cx.global::<SettingsCenter>().limits(),
                 fields,
                 usage: None,
                 usage_task: None,
@@ -188,7 +188,8 @@ impl SettingsView {
             let value = limit_of(&settings, *key);
             field.update(cx, |field, cx| field.set_value(value, cx));
         }
-        if std::mem::replace(&mut fields.limits, settings.limits) != settings.limits {
+        let limits = cx.global::<SettingsCenter>().limits();
+        if std::mem::replace(&mut fields.limits, limits) != limits {
             self.read_store_use(cx);
         }
     }
