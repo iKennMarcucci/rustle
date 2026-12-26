@@ -485,7 +485,7 @@ impl LineBuilder {
 /// # Arguments
 /// * `term` - The terminal.
 /// * `top` - First grid line, negative for history.
-/// * `start` - First column of that line.
+/// * `start` - First column of that line, past its end after the window got narrower.
 /// * `bottom` - Last grid line, inclusive.
 ///
 /// # Returns
@@ -498,7 +498,7 @@ pub(crate) fn freeze<T>(term: &Term<T>, top: Line, start: usize, bottom: Line) -
     let mut open = false;
     for line in top.0..=bottom.0 {
         let row = &grid[Line(line)];
-        let first = if line == top.0 { start } else { 0 };
+        let first = if line == top.0 { start.min(columns) } else { 0 };
         open = row[Column(columns - 1)].flags.contains(Flags::WRAPLINE);
         let used = (first..columns)
             .rev()
