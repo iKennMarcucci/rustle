@@ -69,36 +69,33 @@ impl Loaded<Settings> {
     /// Names the limits whose chosen value the file does not tell.
     ///
     /// # Returns
-    /// All for an unusable file, else the refused ones and the unset ones an unknown key may mean.
+    /// All for an unusable file, else the refused ones, alone or with the whole table they belong in.
     pub fn unknown_limits(&self) -> Vec<SettingKey> {
-        let defaults = Settings::default();
-        let is_unknown = |key: SettingKey| {
-            let unset = self.value.get(key) == defaults.get(key);
+        let is_refused = |key: SettingKey| {
             self.problems.iter().any(|problem| match &problem.issue {
                 FileIssue::Setting(refused) => refused.key == key,
-                FileIssue::UnknownKey(path) => unset && is_beside(path, key),
+                FileIssue::UnknownKey(path) => belongs_in(key, path),
                 _ => false,
             })
         };
         SettingKey::ALL
             .into_iter()
-            .filter(|key| key.is_limit() && (!self.writable || is_unknown(*key)))
+            .filter(|key| key.is_limit() && (!self.writable || is_refused(*key)))
             .collect()
     }
 }
 
-/// Tells whether a setting lives in the table an unknown path is in, or under it.
+/// Tells whether a setting belongs in the table at a path.
 ///
 /// # Arguments
-/// * `path` - The unknown path.
 /// * `key` - The setting.
+/// * `path` - The dotted path.
 ///
 /// # Returns
-/// True for `limits.sessions.days` beside `limits.sessions.day`, `limits.session` or `limits`.
-fn is_beside(path: &str, key: SettingKey) -> bool {
-    let table = path.rsplit_once('.').map_or(path, |(table, _)| table);
+/// True for `limits.sessions.days` in `limits.sessions` or `limits`.
+fn belongs_in(key: SettingKey, path: &str) -> bool {
     key.path()
-        .strip_prefix(table)
+        .strip_prefix(path)
         .is_some_and(|rest| rest.starts_with('.'))
 }
 
@@ -701,22 +698,25 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_key_may_mean_any_limit_beside_it_that_is_not_set() {
-        let unknown = |path: &str| {
-            let mut loaded = loaded(vec![FileIssue::UnknownKey(path.into())], true);
-            loaded.value.apply(SettingChange::SessionCount(50));
-            loaded.unknown_limits()
-        };
-        let sessions = [
-            SettingKey::SessionDays,
-            SettingKey::SessionMegabytes,
-            SettingKey::TotalMegabytes,
-        ];
-        assert_eq!(unknown("limits.sessions.day"), sessions);
-        for path in ["limits.session", "limits.sessions", "limits"] {
-            assert_eq!(unknown(path).len(), 6, "{path}");
-        }
-        for path in ["font.sizes", "limit", "days"] {
+    fn a_refused_table_hides_its_limits_and_an_unknown_key_none() {
+        let unknown =
+            |path: &str| loaded(vec![FileIssue::UnknownKey(path.into())], true).unknown_limits();
+        assert_eq!(unknown("limits").len(), 7);
+        assert_eq!(
+            unknown("limits.jobs"),
+            vec![
+                SettingKey::JobRuns,
+                SettingKey::JobDays,
+                SettingKey::RunMegabytes
+            ]
+        );
+        for path in [
+            "limits.sessions.day",
+            "limits.session",
+            "limits.job",
+            "limit",
+            "font",
+        ] {
             assert!(unknown(path).is_empty(), "{path}");
         }
     }

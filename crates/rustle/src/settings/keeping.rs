@@ -250,11 +250,25 @@ fn a_refused_limit_deletes_nothing_while_the_good_ones_beside_it_do() {
 }
 
 #[test]
-fn a_misspelled_limit_deletes_nothing_of_its_kind() {
-    let home = Home::new("misspelled");
-    home.write("[limits.sessions]\nday = 365\n");
+fn a_table_of_limits_that_is_refused_deletes_nothing_of_its_kind() {
+    let home = Home::new("table");
+    home.write("[[limits.sessions]]\ndays = 365\n");
     let running = home.start();
     running.keeps(&AGES, &[10]);
+    running.stop();
+}
+
+#[test]
+fn an_unknown_key_beside_the_limits_leaves_them_acting() {
+    let home = Home::new("beside");
+    home.write(&format!("{}keep = 1\n", days(365, 30)));
+    let mut running = home.start();
+    running.keeps(&AGES, &[10]);
+    assert!(running.choose(SettingChange::SessionDays(30)).is_ok());
+    running.keeps(&[10], &[10]);
+    running.stop();
+    let running = home.start();
+    assert_eq!(running.center.limits(), running.center.settings().limits);
     running.stop();
 }
 
