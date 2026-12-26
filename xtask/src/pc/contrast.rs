@@ -90,13 +90,26 @@ impl Contrast {
         }
         .map_err(failed("change the high contrast setting"))?;
         thread::sleep(SETTLES);
+        let [window, text] = colours();
         println!(
-            "contrast: high contrast is {}, windows are {:06x} with {:06x}",
+            "contrast: high contrast is {}, windows are {window:06x} with {text:06x}",
             if self.is_on() { "on" } else { "off" },
-            unsafe { GetSysColor(COLOR_WINDOW) },
-            unsafe { GetSysColor(COLOR_WINDOWTEXT) }
         );
         Ok(())
+    }
+
+    /// Turns high contrast on and makes sure that Windows uses its colours.
+    ///
+    /// # Errors
+    /// Returns an error when Windows refuses or changes nothing.
+    fn turn_on(&self) -> XResult<()> {
+        let [window, _] = colours();
+        self.turned_on().write()?;
+        if Self::read()?.is_on() && colours()[0] != window {
+            Ok(())
+        } else {
+            Err("Windows took the setting but is not in high contrast".to_string())
+        }
     }
 
     /// Tells whether high contrast is on.
@@ -117,6 +130,14 @@ impl Contrast {
             scheme: self.scheme.clone(),
         }
     }
+}
+
+/// Reads the colours Windows gives to windows and their text.
+///
+/// # Returns
+/// Both, as Windows stores them.
+fn colours() -> [u32; 2] {
+    [COLOR_WINDOW, COLOR_WINDOWTEXT].map(|part| unsafe { GetSysColor(part) })
 }
 
 /// Makes the structure Windows fills in.
@@ -179,7 +200,7 @@ pub fn seen(program: &Path, folder: &Path) -> XResult<()> {
             &folder.join(format!("contrast-{mode}-off")),
             mode,
         )?;
-        before.turned_on().write()?;
+        before.turn_on()?;
         let high = walk(
             program,
             &desktop,
@@ -200,7 +221,7 @@ pub fn seen(program: &Path, folder: &Path) -> XResult<()> {
     }
 }
 
-/// Turns high contrast on and off while Rustle is open and follows Windows in its choice of a theme.
+/// Turns high contrast on and off while Rustle is open and follows Windows in its choice of a theme, which is dark then.
 ///
 /// # Arguments
 /// * `program` - The program.
@@ -209,7 +230,7 @@ pub fn seen(program: &Path, folder: &Path) -> XResult<()> {
 /// * `before` - The setting as it was.
 ///
 /// # Returns
-/// What looks different once high contrast is off again, if anything.
+/// What does not look as the dark theme does meanwhile, or as before once high contrast is off again.
 ///
 /// # Errors
 /// Returns an error when Rustle does not open or stops answering.
@@ -218,20 +239,43 @@ fn while_open(
     desktop: &Desktop,
     folder: &Path,
     before: &Contrast,
-) -> XResult<Option<String>> {
+) -> XResult<Vec<String>> {
     let folder = folder.join("contrast-while-open");
+    let placed = |session: &Session<'_>, name: &str| {
+        session.window.place(OPEN_AREA)?;
+        look(session, name)
+    };
     let session = Session::open(program, "cmd", desktop, &folder)?;
     prompt_after(&session, 0, "the first prompt")?;
-    session.window.place(OPEN_AREA)?;
-    let first = look(&session, "off")?;
-    before.turned_on().write()?;
-    look(&session, "on")?;
+    let off = placed(&session, "off")?;
+    before.turn_on()?;
+    let on = placed(&session, "on")?;
     before.write()?;
-    session.window.place(OPEN_AREA)?;
-    let last = look(&session, "off-again")?;
+    let again = placed(&session, "off-again")?;
     session.close()?;
-    let name = "off again";
-    Ok(differs(name, &first, &last).then(|| name.to_string()))
+    before.turn_on()?;
+    let app = App::start_on(program, settings_with(&settings("dark"))?, Profile::None)?;
+    let session = Session::of(app, desktop, &folder)?;
+    prompt_after(&session, 0, "the first prompt")?;
+    let dark = placed(&session, "dark")?;
+    session.close()?;
+    before.write()?;
+    let pairs = [("while open", on, dark), ("off again", off, again)];
+    let wrong = pairs
+        .iter()
+        .filter(|(name, one, other)| differs(name, one, other));
+    Ok(wrong.map(|(name, ..)| (*name).to_string()).collect())
+}
+
+/// Writes the settings of a copy of Rustle that starts Command Prompt in one theme.
+///
+/// # Arguments
+/// * `mode` - `dark` or `light`.
+///
+/// # Returns
+/// The text for the settings file.
+fn settings(mode: &str) -> String {
+    format!("[appearance]\nmode = \"{mode}\"\n\n[shell]\ndefault = \"cmd\"\n")
 }
 
 /// Keeps a picture of the window and gives the part of it that Rustle draws.
@@ -286,8 +330,7 @@ fn walk(
     folder: &Path,
     mode: &str,
 ) -> XResult<Vec<(String, Vec<u8>)>> {
-    let settings = format!("[appearance]\nmode = \"{mode}\"\n\n[shell]\ndefault = \"cmd\"\n");
-    let app = App::start_on(program, settings_with(&settings)?, Profile::None)?;
+    let app = App::start_on(program, settings_with(&settings(mode))?, Profile::None)?;
     let mut session = Session::of(app, desktop, folder)?;
     let mut pictures = Vec::new();
     let mut keep = |session: &Session<'_>, name: &str| -> XResult<()> {
