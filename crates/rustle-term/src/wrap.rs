@@ -114,6 +114,33 @@ pub(crate) fn place(
     })
 }
 
+/// Counts the rows that `place` puts a text on.
+///
+/// # Arguments
+/// * `text` - The text of a line.
+/// * `columns` - Row width in cells.
+///
+/// # Returns
+/// At least one row.
+pub(crate) fn rows(text: &str, columns: u16) -> usize {
+    let (mut rows, mut column) = (1, 0);
+    for (byte, character) in text.char_indices() {
+        let width = match character {
+            ' '..='~' => 1,
+            _ => match character.width() {
+                Some(0) if byte > 0 => continue,
+                width => u16::try_from(width.unwrap_or(1).clamp(1, 2)).unwrap_or(1),
+            },
+        };
+        if column > 0 && column + width > columns {
+            rows += 1;
+            column = 0;
+        }
+        column += width;
+    }
+    rows
+}
+
 /// Measures a line in cells.
 ///
 /// # Arguments
@@ -141,6 +168,27 @@ mod tests {
             let beside = FrozenLine::styled(&format!("a{character}bñ"), PLAIN);
             assert_eq!(measure(&plain), (3, false), "{character:?}");
             assert_eq!(measure(&beside), (4, false), "{character:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_takes_as_many_rows_as_its_characters_are_placed_on() {
+        let pieces = [
+            "a", "漢", "e\u{301}", "🙂", "\u{301}", "bc ", "\t", "\u{7}", "漢字",
+        ];
+        for seed in 0..2_000usize {
+            let mut text = String::new();
+            for step in 0..seed % 61 {
+                text += pieces[(seed * 7 + step * (seed / 9 + step)) % pieces.len()];
+            }
+            let line = FrozenLine::styled(&text, PLAIN);
+            for columns in [2, 3, 5, 8, 20, 41] {
+                let placed = place(&line, columns)
+                    .last()
+                    .map_or(1, |(row, _, _)| row + 1);
+                assert_eq!(rows(&text, columns), placed, "{text:?} {columns}");
+                assert_eq!(line.visual_rows(columns), placed, "{text:?} {columns}");
+            }
         }
     }
 }

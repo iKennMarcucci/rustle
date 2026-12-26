@@ -17,7 +17,9 @@ use rustle_core::color::Rgba;
 use rustle_core::platform::Platform;
 use rustle_core::shell::{MarkerKind, ShellMarker, UNREAD_END};
 
-use crate::blocks::{Block, BlockEngine, BlockId, BlockInfo, Limits, Phase, UNBOUNDED_HISTORY};
+use crate::blocks::{
+    Block, BlockEngine, BlockId, BlockInfo, Limits, Phase, Shed, UNBOUNDED_HISTORY,
+};
 use crate::frozen::{self, FrozenLine};
 use crate::input::{self, Key, KeyModes, Modifiers, MouseModes};
 use crate::links::{LinkFinder, LinkKind};
@@ -605,17 +607,17 @@ impl Terminal {
         self.engine.as_ref().and_then(BlockEngine::running)
     }
 
-    /// Counts the lines a block has let go of from its start since it began, because there was too much output.
+    /// Counts what a block has let go of from its start since it began, because there was too much output.
     ///
     /// # Arguments
     /// * `id` - The block, finished or running.
     ///
     /// # Returns
-    /// The lines, none for every block but the oldest.
-    pub fn shed_lines(&self, id: BlockId) -> usize {
+    /// The lines and the rows they took, none for every block but the oldest.
+    pub fn shed_by(&self, id: BlockId) -> Shed {
         self.engine
             .as_ref()
-            .map_or(0, |engine| engine.shed_lines(id))
+            .map_or_else(Shed::default, |engine| engine.shed_by(id))
     }
 
     /// Counts how often the blocks were cleared, by the user or by the shell.

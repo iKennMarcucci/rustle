@@ -9,8 +9,8 @@ use rustle_core::i18n::Language;
 use rustle_core::path_style;
 use rustle_core::theme::Theme;
 use rustle_term::{
-    Block, BlockId, BlockInfo, BlockKind, CursorSnapshot, FrozenLine, FrozenLink, LiveLink, Phase,
-    Row, SelectionSpan, Snapshot, Terminal, TextRun, UnderlineStyle,
+    BlockId, BlockInfo, BlockKind, CursorSnapshot, FrozenLine, FrozenLink, LiveLink, Phase, Row,
+    SelectionSpan, Shed, Snapshot, Terminal, TextRun, UnderlineStyle,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -103,34 +103,68 @@ pub struct Interaction<'a> {
     pub editor: Option<&'a EditorRows>,
 }
 
-struct Measure {
-    header: usize,
-    prefix: Vec<usize>,
+struct LineRows {
+    shed: Shed,
+    starts: Vec<usize>,
 }
 
-impl Measure {
-    /// Counts the rows of a block's output.
+impl LineRows {
+    /// Starts to follow the lines of a block, none of which is measured yet.
+    ///
+    /// # Arguments
+    /// * `shed` - What the block has let go of so far.
+    ///
+    /// # Returns
+    /// The rows of no line.
+    fn after(shed: Shed) -> Self {
+        Self {
+            shed,
+            starts: vec![0],
+        }
+    }
+
+    /// Forgets the lines that went since the last look and measures those that came.
+    ///
+    /// # Arguments
+    /// * `shed` - What the block has let go of so far.
+    /// * `lines` - The lines it has now.
+    /// * `columns` - The pane width in cells.
+    fn follow(&mut self, shed: Shed, lines: &[FrozenLine], columns: u16) {
+        let measured = self.starts.len() - 1;
+        let gone = shed.lines.saturating_sub(self.shed.lines).min(measured);
+        self.shed = shed;
+        if gone > 0 {
+            self.starts.drain(..gone);
+            let first = self.starts[0];
+            self.starts.iter_mut().for_each(|start| *start -= first);
+        }
+        let mut end = self.rows();
+        let new = lines.iter().skip(measured - gone);
+        self.starts.extend(new.map(|line| {
+            end += line.visual_rows(columns);
+            end
+        }));
+    }
+
+    /// Counts the rows that went since the last look.
+    ///
+    /// # Arguments
+    /// * `shed` - What the block has let go of so far.
+    ///
+    /// # Returns
+    /// The rows as measured here or, with lines that came and went unseen, as the terminal counted them.
+    fn gone(&self, shed: Shed) -> usize {
+        let lines = shed.lines.saturating_sub(self.shed.lines);
+        let unseen = || shed.rows.saturating_sub(self.shed.rows);
+        self.starts.get(lines).copied().unwrap_or_else(unseen)
+    }
+
+    /// Counts the rows of all lines.
     ///
     /// # Returns
     /// Wrapped rows of every line.
-    fn output(&self) -> usize {
-        self.prefix.last().copied().unwrap_or(0)
-    }
-
-    /// Counts the lines of a block's output.
-    ///
-    /// # Returns
-    /// The lines when it was measured.
-    fn lines(&self) -> usize {
-        self.prefix.len() - 1
-    }
-
-    /// Counts the header and output rows of a block.
-    ///
-    /// # Returns
-    /// Header and output rows, without the gap after them.
     fn rows(&self) -> usize {
-        self.header + self.output()
+        self.starts.last().copied().unwrap_or(0)
     }
 
     /// Finds the line holding an output row.
@@ -141,16 +175,24 @@ impl Measure {
     /// # Returns
     /// The line index and the wrapped row inside it.
     fn locate(&self, row: usize) -> (usize, usize) {
-        let line = self.prefix.partition_point(|start| *start <= row) - 1;
-        (line, row - self.prefix[line])
+        let line = self.starts.partition_point(|start| *start <= row) - 1;
+        (line, row - self.starts[line])
     }
 }
 
-#[derive(Default)]
-struct SpillMeasure {
-    id: Option<BlockId>,
-    shed: usize,
-    prefix: Vec<usize>,
+struct Measure {
+    header: usize,
+    output: LineRows,
+}
+
+impl Measure {
+    /// Counts the header and output rows of a block.
+    ///
+    /// # Returns
+    /// Header and output rows, without the gap after them.
+    fn rows(&self) -> usize {
+        self.header + self.output.rows()
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -198,7 +240,7 @@ pub struct BlockView {
     first: usize,
     measures: HashMap<BlockId, Measure>,
     starts: Vec<usize>,
-    spill: SpillMeasure,
+    spill: Option<(BlockId, LineRows)>,
     live: LiveLayout,
     editor: Option<usize>,
     scroll: usize,
@@ -531,7 +573,7 @@ impl BlockView {
         if columns != self.columns {
             self.columns = columns;
             self.measures.clear();
-            self.spill = SpillMeasure::default();
+            self.spill = None;
             self.revision = None;
         }
         self.editor = editor;
@@ -540,26 +582,30 @@ impl BlockView {
             if self.revision.is_some() {
                 self.forget_rows(terminal);
             }
+            if self.clears != terminal.clears() {
+                self.spill = None;
+            }
             self.revision = Some(revision);
             self.clears = terminal.clears();
-            self.spill = SpillMeasure::default();
             for entry in self.branches.values_mut() {
                 entry.stale = true;
             }
             let blocks = terminal.blocks();
-            self.measures.retain(|id, measure| {
-                blocks
-                    .iter()
-                    .any(|block| block.info.id == *id && block.lines.len() == measure.lines())
-            });
+            self.measures
+                .retain(|id, _| blocks.iter().any(|block| block.info.id == *id));
             self.starts.clear();
             let mut start = self.first;
             for block in blocks {
                 self.starts.push(start);
+                let shed = terminal.shed_by(block.info.id);
                 let measure = self
                     .measures
                     .entry(block.info.id)
-                    .or_insert_with(|| measure(block, columns));
+                    .or_insert_with(|| Measure {
+                        header: header_rows(&block.info, columns),
+                        output: LineRows::after(shed),
+                    });
+                measure.output.follow(shed, &block.lines, columns);
                 start += measure.rows() + gap;
             }
             self.starts.push(start);
@@ -584,7 +630,7 @@ impl BlockView {
             self.scroll = 0;
             return;
         }
-        let known = !self.measures.is_empty() || self.spill.id.is_some();
+        let known = !self.measures.is_empty() || self.spill.is_some();
         let left = self.oldest_left(terminal);
         self.first = match left {
             Some((start, _)) => start,
@@ -604,25 +650,18 @@ impl BlockView {
     /// # Returns
     /// The row where it starts now and the first one whose text is left, or `None` when no row of the last look is.
     fn oldest_left(&self, terminal: &Terminal) -> Option<(usize, usize)> {
-        let block = terminal.blocks().first();
-        let running = terminal.running_block();
-        let id = block
-            .map(|block| block.info.id)
-            .or(running.map(|(info, _)| info.id))?;
+        let oldest = terminal.blocks().first().map(|block| &block.info);
+        let running = terminal.running_block().map(|(info, _)| info);
+        let id = oldest.or(running)?.id;
         let older = self.measures.keys().filter(|other| **other < id).count();
         let start = *self.starts.get(older)?;
-        let (gone, header, prefix) = match self.measures.get(&id) {
-            Some(measure) => {
-                let gone = measure.lines().checked_sub(block?.lines.len())?;
-                (gone, measure.header, &measure.prefix)
-            }
-            None if self.spill.id == Some(id) => {
-                let gone = terminal.shed_lines(id).checked_sub(self.spill.shed)?;
-                (gone, self.live.header, &self.spill.prefix)
-            }
-            None => return None,
+        let (header, output) = match (self.measures.get(&id), &self.spill) {
+            (Some(measure), _) => (measure.header, &measure.output),
+            (None, Some((spilled, output))) if *spilled == id => (self.live.header, output),
+            _ => return None,
         };
-        let start = start + prefix.get(gone)?;
+        let gone = output.gone(terminal.shed_by(id));
+        let start = start + gone;
         Some((start, if gone > 0 { start + header } else { start }))
     }
 
@@ -653,21 +692,15 @@ impl BlockView {
         let live = extent.history + extent.used;
         match terminal.running_block() {
             Some((info, spilled)) => {
-                if self.spill.id != Some(info.id) {
-                    self.spill = SpillMeasure {
-                        id: Some(info.id),
-                        shed: terminal.shed_lines(info.id),
-                        prefix: vec![0],
-                    };
-                }
-                let measured = self.spill.prefix.len() - 1;
-                for line in spilled.iter().skip(measured) {
-                    let last = self.spill.prefix.last().copied().unwrap_or(0);
-                    self.spill.prefix.push(last + line.visual_rows(columns));
-                }
+                let shed = terminal.shed_by(info.id);
+                let known = self.spill.take().filter(|(id, _)| *id == info.id);
+                let (_, mut output) = known.unwrap_or((info.id, LineRows::after(shed)));
+                output.follow(shed, spilled, columns);
+                let spill = output.rows();
+                self.spill = Some((info.id, output));
                 LiveLayout {
                     header: header_rows(info, columns),
-                    spill: self.spill.prefix.last().copied().unwrap_or(0),
+                    spill,
                     live,
                     ..LiveLayout::default()
                 }
@@ -714,8 +747,8 @@ impl BlockView {
                 return Some(Source::Header { slot, row: local });
             }
             let local = local - measure.header;
-            if local < measure.output() {
-                let (line, sub) = measure.locate(local);
+            if local < measure.output.rows() {
+                let (line, sub) = measure.output.locate(local);
                 return Some(Source::Line { slot, line, sub });
             }
             return Some(Source::Gap);
@@ -730,12 +763,10 @@ impl BlockView {
         }
         local -= live.header;
         if local < live.spill {
-            let line = self.spill.prefix.partition_point(|start| *start <= local) - 1;
-            return Some(Source::Line {
-                slot: Slot::Running,
-                line,
-                sub: local - self.spill.prefix[line],
-            });
+            let (_, output) = self.spill.as_ref()?;
+            let (line, sub) = output.locate(local);
+            let slot = Slot::Running;
+            return Some(Source::Line { slot, line, sub });
         }
         local -= live.spill;
         if live.live_first {
@@ -1465,28 +1496,6 @@ impl Painter<'_, '_> {
     }
 }
 
-/// Measures a finished block at a width.
-///
-/// # Arguments
-/// * `block` - The block.
-/// * `columns` - The pane width in cells.
-///
-/// # Returns
-/// Header rows and the start row of each line.
-fn measure(block: &Block, columns: u16) -> Measure {
-    let mut prefix = Vec::with_capacity(block.lines.len() + 1);
-    let mut rows = 0;
-    prefix.push(0);
-    for line in &block.lines {
-        rows += line.visual_rows(columns);
-        prefix.push(rows);
-    }
-    Measure {
-        header: header_rows(&block.info, columns),
-        prefix,
-    }
-}
-
 /// Counts the header rows of a block.
 ///
 /// # Arguments
@@ -2090,6 +2099,7 @@ mod tests {
     struct Flood {
         term: Terminal,
         view: BlockView,
+        line: fn(usize) -> String,
         printed: usize,
     }
 
@@ -2098,6 +2108,7 @@ mod tests {
             let mut flood = Self {
                 term,
                 view: BlockView::default(),
+                line: url,
                 printed: 0,
             };
             flood.term.set_spill_limits(20, 10);
@@ -2109,7 +2120,7 @@ mod tests {
 
         fn print(&mut self, count: usize) {
             for n in self.printed..self.printed + count {
-                self.term.feed((url(n) + "\r\n").as_bytes());
+                self.term.feed(((self.line)(n) + "\r\n").as_bytes());
             }
             self.printed += count;
         }
@@ -2119,7 +2130,7 @@ mod tests {
             let finished = self.term.blocks().first().map(|block| block.info.id);
             finished
                 .or(running)
-                .map_or(0, |oldest| self.term.shed_lines(oldest))
+                .map_or(0, |oldest| self.term.shed_by(oldest).lines)
         }
 
         fn print_until_lines_go(&mut self) {
@@ -2129,7 +2140,7 @@ mod tests {
             }
         }
 
-        fn line(&self, index: usize) -> String {
+        fn stored(&self, index: usize) -> String {
             let (_, lines) = self.term.running_block().unwrap();
             lines[index].text().to_string()
         }
@@ -2188,11 +2199,11 @@ mod tests {
             assert_eq!(flood.selected(), selected);
         }
         flood.print(2_000);
-        assert_eq!(flood.shown()[0], flood.line(2));
+        assert_eq!(flood.shown()[0], flood.stored(2));
         assert!(!flood.view.has_selection());
         flood.view.scroll_by(i64::from(u32::MAX), 8);
         flood.view.scroll_by(-1, 8);
-        assert_eq!(flood.shown()[0], flood.line(3));
+        assert_eq!(flood.shown()[0], flood.stored(3));
         let last = url(flood.printed - 1);
         flood.end();
         flood.view.scroll_to_bottom();
@@ -2258,7 +2269,7 @@ mod tests {
             flood.scroll(20);
             assert!(flood.select(5, 3).is_some());
             flood.print(2_000);
-            let oldest = flood.line(2);
+            let oldest = flood.stored(2);
             if ends {
                 flood.end();
             }
@@ -2266,6 +2277,68 @@ mod tests {
             assert_eq!(flood.selected(), None);
             assert!(!flood.view.has_selection());
         }
+    }
+
+    #[test]
+    fn a_list_nobody_looks_at_keeps_its_place_until_its_text_is_gone() {
+        let mut unmeasured = 0;
+        for start in 200..280 {
+            for sheds in 1.. {
+                let mut flood = Flood::start(session(), 48_000);
+                flood.term.set_spill_limits(80, 40);
+                flood.line = |n| format!("{n:06}漢字漢字漢字漢").repeat(1 + n % 3);
+                flood.print(start);
+                let before = flood.scroll(8);
+                let rows = compose(&mut flood.view, &mut flood.term, 8).snapshot.rows;
+                let first: usize = text(&rows[2])[..6].parse().unwrap();
+                let selected = flood.select(5, 3);
+                let (_, seen) = flood.view.spill.as_ref().unwrap();
+                let measured = seen.shed.lines + seen.starts.len() - 1;
+                for _ in 0..sheds {
+                    flood.print_until_lines_go();
+                }
+                if first < flood.shed() {
+                    break;
+                }
+                unmeasured += usize::from(flood.shed() > measured);
+                if start % 2 == 0 {
+                    flood.end();
+                }
+                assert_eq!(flood.shown(), before, "{start} {sheds}");
+                assert_eq!(flood.selected(), selected, "{start} {sheds}");
+            }
+        }
+        assert!(unmeasured > 10, "{unmeasured}");
+    }
+
+    #[test]
+    fn lines_that_stay_are_not_measured_again_when_older_ones_go() {
+        let mut flood = Flood::start(session(), 48_000);
+        flood.print(300);
+        flood.shown();
+        let mark_rows = |output: &mut LineRows| *output.starts.last_mut().unwrap() += 1_000;
+        let (_, output) = flood.view.spill.as_mut().unwrap();
+        mark_rows(output);
+        let rows = output.rows();
+        let marked = output.shed.lines + output.starts.len() - 1;
+        flood.print_until_lines_go();
+        flood.shown();
+        let (_, output) = flood.view.spill.as_ref().unwrap();
+        let shed = output.shed;
+        assert!(shed.lines > 0 && shed.lines < marked);
+        assert_eq!(output.starts[marked - shed.lines], rows - shed.rows);
+        flood.end();
+        flood.shown();
+        let id = flood.term.blocks()[0].info.id;
+        let lines = flood.term.blocks()[0].lines.len();
+        mark_rows(&mut flood.view.measures.get_mut(&id).unwrap().output);
+        let shed = flood.shed();
+        while flood.shed() == shed {
+            flood.term.feed(&command("more", "x\r\n", "0"));
+            flood.shown();
+        }
+        let left = lines - (flood.shed() - shed);
+        assert_eq!(flood.view.measures[&id].output.rows(), left + 1_000);
     }
 
     #[test]

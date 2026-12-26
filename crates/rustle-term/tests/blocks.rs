@@ -3,7 +3,9 @@
 mod support;
 
 use rustle_core::shell::{MarkerKind, encode_marker};
-use rustle_term::{Block, BlockKind, FrozenLine, Phase, Terminal, decode_block, encode_block};
+use rustle_term::{
+    Block, BlockKind, FrozenLine, Phase, Shed, Terminal, decode_block, encode_block,
+};
 use support::{grid, palette, terminal};
 
 const NONCE: &str = "00112233445566778899aabbccddeeff";
@@ -424,7 +426,7 @@ fn a_flood_keeps_its_newest_lines_and_older_blocks_go_first() {
         fed += 7;
         assert!(held(&term) <= LIMIT);
         let (info, lines) = term.running_block().unwrap();
-        let first = term.shed_lines(info.id);
+        let first = term.shed_by(info.id).lines;
         let expected = numbers(first + lines.len()).split_off(first);
         assert!(lines.iter().map(FrozenLine::text).eq(expected));
     }
@@ -432,7 +434,7 @@ fn a_flood_keeps_its_newest_lines_and_older_blocks_go_first() {
     term.feed(&mark(MarkerKind::CommandEnd, "0"));
     let block = &term.blocks()[0];
     let lines = block.lines.len();
-    assert_eq!(term.shed_lines(block.info.id), fed - lines);
+    assert_eq!(term.shed_by(block.info.id).lines, fed - lines);
     assert_eq!(texts(block), numbers(fed).split_off(fed - lines));
     term.feed(&command("small", "x\r\n", "0"));
     assert_eq!(names(&term), ["flood", "small"]);
@@ -442,12 +444,35 @@ fn a_flood_keeps_its_newest_lines_and_older_blocks_go_first() {
         panic!("three blocks");
     };
     assert!(flood.lines.len() < lines);
-    assert_eq!(term.shed_lines(flood.info.id), fed - flood.lines.len());
-    assert_eq!(term.shed_lines(small.info.id), 0);
+    assert_eq!(term.shed_by(flood.info.id).lines, fed - flood.lines.len());
+    assert_eq!(term.shed_by(small.info.id), Shed::default());
     assert_eq!(
         term.blocks()[0].lines.last().unwrap().text(),
         fed.to_string()
     );
+}
+
+#[test]
+fn what_a_flood_lets_go_is_counted_in_lines_and_in_the_rows_they_took() {
+    let mut term = started(10, 4);
+    term.set_spill_limits(20, 10);
+    term.set_output_limit(30_000);
+    term.feed(&launch("flood", ""));
+    let lines = [
+        "short",
+        "twelve chars",
+        "漢字漢字漢字漢字漢字漢",
+        "a漢字漢字漢字",
+    ];
+    let rows = [1, 2, 3, 2];
+    for line in lines.iter().cycle().take(1_000) {
+        term.feed(format!("{line}\r\n").as_bytes());
+    }
+    let (info, _) = term.running_block().unwrap();
+    let shed = term.shed_by(info.id);
+    assert!(shed.lines > 500);
+    let expected: usize = rows.iter().cycle().take(shed.lines).sum();
+    assert_eq!(shed.rows, expected);
 }
 
 #[test]

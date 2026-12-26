@@ -244,13 +244,16 @@ impl FrozenLine {
     /// At least one row; double-width characters never straddle two rows.
     pub fn visual_rows(&self, columns: u16) -> usize {
         let columns = columns.max(2);
-        if !self.wide || self.cells <= u32::from(columns) {
-            let rows = self.cells.div_ceil(u32::from(columns)).max(1);
-            return usize::try_from(rows).unwrap_or(usize::MAX);
+        let fewest = self.cells.div_ceil(u32::from(columns)).max(1);
+        let most = match self.wide && fewest > 1 {
+            true => self.cells.div_ceil(u32::from(columns - 1)),
+            false => fewest,
+        };
+        if fewest == most {
+            usize::try_from(fewest).unwrap_or(usize::MAX)
+        } else {
+            wrap::rows(&self.text, columns)
         }
-        wrap::place(self, columns)
-            .last()
-            .map_or(1, |(row, _, _)| row + 1)
     }
 
     /// Returns the text of some cells of one wrapped row.

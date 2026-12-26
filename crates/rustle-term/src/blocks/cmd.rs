@@ -539,7 +539,7 @@ impl BlockEngine {
             .cmd
             .as_mut()
             .and_then(|cmd| cmd.shown_code(started, code));
-        self.complete(shown, lines, prompt.at);
+        self.complete(shown, lines, prompt.at, term.columns());
         self.recorded = recorded;
         self.phase = Phase::Idle;
         self.editing = false;
