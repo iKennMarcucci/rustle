@@ -9,7 +9,7 @@ use super::super::meter::{Clock, chord};
 use super::super::processes::Watched;
 use super::bare::{STOPPED, STOPS};
 use super::kit::TOOL;
-use super::pane::{Pane, forget, places, soon};
+use super::pane::{Pane, RESTS, forget, places, soon};
 use super::pour::{ENDLESS, START};
 use super::{Columns, Limit, Suite, median_and_worst};
 use crate::util::XResult;
@@ -21,6 +21,7 @@ const EARLY_STEP: Duration = Duration::from_millis(50);
 const START_LIMIT: Duration = Duration::from_secs(30);
 const RUNS: Duration = Duration::from_millis(400);
 const LONGER_EACH: Duration = Duration::from_millis(17);
+const PRINTS: f64 = 300.0;
 const PATIENCE: Duration = Duration::from_secs(3);
 const MOST_PRESSES: usize = 5;
 const SETTLES: Duration = Duration::from_millis(700);
@@ -223,7 +224,7 @@ fn stop_early(suite: &Suite<'_>, pane: &Pane<'_>, flood: Flood<'_>) -> XResult<F
 /// What happened.
 ///
 /// # Errors
-/// Returns an error when it goes on or Rustle is no longer in front.
+/// Returns an error when it never runs, goes on or Rustle is no longer in front.
 fn stop_once(
     suite: &Suite<'_>,
     pane: &Pane<'_>,
@@ -247,7 +248,7 @@ fn stop_once(
             } else if pane.has_blocks() {
                 !pane.events(BEGUN, entered).is_empty()
             } else {
-                !pane.rests()
+                !pane.rests(RESTS)
             };
             Ok(runs.then_some(()))
         })?;
@@ -260,6 +261,10 @@ fn stop_once(
         None
     };
     thread::sleep(early.unwrap_or(RUNS + LONGER_EACH * round as u32));
+    if watched.is_none() && !pane.has_blocks() && pane.rests(PRINTS) {
+        pane.keep("not-running")?;
+        return Err(format!("`{}` does not print", flood.line));
+    }
     let struck = strike(pane)?;
     let mut presses = 1;
     while !pane.stopped_within(before, watched.as_ref(), PATIENCE) {

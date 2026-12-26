@@ -42,6 +42,8 @@ impl Rival {
         if before.is_none() && !on_a_runner() {
             return Err("Windows Terminal was never opened here");
         }
+        let open = windows().map_or(0, |open| open.len());
+        println!("speed: {open} windows of Windows Terminal were open before");
         Ok(Self {
             starter,
             settings,

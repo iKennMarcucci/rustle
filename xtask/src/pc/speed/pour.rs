@@ -23,7 +23,7 @@ pub const START: &str = "start ";
 pub const END: &str = "end";
 pub const ENDLESS: &str = "endless";
 pub const LAST: &str = "the last line of the flood";
-pub const TEXTS: [&str; 4] = ["plain", "coloured", "long", "wide"];
+pub const TEXTS: [&str; 5] = ["plain", "coloured", "long", "wide", "wrapped"];
 const UTF_8: u32 = 65001;
 const PAGE: usize = 2_000_000;
 const PIECE: usize = 64 * 1024;
@@ -32,6 +32,7 @@ const FIRST_COLOUR: usize = 31;
 const COLOURS: usize = 6;
 const WORDS: usize = 8;
 const LONG_WORDS: usize = 400;
+const WIDE_WORDS: usize = 12;
 const LONGEST: Duration = Duration::from_secs(600);
 
 /// Prints a flood and notes when it began and when the console had taken all of it, keeping the keys typed meanwhile.
@@ -143,6 +144,7 @@ fn page(text: &str) -> XResult<Vec<String>> {
         "coloured" => coloured,
         "long" => long,
         "wide" => wide,
+        "wrapped" => wrapped,
         _ => return Err(format!("{text} is not one of {}", TEXTS.join(", "))),
     };
     let mut written = 0;
@@ -210,6 +212,18 @@ fn long(number: usize) -> String {
 /// The line.
 fn wide(number: usize) -> String {
     format!("{number:07} 漢字 かな 한글 ñandú café € 🙂 🚀 漢字 かな 한글\r\n")
+}
+
+/// Writes a line with wide characters that takes some rows.
+///
+/// # Arguments
+/// * `number` - The line's number.
+///
+/// # Returns
+/// The line.
+fn wrapped(number: usize) -> String {
+    let words = "漢字 かな test 🙂 ".repeat(WIDE_WORDS);
+    format!("{number:07} ✅ {words}\r\n")
 }
 
 /// Joins lines into the pieces that go to the console at once.

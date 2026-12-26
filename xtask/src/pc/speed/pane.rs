@@ -25,7 +25,7 @@ const RECALL: Duration = Duration::from_millis(60);
 const READY: &str = "ready.txt";
 const FRAMES: &str = "frames.txt";
 const STARTS: &str = "starts.txt";
-const RESTS: f64 = 500.0;
+pub const RESTS: f64 = 500.0;
 const BLINKS: usize = 2;
 const AREA: [i32; 4] = [10, 10, 1000, 620];
 const FRAME: &str = "frame ";
@@ -212,17 +212,20 @@ impl<'a> Pane<'a> {
         let stopped = || match watched {
             _ if self.blocks => self.prompts() > before,
             Some(program) => program.ended().is_some(),
-            None => self.rests(),
+            None => self.rests(RESTS),
         };
         soon("a stop", limit, || Ok(stopped().then_some(()))).is_ok()
     }
 
-    /// Tells whether the window has shown nothing new for half a second but the blinking cursor.
+    /// Tells whether the window has shown nothing new for a while but the blinking cursor.
+    ///
+    /// # Arguments
+    /// * `time` - How long, in milliseconds.
     ///
     /// # Returns
     /// False while something prints.
-    pub fn rests(&self) -> bool {
-        self.frames(self.clock.now() - RESTS).len() <= BLINKS
+    pub fn rests(&self, time: f64) -> bool {
+        self.frames(self.clock.now() - time).len() <= BLINKS
     }
 
     /// Keeps a picture and Rustle's traces of something that went wrong.
