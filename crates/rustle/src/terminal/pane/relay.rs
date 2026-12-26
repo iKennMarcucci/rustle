@@ -361,16 +361,20 @@ pub trait Relay {
     /// * `cx` - The context.
     fn send_waiting(&mut self, cx: &mut Self::Cx<'_>) {
         let keys = self.command_mut().release();
-        self.send_input(keys, cx);
-        self.look_again(cx);
+        if keys.is_empty() {
+            self.look_again(self.command().next_limit(), cx);
+        } else {
+            self.send_input(keys, cx);
+        }
     }
 
     /// Looks at the keys that wait once more when the next limit of their wait is over, also after a timer that came early.
     ///
     /// # Arguments
+    /// * `left` - The time until then, if anything waits by the clock.
     /// * `cx` - The context.
-    fn look_again(&mut self, cx: &mut Self::Cx<'_>) {
-        if let Some(wait) = self.command().next_limit() {
+    fn look_again(&mut self, left: Option<Duration>, cx: &mut Self::Cx<'_>) {
+        if let Some(wait) = left {
             self.wait_for_prompt(wait, cx);
         }
     }
@@ -389,10 +393,12 @@ pub trait Relay {
         let secret = self.pty().is_some_and(PtyHandle::hides_input);
         let ended = !secret && self.command().sent_secret();
         let length = bytes.len();
-        let Some(mut bytes) = self.command_mut().route(bytes, secret, &terminal) else {
-            trace::frame(format_args!("hold {length}"));
-            self.look_again(cx);
-            return;
+        let mut bytes = match self.command_mut().send_or_wait(bytes, secret, &terminal) {
+            Ok(bytes) => bytes,
+            Err(left) => {
+                trace::frame(format_args!("hold {length}"));
+                return self.look_again(left, cx);
+            }
         };
         if ended && let Some(pty) = self.pty() {
             pty.drop_unread();
@@ -402,8 +408,8 @@ pub trait Relay {
         self.write(bytes, &mut terminal, cx);
         if let Some(later) = later {
             self.command_mut().signalled(later, &terminal);
-            self.look_again(cx);
         }
+        self.look_again(self.command().next_limit(), cx);
     }
 
     /// Finds the keys that a signal key before them would take along.

@@ -1177,6 +1177,7 @@ impl CommandLine {
         let queued = self.queued.as_ref().map(|(_, since)| *since);
         [
             self.on_its_way,
+            self.launches_until,
             self.stopped.as_ref().map(|stop| stop.until),
             self.idle_since.map(|since| since + self.grace()),
             self.started_at.map(|since| since + self.startup_grace()),
@@ -1285,6 +1286,29 @@ impl CommandLine {
         }
         self.secret = secret;
         Some(waited)
+    }
+
+    /// Decides where keys go as `route` does, and when to look again at those that wait.
+    ///
+    /// # Arguments
+    /// * `keys` - The bytes for the shell.
+    /// * `secret` - True while a program asks for something without showing it.
+    /// * `terminal` - The locked terminal.
+    ///
+    /// # Returns
+    /// The bytes to send now.
+    ///
+    /// # Errors
+    /// Returns the time until the next limit of the wait, also of one that ends just now, or `None` when only the shell ends it.
+    pub fn send_or_wait(
+        &mut self,
+        keys: Vec<u8>,
+        secret: bool,
+        terminal: &Terminal,
+    ) -> Result<Vec<u8>, Option<Duration>> {
+        let before = self.next_limit();
+        let sent = self.route(keys, secret, terminal);
+        sent.ok_or_else(|| before.into_iter().chain(self.next_limit()).min())
     }
 
     /// Tells whether keys went to the shell or its programs since the last prompt and may come back, or wait for the next one.
@@ -2332,6 +2356,21 @@ mod tests {
         command.signalled(Vec::new(), &terminal);
         std::thread::sleep(START_GRACE);
         assert!(!command.on_its_way() && command.next_limit().is_none());
+    }
+
+    #[test]
+    fn keys_that_wait_by_the_clock_always_know_when_to_be_looked_at_again() {
+        let terminal = starting_shell();
+        for keys in [&b"k"[..], &[INTERRUPT]] {
+            for _ in 0..2_000 {
+                let mut command = CommandLine::new(ShellKind::PowerShell);
+                command.launches_until = Some(Instant::now() + Duration::from_micros(20));
+                command.on_its_way = command.launches_until.filter(|_| keys != [INTERRUPT]);
+                while let Err(left) = command.send_or_wait(keys.to_vec(), false, &terminal) {
+                    assert!(left.is_some(), "{keys:?} would wait for good");
+                }
+            }
+        }
     }
 
     #[test]
