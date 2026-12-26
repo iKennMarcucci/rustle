@@ -104,54 +104,6 @@ pub fn measure(suite: &Suite<'_>, short: bool) -> XResult<Columns> {
     Ok(columns)
 }
 
-/// Presses Ctrl+C in the first moments after Enter, for a while.
-pub fn probe(suite: &Suite<'_>) -> XResult<Columns> {
-    let mut columns = Columns::default();
-    let lines = [
-        (
-            ShellKind::Cmd,
-            format!("for /L %i in (0,0,1) do @echo {FOX}"),
-        ),
-        (ShellKind::Cmd, "ping -n 60 127.0.0.1".to_string()),
-        (ShellKind::Cmd, "ping -n 60 127.0.0.1 >nul".to_string()),
-        (ShellKind::PowerShell, POWERSHELL_FLOOD.to_string()),
-        (ShellKind::PowerShell, "ping -n 60 127.0.0.1".to_string()),
-    ];
-    for (kind, line) in &lines {
-        for place in places()
-            .iter()
-            .filter(|place| place.kind == *kind && place.blocks)
-        {
-            let mut pane = Pane::open(suite, place)?;
-            let flood = Flood {
-                line,
-                source: "a probe",
-                noted: false,
-            };
-            let mut lost = Vec::new();
-            for round in 0..60 {
-                let after = Duration::from_millis(round as u64 * 3);
-                let one = stop_once(suite, &pane, flood, round, Some(after))?;
-                if one.presses > 1 {
-                    lost.push((
-                        after.as_millis(),
-                        one.presses,
-                        one.command.map(|at| at.round()),
-                    ));
-                }
-            }
-            println!(
-                "probe: {} `{line}`: lost {} of 60: {lost:?}",
-                place.name,
-                lost.len()
-            );
-            pane.close()?;
-            columns.add(place.name.clone(), Vec::new());
-        }
-    }
-    Ok(columns)
-}
-
 /// Says how long after Enter the key comes that does not wait for the command to start.
 ///
 /// # Arguments
